@@ -8,6 +8,8 @@ const next = () => safeNext(viewParam("next") ?? (location.pathname === "/signin
 const ERRORS = new Map([
 	["state", "That sign-in expired. Try again."],
 	["denied", "Sign-in was cancelled."],
+	["unreachable", "That sign-in service did not answer. Try again, or sign in another way."],
+	["email", "GitHub did not share your email address. Try again, or sign in with a code sent to your email."],
 	["profile", "We could not read your profile. Try again."],
 	["signups_closed", "Registration is closed."],
 ]);

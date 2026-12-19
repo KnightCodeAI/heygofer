@@ -13,6 +13,12 @@ export class SignupsClosed extends Error {
 	}
 }
 
+export class EmailUnread extends Error {
+	constructor() {
+		super("the provider did not show the person's email");
+	}
+}
+
 export async function maySignIn(sql: Sql, signups: Signups, email: string): Promise<boolean> {
 	if (signups.open || email === signups.ownerEmail) return true;
 	const { rows } = await sql.query(
@@ -45,7 +51,14 @@ export async function accountById(sql: Sql, accountId: string): Promise<AccountR
 
 export async function accountForIdentity(
 	sql: Sql,
-	identity: { provider: string; subject: string; email?: string; emailVerified: boolean; name?: string },
+	identity: {
+		provider: string;
+		subject: string;
+		email?: string | undefined;
+		emailVerified: boolean;
+		emailUnread?: string | undefined;
+		name?: string | undefined;
+	},
 	signups: Signups = { open: true },
 ): Promise<AccountRef & { created: boolean; linked: boolean }> {
 	const { rows: known } = await sql.query<{ account_id: string }>(
@@ -54,6 +67,7 @@ export async function accountForIdentity(
 	);
 	const existing = known[0] ? await accountById(sql, known[0].account_id) : undefined;
 	if (existing) return { ...existing, created: false, linked: false };
+	if (identity.emailUnread) throw new EmailUnread();
 	const email = identity.email?.toLowerCase();
 	const byEmail =
 		email && identity.emailVerified
