@@ -43,10 +43,18 @@ import {
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
 import { refreshRoutineWidgets } from "@heygofer/core/pages";
 import { stepLines } from "@heygofer/core/skills";
-import { LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
+import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
 import { scrub, vaultDelete } from "@heygofer/core/vault";
 import type { WebAccess } from "@heygofer/core/web";
-import { type Fanout, appendAccountEvent, appendFrame, latestFrameVersion, publish, topics } from "@heygofer/db";
+import {
+	type Fanout,
+	appendAccountEvent,
+	appendFrame,
+	FRAME_WINDOW,
+	latestFrameVersion,
+	publish,
+	topics,
+} from "@heygofer/db";
 import type { ObjectStorage } from "@heygofer/ports";
 import { type ServerFrame, encodeFrame, previewLine } from "@heygofer/protocol";
 import { type Wake, createRegistry } from "@knightcode/durable";
@@ -273,11 +281,20 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			live.update(watch.value);
 			await live.startAtInput(context);
 			live.refresh();
-			await write({ type: "view", botId, version: live.version, view: live.view }, "view");
+			let wholeAt = 0;
+			const writeWhole = () => {
+				wholeAt = live.version;
+				return write({ type: "view", botId, version: live.version, view: live.view }, "view");
+			};
+			const writeChange = (change: Delivery) =>
+				live.version - wholeAt < FRAME_WINDOW / 2
+					? write({ ...change, botId } as ServerFrame & { version: number }, change.type)
+					: writeWhole();
+			await writeWhole();
 			watch.start(async (call) => {
 				if (call.kind !== "value") return;
 				const delivery = live.update(call.value);
-				if (delivery) await write({ ...delivery, botId } as ServerFrame & { version: number }, delivery.type);
+				if (delivery) await writeChange(delivery);
 			});
 			let refreshing = Promise.resolve();
 			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), () => {
@@ -285,7 +302,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					.then(async () => {
 						extras = await viewExtras(database, accountId, botId);
 						const delivery = live.refresh();
-						if (delivery) await write({ ...delivery, botId } as ServerFrame & { version: number }, delivery.type);
+						if (delivery) await writeChange(delivery);
 					})
 					.catch((error: unknown) => console.error(`bot ${botId}: cards were not refreshed`, error));
 			});
