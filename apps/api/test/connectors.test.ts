@@ -180,6 +180,30 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 	}, 60_000);
 
+	it("does not bring a disconnected app back when Composio kept it and the next sign-in is not finished", async () => {
+		const { client, accountId } = await accountWithBot(front, "Goner");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		await allowApp(client, await start());
+		await composioFails(1);
+		await client.delete("/api/connections/gmail");
+		expect((await held(accountId)).rows).toHaveLength(1);
+		await start();
+		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1", [accountId]);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
+		expect(await connectorsOf(harness.processes[0]!, accountId).revokeLeftovers()).toBe(true);
+		expect((await held(accountId)).rows).toEqual([]);
+	}, 60_000);
+
+	it("connects the app when the older of two open sign-ins is finished", async () => {
+		const { client } = await accountWithBot(front, "Twice");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const first = await start();
+		await start();
+		await allowApp(client, first);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+	}, 60_000);
+
 	it("goes back to the older connection when a new sign-in was never finished", async () => {
 		const { client, accountId } = await accountWithBot(front, "Leaver");
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;

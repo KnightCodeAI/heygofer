@@ -16,13 +16,15 @@ active. Sending someone such a link was enough to read their mail.
 - A connection is `approved` when the browser that arrives there is signed in to the account that started it and
   Composio says the connection is active. The app list, the bots' tools and app events use approved connections only.
 - The address works for one hour. Someone who arrives before the app said yes ends the sign-in: whoever started it could
-  otherwise wait there for the person they sent the link to. If the app says yes during the two seconds a visit waits,
-  the approval is held two seconds more, so the browser that really agreed arrives first and is refused.
+  otherwise wait there for the person they sent the link to. Every approval is held for two seconds, so the browser that
+  really agreed has time to arrive and be refused.
 - If another account or nobody is signed in there, the connection is deleted at Composio, also when it was approved in
   the last ten minutes, and the account's security log says so. After those ten minutes the address does nothing, so an
   old link in a browser's history cannot remove a good connection.
-- A delete that Composio does not answer is tried again by the `connector-revoke` job. That job also removes sign-ins
-  that were never finished.
+- A delete that Composio does not answer is tried again by the `connector-revoke` job. When it runs, it also
+  removes sign-ins that were never finished.
+- Disconnecting an app takes the approval from all its connections at once, so one that Composio did not delete cannot
+  come back.
 - Connections made with a key need no approval: whoever typed the key has it.
 
 ## Consequences
@@ -31,6 +33,6 @@ Someone who finishes the sign-in in a browser without a HeyGofer session has to 
 connection that never comes back stays unused until a later sign-in or a disconnect revokes it (ADR 0136); after its
 hour the app goes back to the connection it had before.
 
-Someone who knows the address and arrives between the app's yes and the browser that gave it is still approved, until
-that browser arrives and the connection is removed. HeyGofer gives the address to Composio only. Whether Composio shows
-it to someone who cancels a sign-in was not checked.
+Someone who knows the address and arrives more than two seconds before the browser that gave the yes is still approved,
+until that browser arrives and the connection is removed. HeyGofer gives the address to Composio only. Whether Composio
+shows it to someone who cancels a sign-in was not checked.

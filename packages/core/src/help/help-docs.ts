@@ -148,8 +148,8 @@ you; each bot chooses which of them it uses, and asks before using a new one.
 - Finish its sign-in, then enable the app under the bot's Settings → Connected
   apps. Enabling it for one bot does not enable it for other bots.
 - Finish the sign-in in a browser where you are signed in to HeyGofer. A connect
-  link works only for the account that made it, so it cannot connect anyone
-  else's app to yours.
+  link is for the account that made it: if someone else finishes the sign-in,
+  nothing is connected.
 - Composio tools and their argument schemas are fetched from the selected app,
   not from a fixed tool list. The bot finds them through tool search.
 - A requested approval runs that exact call once. The bot resumes with the

@@ -62,7 +62,7 @@ export interface AppAccount {
 const CUSTOM = "custom-servers";
 const CUSTOM_MAX = 50;
 const SIGN_IN_CHECKS = 3;
-const LATE_VISIT_MS = 2_000;
+const APPROVAL_HOLD_MS = 2_000;
 
 const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
 	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
@@ -435,8 +435,8 @@ export class AccountConnectors {
 
 	async disconnectApp(appId: string): Promise<{ revoked: boolean }> {
 		if ((await this.connections())[appId]) await this.#log("app", `Disconnected ${await this.#appName(appId)}`);
-		await this.#scope((sql) =>
-			updateDoc(
+		await this.#scope(async (sql) => {
+			await updateDoc(
 				sql,
 				this.#accountId,
 				CONNECTIONS,
@@ -444,8 +444,12 @@ export class AccountConnectors {
 				(connections) => {
 					delete connections[appId];
 				},
-			),
-		);
+			);
+			await sql.query(
+				"UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL WHERE app_id = $1",
+				[appId],
+			);
+		});
 		await this.syncAppTriggers();
 		const revoked = await this.revokeLeftovers();
 		if (!revoked) await this.#config.retryRevokes?.(this.#accountId);
@@ -505,15 +509,18 @@ export class AccountConnectors {
 		if (signIn.approved) return { changed: false };
 		const provider = this.#config.integration;
 		for (let tries = 1; ; tries++) {
-			const active = (await provider?.connectionStatus(signIn.connectionId)) === "ACTIVE";
-			if (active && tries === 1) break;
-			if (!active && tries >= SIGN_IN_CHECKS) {
+			const status = await provider?.connectionStatus(signIn.connectionId).catch((error: unknown) => {
+				if (tries === 1) throw error;
+				return "";
+			});
+			if (status === "ACTIVE") break;
+			if (tries >= SIGN_IN_CHECKS) {
 				await this.#dropAppSignIn(signIn);
 				throw new Error("The sign-in did not finish. Connect the app again.");
 			}
-			await new Promise((resolve) => setTimeout(resolve, active ? LATE_VISIT_MS : 1_000));
-			if (active) break;
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
 		}
+		await new Promise((resolve) => setTimeout(resolve, APPROVAL_HOLD_MS));
 		const { rowCount } = await this.#scope((sql) =>
 			sql.query(
 				"UPDATE integration_accounts SET approved = true, state_until = now() + interval '10 minutes' WHERE connected_account_id = $1 AND state_hash IS NOT NULL",
@@ -522,6 +529,12 @@ export class AccountConnectors {
 		);
 		if (!rowCount) throw new Error("This sign-in was finished somewhere else. Connect the app again.");
 		if (signIn.extra) return this.refreshAppAccounts(signIn.appId);
+		await this.#scope((sql) =>
+			sql.query(
+				"UPDATE integration_accounts SET state_until = now() WHERE app_id = $1 AND NOT extra AND NOT approved",
+				[signIn.appId],
+			),
+		);
 		await this.catalog({ ids: [signIn.appId] });
 		return { changed: false };
 	}
@@ -534,19 +547,20 @@ export class AccountConnectors {
 		);
 	}
 
-	async #dropAppSignIn({ connectionId, appId, extra }: AppSignIn): Promise<void> {
-		const wasApproved = await this.#scope(async (sql) => {
-			const { rows } = await sql.query<{ approved: boolean }>(
-				"SELECT approved FROM integration_accounts WHERE connected_account_id = $1 FOR UPDATE",
-				[connectionId],
+	async #dropAppSignIn({ connectionId, appId }: AppSignIn): Promise<void> {
+		const wasCurrent = await this.#scope(async (sql) => {
+			await sql.query("SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 FOR UPDATE", [connectionId]);
+			const { rows } = await sql.query<{ id: string }>(
+				"SELECT connected_account_id AS id FROM integration_accounts WHERE app_id = $1 AND NOT extra AND approved ORDER BY seq DESC LIMIT 1",
+				[appId],
 			);
 			await sql.query(
 				"UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL, status = 'reconnect' WHERE connected_account_id = $1",
 				[connectionId],
 			);
-			return rows[0]?.approved ?? false;
+			return rows[0]?.id === connectionId;
 		});
-		if (wasApproved && !extra) await this.#setConnection(appId, "reconnect");
+		if (wasCurrent) await this.#setConnection(appId, "reconnect");
 		if (await this.#config.integration?.deleteConnection(connectionId).catch(() => false))
 			await this.#scope((sql) =>
 				sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [connectionId]),
