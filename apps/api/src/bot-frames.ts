@@ -128,7 +128,7 @@ async function cappedNote(work: BotWork, accountId: string, botId: string): Prom
 	});
 	if (held) {
 		await cardsChanged(work.pool, botId);
-		await wakeBot(work.pool, work.runner, accountId, botId);
+		wakeBot(work.pool, work.runner, accountId, botId);
 	}
 	return held;
 }

@@ -133,7 +133,7 @@ export async function channelToBot(
 			await commands.senders[link.channel]
 				.send(link, { text: capped.text, purpose: "refused" })
 				.catch((error: unknown) => console.error(`bot ${botId}: cap reply`, error));
-		if (capped.first) await wakeBot(pool, runner, accountId, botId);
+		if (capped.first) wakeBot(pool, runner, accountId, botId);
 		return;
 	}
 	const looping = await database.account(accountId, async (sql) => {
@@ -153,7 +153,7 @@ export async function channelToBot(
 	});
 	if (looping === "stop") {
 		await cardsChanged(pool, botId);
-		await wakeBot(pool, runner, accountId, botId);
+		wakeBot(pool, runner, accountId, botId);
 	}
 	if (looping !== "answer") return;
 	if (!options.outside && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")

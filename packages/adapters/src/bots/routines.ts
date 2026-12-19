@@ -137,7 +137,7 @@ export async function fireRoutine(
 	attempt = 0,
 ): Promise<boolean> {
 	if (!(await config.database.account(accountId, (sql) => fireIn(sql, accountId, routine, run, attempt)))) return false;
-	await wakeBot(config.pool, config.runner(), accountId, routine.botId);
+	wakeBot(config.pool, config.runner(), accountId, routine.botId);
 	await rearmBot(config, accountId, routine.botId);
 	await routinesChanged(config.pool, accountId, routine.botId);
 	return true;
@@ -330,7 +330,7 @@ async function followChain(config: BotRoutinesConfig, accountId: string, chained
 			after: { name: chained.name, hops: chained.hops },
 		}).catch((error: unknown) => console.error(`routine ${next.id}: after "${chained.name}"`, error));
 	}
-	if (chained.handedTo) await wakeBot(config.pool, config.runner(), accountId, chained.handedTo);
+	if (chained.handedTo) wakeBot(config.pool, config.runner(), accountId, chained.handedTo);
 	if (chained.postedIn) {
 		await publish(config.pool, { topic: topics.group(chained.postedIn) });
 		const group = await config.database.account(accountId, (sql) => groupOf(sql, accountId, chained.postedIn!));
@@ -488,7 +488,7 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 		}
 		return count;
 	});
-	if (fired > 0) await wakeBot(config.pool, config.runner(), accountId, botId);
+	if (fired > 0) wakeBot(config.pool, config.runner(), accountId, botId);
 }
 
 export async function routineInputAdmitted(

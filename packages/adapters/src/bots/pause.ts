@@ -26,7 +26,7 @@ export async function setPaused(
 		return next;
 	});
 	if (paused) await wakeRun(pool, runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID() });
-	else await wakeBot(pool, runner, accountId, botId);
+	else wakeBot(pool, runner, accountId, botId);
 	await appendAccountEvent(pool, accountId, { kind: "bot", bot });
 	return bot;
 }
