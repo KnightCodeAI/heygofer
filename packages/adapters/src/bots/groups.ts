@@ -158,6 +158,10 @@ async function takeTurns(
 	const addressed = new Set<string>();
 	let present: Awaited<ReturnType<typeof presentMembers>>;
 	let spent = 0;
+	const say = async (text: string) => {
+		await assertLeaseHeld(config.pool, lease);
+		await turns.post(groupId, GROUP_EVENT, text);
+	};
 	for (;;) {
 		await assertLeaseHeld(config.pool, lease);
 		for (const asked of await turns.take(groupId)) {
@@ -168,18 +172,14 @@ async function takeTurns(
 			const { text } = splitAttachments(asked);
 			let called = addressees(text, members, group.leadId);
 			if (called.length === 0)
-				await turns.post(
-					groupId,
-					GROUP_EVENT,
-					"Nobody here can answer now: each bot is paused, archived or at its usage cap.",
-				);
+				await say("Nobody here can answer now: each bot is paused, archived or at its usage cap.");
 			if (/@/.test(text)) for (const id of called) addressed.add(id);
 			if (group.autoAnswer && namedIn(text, members).length === 0 && members.length > 1) {
 				const picked = await pickAnswerer(config, accountId, groupId, group.leadId, members, names, text);
 				if (picked) {
 					called = [picked];
 					addressed.add(picked);
-					await turns.post(groupId, GROUP_EVENT, `Auto answer picked ${names.get(picked) ?? picked}`);
+					await say(`Auto answer picked ${names.get(picked) ?? picked}`);
 					await groupChanged(config, accountId, groupId);
 				}
 			}
@@ -190,6 +190,7 @@ async function takeTurns(
 		if (!member || !present || spent >= GROUP_TURN_BUDGET) return;
 		const { group, names, members } = present;
 		const windingDown = spent++ >= GROUP_TURN_BUDGET - 2;
+		const byName = addressed.delete(member);
 		const turn = await turns.requestTurn(
 			groupId,
 			member,
@@ -209,7 +210,7 @@ async function takeTurns(
 						text: message.text,
 					})),
 					windingDown: request.windingDown,
-					addressed: addressed.has(asked),
+					addressed: byName,
 					signal: request.signal,
 				}).catch((error: unknown) => {
 					if (!signal.aborted) console.error(`group ${groupId}: ${asked} failed`, error);
@@ -217,18 +218,10 @@ async function takeTurns(
 				}),
 		);
 		if (turn.outcome === "error")
-			await turns.post(
-				groupId,
-				GROUP_EVENT,
-				`${names.get(member) ?? member} could not answer. Try again, or choose another model in its settings.`,
-			);
+			await say(`${names.get(member) ?? member} could not answer. Try again, or choose another model in its settings.`);
 		const next = turn.handoff ? handoffTarget(turn.handoff, member, members) : undefined;
 		if (next && !windingDown) {
-			await turns.post(
-				groupId,
-				GROUP_EVENT,
-				`${names.get(member) ?? member} handed the next step to ${names.get(next) ?? next}`,
-			);
+			await say(`${names.get(member) ?? member} handed the next step to ${names.get(next) ?? next}`);
 			addressed.add(next);
 			queue.unshift(next);
 		}

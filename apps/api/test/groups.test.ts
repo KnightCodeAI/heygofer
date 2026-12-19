@@ -139,7 +139,7 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		const submit = (text: string, requestId: string) => socket.send({ type: "submit", groupId: group.id, text, requestId });
 		const asked = async (bot: string) =>
 			((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests.filter((request) => request.bot === bot);
-		return { group, socket, latest, said, submit, asked };
+		return { client: made.client, group, socket, latest, said, submit, asked };
 	};
 
 	it("answers a message sent while the group is answering, and keeps one sent twice once", async () => {
@@ -172,6 +172,20 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		await expect.poll(said, { timeout: 30_000 }).toEqual(["user: @everyone go", "event: You stopped the group.", "user: and now?", "Pip: Back again."]);
 		socket.ws.close();
 	}, 90_000);
+
+	it("says nothing more after a Stop that comes while the group is choosing who answers", async () => {
+		const { client, group, socket, latest, said, submit, asked } = await openGroup(["Una", "Vik"], "Choosing");
+		expect((await client.patch(`/api/groups/${group.id}`, { autoAnswer: true })).ok).toBe(true);
+		await script({ forBot: { "the router": [{ text: "Vik", delayMs: 3_000 }] } });
+		submit("who takes this?", "r-choose-1");
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(true);
+		socket.send({ type: "stop", groupId: group.id });
+		await expect.poll(() => latest()?.running, { timeout: 3_000 }).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 4_000));
+		expect(said()).toEqual(["user: who takes this?", "event: You stopped the group."]);
+		expect([...(await asked("Una")), ...(await asked("Vik"))]).toEqual([]);
+		socket.ws.close();
+	}, 60_000);
 
 	it("says which bot could not answer, and goes on with the next", async () => {
 		const { socket, said, submit } = await openGroup(["Sol", "Tess"], "Broken");
