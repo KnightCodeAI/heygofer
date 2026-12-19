@@ -1,7 +1,7 @@
 import type { Bot, RouteName, RouteRequest, RouteResponse, SignInState } from "@heygofer/protocol";
 import { onboarding, readAccount, updateAccount, AccountState, listSecurityEvents, recordSecurityEvent } from "@heygofer/core/account";
 import { type BotInboxConfig, type BotsVoice, type LiveCalls, resolveInboxItem, setPaused } from "@heygofer/adapters";
-import { claimHandle, issueTicket, listDevices, type Principal, signOutDevices } from "@heygofer/core/auth";
+import { claimHandle, issueTicket, listDevices, type OAuthConfig, type Principal, signOutDevices } from "@heygofer/core/auth";
 import { ApiKeyError, createApiKey, listApiKeys, listApiTasks, revokeApiKey } from "@heygofer/core/api";
 import {
 	BotError,
@@ -101,6 +101,7 @@ export interface RouteDependencies {
 	database: Database;
 	sessionSecret: string;
 	appOrigin: string;
+	oauth: OAuthConfig;
 	models: ModelsConfig;
 	files: FileStore;
 	modelChanged(principal: Principal, botId: string, model: Bot["model"]): Promise<void>;
@@ -248,6 +249,7 @@ export const HANDLERS: Handlers = {
 				.filter((row) => row.provider in label)
 				.map((row) => ({ kind: row.provider as "github" | "google" | "email", label: row.email ? `${label[row.provider]} (${row.email})` : label[row.provider]! })),
 			passkeys: passkeys.rows.map((row) => ({ id: row.id, name: row.name ?? "Passkey", createdAt: Number(row.created_at) })),
+			linkable: (["github", "google"] as const).filter((kind) => deps.oauth[kind].clientId),
 		};
 	},
 	listDevices: async (deps, principal) => ({ devices: await inAccount(deps, principal, (sql) => listDevices(sql, principal.sessionId)) }),

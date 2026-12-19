@@ -66,7 +66,11 @@ export const ACCOUNT_ROUTES = [
 		"GET",
 		"/api/account/sign-in",
 		None,
-		Obj({ methods: Type.Array(SignInMethodSchema), passkeys: Type.Array(PasskeySchema) }),
+		Obj({
+			methods: Type.Array(SignInMethodSchema),
+			passkeys: Type.Array(PasskeySchema),
+			linkable: Type.Array(Type.Union([Type.Literal("github"), Type.Literal("google")])),
+		}),
 	),
 	route("beginPasskey", "POST", "/api/account/passkeys/options", None, Obj({ options: Type.Unknown() })),
 	route(

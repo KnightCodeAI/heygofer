@@ -48,6 +48,7 @@ export interface ApiHarness {
 		stripe?: ApiComposition["stripe"];
 		computerProvider?: ApiComposition["computerProvider"];
 		signups?: Signups;
+		oauthFetch?: typeof fetch;
 		transcribeUrl?: string;
 	}): Promise<{ api: ApiServer; composition: ApiComposition; base: string }>;
 	script(replies: Reply[], url?: string, reset?: boolean): Promise<Response>;
@@ -108,7 +109,7 @@ export async function openApiHarness(): Promise<ApiHarness> {
 				sessionSecret: SECRET,
 				appOrigin: origin,
 				desktopOrigin: "app://desktop",
-				oauth: { appOrigin: origin, github: GITHUB, google: { clientId: "", clientSecret: "" }, emulateGithubUrl: github.url, ...(options.signups ? { signups: options.signups } : {}) },
+				oauth: { appOrigin: origin, github: GITHUB, google: { clientId: "", clientSecret: "" }, emulateGithubUrl: github.url, ...(options.signups ? { signups: options.signups } : {}), ...(options.oauthFetch ? { fetch: options.oauthFetch } : {}) },
 				models: { devModel: { url: options.modelUrl ?? models.url, ids: FAKE_MODELS, ...(options.vision ? { vision: true } : {}) } },
 				storage,
 				kek,
@@ -192,8 +193,8 @@ export function browser(base: string) {
 
 export type Browser = ReturnType<typeof browser>;
 
-export async function signInWithGitHub(client: Browser): Promise<string> {
-	return throughGitHub(client, await client.get("/auth/github?next=/"));
+export async function signInWithGitHub(client: Browser, next = "/"): Promise<string> {
+	return throughGitHub(client, await client.get(`/auth/github?next=${encodeURIComponent(next)}`));
 }
 
 export async function linkGitHub(client: Browser, next = "/settings/account"): Promise<string> {

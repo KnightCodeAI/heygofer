@@ -8,6 +8,7 @@ import { forgetAppNudges } from "@heygofer/adapters";
 import type { Principal } from "@heygofer/core/auth";
 import type { Handlers, RouteDependencies } from "./index.ts";
 import { HttpError } from "./index.ts";
+import { refusing } from "./refusal.ts";
 
 export interface ConnectorRoutes {
 	connectors(accountId: string): AccountConnectors;
@@ -15,11 +16,7 @@ export interface ConnectorRoutes {
 	sandboxOrigin: string;
 }
 
-const said = <T>(work: Promise<T>): Promise<T> =>
-	work.catch((error: unknown) => {
-		if (error instanceof HttpError) throw error;
-		throw new HttpError(400, "connector", (error instanceof Error ? error.message : String(error)).slice(0, 300));
-	});
+const said = <T>(work: Promise<T>): Promise<T> => refusing("connector", () => work);
 
 const notFound = (what: string) => new HttpError(404, "not_found", `no ${what}`);
 
