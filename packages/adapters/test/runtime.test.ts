@@ -232,6 +232,46 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(stops).toEqual(["stop"]);
 	}, 30_000);
 
+	it("lets work of the bot itself wake it while a Stop waits for that work", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("after the stop")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		let woken = false;
+		const own: BotRunner = {
+			...runner,
+			inputHooks: {
+				stopped: async () => {
+					await wakeRun(pool, own, ACCOUNT, "itself", { requestId: "i-1", content: "found something" });
+					woken = true;
+				},
+			},
+		};
+		await wakeRun(pool, own, ACCOUNT, "itself", { kind: "stop", requestId: "i-stop" });
+		await expect.poll(() => woken, { timeout: 5_000 }).toBe(true);
+		await expect.poll(() => stored(pool, "i-1"), { timeout: 5_000 }).toBe(0);
+	}, 30_000);
+
+	it("tries a bot again when it is open but could not take its stored inputs", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("seen")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let failures = 1;
+		const flaky: BotRunner = {
+			...runner,
+			inputHooks: {
+				beforeSubmit: async () => {
+					if (failures-- > 0) throw new Error("no database");
+				},
+			},
+		};
+		await wakeRun(pool, flaky, ACCOUNT, "stuck", { requestId: "s-1", content: "hello" });
+		await expect.poll(() => logged.mock.calls.length, { timeout: 5_000 }).toBe(1);
+		await expect.poll(() => stored(pool, "s-1"), { timeout: 10_000 }).toBe(0);
+		logged.mockRestore();
+		expect(failures).toBe(-1);
+	}, 30_000);
+
 	it("does not open a bot of a deleted account, and leaves nothing behind for it", async () => {
 		const { pool, runner } = await startProcess(botWorld());
 		await asSystem(pool, "test", (db) =>

@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { Grant } from "@heygofer/protocol";
 import { type AgentChange, ConversationBusy, type InputEntry, LiveDoc, type UserInput } from "@knightcode/durable";
 import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
-import { isPaused, SettingsStore } from "@heygofer/core/bots";
+import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
@@ -57,10 +57,9 @@ export async function wakeRun(
 	try {
 		await wakeBot(pool, runner, accountId, botId);
 	} catch (error) {
+		if (error instanceof AccountDeleted) return;
 		console.error(`bot ${botId}: could not take stored input ${input.requestId}`, error);
-		void wakeLater(pool, runner, accountId, botId).catch((failed: unknown) =>
-			console.error(`bot ${botId}: waking it again`, failed),
-		);
+		void wakeLater(pool, runner, accountId, botId);
 	}
 }
 
@@ -75,7 +74,8 @@ async function wakeLater(pool: pg.Pool, runner: BotRunner, accountId: string, bo
 		for (const wait of WAKE_AGAIN_MS) {
 			await new Promise<void>((resolve) => setTimeout(resolve, wait).unref());
 			try {
-				return await wakeBot(pool, runner, accountId, botId);
+				await takeAll(pool, runner, accountId, botId);
+				return;
 			} catch (error) {
 				if (error instanceof AccountDeleted) return;
 				console.error(`bot ${botId}: could not take its stored inputs`, error);
@@ -84,17 +84,6 @@ async function wakeLater(pool: pg.Pool, runner: BotRunner, accountId: string, bo
 	} finally {
 		bots.delete(botId);
 	}
-	await inAccount(pool, accountId, async (db) => {
-		const sql = db as Sql;
-		const name = (await new SettingsStore(sql, accountId, botId).read()).name;
-		await addHostEntry(sql, accountId, botId, {
-			kind: "event",
-			id: `not-taken-${botId}`,
-			text: `${name} could not start, so it has not seen what came last. It takes it with the next message.`,
-			createdAt: Date.now(),
-		});
-	});
-	await publish(pool, { topic: topics.botCards(botId) });
 }
 
 export async function queueInput(
@@ -109,8 +98,26 @@ export async function queueInput(
 	);
 }
 
+function takeAll(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string, opened?: () => void) {
+	return runner.wake(botId, accountId, (bot) => {
+		opened?.();
+		return takeInputs(pool, bot, runner.inputHooks);
+	});
+}
+
 export async function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string): Promise<void> {
-	await runner.wake(botId, accountId, (bot) => takeInputs(pool, bot, runner.inputHooks));
+	let isOpen = false;
+	await new Promise<void>((resolve, reject) => {
+		const opened = () => {
+			isOpen = true;
+			resolve();
+		};
+		takeAll(pool, runner, accountId, botId, opened).then(opened, (error: unknown) => {
+			if (!isOpen) return reject(error);
+			console.error(`bot ${botId}: could not take its stored inputs`, error);
+			void wakeLater(pool, runner, accountId, botId);
+		});
+	});
 }
 
 export interface InputHooks {
@@ -152,7 +159,10 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 			await hooks?.stopped?.(bot);
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") await root.reset(undefined, context);
-		else if (input.kind === "retry") await root.submit({ type: "continue", requestId: input.requestId }, context);
+		else if (input.kind === "retry")
+			await root.submit({ type: "continue", requestId: input.requestId }, context).catch((error: unknown) => {
+				if (!(error instanceof ConversationBusy)) throw error;
+			});
 		else if (input.kind === "note")
 			await root.submit(
 				{

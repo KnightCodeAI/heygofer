@@ -99,6 +99,8 @@ export async function accountHelper(config: BotMemoryConfig, accountId: string):
 		: undefined;
 }
 
+const RECALL_MS = 15_000;
+
 export async function recallBeforeInput(
 	config: BotMemoryConfig,
 	bot: RunningBot,
@@ -114,7 +116,9 @@ export async function recallBeforeInput(
 			root: await bot.harness.root(context),
 			message: input.recall,
 			requestId: input.requestId,
-			...(helper ? { helper } : {}),
+			...(helper
+				? { helper: (system: string, user: string) => helper(system, user, AbortSignal.timeout(RECALL_MS)) }
+				: {}),
 		});
 	} catch (error) {
 		console.error(`bot ${bot.botId}: recall`, error);
