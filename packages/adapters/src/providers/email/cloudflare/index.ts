@@ -9,6 +9,14 @@ export interface CloudflareMailConfig {
 	apiUrl?: string;
 }
 
+const NOT_SENT_RETRY_LATER = /"code":\s*10206\b/;
+
+interface SendResult {
+	message_id?: unknown;
+	permanent_bounces?: unknown[];
+	suppressed_recipients?: unknown[];
+}
+
 export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 	const url = `${config.apiUrl ?? "https://api.cloudflare.com/client/v4"}/accounts/${config.accountId}/email/sending/send`;
 	return {
@@ -49,10 +57,13 @@ export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 			if (!response.ok) {
 				const said = `mail provider answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`;
 				if (response.status >= 500 || response.status === 408) throw new Error(said);
-				throw new MailNotSent(said, response.status === 429 ? { waitMs: askedWait(response) } : {});
+				const later = response.status === 429 || NOT_SENT_RETRY_LATER.test(said);
+				throw new MailNotSent(said, later ? { waitMs: askedWait(response) } : {});
 			}
-			const body = (await response.json().catch(() => ({}))) as { result?: { message_id?: unknown } };
-			const messageId = body.result?.message_id;
+			const { result } = (await response.json().catch(() => ({}))) as { result?: SendResult };
+			if (result?.permanent_bounces?.length || result?.suppressed_recipients?.length)
+				throw new MailNotSent(`the mail provider does not deliver to ${mail.to}: mail to it has bounced`);
+			const messageId = result?.message_id;
 			return typeof messageId === "string" ? { messageId } : {};
 		},
 	};

@@ -209,6 +209,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 	it("posts a GitHub comment once, through the repository's own installation, and again only when GitHub took nothing", async () => {
 		let answer = 201;
 		let token = 201;
+		let elsewhere: string | undefined;
 		let said: object = { id: 1 };
 		const posts: string[] = [];
 		const INSTALLED: Record<string, number> = { "mine/app": 1, "work/app": 2, "stranger/app": 3 };
@@ -223,8 +224,10 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			posts.push(`${request.headers.authorization} ${request.url}`);
 			if (request.method === "GET") return response.writeHead(200).end("[]");
 			if (answer === 0) return request.socket.destroy();
-			if (answer === 301) response.setHeader("location", "/repositories/7/issues/1/comments");
-			response.writeHead(answer).end(JSON.stringify(said));
+			const here = request.url?.startsWith("/repos/");
+			if (answer === 303 || answer === 307)
+				response.setHeader("location", `${elsewhere ?? ""}/repositories/7/issues/1/comments`);
+			response.writeHead(answer === 307 && !here ? 201 : answer).end(JSON.stringify(said));
 		});
 		await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
 		const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -259,14 +262,14 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("work/app")))).toBe("confirmed");
 		expect(posts.splice(0).at(-1)).toMatch(/^Bearer t2 \/repos\/work\/app\//);
 		const errorOf = (id: string) => withSql(async (sql) => (await getAction(sql, id))?.error);
-		for (const [repo, why] of [
-			["stranger/app", /not linked to this HeyGofer account/],
-			["nobody/app", /not installed on nobody\/app/],
-		] as const) {
+		const refusals: string[] = [];
+		for (const repo of ["stranger/app", "nobody/app"]) {
 			const refusedId = await recordAndDeliver(adapter, commentOnPr(repo));
 			expect(await actionState(refusedId)).toBe("failed");
-			expect(await errorOf(refusedId)).toMatch(why);
+			refusals.push((await errorOf(refusedId))!.replaceAll(repo, "REPO"));
 		}
+		expect(refusals[0]).toMatch(/no GitHub App installation on REPO/);
+		expect(refusals[1]).toBe(refusals[0]);
 		expect(posts).toEqual([]);
 
 		token = 503;
@@ -279,16 +282,43 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect([await actionState(early), posts.length]).toEqual(["pending", 1]);
 		answer = 201;
 		expect(await deliverWithRetries(first, ACCOUNT, early, adapter, 1)).toBe("confirmed");
-		answer = 301;
-		const moved = await recordAndDeliver(adapter, commentOnPr("mine/app"));
-		expect(await actionState(moved)).toBe("failed");
-		expect(await errorOf(moved)).toContain("has moved");
+		answer = 307;
+		posts.length = 0;
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("confirmed");
+		expect(posts).toEqual([
+			"Bearer t1 /repos/mine/app/issues/1/comments",
+			"Bearer t1 /repositories/7/issues/1/comments",
+		]);
+		elsewhere = "http://localhost:1";
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("failed");
+		elsewhere = undefined;
+		answer = 303;
+		posts.length = 0;
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("unknown");
+		expect(posts).toHaveLength(1);
 		answer = 403;
 		said = { message: "Resource not accessible by integration" };
 		const barred = await recordAndDeliver(adapter, commentOnPr("mine/app"));
 		expect(await actionState(barred)).toBe("failed");
 		expect(await errorOf(barred)).toContain("Resource not accessible by integration");
 		await new Promise((resolve) => github.close(resolve));
+	});
+
+	it("tells the bot when a later try of an action nobody had to approve may have gone through", async () => {
+		const told: string[] = [];
+		const answers: (() => Promise<{ ok: false; error: string; retryable: true }>)[] = [
+			async () => ({ ok: false, error: "busy", retryable: true }),
+			() => Promise.reject(new Error("GitHub failed while posting the comment (502)")),
+		];
+		const adapter: WriteAdapter = { id: "github.comment", kind: "neither", send: () => answers.shift()!() };
+		const withNote: GateContext = {
+			...context(adapter),
+			failed: async (_intent, error, outcome) => void told.push(`${outcome}: ${error}`),
+		};
+		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
+		expect(await deliverAction(withNote, id)).toBe("unknown");
+		expect(told).toEqual(["unknown: GitHub failed while posting the comment (502)"]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

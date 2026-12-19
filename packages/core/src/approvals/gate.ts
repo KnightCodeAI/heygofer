@@ -389,7 +389,7 @@ export async function deliverAction(context: GateContext, actionId: string): Pro
 			.failed?.(before.intent, error, undefined, actionId)
 			.catch((failure: unknown) => console.error("action failed note", failure));
 	}
-	if (state === "unknown" && adapter.kind === "neither" && before.approvalId) {
+	if (state === "unknown" && adapter.kind === "neither" && (before.approvalId || before.attempts > 0)) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
 		await context
 			.failed?.(before.intent, error ?? "the send was cut off", "unknown", actionId)

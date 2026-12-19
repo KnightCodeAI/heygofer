@@ -254,6 +254,14 @@ export async function admitSend(
 	return { ok: true };
 }
 
+async function forgetSend(sql: Sql, accountId: string, recipient: string, at: number): Promise<void> {
+	const { rowCount } = await sql.query(
+		"DELETE FROM mail_sends WHERE ctid = (SELECT ctid FROM mail_sends WHERE account_id = $1 AND recipient = $2 AND at = $3 LIMIT 1)",
+		[accountId, recipient.toLowerCase(), at],
+	);
+	if (rowCount) await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
+}
+
 export const messageId = (domain: string) => `<${crypto.randomUUID()}@${domain}>`;
 
 export function threadHeaders(replyTo: string | undefined, references: string[] = []): Record<string, string> {
@@ -278,7 +286,10 @@ export async function sendMail(
 	},
 ): Promise<ChannelDelivery> {
 	if (!config.sender) return { ok: false, error: "email sending is not set up", retryable: false };
-	const admitted = await config.database.account(input.accountId, (sql) => admitSend(sql, input.accountId, input.to));
+	const at = Date.now();
+	const admitted = await config.database.account(input.accountId, (sql) =>
+		admitSend(sql, input.accountId, input.to, at),
+	);
 	if (!admitted.ok) return { ok: false, error: admitted.error, retryable: false };
 	const id = messageId(config.domain);
 	const mail: OutgoingMail = {
@@ -307,6 +318,7 @@ export async function sendMail(
 		return { ok: true, messageId: (sent && sent.messageId) || id };
 	} catch (error) {
 		if (!(error instanceof MailNotSent)) throw error;
+		await config.database.account(input.accountId, (sql) => forgetSend(sql, input.accountId, input.to, at));
 		return {
 			ok: false,
 			error: error.message,

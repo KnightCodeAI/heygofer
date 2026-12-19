@@ -93,18 +93,30 @@ export async function commentAsApp(
 	if (!granted.response.ok)
 		throw new GitHubRefused(`GitHub refused the installation token (${said(granted.response, granted.body)})`);
 	const { token } = JSON.parse(granted.body) as { token: string };
-	const response = await fetch(`${apiOf(app)}/repos/${input.repo}/issues/${input.number}/comments`, {
-		method: "POST",
-		headers: { ...HEADERS, authorization: `Bearer ${token}`, "content-type": "application/json" },
-		body: JSON.stringify({ body: input.body }),
-		signal: AbortSignal.timeout(ANSWER_WAIT_MS),
-	}).catch((error: unknown) => {
-		if (neverConnected(error)) throw new GitHubBusy("GitHub could not be reached.", { cause: error });
-		throw new OutcomeUnknown("The connection to GitHub broke while the comment was being posted.", { cause: error });
-	});
+	const post = (url: string | URL) =>
+		fetch(url, {
+			method: "POST",
+			redirect: "manual",
+			headers: { ...HEADERS, authorization: `Bearer ${token}`, "content-type": "application/json" },
+			body: JSON.stringify({ body: input.body }),
+			signal: AbortSignal.timeout(ANSWER_WAIT_MS),
+		}).catch((error: unknown) => {
+			if (neverConnected(error)) throw new GitHubBusy("GitHub could not be reached.", { cause: error });
+			throw new OutcomeUnknown("The connection to GitHub broke while the comment was being posted.", {
+				cause: error,
+			});
+		});
+	const first = `${apiOf(app)}/repos/${input.repo}/issues/${input.number}/comments`;
+	let response = await post(first);
+	if (response.status === 307 || response.status === 308) {
+		const renamed = new URL(response.headers.get("location") ?? "", first);
+		if (renamed.origin !== new URL(first).origin)
+			throw new GitHubRefused(`GitHub sent the comment to ${renamed.host}.`);
+		response = await post(renamed);
+	}
 	if (response.status === 201) return;
-	if (response.ok)
-		throw new GitHubRefused(`GitHub posted no comment: ${input.repo} has moved. Use the repository's new name.`);
+	if (response.status < 400)
+		throw new OutcomeUnknown(`GitHub answered ${response.status} and did not say whether it posted the comment.`);
 	const body = await response.text().catch(() => "");
 	if (response.status >= 500 || response.status === 408)
 		throw new OutcomeUnknown(`GitHub failed while posting the comment (${response.status})`);
@@ -177,16 +189,13 @@ export async function installationFor(
 	owns: (installationId: string) => Promise<boolean>,
 ): Promise<string> {
 	const { response, body } = await askFirst(`${apiOf(app)}/repos/${repo}/installation`, { headers: await asApp(app) });
-	if (response.status === 404)
-		throw new GitHubRefused(
-			`The HeyGofer GitHub App is not installed on ${repo}. The owner adds it in Settings > GitHub (Add GitHub App) and picks that repository.`,
-		);
+	const unreachable = new GitHubRefused(
+		`This HeyGofer account has no GitHub App installation on ${repo}. The owner adds one in Settings > GitHub (Add GitHub App) and picks that repository. If it is there already, the person who installed it links their GitHub in Settings.`,
+	);
+	if (response.status === 404) throw unreachable;
 	if (!response.ok) throw new GitHubRefused(`GitHub did not say who can reach ${repo} (${said(response, body)}).`);
 	const { id } = JSON.parse(body) as { id: number };
-	if (!(await owns(String(id))))
-		throw new GitHubRefused(
-			`The HeyGofer GitHub App on ${repo} was installed by a GitHub account that is not linked to this HeyGofer account.`,
-		);
+	if (!(await owns(String(id)))) throw unreachable;
 	return String(id);
 }
 

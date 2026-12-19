@@ -240,6 +240,8 @@ Lunch?`,
 
 	it("sends a mail again only when the provider took nothing and may take it later", async () => {
 		const outcomes: unknown[] = [];
+		const health = await db.account(ACCOUNT, (sql) => sql.query<{ sent: number }>("SELECT sent FROM mail_health"));
+		const before = health.rows[0]?.sent ?? 0;
 		for (const failure of [
 			new MailNotSent("busy", { waitMs: 20_000 }),
 			new MailNotSent("the address is not allowed"),
@@ -259,6 +261,12 @@ Lunch?`,
 			{ ok: false, error: "the address is not allowed", retryable: false },
 			"unknown: the connection broke",
 		]);
+		const counted = await db.account(ACCOUNT, (sql) =>
+			sql.query<{ sends: string; sent: number }>(
+				"SELECT (SELECT COUNT(*) FROM mail_sends WHERE recipient = 'jo@else.com') AS sends, sent FROM mail_health",
+			),
+		);
+		expect(counted.rows[0]).toMatchObject({ sends: "1", sent: before + 1 });
 	});
 
 	it("keeps the files of mail that starts the bot as its library files, and only names a stranger's", async () => {
