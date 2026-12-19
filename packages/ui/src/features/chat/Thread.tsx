@@ -1,7 +1,7 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
 import { type ChatDraft, deskKey, type PendingSends } from "../../client/drafts.ts";
-import { BOTS, INBOX, useBots, usePending, useResource, useStore } from "../../client/store.ts";
+import { BOTS, INBOX, useBots, usePending, useResource, useStore, useUploading } from "../../client/store.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -48,7 +48,6 @@ export function Thread({
 	tail,
 	cover,
 	onType,
-	onUploading,
 	onReact,
 	routineId,
 	intro,
@@ -63,7 +62,6 @@ export function Thread({
 	tail?: ReactNode;
 	cover?: ReactNode;
 	onType?: () => void;
-	onUploading?: (isUploading: boolean) => void;
 	onReact?: (state: AvatarState) => void;
 	routineId?: string;
 	intro?: ReactNode;
@@ -286,22 +284,33 @@ export function Thread({
 				"too_long",
 				`A message can be ${MAX_MESSAGE_CHARS.toLocaleString("en")} characters at most. Shorten it, or attach it as a file.`,
 			);
-		if (draft.files.length > 0) onUploading?.(true);
-		const attachments = await Promise.all(
-			draft.files.map(async (file) => (await uploadPicked(store.api, file, { kind: "attachment", botId })).id),
-		).finally(() => onUploading?.(false));
-		const submitted = store.socket.submit(target, text, {
-			attachments: attachments.length ? attachments : undefined,
-			replyTo: draft.replyTo?.id,
-			quote: draft.quote,
-			...(routineId ? { routineId } : {}),
-			...(setupNext && text ? { setup: true } : {}),
-		});
-		if (text) setSetupNext(false);
-		await shownUntilSent(text, submitted).catch((error: unknown) => {
-			if (setupNext) setSetupNext(true);
+		const upload = () =>
+			Promise.all(
+				draft.files.map(async (file) => (await uploadPicked(store.api, file, { kind: "attachment", botId })).id),
+			);
+		const setup = setupNext && text !== "";
+		if (setup) setSetupNext(false);
+		try {
+			const attachments =
+				draft.files.length > 0
+					? await store.desks.whileUploading(
+							chatKey,
+							draft.files.map((file) => file.name),
+							upload,
+						)
+					: undefined;
+			const submitted = store.socket.submit(target, text, {
+				attachments,
+				replyTo: draft.replyTo?.id,
+				quote: draft.quote,
+				...(routineId ? { routineId } : {}),
+				...(setup ? { setup: true } : {}),
+			});
+			await shownUntilSent(text, submitted);
+		} catch (error) {
+			if (setup) setSetupNext(true);
 			throw error;
-		});
+		}
 	};
 
 	const streamReplies = usePref("streamReplies");
@@ -335,6 +344,7 @@ export function Thread({
 	);
 	const latestSent = useLatest(sent);
 	const pending = usePending(chatKey);
+	const uploading = useUploading(chatKey);
 	const unconfirmed = pending ? unconfirmedSends(sent, pending) : [];
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
@@ -427,8 +437,8 @@ export function Thread({
 						onCall={callBot ? () => setCalling(true) : undefined}
 						color={chatBot?.avatar.color}
 						above={
-							offline || notice ? (
-								<ChatNotice notice={notice} offline={offline} onDismiss={dismiss} />
+							offline || notice || uploading.length > 0 ? (
+								<ChatNotice uploading={uploading} notice={notice} offline={offline} onDismiss={dismiss} />
 							) : pausedBot ? (
 								<PausedBar bot={pausedBot} onResume={() => void resume(pausedBot)} />
 							) : openPage ? (

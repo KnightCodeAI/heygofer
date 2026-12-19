@@ -13,6 +13,7 @@ export type PendingSends = { after?: string; rows: { id: string; text: string; a
 export interface ChatDesk {
 	draft: ChatDraft;
 	pending?: PendingSends;
+	uploading?: readonly (readonly string[])[];
 }
 
 const CLEAR: ChatDesk = { draft: { text: "", files: [] } };
@@ -41,6 +42,19 @@ export class ChatDesks {
 	pending(key: string, change: (pending: PendingSends | undefined) => PendingSends | undefined): void {
 		const desk = this.read(key);
 		this.write(key, { ...desk, pending: change(desk.pending) });
+	}
+
+	async whileUploading<T>(key: string, names: readonly string[], work: () => Promise<T>): Promise<T> {
+		const change = (how: (now: readonly (readonly string[])[]) => readonly (readonly string[])[]) => {
+			const desk = this.read(key);
+			this.write(key, { ...desk, uploading: how(desk.uploading ?? []) });
+		};
+		change((now) => [...now, names]);
+		try {
+			return await work();
+		} finally {
+			change((now) => now.filter((one) => one !== names));
+		}
 	}
 
 	putBack(key: string, unsent: ChatDraft): void {

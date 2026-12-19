@@ -45,4 +45,19 @@ describe("what is in a chat's message box", () => {
 		]);
 		expect(told).toHaveBeenCalledTimes(6);
 	});
+
+	it("shows what is being uploaded until each one ends, also when one fails", async () => {
+		const desks = new ChatDesks();
+		const names = () => desks.read("bot:b1").uploading?.flat();
+		let end = () => undefined as void;
+		const first = desks.whileUploading("bot:b1", ["a.pdf"], () => new Promise<void>((resolve) => (end = resolve)));
+		const second = desks.whileUploading("bot:b1", ["a.pdf", "b.pdf"], () => Promise.reject(new Error("refused")));
+		expect(names()).toEqual(["a.pdf", "a.pdf", "b.pdf"]);
+		await expect(second).rejects.toThrow("refused");
+		expect(names()).toEqual(["a.pdf"]);
+		end();
+		await first;
+		expect(names()).toEqual([]);
+		expect(desks.read("bot:b2").uploading).toBeUndefined();
+	});
 });

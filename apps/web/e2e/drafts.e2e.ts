@@ -40,4 +40,22 @@ test.describe("what is written in a chat stays there", () => {
 		await page.getByRole("link", { name: /^Reviewer/ }).first().click();
 		await expect(waiting).toBeVisible();
 	});
+
+	test("says which file is being sent, and puts the message back in its chat if that fails while another one is open", async ({ page }) => {
+		await page.goto("/bots/reviewer?pane=closed&slow=uploadFile:1500&refuse=uploadFile");
+		const box = page.getByRole("textbox", { name: /Message/ });
+		await box.fill("Read this");
+		await page.locator("input[type=file]").first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+		await box.press("Enter");
+		await expect(page.locator('[data-ref="chat-notice"]')).toContainText("Sending notes.txt");
+		await page.getByRole("link", { name: /^Analyst/ }).first().click();
+		await expect(page).toHaveURL(/analyst/);
+		await expect(page.locator('[data-ref="chat-notice"]')).toHaveCount(0);
+		await expect(page.locator("[data-sileo-toast]")).toContainText("Refused for this test.");
+		await expect(box).toHaveValue("");
+		await page.getByRole("link", { name: /^Reviewer/ }).first().click();
+		await expect(box).toHaveValue("Read this");
+		await expect(page.locator(".kb-composer").getByText("notes.txt")).toBeVisible();
+		await expect(page.locator('[data-ref="chat-notice"]')).toHaveCount(0);
+	});
 });
