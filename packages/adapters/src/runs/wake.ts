@@ -170,7 +170,7 @@ async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, 
 		addHostEntry(db as Sql, accountId, botId, {
 			kind: "event",
 			id: `dropped-${requestId}`,
-			text: "That retry did not run, because other work had started first. Send your request again if you still need it.",
+			text: "Retry did not run, because newer work had already started. If that does not cover your earlier request, send it again.",
 			createdAt: Date.now(),
 		}),
 	);

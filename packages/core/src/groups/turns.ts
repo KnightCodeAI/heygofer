@@ -218,7 +218,7 @@ export class GroupTurns {
 					member,
 					{
 						since,
-						left: unseen.length - since.length,
+						left: unseen.slice(0, -GROUP_SINCE_MAX).filter((message) => message.author !== GROUP_EVENT).length,
 						peers: options.peers,
 						deadline: options.deadline,
 						windingDown: options.windingDown,

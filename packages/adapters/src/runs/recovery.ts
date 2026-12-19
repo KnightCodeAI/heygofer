@@ -7,6 +7,7 @@ export async function botsToRecover(pool: pg.Pool, limit = 100): Promise<{ botId
 		db.query<{ storage_key: string; account_id: string }>(
 			`(SELECT s.storage_key, s.account_id FROM durable_storages s
 			 WHERE s.storage_key LIKE 'bot:%'
+			   AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)
 			   AND EXISTS (SELECT 1 FROM durable_tasks t WHERE t.storage_key = s.storage_key AND t.status <> 'terminal')
 			   AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.key = s.storage_key AND l.expires_at > clock_timestamp())
 			 ORDER BY s.storage_key LIMIT $1)
@@ -15,7 +16,7 @@ export async function botsToRecover(pool: pg.Pool, limit = 100): Promise<{ botId
 			 WHERE i.created_at BETWEEN now() - interval '10 minutes' AND now() - interval '1 minute'
 			   AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.key = 'bot:' || i.bot_id AND l.expires_at > clock_timestamp())
 			   AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = i.account_id)
-			   AND (i.input::json ->> 'kind' IN ('stop', 'configure', 'clear') OR NOT EXISTS (
+			   AND (i.input ~ '"kind":"(stop|configure|clear)"' OR NOT EXISTS (
 			     SELECT 1 FROM account_docs p
 			     WHERE p.account_id = i.account_id AND p.key = 'sidebar' AND p.value -> 'bots' -> i.bot_id ->> 'paused' = 'true'
 			   ))

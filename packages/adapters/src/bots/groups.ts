@@ -300,7 +300,7 @@ export async function groupTurn(
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const left = input.left ? `(${input.left} earlier messages are not shown.)\n` : "";
+	const left = input.left ? `(Earlier messages not shown: ${input.left}.)\n` : "";
 	const transcript = `${left}${input.since.map((message) => `${message.author}: ${message.text}`).join("\n")}\n\n(Your turn now, ${settings.name}.)`;
 	const raw = (await helper(system, transcript, input.signal)).trim();
 	const text = raw.toLowerCase().startsWith(`${settings.name.toLowerCase()}:`)

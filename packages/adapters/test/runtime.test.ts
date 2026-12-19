@@ -27,6 +27,7 @@ import {
 	botsToRecover,
 	createBotRunner,
 	inputHooks,
+	type InputHooks,
 	nextAlarm,
 	type BotRunner,
 	type RunningBot,
@@ -79,12 +80,12 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 
 	async function startProcess(
 		world: World,
-		options: { leaseTtlMs?: number; idleMs?: number; withInputs?: boolean } = {},
+		options: { leaseTtlMs?: number; idleMs?: number; withInputs?: boolean; hooks?: InputHooks } = {},
 	): Promise<Process> {
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 6 });
 		const fanout = await openFanout({ connectionString: database.runtimeUrl });
 		const wakes: Wake[] = [];
-		const inputs = options.withInputs ? inputHooks(pool, fanout) : undefined;
+		const inputs = options.withInputs ? inputHooks(pool, fanout, options.hooks) : undefined;
 		const runner = createBotRunner({
 			pool,
 			fanout,
@@ -235,23 +236,30 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(stops).toEqual(["stop"]);
 	}, 30_000);
 
-	it("lets work of the bot itself wake it while a Stop waits for that work", async () => {
+	it("opens a bot whose first stored input is a Stop that waits for work of the bot that wakes it", async () => {
 		const world = botWorld();
 		world.faux.setResponses([fauxAssistantMessage([fauxText("after the stop")])]);
-		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
-		let woken = false;
-		const own: BotRunner = {
-			...runner,
-			inputHooks: {
-				stopped: async () => {
-					await wakeRun(pool, own, ACCOUNT, "itself", { requestId: "i-1", content: "found something" });
-					woken = true;
-				},
+		const { pool, runner } = await startProcess(world, {
+			idleMs: 60_000,
+			withInputs: true,
+			hooks: {
+				stopped: () => wakeRun(pool, runner, ACCOUNT, "itself", { requestId: "i-1", content: "found something" }),
 			},
-		};
-		await wakeRun(pool, own, ACCOUNT, "itself", { kind: "stop", requestId: "i-stop" });
-		await expect.poll(() => woken, { timeout: 5_000 }).toBe(true);
+		});
+		await inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "itself", { kind: "stop", requestId: "i-stop" }));
+		expect((await runner.wake("itself", ACCOUNT)).where).toBe("here");
 		await expect.poll(() => stored(pool, "i-1"), { timeout: 5_000 }).toBe(0);
+	}, 30_000);
+
+	it("opens no bot once its process is shutting down, also when the wake waited for it to close", async () => {
+		const { runner } = await startProcess(botWorld(), { idleMs: 60_000 });
+		await runner.wake("closing", ACCOUNT);
+		(runner.held("closing") as RunningBot & { close(): void }).close();
+		const late = runner.wake("closing", ACCOUNT);
+		await Promise.resolve();
+		await runner.drain();
+		expect(await late).toEqual({ where: "elsewhere" });
+		expect(runner.running()).toEqual([]);
 	}, 30_000);
 
 	it("tries a bot again when it is open but could not take its stored inputs", async () => {
@@ -299,11 +307,9 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await wakeRun(pool, runner, ACCOUNT, "retried", { requestId: "r-2", content: "and this" });
 		await expect.poll(() => stored(pool, "r-2"), { timeout: 10_000 }).toBe(0);
 		release();
-		expect(
-			await inAccount(pool, ACCOUNT, (db) => hostEntry(db as Sql, "retried", "dropped-retry:failed-1")),
-		).toMatchObject({
-			text: expect.stringContaining("did not run"),
-		});
+		await expect
+			.poll(() => inAccount(pool, ACCOUNT, (db) => hostEntry(db as Sql, "retried", "dropped-retry:failed-1")))
+			.toMatchObject({ text: expect.stringContaining("did not run") });
 	}, 30_000);
 
 	it("recovers a bot whose stored input was not taken for a minute, and not a paused one or one after ten", async () => {
@@ -321,14 +327,14 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await inAccount(pool, ACCOUNT, (db) =>
 			db.query(
 				`INSERT INTO bot_inputs (id, account_id, bot_id, input, created_at)
-				 SELECT 'w-' || minutes, $1, 'waits-' || minutes, CASE minutes WHEN 4 THEN '{"kind":"stop"}' ELSE '{}' END,
+				 SELECT 'w-' || minutes, $1, 'waits-' || minutes, CASE minutes WHEN 4 THEN '{"kind":"stop"}' ELSE $2 END,
 				 now() - minutes * interval '1 minute' FROM unnest(ARRAY[0, 2, 3, 4, 20]) minutes`,
-				[ACCOUNT],
+				[ACCOUNT, JSON.stringify({ content: '"kind":"stop" \0', recall: "\u{1f600}".slice(0, 1) })],
 			),
 		);
 		const found = (await botsToRecover(pool)).map((bot) => bot.botId).filter((id) => id.startsWith("waits-"));
 		await inAccount(pool, ACCOUNT, (db) => db.query("DELETE FROM bot_inputs WHERE bot_id LIKE 'waits-%'"));
-		expect(found).toEqual(["waits-2", "waits-4"]);
+		expect(found.sort()).toEqual(["waits-2", "waits-4"]);
 	});
 
 	it("does not open a bot of a deleted account, and leaves nothing behind for it", async () => {
