@@ -86,6 +86,7 @@ import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
 import { claimInstallations } from "./routes/github.ts";
 import { type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
+import { refusal } from "./routes/refusal.ts";
 
 export interface AppDependencies {
 	pool: Pick<pg.Pool, "query">;
@@ -597,7 +598,9 @@ async function serverSignedIn(c: Context, routes: Routes): Promise<Response> {
 	try {
 		return back(await routes.connectorRoutes.connectors(principal.accountId).finishServerSignIn(state, code, c.req.query("iss")));
 	} catch (error) {
-		return back(undefined, (error instanceof Error ? error.message : String(error)).slice(0, 200));
+		const said = refusal(error, "connector");
+		if (!(said instanceof HttpError)) console.error("connector sign-in", error);
+		return back(undefined, said instanceof HttpError ? said.message.slice(0, 200) : "The sign-in did not finish. Try again.");
 	}
 }
 

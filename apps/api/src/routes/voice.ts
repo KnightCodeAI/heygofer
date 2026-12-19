@@ -2,6 +2,7 @@ import { cardsChanged, LiveCallBusy, LiveSessionError, NoVoiceKey } from "@heygo
 import { addHostEntry } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import { type Handlers, HttpError } from "./index.ts";
+import { refusal } from "./refusal.ts";
 
 const ownedBot = async (database: Database, accountId: string, botId: string) => {
 	const found = await database.account(accountId, (sql) => sql.query("SELECT 1 FROM bots WHERE id = $1", [botId]));
@@ -16,7 +17,7 @@ const voiceCall = async <T>(work: () => Promise<T>): Promise<T> => {
 		return await work();
 	} catch (error) {
 		if (error instanceof NoVoiceKey) throw new HttpError(409, "no_voice_key", error.message);
-		throw new HttpError(502, "voice_failed", error instanceof Error ? error.message : String(error));
+		throw refusal(error, "voice_failed", 502);
 	}
 };
 
