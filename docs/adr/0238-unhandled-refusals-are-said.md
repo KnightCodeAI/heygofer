@@ -32,10 +32,13 @@ a room rule looked saved and was gone on the next load.
   failure.
 - The server refuses only what it did not store, since the person is told to send it again. Once an input is stored
   (`packages/adapters/src/runs/wake.ts`, `wakeRun`) it is accepted: when its bot cannot take it, that is logged and the
-  bot is woken again, up to three times. After that the input waits for the bot's next start. The chat does not say so:
-  only an open bot writes to its chat.
-- A bot takes its stored inputs one pass at a time, so a Stop cannot reach the run of a message sent after it. Waking a
-  bot waits until it is open and not for the pass: a tool of the bot may wake it, and a Stop waits for that tool.
+  bot is woken again, up to three times. After that, or when the server stopped meanwhile, the recovery scan opens
+  the bot for an input that is one to ten minutes old, but not a paused bot for work it would leave. An older one waits
+  for the next thing that wakes the bot. The chat does not say so: only an open bot writes to its chat.
+- A bot takes its stored inputs one pass at a time, so a Stop cannot reach the run of a message sent after it. No
+  tool or hook of a bot waits for a wake (`wakeBot` returns at once): the Stop in a pass waits for the bot's tools, and
+  a bot is open only after its first pass.
+- A Retry that finds other work going is dropped, and the chat says so. Put back, it would retry the wrong run.
 - A notice gets an id of its own when it comes while the last one is leaving (`packages/ui/src/primitives/Toast.tsx`):
   the library (sileo 0.1.6) removes a leaving notice by id, and all of them had the same one.
 
