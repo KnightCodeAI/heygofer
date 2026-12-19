@@ -433,9 +433,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const stopDiscord = channels.discord ? holdDiscordGateway(pool, channels.discord, chatRouting) : undefined;
 	const hub = new SocketHub(composition.fanout);
 	const socketTicket = (ticket: string) => verifyTicket(composition.sessionSecret, database, ticket, "socket");
-	const handle = async (principal: { accountId: string }, botId: string, frame: Parameters<typeof botFrame>[3]) => {
-		await botFrame(work, principal, botId, frame);
-	};
+	const handle = (principal: { accountId: string }, botId: string, frame: Parameters<typeof botFrame>[3]) => botFrame(work, principal, botId, frame);
 	const open = async ({ accountId }: { accountId: string }, botId: string) => {
 		const { rows } = await database.account(accountId, (sql) => sql.query("SELECT 1 FROM bots WHERE id = $1", [botId]));
 		if (rows.length > 0) await runner.wake(botId, accountId);

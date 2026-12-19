@@ -44,6 +44,7 @@ export type BotInput =
 export type RoutineStart = { routineId: string; run: RoutineRunSpec; ownerRequest: string; outside: OutsideSource[] };
 
 export const RECALL_TEXT_MAX = 2000;
+const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 
 export async function wakeRun(
 	pool: pg.Pool,
@@ -53,7 +54,16 @@ export async function wakeRun(
 	input: BotInput,
 ): Promise<void> {
 	await inAccount(pool, accountId, (db) => queueInput(db, accountId, botId, input));
-	await wakeBot(pool, runner, accountId, botId);
+	const wake = async (tried: number): Promise<void> => {
+		try {
+			await wakeBot(pool, runner, accountId, botId);
+		} catch (error) {
+			console.error(`bot ${botId}: did not wake for stored input ${input.requestId}`, error);
+			const wait = WAKE_AGAIN_MS[tried];
+			if (wait !== undefined) setTimeout(() => void wake(tried + 1), wait).unref();
+		}
+	};
+	await wake(0);
 }
 
 export async function queueInput(

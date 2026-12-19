@@ -38,7 +38,16 @@ export async function createClient(): Promise<Client> {
 		console.info(`refused ${route}`);
 		return Response.json({ error: "refused", message: "Refused for this test." }, { status: refused.get(route) });
 	};
-	return { api: createApiClient(refused.size > 0 ? answer : fake.fetch, location.origin), connect: () => fake.connect() };
+	const connect = () => {
+		const socket = fake.connect();
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			const frame = JSON.parse(data) as { type: string };
+			send(refused.has(frame.type) ? JSON.stringify({ ...frame, type: "refused" }) : data);
+		};
+		return socket;
+	};
+	return { api: createApiClient(refused.size > 0 ? answer : fake.fetch, location.origin), connect };
 }
 
 async function chooseSeed(): Promise<FakeSeed> {

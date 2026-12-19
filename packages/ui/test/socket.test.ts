@@ -264,6 +264,30 @@ describe("ThreadSocket without a connection", () => {
 		expect([sockets.length, live().length, down.mock.calls.length]).toEqual([2, 1, 1]);
 	});
 
+	it("tells each message apart when the server takes one and refuses another", async () => {
+		const { socket, sockets, live } = scripted(() => Promise.resolve("t"));
+		socket.watch({ botId: "inbox" }, () => undefined);
+		const taken = socket.submit({ botId: "inbox" }, "one");
+		const refused = socket.submit({ botId: "inbox" }, "two");
+		const gone = socket.answer({ botId: "inbox" }, "card", "yes");
+		const results = Promise.allSettled([taken.delivered, refused.delivered, gone]);
+		await vi.advanceTimersByTimeAsync(1_000);
+		const { say, sent } = live()[0]!;
+		say({ type: "ready", accountId: "a1" });
+		const answer = sent.find((frame) => frame.type === "answer")!;
+		say({ type: "ack", requestId: taken.id });
+		say({ type: "error", code: "bad_frame", message: "no", requestId: refused.id });
+		say({ type: "error", code: "not_found", message: "no such bot", requestId: answer.requestId });
+		expect(await results).toMatchObject([
+			{ status: "fulfilled" },
+			{ status: "rejected", reason: { message: "Your message was not accepted. It cannot be sent as it is." } },
+			{ status: "rejected", reason: { message: "Your answer was not accepted. This chat no longer exists." } },
+		]);
+		expect(socket.unsent.message).toBe(false);
+		await vi.advanceTimersByTimeAsync(ACK_MS * 3);
+		expect(sockets).toHaveLength(1);
+	});
+
 	it("never signs in on a connection it has closed", async () => {
 		let give = (_: string) => undefined as void;
 		const { socket, sockets, live } = scripted(() => new Promise((resolve) => (give = resolve)));

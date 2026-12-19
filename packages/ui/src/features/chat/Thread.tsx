@@ -1,6 +1,6 @@
-import type { ThreadTarget } from "../../client/socket.ts";
+import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
-import { BOTS, INBOX, useBots, useResource, useStore, useSocketErrors } from "../../client/store.ts";
+import { BOTS, INBOX, useBots, useResource, useStore } from "../../client/store.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -33,7 +33,7 @@ import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
 import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
-import { type Bot, type ConversationView, previewLine } from "@heygofer/protocol";
+import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useDerivedState, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
@@ -142,7 +142,7 @@ export function Thread({
 
 	const actions: ChatActions = {
 		answer: (entryId, value) => {
-			store.socket.answer(target, entryId, value);
+			void store.socket.answer(target, entryId, value);
 			onReact?.("approving");
 		},
 		connectApp: (appId) => navigate({ name: "connectors", appId }),
@@ -198,8 +198,8 @@ export function Thread({
 			}),
 		discardSkillDraft: (entryId) => botId && void store.api.discardSkillDraft({ botId, entryId }),
 		answerSecret: (entryId, answer) => botId && void store.api.answerSecretRequest({ botId, entryId, ...answer }),
-		runSetup: (skill) => store.socket.submit(target, `/${skill}`),
-		testSkillDraft: (draft) => store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
+		runSetup: (skill) => void store.socket.submit(target, `/${skill}`),
+		testSkillDraft: (draft) => void store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
 		addDraftToRoutine: (draft) =>
 			botId && navigate(`/bots/${encodeURIComponent(botId)}/routines/new?skill=${encodeURIComponent(draft.name)}`),
 		appAction: async (entryId, action) => {
@@ -235,11 +235,7 @@ export function Thread({
 							return setContext((was) => ({ nonce: next(was) }));
 						}
 						if (botId && "botId" in target) text = commandWords(text) ?? text;
-						const id = store.socket.submit(target, text, { setup: true });
-						setPending((p) => ({
-							after: p ? p.after : sent.at(-1)?.id,
-							rows: [...(p?.rows ?? []), { id, text, at: Date.now() }],
-						}));
+						void shownUntilSent(text, store.socket.submit(target, text, { setup: true }));
 					},
 				}
 			: {}),
@@ -265,13 +261,33 @@ export function Thread({
 		...extraActions,
 	};
 
+	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
+		if (text)
+			setPending((p) => ({
+				after: p ? p.after : sent.at(-1)?.id,
+				rows: [...(p?.rows ?? []), { id, text, at: Date.now() }],
+			}));
+		try {
+			await delivered;
+		} catch (error) {
+			setPending((p) => p && { ...p, rows: p.rows.filter((row) => row.id !== id) });
+			throw error;
+		}
+	};
+
 	const send = async (text: string, draft: Draft) => {
+		if (botId && "botId" in target) text = commandWords(text) ?? text;
+		if (text.length > MAX_MESSAGE_CHARS)
+			throw new ApiError(
+				400,
+				"too_long",
+				`A message can be ${MAX_MESSAGE_CHARS.toLocaleString("en")} characters at most. Shorten it, or attach it as a file.`,
+			);
 		if (draft.files.length > 0) onUploading?.(true);
 		const attachments = await Promise.all(
 			draft.files.map(async (file) => (await uploadPicked(store.api, file, { kind: "attachment", botId })).id),
 		).finally(() => onUploading?.(false));
-		if (botId && "botId" in target) text = commandWords(text) ?? text;
-		const id = store.socket.submit(target, text, {
+		const submitted = store.socket.submit(target, text, {
 			attachments: attachments.length ? attachments : undefined,
 			replyTo: draft.replyTo?.id,
 			quote: draft.quote,
@@ -279,11 +295,10 @@ export function Thread({
 			...(setupNext && text ? { setup: true } : {}),
 		});
 		if (text) setSetupNext(false);
-		if (text)
-			setPending((p) => ({
-				after: p ? p.after : sent.at(-1)?.id,
-				rows: [...(p?.rows ?? []), { id, text, at: Date.now() }],
-			}));
+		await shownUntilSent(text, submitted).catch((error: unknown) => {
+			if (setupNext) setSetupNext(true);
+			throw error;
+		});
 	};
 
 	const streamReplies = usePref("streamReplies");
@@ -318,7 +333,6 @@ export function Thread({
 	const [pending, setPending] = useState<PendingSends>();
 	const unconfirmed = pending ? unconfirmedSends(sent, pending) : [];
 	if (pending && unconfirmed.length === 0) setPending(undefined);
-	useSocketErrors(() => setPending(undefined));
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
 			? {
@@ -344,7 +358,7 @@ export function Thread({
 				{openPage ? (
 					<PageStage pageId={openPage} onClose={() => setViewParam("page", null)} />
 				) : (
-					<AnswerSend.Provider value={(text) => void send(text, { files: [] })}>
+					<AnswerSend.Provider value={(text) => send(text, { files: [] })}>
 						<Transcript
 							view={streamReplies || !shown ? shown : withoutStreaming(shown)}
 							bots={bots}
@@ -371,11 +385,7 @@ export function Thread({
 				{calling && callBot && liveCalls && !turnsThisCall ? (
 					<LiveCallBar bot={callBot} onEnd={() => setCalling(false)} onTakeTurns={() => setTurnsThisCall(true)} />
 				) : calling && callBot ? (
-					<VoiceCallBar
-						bot={callBot}
-						onSend={(words) => void send(words, { files: [] })}
-						onEnd={() => setCalling(false)}
-					/>
+					<VoiceCallBar bot={callBot} onSend={(words) => send(words, { files: [] })} onEnd={() => setCalling(false)} />
 				) : (
 					<Composer
 						placeholder={

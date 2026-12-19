@@ -310,13 +310,13 @@ export function useOffline(graceMs: number): boolean {
 	return offline;
 }
 
-export function useSocketErrors(listener: (code: string, message: string) => void): void {
+export function useSocketErrors(listener: (code: string) => void): void {
 	const store = useStore();
 	const latest = useRef(listener);
 	useLayoutEffect(() => {
 		latest.current = listener;
 	});
-	useEffect(() => store.socket.onError((code, message) => latest.current(code, message)), [store]);
+	useEffect(() => store.socket.onError((code) => latest.current(code)), [store]);
 }
 
 export function useMessageBox(filled: boolean): void {

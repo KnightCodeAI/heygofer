@@ -1,4 +1,4 @@
-import { type ClientFrame, type ConversationView, decodeFrame, encodeFrame, ProtocolError, type ServerEvent, type ServerFrame } from "@heygofer/protocol";
+import { type ClientFrame, type ConversationView, decodeFrame, encodeFrame, ProtocolError, requestIdIn, type ServerEvent, type ServerFrame } from "@heygofer/protocol";
 import { accountEventsSince, framesSince, latestAccountEvent, topics } from "@heygofer/db";
 import type pg from "pg";
 import type { ServerSocket, SocketPrincipal } from "./bot-socket.ts";
@@ -8,7 +8,7 @@ export interface UiSocketDependencies {
 	pool: pg.Pool;
 	hub: SocketHub;
 	verifyTicket(ticket: string): Promise<SocketPrincipal | undefined>;
-	handle(principal: SocketPrincipal, botId: string, frame: Extract<ClientFrame, { botId: string }>): Promise<void>;
+	handle(principal: SocketPrincipal, botId: string, frame: Extract<ClientFrame, { botId: string }>): Promise<boolean>;
 	isNotFound(error: unknown): boolean;
 	open(principal: SocketPrincipal, botId: string): Promise<void>;
 	presence?(principal: SocketPrincipal): Promise<void>;
@@ -57,7 +57,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 		const groupId = frame.groupId;
 		if (frame.type === "unsubscribe") return unwatchGroup(groupId);
 		if (!dependencies.groups || !principal || !(await dependencies.groups.view(principal, groupId))) {
-			send({ type: "error", code: "not_found", message: "no such group" });
+			send({ type: "error", code: "not_found", message: "no such group", ...("requestId" in frame ? { requestId: frame.requestId } : {}) });
 			return;
 		}
 		if (frame.type === "subscribe") {
@@ -120,7 +120,13 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 			try {
 				frame = decodeFrame(text) as ClientFrame;
 			} catch (error) {
-				send({ type: "error", code: "bad_frame", message: error instanceof ProtocolError ? error.message : "bad frame" });
+				const requestId = requestIdIn(text);
+				send({
+					type: "error",
+					code: "bad_frame",
+					message: error instanceof ProtocolError ? error.message : "bad frame",
+					...(requestId ? { requestId } : {}),
+				});
 				return;
 			}
 			if (!principal) {
@@ -158,10 +164,13 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 				return;
 			}
 			try {
-				await dependencies.handle(principal, botId, frame);
-				if ("requestId" in frame) send({ type: "ack", requestId: frame.requestId });
+				const taken = await dependencies.handle(principal, botId, frame);
+				if (!("requestId" in frame)) return;
+				if (taken) send({ type: "ack", requestId: frame.requestId });
+				else send({ type: "error", code: "held", message: "the bot takes no messages now", requestId: frame.requestId });
 			} catch (error) {
 				const notFound = dependencies.isNotFound(error);
+				if (!notFound) console.error(`ui socket: ${frame.type} for ${botId} failed`, error);
 				send({
 					type: "error",
 					code: notFound ? "not_found" : "failed",

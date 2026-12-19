@@ -179,7 +179,7 @@ export function Composer({
 		field.current?.setSelectionRange(position, position);
 	};
 	const filled = text.trim() !== "" || files.length > 0;
-	useMessageBox(filled);
+	useMessageBox(filled || bigPaste !== undefined || listening);
 	const stacked = useStackedField(field, text) || files.length > 0;
 	const multiline = stacked || Boolean(replyTo) || Boolean(quote);
 	useSlideOnChange(() => field.current, stacked);

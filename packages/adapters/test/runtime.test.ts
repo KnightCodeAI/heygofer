@@ -20,7 +20,7 @@ import { obj } from "@knightcode/schema";
 import { openFanout, type Fanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import pg from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	botsToRecover,
 	createBotRunner,
@@ -178,6 +178,32 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			return (await entriesOf(bot)).filter((entry) => entry.kind === "knightcode.user").length;
 		});
 		expect(again.where === "here" ? again.result : undefined).toBe(2);
+	}, 30_000);
+
+	it("accepts a stored message when the bot does not start, and gives it to the bot once a little later", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("seen")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000, withInputs: true });
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let failures = 1;
+		const flaky: BotRunner = {
+			...runner,
+			wake: (botId, accountId, work) => {
+				if (failures-- > 0) return Promise.reject(new Error("no start"));
+				return runner.wake(botId, accountId, work);
+			},
+		};
+		await wakeRun(pool, flaky, ACCOUNT, "late", { requestId: "late-1", content: "hello" });
+		expect(logged).toHaveBeenCalledOnce();
+		logged.mockRestore();
+		const waiting = async () => (await pool.query("SELECT 1 FROM bot_inputs WHERE id = 'late-1'")).rowCount;
+		await expect.poll(() => runner.running(), { timeout: 10_000 }).toEqual(["late"]);
+		await expect.poll(waiting, { timeout: 10_000 }).toBe(0);
+		const outcome = await runner.wake("late", ACCOUNT, async (bot) => {
+			await bot.harness.waitForIdle(context);
+			return (await entriesOf(bot)).map((entry) => entry.kind);
+		});
+		expect(outcome.where === "here" ? outcome.result : undefined).toEqual(["knightcode.user", "knightcode.assistant"]);
 	}, 30_000);
 
 	it("resumes a model retry's backoff in the process holding the bot when the alarm fires in another", async () => {
