@@ -643,7 +643,9 @@ test("A bot builds a page, a chart on it refreshes when its routine runs, and a 
 	const tag = Date.now().toString(36).slice(-4);
 	const { authorizeUrl } = await api.connectApp({ appId: "gmail", skills: false });
 	if (authorizeUrl) {
-		expect((await context.request.get(`${authorizeUrl}&allow=1`, { maxRedirects: 0 })).status()).toBe(302);
+		const allowed = await context.request.get(`${authorizeUrl}&allow=1`, { maxRedirects: 0 });
+		const back = new URL(allowed.headers().location!).pathname;
+		expect((await context.request.get(back, { maxRedirects: 0 })).headers().location).toMatch(/\/connectors\/gmail$/);
 		await until(async () => (await api.listCatalog({})).entries.find((entry) => entry.id === "gmail")?.connection?.status === "connected", "Gmail connected");
 	}
 	const bot = await api.createBot({ name: `Analyst${tag}`, purpose: "Reports on growth" });

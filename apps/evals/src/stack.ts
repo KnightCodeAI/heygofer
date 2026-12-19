@@ -66,7 +66,7 @@ export interface Model {
 }
 
 export interface Client {
-	request(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }>;
+	request(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown; location?: string }>;
 	bots: ApiClient;
 	cookie(): string;
 }
@@ -241,7 +241,7 @@ export async function startStack(options: {
 		if (world.notificationRule) await ok("PATCH", "/api/settings/preparation", { rule: world.notificationRule });
 		const comeBack = async (appId: string, back: string) => {
 			const done = await client.request("GET", new URL(back).pathname + new URL(back).search);
-			if (done.status !== 302) throw new Error(`${appId}'s sign-in answered ${done.status}: ${JSON.stringify(done.body)}`);
+			if (done.status !== 302 || done.location?.includes("problem=")) throw new Error(`${appId}'s sign-in answered ${done.status}: ${done.location ?? JSON.stringify(done.body)}`);
 		};
 		for (const appId of world.apps?.services ?? []) {
 			const { authorizeUrl } = (await ok("POST", `/api/connections/${appId}`, { skills: false })) as { authorizeUrl: string };
@@ -380,7 +380,7 @@ function session(base: string): Client {
 			try {
 				parsed = text ? JSON.parse(text) : undefined;
 			} catch {}
-			return { status: response.status, body: parsed };
+			return { status: response.status, body: parsed, location: response.headers.get("location") ?? undefined };
 		},
 	};
 }

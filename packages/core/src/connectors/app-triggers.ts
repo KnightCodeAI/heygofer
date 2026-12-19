@@ -100,7 +100,7 @@ export async function latestIntegrationAccounts(
 	sql: Sql,
 ): Promise<{ connected_account_id: string; app_id: string; approved: boolean }[]> {
 	const { rows } = await sql.query<{ connected_account_id: string; app_id: string; approved: boolean }>(
-		"SELECT DISTINCT ON (app_id) connected_account_id, app_id, approved FROM integration_accounts WHERE NOT extra ORDER BY app_id, seq DESC",
+		"SELECT DISTINCT ON (app_id) connected_account_id, app_id, approved FROM integration_accounts WHERE NOT extra AND (approved OR state_until > now()) ORDER BY app_id, seq DESC",
 	);
 	return rows;
 }

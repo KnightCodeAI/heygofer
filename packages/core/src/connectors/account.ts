@@ -61,7 +61,11 @@ export interface AppAccount {
 }
 const CUSTOM = "custom-servers";
 const CUSTOM_MAX = 50;
-const SIGN_IN_CHECKS = 5;
+const SIGN_IN_CHECKS = 3;
+const LATE_VISIT_MS = 2_000;
+
+const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
+	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
 
 export class AccountConnectors {
@@ -141,7 +145,12 @@ export class AccountConnectors {
 			for (const row of await this.#scope((sql) => latestIntegrationAccounts(sql))) {
 				if (connections[row.app_id]?.status !== "reconnect" || !row.approved) continue;
 				if ((await provider.connectionStatus(row.connected_account_id).catch(() => "")) !== "ACTIVE") continue;
-				await this.#scope(async (sql) => {
+				const promoted = await this.#scope(async (sql) => {
+					const { rowCount } = await sql.query(
+						"SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 AND approved FOR SHARE",
+						[row.connected_account_id],
+					);
+					if (!rowCount) return false;
 					await updateDoc(
 						sql,
 						this.#accountId,
@@ -153,7 +162,9 @@ export class AccountConnectors {
 					);
 					await markOnboarding(sql, this.#accountId, "app");
 					await giveAppToBots(sql, this.#accountId, row.app_id);
+					return true;
 				});
+				if (!promoted) continue;
 				void this.syncAppTriggers();
 				void this.#revokeSuperseded(row.app_id, row.connected_account_id).catch((error: unknown) =>
 					console.error("revoke superseded", error),
@@ -171,12 +182,15 @@ export class AccountConnectors {
 				extra: boolean;
 				label: string | null;
 				status: AppAccount["status"];
-			}>("SELECT connected_account_id AS id, app_id, extra, label, status FROM integration_accounts ORDER BY seq");
+				approved: boolean;
+			}>(
+				"SELECT connected_account_id AS id, app_id, extra, label, status, approved FROM integration_accounts ORDER BY seq",
+			);
 			const byApp = new Map<string, typeof rows>();
 			for (const row of rows) byApp.set(row.app_id, [...(byApp.get(row.app_id) ?? []), row]);
 			return (appId: string, connected: boolean): AppAccount[] | undefined => {
 				const held = byApp.get(appId) ?? [];
-				const main = held.filter((row) => !row.extra).at(-1);
+				const main = mainAccount(held);
 				const extras = held.filter((row) => row.extra);
 				if (!main || (extras.length === 0 && !main.label)) return undefined;
 				return [
@@ -284,7 +298,7 @@ export class AccountConnectors {
 					: await provider.connect(appId, this.#accountId, signIn.callbackUrl);
 			await this.#scope((sql) =>
 				sql.query(
-					"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, approved, state_hash) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (connected_account_id) DO UPDATE SET app_id = excluded.app_id",
+					"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, approved, state_hash, state_until) VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour') ON CONFLICT (connected_account_id) DO UPDATE SET app_id = excluded.app_id, approved = excluded.approved, state_hash = excluded.state_hash, state_until = excluded.state_until",
 					[
 						started.connectionId,
 						this.#accountId,
@@ -459,11 +473,13 @@ export class AccountConnectors {
 		if (!provider) return true;
 		const connections = await this.connections();
 		const held = await this.#scope((sql) =>
-			sql.query<{ id: string; app_id: string }>("SELECT connected_account_id AS id, app_id FROM integration_accounts"),
+			sql.query<{ id: string; app_id: string; unused: boolean }>(
+				"SELECT connected_account_id AS id, app_id, NOT approved AND COALESCE(state_until < now(), true) AS unused FROM integration_accounts",
+			),
 		);
 		let clean = true;
-		for (const { id, app_id } of held.rows) {
-			if (connections[app_id]) continue;
+		for (const { id, app_id, unused } of held.rows) {
+			if (connections[app_id] && !unused) continue;
 			if (await provider.deleteConnection(id).catch(() => false))
 				await this.#scope((sql) => sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]));
 			else clean = false;
@@ -485,37 +501,57 @@ export class AccountConnectors {
 				await this.#scope((sql) => sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]));
 	}
 
-	async finishAppSignIn(signIn: AppSignIn): Promise<void> {
+	async finishAppSignIn(signIn: AppSignIn): Promise<{ changed: boolean }> {
+		if (signIn.approved) return { changed: false };
 		const provider = this.#config.integration;
-		for (let tries = 1; (await provider?.connectionStatus(signIn.connectionId)) !== "ACTIVE"; tries++) {
-			if (tries >= SIGN_IN_CHECKS) throw new Error("The sign-in did not finish. Connect the app again.");
-			await new Promise((resolve) => setTimeout(resolve, 1_000));
+		for (let tries = 1; ; tries++) {
+			const active = (await provider?.connectionStatus(signIn.connectionId)) === "ACTIVE";
+			if (active && tries === 1) break;
+			if (!active && tries >= SIGN_IN_CHECKS) {
+				await this.#dropAppSignIn(signIn);
+				throw new Error("The sign-in did not finish. Connect the app again.");
+			}
+			await new Promise((resolve) => setTimeout(resolve, active ? LATE_VISIT_MS : 1_000));
+			if (active) break;
 		}
-		await this.#scope((sql) =>
-			sql.query("UPDATE integration_accounts SET approved = true WHERE connected_account_id = $1", [
-				signIn.connectionId,
-			]),
-		);
-		if (signIn.extra) await this.refreshAppAccounts(signIn.appId);
-		else await this.catalog({ ids: [signIn.appId] });
-	}
-
-	async refuseAppSignIn(signIn: AppSignIn): Promise<void> {
-		const current = await this.latestConnection(signIn.appId);
-		const revoked = await this.#config.integration?.deleteConnection(signIn.connectionId).catch(() => false);
-		await this.#scope((sql) =>
+		const { rowCount } = await this.#scope((sql) =>
 			sql.query(
-				revoked
-					? "DELETE FROM integration_accounts WHERE connected_account_id = $1"
-					: "UPDATE integration_accounts SET approved = false, state_hash = NULL WHERE connected_account_id = $1",
+				"UPDATE integration_accounts SET approved = true, state_until = now() + interval '10 minutes' WHERE connected_account_id = $1 AND state_hash IS NOT NULL",
 				[signIn.connectionId],
 			),
 		);
-		if (current === signIn.connectionId) await this.#setConnection(signIn.appId, "reconnect");
+		if (!rowCount) throw new Error("This sign-in was finished somewhere else. Connect the app again.");
+		if (signIn.extra) return this.refreshAppAccounts(signIn.appId);
+		await this.catalog({ ids: [signIn.appId] });
+		return { changed: false };
+	}
+
+	async refuseAppSignIn(signIn: AppSignIn): Promise<void> {
+		await this.#dropAppSignIn(signIn);
 		await this.#log(
 			"app",
 			`Refused a sign-in to ${await this.#appName(signIn.appId)}: it was finished in a browser that is not signed in to this account`,
 		);
+	}
+
+	async #dropAppSignIn({ connectionId, appId, extra }: AppSignIn): Promise<void> {
+		const wasApproved = await this.#scope(async (sql) => {
+			const { rows } = await sql.query<{ approved: boolean }>(
+				"SELECT approved FROM integration_accounts WHERE connected_account_id = $1 FOR UPDATE",
+				[connectionId],
+			);
+			await sql.query(
+				"UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL, status = 'reconnect' WHERE connected_account_id = $1",
+				[connectionId],
+			);
+			return rows[0]?.approved ?? false;
+		});
+		if (wasApproved && !extra) await this.#setConnection(appId, "reconnect");
+		if (await this.#config.integration?.deleteConnection(connectionId).catch(() => false))
+			await this.#scope((sql) =>
+				sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [connectionId]),
+			);
+		else await this.#config.retryRevokes?.(this.#accountId);
 	}
 
 	async updateConnection(
@@ -737,7 +773,7 @@ export class AccountConnectors {
 					)
 				).rows,
 		);
-		const main = rows.filter((row) => !row.extra).at(-1);
+		const main = mainAccount(rows);
 		if (!main) return { accounts: [], changed };
 		const status = (await this.connections())[appId]?.status;
 		const accounts: AppAccount[] = [
@@ -797,7 +833,7 @@ export class AccountConnectors {
 				: await provider.connect(appId, this.#accountId, signIn.callbackUrl);
 		await this.#scope((sql) =>
 			sql.query(
-				"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, extra, label, status, approved, state_hash) VALUES ($1, $2, $3, true, $4, $5, $6, $7)",
+				"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, extra, label, status, approved, state_hash, state_until) VALUES ($1, $2, $3, true, $4, $5, $6, $7, now() + interval '1 hour')",
 				[
 					started.connectionId,
 					this.#accountId,

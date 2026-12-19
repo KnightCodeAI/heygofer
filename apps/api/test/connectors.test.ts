@@ -67,6 +67,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			"SELECT connected_account_id AS id, app_id FROM integration_accounts WHERE account_id = $1 ORDER BY seq",
 			[accountId],
 		);
+	const composioFails = (count: number) =>
+		fetch(`${composio.url}/__fail_deletes`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ count }) });
 	const approvalsOf = async (client: Browser, botId: string) =>
 		((await (await client.post("/api/approvals", { botId })).json()) as { approvals: Approval[] }).approvals;
 
@@ -139,6 +141,17 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
 			expect(problem(await allowApp(client, url))).toMatch(/no longer valid/);
 		}
+		const early = await start();
+		const [waiting] = (await provided()).slice(-1);
+		expect(problem(await client.get(new URL(new URL(early).searchParams.get("next")!).pathname))).toMatch(/did not finish/);
+		await expect(provider.connectionStatus(waiting!)).rejects.toThrow(/404/);
+		expect(problem(await allowApp(client, early))).toMatch(/no longer valid/);
+		const raced = await start();
+		const first = client.get(new URL(new URL(raced).searchParams.get("next")!).pathname);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(problem(await allowApp(someone.client, raced))).toMatch(/Another HeyGofer account/);
+		expect(problem(await first)).not.toBeNull();
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
 		const unfinished = await start();
 		await fetch(`${unfinished}&allow=1`, { redirect: "manual" });
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
@@ -147,10 +160,36 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(new URL(done.headers.get("location")!).pathname).toBe("/connectors/gmail");
 		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBe((await provided()).at(-1));
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+		expect(problem(await allowApp(client, unfinished))).toBeNull();
+		await composioFails(1);
 		expect(problem(await allowApp(someone.client, unfinished))).toMatch(/Another HeyGofer account/);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
 		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
+		expect(await provided()).toHaveLength(1);
+		expect(await connectorsOf(harness.processes[0]!, accountId).revokeLeftovers()).toBe(true);
+		expect(await provided()).toEqual([]);
 	}, 90_000);
+
+	it("keeps a connection whose sign-in link is opened again by someone else much later", async () => {
+		const { client, accountId } = await accountWithBot(front, "Keeper");
+		const someone = await accountWithBot(front, "Visitor");
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		await allowApp(client, authorizeUrl);
+		await harness.database.query("UPDATE integration_accounts SET state_until = state_until - interval '11 minutes' WHERE account_id = $1", [accountId]);
+		expect((await allowApp(someone.client, authorizeUrl)).headers.get("location")).toContain("no%20longer%20valid");
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+	}, 60_000);
+
+	it("goes back to the older connection when a new sign-in was never finished", async () => {
+		const { client, accountId } = await accountWithBot(front, "Leaver");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		await allowApp(client, await start());
+		await start();
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND NOT approved", [accountId]);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
+	}, 60_000);
 
 	it("lists Gmail (Composio), Linear and Notion in one catalog; a Composio app connects on Composio's page and is revoked on disconnect", async () => {
 		const { client, accountId } = await accountWithBot(front, "Catalog");
@@ -203,7 +242,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const connected = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
 		await allowApp(client, connected.authorizeUrl);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
-		await fetch(`${composio.url}/__fail_deletes`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ count: 1 }) });
+		await composioFails(1);
 		await client.delete("/api/connections/gmail");
 		expect((await entryOf(client, "gmail"))?.connection).toBeUndefined();
 		expect((await held(accountId)).rows.map((row) => row.app_id)).toEqual(["gmail"]);

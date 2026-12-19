@@ -86,7 +86,7 @@ import type pg from "pg";
 import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
 import { claimInstallations } from "./routes/github.ts";
-import { type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
+import { appToolsChanged, type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
 
 export interface AppDependencies {
 	pool: Pick<pg.Pool, "query">;
@@ -594,22 +594,22 @@ function backToApps(c: Context, routes: Routes, appId: string | undefined, probl
 
 async function appSignedIn(c: Context, routes: Routes): Promise<Response> {
 	const signIn = await appSignIn(routes.database, c.req.param("state") ?? "");
-	if (!signIn) return backToApps(c, routes, undefined, "This sign-in link is no longer valid. Connect the app again.");
+	if (!signIn) return backToApps(c, routes, undefined, "This sign-in link is no longer valid. If the app is not connected, connect it again.");
 	const principal = await readSession(routes.database, credentials(c));
 	const owner = routes.connectorRoutes.connectors(signIn.accountId);
-	if (principal?.accountId !== signIn.accountId) {
-		await owner.refuseAppSignIn(signIn);
-		return backToApps(
-			c,
-			routes,
-			undefined,
-			principal
-				? "Another HeyGofer account started this sign-in, so nothing was connected."
-				: "Nothing was connected, because this browser is not signed in to HeyGofer. Sign in here, then connect the app again.",
-		);
-	}
 	try {
-		await owner.finishAppSignIn(signIn);
+		if (principal?.accountId !== signIn.accountId) {
+			await owner.refuseAppSignIn(signIn);
+			return backToApps(
+				c,
+				routes,
+				undefined,
+				principal
+					? "Another HeyGofer account started this sign-in, so nothing was connected."
+					: "Nothing was connected, because this browser is not signed in to HeyGofer. If you started this sign-in, sign in here and connect the app again.",
+			);
+		}
+		if ((await owner.finishAppSignIn(signIn)).changed) await appToolsChanged(routes, principal, signIn.appId);
 		return backToApps(c, routes, signIn.appId);
 	} catch (error) {
 		return backToApps(c, routes, undefined, (error instanceof Error ? error.message : String(error)).slice(0, 200));
