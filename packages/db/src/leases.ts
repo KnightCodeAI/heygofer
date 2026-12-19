@@ -81,7 +81,10 @@ export async function withLease<T>(
 	}
 }
 
-export async function assertLeaseHeld(tx: LeaseQueries, lease: Pick<HeldLease, "key" | "fence">): Promise<void> {
+export async function assertLeaseHeld(
+	tx: { query(text: string, values: (string | number)[]): Promise<{ rowCount: number | null }> },
+	lease: Pick<HeldLease, "key" | "fence">,
+): Promise<void> {
 	const { rowCount } = await tx.query(
 		"SELECT 1 FROM leases WHERE key = $1 AND fence = $2 AND expires_at > clock_timestamp() FOR SHARE",
 		[lease.key, lease.fence],

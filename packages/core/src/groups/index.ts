@@ -14,6 +14,7 @@ export {
 } from "./message-bot.ts";
 export { ROUTE_CONTEXT, type RouteMember, routedMember, routePrompt } from "./auto-answer.ts";
 export {
+	addGroupMessage,
 	addressees,
 	type Asker,
 	GROUP_EVENT,

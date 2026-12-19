@@ -45,7 +45,7 @@ import type { Grant, Routine, RoutineWatch } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { type Harness, LiveDoc, type Wake } from "@knightcode/durable";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
-import { groupOf } from "@heygofer/core/groups";
+import { addGroupMessage, groupOf } from "@heygofer/core/groups";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import { publicOnlyFetch } from "../network/public-fetch.ts";
@@ -265,11 +265,11 @@ async function chainAfterReport(
 	if (hand && "groupId" in hand) {
 		const group = await groupOf(sql, accountId, hand.groupId);
 		if (group?.memberIds.includes(routine.botId)) {
-			await sql.query(
-				`INSERT INTO group_messages (account_id, group_id, seq, author, text, at)
-				 VALUES ($1, $2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM group_messages WHERE group_id = $2), $3, $4, $5)`,
-				[accountId, group.id, routine.botId, groupPost(routine.name, report), run.endedAt ?? Date.now()],
-			);
+			await addGroupMessage(sql, accountId, group.id, {
+				author: routine.botId,
+				text: groupPost(routine.name, report),
+				at: run.endedAt ?? Date.now(),
+			});
 			postedIn = group.id;
 		}
 	}
