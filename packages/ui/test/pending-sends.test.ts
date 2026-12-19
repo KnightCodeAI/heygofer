@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { allArrived, unconfirmedSends } from "../src/features/chat/Thread.tsx";
+import { allArrived, unconfirmedSends, withSend } from "../src/features/chat/Thread.tsx";
 
 const row = (id: string) => ({ id, text: id, at: 0 });
 const msgs = (...ids: string[]) => ids.map((id) => ({ id }));
@@ -30,4 +30,12 @@ it("keeps a queued message through the older view the server sends first when a 
 		false,
 	]);
 	expect(allArrived(msgs("m1", "m2", "m3", "n1"), queued)).toBe(true);
+});
+
+it("adds a second send to a queued message that the view does not reach yet", () => {
+	const queued = { after: "m3", rows: [{ ...row("a"), stored: true }] };
+	const both = withSend(msgs("m1"), queued, row("b"));
+	expect(both).toEqual({ after: "m3", rows: [...queued.rows, row("b")] });
+	expect(unconfirmedSends(msgs("m1", "m2", "m3"), both)).toEqual(both.rows);
+	expect(withSend(msgs("m3", "n1"), queued, row("b"))).toEqual({ after: "n1", rows: [row("b")] });
 });

@@ -268,14 +268,7 @@ export function Thread({
 	};
 
 	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
-		if (text)
-			store.desks.pending(chatKey, (was) => {
-				const waiting = was && unconfirmedSends(latestSent.current, was).length > 0 ? was : undefined;
-				return {
-					after: waiting ? waiting.after : latestSent.current.at(-1)?.id,
-					rows: [...(waiting?.rows ?? []), { id, text, at: Date.now() }],
-				};
-			});
+		if (text) store.desks.pending(chatKey, (was) => withSend(latestSent.current, was, { id, text, at: Date.now() }));
 		try {
 			await delivered;
 			store.desks.pending(
@@ -690,6 +683,15 @@ export function unconfirmedSends(sent: readonly { id: string }[], pending: Pendi
 	if (!reaches(sent, pending)) return pending.rows.filter((row) => !row.stored);
 	const at = pending.after === undefined ? -1 : sent.findIndex((message) => message.id === pending.after);
 	return pending.rows.slice(sent.length - (at + 1));
+}
+
+export function withSend(
+	sent: readonly { id: string }[],
+	was: PendingSends | undefined,
+	row: PendingSends["rows"][number],
+): PendingSends {
+	if (was && !allArrived(sent, was)) return { ...was, rows: [...was.rows, row] };
+	return { after: sent.at(-1)?.id, rows: [row] };
 }
 
 export const allArrived = (sent: readonly { id: string }[], pending: PendingSends): boolean =>
