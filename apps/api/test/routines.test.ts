@@ -101,7 +101,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Busy");
-		const routine = await create(client, bot.id, { name: "Inbox sweep", prompt: "Sweep the inbox.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant, whenBusy: "wait" });
+		const routine = await create(client, bot.id, { name: "Inbox sweep", prompt: `Sweep the inbox.${"!".repeat(1983)}😀`, triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant, whenBusy: "wait" });
 		await answering("Busy", [
 			{ tool: "set_status", args: { status: "Starting the long job" } },
 			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
@@ -839,6 +839,20 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(events.filter((text) => text.includes("Couldn't check shop.example"))).toEqual(['Routine "Kettle price": Couldn\'t check shop.example: the site answered 503. It keeps checking at its times.']);
 		expect(await runsOf(client, routine.id)).toHaveLength(1);
 	}, 90_000);
+
+	it("runs the bot's other due routines when a feed it watches has an entry cut inside an emoji or holding a NUL", async () => {
+		let now = Date.UTC(2026, 0, 5, 8, 50);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Reader");
+		const daily = { triggers: [{ kind: "schedule" as const, cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant };
+		const items = [`${"a".repeat(499)}😀`, "with a \u0000 inside"].map((title) => `<item><title>${title}</title></item>`).join("");
+		const watching: BotRoutinesConfig = { ...routines, readPage: async () => `<rss>${items}</rss>` };
+		await create(client, bot.id, { ...daily, name: "Feed", prompt: "Tell me what is new.", watch: { kind: "feed", url: "https://news.example/feed" } });
+		const digest = await create(client, bot.id, { ...daily, name: "Digest", prompt: "Summarise the news." });
+		now = Date.UTC(2026, 0, 5, 9, 0, 10);
+		await fireDue(watching, accountId, bot.id);
+		expect(await runsOf(client, digest.id)).toHaveLength(1);
+	}, 60_000);
 
 	it("chains routines: a report wakes the routine after it, which reads it as data and hands its own to another bot", async () => {
 		let now = Date.UTC(2026, 0, 5, 8, 50);

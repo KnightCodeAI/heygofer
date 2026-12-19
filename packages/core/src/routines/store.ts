@@ -10,6 +10,7 @@ import {
 	type Trigger,
 } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
+import { jsonbText } from "../account/docs.ts";
 import { runCosts } from "../billing/usage.ts";
 import type { ChainRead, ChainRoutine } from "./chain.ts";
 import type { WatchState } from "./watch.ts";
@@ -284,7 +285,7 @@ export class RoutineStore {
 
 	async recordCheck(id: string, check: NonNullable<Routine["lastCheck"]>): Promise<void> {
 		await this.#sql.query("UPDATE routines SET last_check = $1 WHERE id = $2 AND bot_id = $3", [
-			JSON.stringify(check),
+			jsonbText(check),
 			id,
 			this.#botId,
 		]);
@@ -372,7 +373,7 @@ export class RoutineStore {
 
 	async setWatchState(id: string, state: WatchState): Promise<void> {
 		await this.#sql.query("UPDATE routines SET watch_state = $1 WHERE id = $2 AND bot_id = $3", [
-			JSON.stringify(state),
+			jsonbText(state),
 			id,
 			this.#botId,
 		]);

@@ -1,5 +1,6 @@
 import type { Card, Entry } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
+import { jsonbText } from "../account/docs.ts";
 
 export async function hostEntries(sql: Sql, botId: string): Promise<Entry[]> {
 	const { rows } = await sql.query<{ entry: Entry }>(
@@ -21,7 +22,7 @@ export async function addHostEntry<E extends Entry>(sql: Sql, accountId: string,
 	await sql.query(
 		`INSERT INTO host_entries (id, account_id, bot_id, created_at, entry) VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (id) DO UPDATE SET created_at = excluded.created_at, entry = excluded.entry`,
-		[entry.id, accountId, botId, entry.createdAt, JSON.stringify(entry)],
+		[entry.id, accountId, botId, entry.createdAt, jsonbText(entry)],
 	);
 	return entry;
 }
@@ -52,7 +53,7 @@ export async function patchCard<C extends Card>(
 	const card = change(entry.card);
 	if (card === undefined) return undefined;
 	await sql.query("UPDATE host_entries SET entry = $1 WHERE bot_id = $2 AND id = $3", [
-		JSON.stringify({ ...entry, card }),
+		jsonbText({ ...entry, card }),
 		botId,
 		id,
 	]);
