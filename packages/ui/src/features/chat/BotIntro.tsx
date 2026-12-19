@@ -6,7 +6,7 @@ import { ArrowUp, CalendarClock, Monitor, Plus, X } from "../../primitives/icons
 import { triggerWords } from "../../framework/schedule-words.ts";
 import { navigate } from "../../framework/routes.ts";
 import { deskKey } from "../../client/drafts.ts";
-import { useResource, useSetupStep, useStore } from "../../client/store.ts";
+import { useResource, useSetupStep, useStore, useUploading } from "../../client/store.ts";
 import { useDerivedState, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
@@ -83,6 +83,7 @@ export function BotIntro({
 	const [closed, setClosed] = useDerivedState(wasClosed(bot.id), [bot.id]);
 	const { desks } = useStore();
 	const askedOther = useSetupStep(deskKey({ botId: bot.id }));
+	const sending = useUploading(deskKey({ botId: bot.id })).length > 0;
 	const offer = onSetup !== undefined && blankBot(bot) && !closed;
 	const kit = introKit(bot, catalog?.entries ?? [], routineList?.routines ?? []);
 	const tasks = onPick && !bot.archived && !offer ? firstTasks(bot) : [];
@@ -169,7 +170,7 @@ export function BotIntro({
 			</div>
 			{typed && offer && (
 				<SetupCard
-					asked={askedOther}
+					asked={askedOther || sending}
 					onPick={(text) => {
 						onSetup(text);
 					}}
