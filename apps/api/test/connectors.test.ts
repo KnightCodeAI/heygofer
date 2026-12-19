@@ -204,13 +204,41 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 	}, 60_000);
 
+	it("leaves a sign-in alone that starts while an earlier one is being connected", async () => {
+		const { client, accountId } = await accountWithBot(front, "Again");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const first = await start();
+		let second: string | undefined;
+		let starting = false;
+		const real = ComposioClient.prototype.connectionStatus;
+		const status = vi.spyOn(ComposioClient.prototype, "connectionStatus").mockImplementation(async function (this: ComposioClient, id) {
+			const { rowCount } = await harness.database.query("SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 AND approved", [id]);
+			if (rowCount && !starting) {
+				starting = true;
+				second = await start();
+			}
+			return real.call(this, id);
+		});
+		try {
+			await allowApp(client, first);
+		} finally {
+			status.mockRestore();
+		}
+		expect(second).toBeDefined();
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect((await allowApp(client, second!)).headers.get("location")).toMatch(/\/connectors\/gmail$/);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
+		expect(second).toContain(`/connect/${(await held(accountId)).rows[0]!.id}?`);
+	}, 60_000);
+
 	it("ends a visit that waits on one sign-in when another one of the app is approved", async () => {
 		const { client, accountId } = await accountWithBot(front, "Waiter");
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
 		const mine = await start();
 		const sent = await start();
 		const [own, other] = (await held(accountId)).rows.map((row) => row.id);
-		await composioFails(2);
+		await composioFails(3);
 		const finished = allowApp(client, mine);
 		await new Promise((resolve) => setTimeout(resolve, 1_000));
 		const late = await allowApp(client, sent);

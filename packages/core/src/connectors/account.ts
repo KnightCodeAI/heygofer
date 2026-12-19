@@ -500,7 +500,9 @@ export class AccountConnectors {
 		if (!provider) return;
 		const older = await this.#scope((sql) =>
 			sql.query<{ id: string }>(
-				"UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL WHERE app_id = $1 AND connected_account_id <> $2 AND NOT extra RETURNING connected_account_id AS id",
+				`UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL WHERE app_id = $1 AND NOT extra AND connected_account_id <> $2
+				   AND (seq < (SELECT seq FROM integration_accounts WHERE connected_account_id = $2) OR (NOT approved AND COALESCE(state_until < now(), true)))
+				 RETURNING connected_account_id AS id`,
 				[appId, keep],
 			),
 		);
@@ -543,6 +545,7 @@ export class AccountConnectors {
 				[signIn.appId],
 			),
 		);
+		await this.#revokeSuperseded(signIn.appId, signIn.connectionId);
 		await this.catalog({ ids: [signIn.appId] });
 		return { changed: false };
 	}
