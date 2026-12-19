@@ -204,6 +204,34 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 	}, 60_000);
 
+	it("ends a visit that waits on one sign-in when another one of the app is approved", async () => {
+		const { client, accountId } = await accountWithBot(front, "Waiter");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const mine = await start();
+		const sent = await start();
+		const [own, other] = (await held(accountId)).rows.map((row) => row.id);
+		await composioFails(1);
+		const finished = allowApp(client, mine);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		const late = await allowApp(client, sent);
+		expect((await finished).headers.get("location")).toMatch(/\/connectors\/gmail$/);
+		expect(late.headers.get("location")).toContain("has%20ended");
+		expect((await held(accountId)).rows.map((row) => row.id)).toContain(other);
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBe(own);
+	}, 60_000);
+
+	it("does not let a bot use a second account of a disconnected app that Composio kept", async () => {
+		const { client, accountId } = await gmailBot("Extras");
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail/accounts", { label: "Work" })).json()) as { authorizeUrl: string };
+		await allowApp(client, authorizeUrl);
+		expect((await firstApi.connectors(accountId).connectionFor("gmail", "Work"))?.label).toBe("Work");
+		await composioFails(2);
+		await client.delete("/api/connections/gmail");
+		const again = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		await allowApp(client, again.authorizeUrl);
+		await expect(firstApi.connectors(accountId).connectionFor("gmail", "Work")).rejects.toThrow("needs to be reconnected");
+	}, 60_000);
+
 	it("goes back to the older connection when a new sign-in was never finished", async () => {
 		const { client, accountId } = await accountWithBot(front, "Leaver");
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;

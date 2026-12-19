@@ -64,6 +64,9 @@ const CUSTOM_MAX = 50;
 const SIGN_IN_CHECKS = 3;
 const APPROVAL_HOLD_MS = 2_000;
 
+const extraStatus = (row: Pick<AppAccount, "status"> & { approved: boolean }): AppAccount["status"] =>
+	row.approved || row.status === "pending" ? row.status : "reconnect";
+
 const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
 	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
@@ -199,7 +202,7 @@ export class AccountConnectors {
 						id: row.id,
 						label: row.label ?? "Another account",
 						main: false,
-						status: row.status,
+						status: extraStatus(row),
 					})),
 				];
 			};
@@ -523,15 +526,15 @@ export class AccountConnectors {
 		await new Promise((resolve) => setTimeout(resolve, APPROVAL_HOLD_MS));
 		const { rowCount } = await this.#scope((sql) =>
 			sql.query(
-				"UPDATE integration_accounts SET approved = true, state_until = now() + interval '10 minutes' WHERE connected_account_id = $1 AND state_hash IS NOT NULL",
+				"UPDATE integration_accounts SET approved = true, state_until = now() + interval '10 minutes' WHERE connected_account_id = $1 AND state_hash IS NOT NULL AND state_until > now()",
 				[signIn.connectionId],
 			),
 		);
-		if (!rowCount) throw new Error("This sign-in was finished somewhere else. Connect the app again.");
+		if (!rowCount) throw new Error("This sign-in has ended. If the app is not connected, connect it again.");
 		if (signIn.extra) return this.refreshAppAccounts(signIn.appId);
 		await this.#scope((sql) =>
 			sql.query(
-				"UPDATE integration_accounts SET state_until = now() WHERE app_id = $1 AND NOT extra AND NOT approved",
+				"UPDATE integration_accounts SET state_hash = NULL, state_until = NULL WHERE app_id = $1 AND NOT extra AND NOT approved",
 				[signIn.appId],
 			),
 		);
@@ -800,7 +803,7 @@ export class AccountConnectors {
 		];
 		const provider = this.#config.integration;
 		for (const row of rows.filter((one) => one.extra)) {
-			let state = row.status;
+			let state = extraStatus(row);
 			if (state === "pending" && row.approved && provider) {
 				const now = await provider.connectionStatus(row.id).catch(() => "");
 				if (now === "ACTIVE" || ENDED_STATES.has(now)) {
