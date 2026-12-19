@@ -38,7 +38,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			state.account.handle = handle;
 			return { result: "ok" };
 		},
-		listSignInMethods: () => state.signIn,
+		listSignInMethods: () => ({ ...state.signIn, linkable: ["github" as const, "google" as const] }),
 		beginPasskey: () => ({ options: { challenge: "fake-challenge" } }),
 		addPasskey: ({ name }) => {
 			const passkey = { id: newId("pk"), name, createdAt: now() };

@@ -43,6 +43,27 @@ test.describe("the address a sign-in goes on to", () => {
 		await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
 	});
 
+	test("is kept when a Google or GitHub sign-in fails and the person signs in another way", async ({ page }) => {
+		await page.goto(`/signin?error=unreachable&next=${encodeURIComponent("/settings/usage")}`);
+		await expect(page.getByRole("alert")).toContainText("did not answer");
+		await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+		await expect(page).toHaveURL(/\/settings\/usage$/);
+	});
+
+	for (const [reason, said] of [
+		["elsewhere", "already opens another HeyGofer account"],
+		["denied", "You cancelled"],
+		["unreachable", "GitHub did not finish the sign-in"],
+	] as const)
+		test(`says once why a sign-in was not linked: ${reason}`, async ({ page }) => {
+			await page.goto(`/settings/account?link_error=${reason}&link=github`);
+			await expect(page.locator(".kb-alert")).toContainText("GitHub was not linked");
+			await expect(page.locator(".kb-alert")).toContainText(said);
+			await page.reload();
+			await expect(page.getByText("Not linked").first()).toBeVisible();
+			await expect(page.locator(".kb-alert")).toHaveCount(0);
+		});
+
 	test("says why Slack was not connected when Slack sent back someone signed out", async ({ page }) => {
 		await page.goto(`/signin?next=${encodeURIComponent("/settings/channels?slack=signed_out")}`);
 		await page.getByRole("button", { name: "Sign in with a passkey" }).click();

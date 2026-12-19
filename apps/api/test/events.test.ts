@@ -214,8 +214,9 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		await expect
 			.poll(async () => (await said()).some((text) => text.includes('Routine "Include bots"') && text.includes("Posts by other bots since the last message") && text.includes("the bot Sentry: Error rate up 40%")), { timeout: 20_000 })
 			.toBe(true);
-		const ignored = (await said()).flatMap((text) => text.split('Routine "').filter((part) => part.startsWith("Ignore bots")));
-		expect(ignored.length).toBeGreaterThan(0);
+		const toldIgnoring = async () => (await said()).flatMap((text) => text.split('Routine "').filter((part) => part.startsWith("Ignore bots")));
+		await expect.poll(async () => (await toldIgnoring()).length, { timeout: 20_000 }).toBeGreaterThan(0);
+		const ignored = await toldIgnoring();
 		expect(ignored.some((part) => part.includes("Sentry"))).toBe(false);
 	}, 60_000);
 

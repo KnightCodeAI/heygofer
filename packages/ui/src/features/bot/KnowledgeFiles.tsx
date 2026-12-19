@@ -1,25 +1,45 @@
-import type { Bot } from "@heygofer/protocol";
+import { ApiError, type Bot } from "@heygofer/protocol";
 import { FileText, Plus, X } from "../../primitives/icons/index.ts";
 import { useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { useResource, useStore } from "../../client/store.ts";
+import { useToast } from "../../primitives/Toast.tsx";
 import { uploadPicked } from "../../client/upload.ts";
 
 export function KnowledgeFiles({ bot }: { bot: Bot }) {
 	const store = useStore();
 	const key = `files:${bot.id}:knowledge`;
 	const { data } = useResource(key, (api) => api.listFiles({ botId: bot.id, kind: "knowledge" }));
+	const toast = useToast();
 	const input = useRef<HTMLInputElement>(null);
 	const [busy, setBusy] = useState(false);
 	const add = async (files: FileList | null) => {
 		if (!files?.length) return;
 		setBusy(true);
+		const picked = Array.from(files);
+		const missed: { name: string; why: string }[] = [];
 		try {
-			for (const file of Array.from(files)) await uploadPicked(store.api, file, { kind: "knowledge", botId: bot.id });
+			for (const file of picked)
+				try {
+					await uploadPicked(store.api, file, { kind: "knowledge", botId: bot.id });
+				} catch (error) {
+					if (error instanceof ApiError && error.status === 401) throw error;
+					missed.push({ name: file.name, why: error instanceof Error ? error.message : String(error) });
+				}
 		} finally {
 			store.reload(key);
 			setBusy(false);
 		}
+		if (missed.length)
+			toast({
+				text:
+					missed.length === 1
+						? `${missed[0]!.name} was not added`
+						: `${missed.length} of ${picked.length} files were not added`,
+				detail:
+					missed.length === 1 ? missed[0]!.why : `${missed.map((file) => file.name).join(", ")}. ${missed[0]!.why}`,
+				tone: "error",
+			});
 	};
 	const files = data?.files ?? [];
 	return (
