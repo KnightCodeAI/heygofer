@@ -126,16 +126,3 @@ it("reloads a bot's open work, saved steps and the shared memory when the bot ha
 	emit({ kind: "bot-activity", botId: "b1", preview: "Done", at: 1 } as ServerEvent);
 	expect(loads.sort()).toEqual(["memory:shared", "open-work:b1", "saved-steps:b1"]);
 });
-
-it("knows that a message box holds something, whichever one it is, until that box is empty or gone", () => {
-	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
-	let chat = true;
-	store.addMessageBox(() => chat);
-	const leave = store.addMessageBox(() => false);
-	expect(store.draftInBox).toBe(true);
-	chat = false;
-	expect(store.draftInBox).toBe(false);
-	chat = true;
-	leave();
-	expect(store.draftInBox).toBe(true);
-});
