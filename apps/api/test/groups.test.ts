@@ -1,8 +1,9 @@
 import { type BotMessagesConfig, otherBots, receiveBotMessage, sendBotMessage } from "@heygofer/adapters";
 import { type BotMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@heygofer/core/groups";
 import { hostEntries } from "@heygofer/core/threads";
-import { scopedDatabase } from "@heygofer/db";
+import { assertLeaseHeld, scopedDatabase, withLease } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
+import type { Database, SqlValue } from "@heygofer/ports";
 import type { Entry, Group } from "@heygofer/protocol";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -85,6 +86,20 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect(seen).toEqual([["first question"], ["second question"]]);
 	}, 60_000);
 
+	it("gives a member the question that came before its own routine's report", async () => {
+		const { client, accountId, bots } = await team(["Kai", "Lou"]);
+		const group = await groupOf(client, "Report", bots.map((bot) => bot.id));
+		const turns = new GroupTurns(scopedDatabase(pool), accountId);
+		const member = bots[0]!.id;
+		await turns.post(group.id, "user", "how far are we?");
+		await turns.post(group.id, member, "Daily report: all green.");
+		const turn = { since: 0, peers: [], deadline: Date.now() + 2_000, windingDown: false };
+		const seen: string[] = [];
+		const asked = await turns.requestTurn(group.id, member, turn, async (_member, request) => (seen.push(...request.since.map((m) => m.text)), { reply: "Halfway." }));
+		expect(asked.outcome).toBe("sent");
+		expect(seen).toEqual(["how far are we?"]);
+	}, 60_000);
+
 	it("lists a group with no messages without a preview", async () => {
 		const { client, bots } = await team(["Quill", "Rook"]);
 		const group = await groupOf(client, "Quiet", bots.map((bot) => bot.id));
@@ -123,6 +138,190 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		socket.ws.close();
 		expect((await client.delete(`/api/groups/${group.id}`)).status).toBe(200);
 		expect((await harness.database.query("SELECT 1 FROM group_messages WHERE group_id = $1", [group.id])).rowCount).toBe(0);
+	}, 90_000);
+
+	const openGroup = async (names: string[], name: string) => {
+		const made = await team(names);
+		const group = await groupOf(made.client, name, made.bots.map((bot) => bot.id));
+		const socket = await uiSocket(front, await socketTicket(made.client));
+		socket.send({ type: "subscribe", groupId: group.id });
+		const latest = () => socket.groupView(group.id);
+		await expect.poll(latest, { timeout: 10_000 }).toBeDefined();
+		const said = () =>
+			(latest()?.entries ?? []).flatMap((entry) =>
+				entry.kind === "message" ? [`${made.bots.find((bot) => bot.id === entry.botId)?.name ?? "user"}: ${entry.text}`] : entry.kind === "event" ? [`event: ${entry.text}`] : [],
+			);
+		const submit = (text: string, requestId: string) => socket.send({ type: "submit", groupId: group.id, text, requestId });
+		const asked = async (bot: string) =>
+			((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests.filter((request) => request.bot === bot);
+		return { client: made.client, group, socket, latest, said, submit, asked };
+	};
+
+	it("answers a message sent while the group is answering, and keeps one sent twice once", async () => {
+		const { socket, latest, said, submit, asked } = await openGroup(["Mia", "Noor"], "Busy");
+		await script({ forBot: { Mia: [{ text: "First answer.", delayMs: 2_000 }, "Second answer."] } });
+		submit("first question", "r-busy-1");
+		await expect.poll(async () => (await asked("Mia")).length, { timeout: 20_000 }).toBe(1);
+		submit("second question", "r-busy-2");
+		submit("second question", "r-busy-2");
+		await expect.poll(said, { timeout: 30_000 }).toEqual(["user: first question", "user: second question", "Mia: First answer.", "Mia: Second answer."]);
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(false);
+		const last = (await asked("Mia")).at(-1)!;
+		expect(`${last.user}${last.recent}`).toContain("second question");
+		expect(`${last.user}${last.recent}`).not.toContain("first question");
+		socket.ws.close();
+	}, 90_000);
+
+	it("stops at once when the owner presses Stop: no answer comes, the next bot is not asked, and a new message starts again", async () => {
+		const { group, socket, latest, said, submit, asked } = await openGroup(["Pip", "Rue"], "Halt");
+		await script({ forBot: { Pip: [{ text: "Too late.", delayMs: 6_000 }, "Back again."] } });
+		submit("@everyone go", "r-stop-1");
+		await expect.poll(async () => (await asked("Pip")).length, { timeout: 20_000 }).toBe(1);
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(true);
+		socket.send({ type: "stop", groupId: group.id });
+		await expect.poll(() => latest()?.running, { timeout: 3_000 }).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 7_000));
+		expect(said()).toEqual(["user: @everyone go", "event: You stopped the group."]);
+		expect(await asked("Rue")).toEqual([]);
+		submit("and now?", "r-stop-2");
+		await expect.poll(said, { timeout: 30_000 }).toEqual(["user: @everyone go", "event: You stopped the group.", "user: and now?", "Pip: Back again."]);
+		socket.ws.close();
+	}, 90_000);
+
+	it("says nothing more after a Stop that comes while the group is choosing who answers", async () => {
+		const { client, group, socket, latest, said, submit, asked } = await openGroup(["Una", "Vik"], "Choosing");
+		expect((await client.patch(`/api/groups/${group.id}`, { autoAnswer: true })).ok).toBe(true);
+		await script({ forBot: { "the router": [{ text: "Vik", delayMs: 3_000 }] } });
+		submit("who takes this?", "r-choose-1");
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(true);
+		socket.send({ type: "stop", groupId: group.id });
+		await expect.poll(() => latest()?.running, { timeout: 3_000 }).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 4_000));
+		expect(said()).toEqual(["user: who takes this?", "event: You stopped the group."]);
+		expect([...(await asked("Una")), ...(await asked("Vik"))]).toEqual([]);
+		socket.ws.close();
+	}, 60_000);
+
+	it("with Auto answer, gives a message sent while the router thinks to one bot, once", async () => {
+		const { client, group, latest, said, submit, socket } = await openGroup(["Wes", "Xan"], "Routed");
+		expect((await client.patch(`/api/groups/${group.id}`, { autoAnswer: true })).ok).toBe(true);
+		await script({ forBot: { "the router": [{ text: "Xan", delayMs: 2_000 }, "Wes"], Xan: ["Answer one."], Wes: ["Answer two."] } });
+		submit("question one", "r-routed-1");
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(true);
+		submit("question two", "r-routed-2");
+		await expect.poll(() => said().filter((line) => line.includes("Answer")), { timeout: 30_000 }).toEqual(["Xan: Answer one.", "Wes: Answer two."]);
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(false);
+		const requests = ((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests;
+		const told = (bot: string) => requests.filter((request) => request.bot === bot).map((request) => `${request.user}${request.recent}`);
+		expect(told("Xan")).toEqual([expect.not.stringContaining("question two")]);
+		expect(told("Wes")).toEqual([expect.stringContaining("question two")]);
+		socket.ws.close();
+	}, 60_000);
+
+	it("lets a run that lost the group write nothing more, and leaves the next run's turns alone", async () => {
+		const { accountId, client, bots } = await team(["Yan", "Zoe"]);
+		const group = await groupOf(client, "Fenced", bots.map((bot) => bot.id));
+		const database = scopedDatabase(pool);
+		const key = `group:${group.id}`;
+		const member = bots[0]!.id;
+		const ask = { since: 0, peers: [], deadline: Date.now() + 20_000, windingDown: false };
+		let answerNew = (_: TurnAnswer) => undefined as void;
+		const held = (work: (turns: GroupTurns) => Promise<unknown>) =>
+			withLease(pool, key, { ttlMs: 20_000 }, (lease) => work(new GroupTurns(database, accountId, Date.now, (sql) => assertLeaseHeld(sql, lease))));
+		const owner = new GroupTurns(database, accountId);
+		await owner.ask(group.id, "first", "f-1");
+		let next: Promise<unknown> = Promise.resolve();
+		await held(async (old) => {
+			await old.take(group.id);
+			await owner.stop(group.id, key, "You stopped the group.");
+			await owner.ask(group.id, "second", "f-2");
+			const started = new Promise<void>((resolve) => {
+				next = held(async (turns) => {
+					await turns.take(group.id);
+					const turn = turns.requestTurn(group.id, member, ask, () => {
+						resolve();
+						return new Promise<TurnAnswer>((answer) => (answerNew = answer));
+					});
+					return (await turn).outcome;
+				});
+			});
+			await started;
+			await expect(old.requestTurn(group.id, member, ask, async () => ({ reply: "from the stopped run" }))).rejects.toThrow("Lost the lease");
+			await expect(old.post(group.id, "event", "from the stopped run")).rejects.toThrow("Lost the lease");
+			await expect(old.take(group.id)).rejects.toThrow("Lost the lease");
+		});
+		answerNew({ reply: "from the new run" });
+		expect(await next).toBe("sent");
+		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["first", "You stopped the group.", "second", "from the new run"]);
+	}, 60_000);
+
+	const during = (query: string, work: () => Promise<unknown>): Database => {
+		const database = scopedDatabase(pool);
+		return {
+			...database,
+			account: (accountId, use) =>
+				database.account(accountId, (sql) =>
+					use({
+						...sql,
+						query: async <Row extends object>(text: string, values?: readonly SqlValue[]) => {
+							const result = await sql.query<Row>(text, values);
+							if (text.startsWith(query)) await work();
+							return result;
+						},
+					}),
+				),
+		};
+	};
+
+	it("stops while another tab sends the same waiting message again", async () => {
+		const { accountId, client, bots } = await team(["Abe", "Bo"]);
+		const group = await groupOf(client, "Resent", bots.map((bot) => bot.id));
+		const owner = new GroupTurns(scopedDatabase(pool), accountId);
+		await owner.ask(group.id, "go", "again-1");
+		let resent: Promise<void> = Promise.resolve();
+		const stopping = during("UPDATE group_messages SET waiting = false", async () => {
+			resent = owner.ask(group.id, "go", "again-1");
+			resent.catch(() => undefined);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await new GroupTurns(stopping, accountId).stop(group.id, `group:${group.id}`, "You stopped the group.");
+		await resent;
+		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["go", "You stopped the group."]);
+		expect(await owner.waiting(group.id)).toBe(false);
+	}, 60_000);
+
+	it("leaves a run alone that starts while a Stop finds nothing to stop", async () => {
+		const { accountId, client, bots } = await team(["Cal", "Dee"]);
+		const group = await groupOf(client, "Idle", bots.map((bot) => bot.id));
+		const key = `group:${group.id}`;
+		const owner = new GroupTurns(scopedDatabase(pool), accountId);
+		const ask = { since: 0, peers: [], deadline: Date.now() + 20_000, windingDown: false };
+		let answer = (_: TurnAnswer) => undefined as void;
+		let run: Promise<unknown> = Promise.resolve();
+		const stopping = during("DELETE FROM leases", async () => {
+			await owner.ask(group.id, "new question", "idle-1");
+			await new Promise<void>((asked) => {
+				run = withLease(pool, key, { ttlMs: 20_000 }, async (lease) => {
+					const turns = new GroupTurns(scopedDatabase(pool), accountId, Date.now, (sql) => assertLeaseHeld(sql, lease));
+					await turns.take(group.id);
+					return (await turns.requestTurn(group.id, bots[0]!.id, ask, () => (asked(), new Promise<TurnAnswer>((resolve) => (answer = resolve))))).outcome;
+				});
+			});
+		});
+		await new GroupTurns(stopping, accountId).stop(group.id, key, "You stopped the group.");
+		answer({ reply: "here" });
+		expect(await run).toBe("sent");
+		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["new question", "here"]);
+	}, 60_000);
+
+	it("says which bot could not answer, and goes on with the next", async () => {
+		const { socket, said, submit } = await openGroup(["Sol", "Tess"], "Broken");
+		await script({ forBot: { Sol: [{ error: "bad key", status: 401 }], Tess: ["I can."] } });
+		submit("@everyone who can?", "r-broken-1");
+		await expect
+			.poll(said, { timeout: 60_000 })
+			.toEqual(["user: @everyone who can?", "event: Sol could not answer. Try again, or choose another model in its settings.", "Tess: I can."]);
+		socket.ws.close();
 	}, 90_000);
 
 	it("keeps the files the owner attaches in a group: shown on their message, read by the members, left out of the preview", async () => {

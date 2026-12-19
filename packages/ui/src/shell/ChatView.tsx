@@ -1,5 +1,6 @@
 import { useMoment } from "../framework/hooks.ts";
-import { useBots, useConversation } from "../client/store.ts";
+import { deskKey } from "../client/drafts.ts";
+import { useBots, useConversation, useUploading } from "../client/store.ts";
 import { Thread } from "../features/chat/Thread.tsx";
 import { ExchangeHeader, ExchangeSheet } from "../features/chat/Exchange.tsx";
 import { PinnedMenu } from "../features/chat/PinnedMenu.tsx";
@@ -20,7 +21,7 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 	const target = useMemo(() => ({ botId: bot.id }), [bot.id]);
 	const view = useConversation(target);
 	const [isTyping, onType] = useMoment();
-	const [isUploading, setUploading] = useState(false);
+	const isUploading = useUploading(deskKey(target)).length > 0;
 	const [reaction, react] = useAvatarReaction();
 	const exchange = useViewParam("exchange");
 	const routineParam = useViewParam("routine");
@@ -96,7 +97,6 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 				name={bot.name}
 				botId={bot.id}
 				onType={onType}
-				onUploading={setUploading}
 				onReact={react}
 				extraActions={runActions}
 				cover={

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onShareSent, sharedText, takeDraftFor } from "../src/framework/share.ts";
+import { sharedText } from "../src/framework/share.ts";
 
 describe("share", () => {
 	it("joins a share's title, text and link, without repeating a link the text already holds", () => {
@@ -11,10 +11,5 @@ describe("share", () => {
 		);
 		expect(sharedText(new URLSearchParams({ title: " ", text: "" }))).toBeUndefined();
 		expect(sharedText(new URLSearchParams({ text: "x".repeat(9_000) }))).toHaveLength(8_000);
-	});
-	it("has nothing waiting for a bot that was not picked", () => {
-		expect(takeDraftFor("finley")).toBeUndefined();
-		const off = onShareSent(() => undefined);
-		off();
 	});
 });

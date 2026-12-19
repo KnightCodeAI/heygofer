@@ -18,8 +18,10 @@ import {
 	resolveInboxItem,
 	createBotHost,
 	groupView,
+	answerGroup,
+	postToGroup,
+	stopGroup,
 	ownerPresence,
-	runGroup,
 	createBotRunner,
 	accountConnectors,
 	gateContext,
@@ -471,12 +473,14 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					const group = await database.account(principal.accountId, (sql) => groupOf(sql, principal.accountId, groupId));
 					return group && groupView(groupsConfig, principal.accountId, groupId, undefined, Number.MAX_SAFE_INTEGER);
 				},
-				submit: async (principal, groupId, text, attachments) => {
+				submit: async (principal, groupId, text, requestId, attachments) => {
 					const posted = attachments?.length
 						? await withAttachedFiles(files, principal.accountId, text, attachments, false)
 						: text;
-					await runGroup(groupsConfig, principal.accountId, groupId, text, typeof posted === "string" ? posted : text);
+					await postToGroup(groupsConfig, principal.accountId, groupId, typeof posted === "string" ? posted : text, requestId);
+					void answerGroup(groupsConfig, principal.accountId, groupId).catch((error: unknown) => console.error(`group ${groupId} run failed`, error));
 				},
+				stop: (principal, groupId) => stopGroup(groupsConfig, principal.accountId, groupId),
 			},
 		},
 	});

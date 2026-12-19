@@ -47,6 +47,21 @@ test("Something else has the bot ask in the owner's words, and the next message 
 	await expect(page.locator(".kb-bubble").filter({ hasText: "Sort my inbox every morning" })).toBeVisible();
 });
 
+test("a chat waits for the answer to Something else while another one is open", async ({ page }) => {
+	await openBlank(page);
+	await page.getByRole("button", { name: "Something else" }).click();
+	const box = page.getByRole("textbox", { name: /message/i }).first();
+	await box.fill("Sort my inbox every morning");
+	await page.getByRole("link", { name: /^Reviewer/ }).first().click();
+	await expect(box).toHaveValue("");
+	await page.getByRole("link", { name: /^Fresh/ }).first().click();
+	await expect(box).toHaveValue("Sort my inbox every morning");
+	await expect(box).toHaveAttribute("placeholder", "Tell Fresh what you'd like help with");
+	await box.press("Enter");
+	await expect(page.locator(".kb-bubble").filter({ hasText: "Sort my inbox every morning" })).toBeVisible();
+	await expect(box).toHaveAttribute("placeholder", "Message Fresh");
+});
+
 test("closing the first question brings back the usual first moves, and it stays closed", async ({ page }) => {
 	await openBlank(page);
 	await page.getByRole("button", { name: "Close question" }).click();
