@@ -68,7 +68,7 @@ async function reconcileLocked(
 	const held = await latestIntegrationAccounts(sql);
 	if (wanted.size === 0 && held.length === 0) return true;
 	const connected = await connections(sql);
-	const accounts = held.filter((row) => connected[row.app_id]?.status === "connected");
+	const accounts = held.filter((row) => row.approved && connected[row.app_id]?.status === "connected");
 	const appOf = new Map(accounts.map((row) => [row.connected_account_id, row.app_id.toLowerCase()]));
 	let ok = true;
 	const have = new Set<string>();
@@ -96,9 +96,11 @@ async function reconcileLocked(
 	return ok;
 }
 
-export async function latestIntegrationAccounts(sql: Sql): Promise<{ connected_account_id: string; app_id: string }[]> {
-	const { rows } = await sql.query<{ connected_account_id: string; app_id: string }>(
-		"SELECT DISTINCT ON (app_id) connected_account_id, app_id FROM integration_accounts WHERE NOT extra ORDER BY app_id, seq DESC",
+export async function latestIntegrationAccounts(
+	sql: Sql,
+): Promise<{ connected_account_id: string; app_id: string; approved: boolean }[]> {
+	const { rows } = await sql.query<{ connected_account_id: string; app_id: string; approved: boolean }>(
+		"SELECT DISTINCT ON (app_id) connected_account_id, app_id, approved FROM integration_accounts WHERE NOT extra AND (approved OR state_until > now()) ORDER BY app_id, seq DESC",
 	);
 	return rows;
 }

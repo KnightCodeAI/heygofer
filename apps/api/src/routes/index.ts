@@ -78,6 +78,8 @@ import { THREAD_HANDLERS } from "./thread.ts";
 import type { BrowserResult } from "@heygofer/core/computers";
 import { SETTINGS_HANDLERS } from "./settings.ts";
 
+export { appToolsChanged } from "./connector.ts";
+
 export const localModelsConfig = (deps: RouteDependencies): LocalModelsConfig => ({
 	pool: deps.pool,
 	database: deps.database,

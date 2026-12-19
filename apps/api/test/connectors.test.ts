@@ -8,7 +8,7 @@ import pg from "pg";
 import { OutcomeUnknown } from "@heygofer/core/actions";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
-import { COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
+import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 import { MCP_TEST_TOKEN, PANEL_HTML, startMcpServer } from "./support/mcp-emulator.ts";
 import { startOAuthMcpServer } from "./support/mcp-oauth-emulator.ts";
 import { ComposioClient } from "@heygofer/adapters/providers/integration/composio";
@@ -22,6 +22,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	let api: Awaited<ReturnType<typeof startOpenApi>>;
 	let graph: Awaited<ReturnType<typeof startGraphql>>;
 	let legacy: Awaited<ReturnType<typeof startLegacySse>>;
+	let firstApi: Awaited<ReturnType<ApiHarness["start"]>>["api"];
 	let front = "";
 	let other = "";
 	let provider: ComposioClient;
@@ -42,7 +43,9 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			allowPrivate: [new URL(mcp.url).host, new URL(oauth.origin).host, new URL(closedOauth.origin).host, new URL(api.url).host, new URL(graph.url).host, new URL(legacy.url).host],
 			sandboxOrigin: sandbox,
 		};
-		front = (await harness.start({ idleMs: 30_000, connectors })).base;
+		const started = await harness.start({ idleMs: 30_000, connectors });
+		front = started.base;
+		firstApi = started.api;
 		other = (await harness.start({ idleMs: 30_000, connectors })).base;
 	}, 180_000);
 
@@ -64,7 +67,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			"SELECT connected_account_id AS id, app_id FROM integration_accounts WHERE account_id = $1 ORDER BY seq",
 			[accountId],
 		);
-	const allow = (authorizeUrl: string) => fetch(`${authorizeUrl}&allow=1`, { redirect: "manual" });
+	const composioFails = (count: number) =>
+		fetch(`${composio.url}/__fail_deletes`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ count }) });
 	const approvalsOf = async (client: Browser, botId: string) =>
 		((await (await client.post("/api/approvals", { botId })).json()) as { approvals: Approval[] }).approvals;
 
@@ -81,7 +85,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	async function gmailBot(name: string, approvals: "never" | "ask" | "auto" = "never") {
 		const account = await accountWithBot(front, name);
 		const started = (await (await account.client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await allow(started.authorizeUrl);
+		await allowApp(account.client, started.authorizeUrl);
 		await catalog(account.client);
 		await account.client.patch(`/api/bots/${account.bot.id}`, { approvals });
 		await account.client.put(`/api/bots/${account.bot.id}/apps`, { appIds: ["gmail"] });
@@ -118,6 +122,99 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		return { result: answered?.tool ?? "", offered: offered?.tools ?? [], card };
 	}
 
+	it("connects a Composio app only for the account that started it, and removes a sign-in someone else finished", async () => {
+		const { client, accountId } = await accountWithBot(front, "Sender");
+		const someone = await accountWithBot(front, "Someone");
+		const nobody = { get: (path: string) => fetch(`${front}${path}`, { redirect: "manual" }) };
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const provided = async () => (await held(accountId)).rows.map((row) => row.id);
+		const problem = (response: Response) => new URL(response.headers.get("location")!).searchParams.get("problem");
+		for (const [who, said] of [
+			[someone.client, /Another HeyGofer account started this sign-in/],
+			[nobody, /not signed in to HeyGofer/],
+		] as const) {
+			const url = await start();
+			const [connection] = (await provided()).slice(-1);
+			expect(problem(await allowApp(who, url))).toMatch(said);
+			expect(await provided()).not.toContain(connection);
+			await expect(provider.connectionStatus(connection!)).rejects.toThrow(/404/);
+			expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+			expect(problem(await allowApp(client, url))).toMatch(/no longer valid/);
+		}
+		const early = await start();
+		const [waiting] = (await provided()).slice(-1);
+		expect(problem(await client.get(new URL(new URL(early).searchParams.get("next")!).pathname))).toMatch(/did not finish/);
+		await expect(provider.connectionStatus(waiting!)).rejects.toThrow(/404/);
+		expect(problem(await allowApp(client, early))).toMatch(/no longer valid/);
+		const raced = await start();
+		const first = client.get(new URL(new URL(raced).searchParams.get("next")!).pathname);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(problem(await allowApp(someone.client, raced))).toMatch(/Another HeyGofer account/);
+		expect(problem(await first)).not.toBeNull();
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
+		const unfinished = await start();
+		await fetch(`${unfinished}&allow=1`, { redirect: "manual" });
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
+		const done = await allowApp(client, unfinished);
+		expect(new URL(done.headers.get("location")!).pathname).toBe("/connectors/gmail");
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBe((await provided()).at(-1));
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+		expect(problem(await allowApp(client, unfinished))).toBeNull();
+		await composioFails(1);
+		expect(problem(await allowApp(someone.client, unfinished))).toMatch(/Another HeyGofer account/);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
+		expect(await provided()).toHaveLength(1);
+		expect(await connectorsOf(harness.processes[0]!, accountId).revokeLeftovers()).toBe(true);
+		expect(await provided()).toEqual([]);
+	}, 90_000);
+
+	it("keeps a connection whose sign-in link is opened again by someone else much later", async () => {
+		const { client, accountId } = await accountWithBot(front, "Keeper");
+		const someone = await accountWithBot(front, "Visitor");
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		await allowApp(client, authorizeUrl);
+		await harness.database.query("UPDATE integration_accounts SET state_until = state_until - interval '11 minutes' WHERE account_id = $1", [accountId]);
+		expect((await allowApp(someone.client, authorizeUrl)).headers.get("location")).toContain("no%20longer%20valid");
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+	}, 60_000);
+
+	it("does not bring a disconnected app back when Composio kept it and the next sign-in is not finished", async () => {
+		const { client, accountId } = await accountWithBot(front, "Goner");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		await allowApp(client, await start());
+		await composioFails(1);
+		await client.delete("/api/connections/gmail");
+		expect((await held(accountId)).rows).toHaveLength(1);
+		await start();
+		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1", [accountId]);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBeUndefined();
+		expect(await connectorsOf(harness.processes[0]!, accountId).revokeLeftovers()).toBe(true);
+		expect((await held(accountId)).rows).toEqual([]);
+	}, 60_000);
+
+	it("connects the app when the older of two open sign-ins is finished", async () => {
+		const { client } = await accountWithBot(front, "Twice");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const first = await start();
+		await start();
+		await allowApp(client, first);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+	}, 60_000);
+
+	it("goes back to the older connection when a new sign-in was never finished", async () => {
+		const { client, accountId } = await accountWithBot(front, "Leaver");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		await allowApp(client, await start());
+		await start();
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND NOT approved", [accountId]);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
+	}, 60_000);
+
 	it("lists Gmail (Composio), Linear and Notion in one catalog; a Composio app connects on Composio's page and is revoked on disconnect", async () => {
 		const { client, accountId } = await accountWithBot(front, "Catalog");
 		const entries = await catalog(client);
@@ -126,7 +223,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(connected.authorizeUrl).toMatch(/\/connect\/ca_\d+\?next=/);
 		expect(connected.entry.connection?.status).toBe("reconnect");
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
-		await allow(connected.authorizeUrl);
+		await allowApp(client, connected.authorizeUrl);
 		expect((await entryOf(otherClient(client), "gmail"))?.connection?.status).toBe("connected");
 		expect((await held(accountId)).rows.map((row) => row.app_id)).toEqual(["gmail"]);
 		await client.delete("/api/connections/gmail");
@@ -139,7 +236,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const connect = async ({ client, accountId }: { client: Browser; accountId: string }) => {
 			await harness.models.script({ reset: true, forText: { [`Friday (${accountId})`]: JSON.stringify({ style }) } });
 			const started = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-			await allow(started.authorizeUrl);
+			await allowApp(client, started.authorizeUrl);
 			expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 		};
 		const styler = await accountWithBot(front, "Styler");
@@ -167,9 +264,9 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	it("disconnects an app even when Composio does not answer, and revokes its connection on a later try", async () => {
 		const { client, accountId } = await accountWithBot(front, "Retry");
 		const connected = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await allow(connected.authorizeUrl);
+		await allowApp(client, connected.authorizeUrl);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
-		await fetch(`${composio.url}/__fail_deletes`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ count: 1 }) });
+		await composioFails(1);
 		await client.delete("/api/connections/gmail");
 		expect((await entryOf(client, "gmail"))?.connection).toBeUndefined();
 		expect((await held(accountId)).rows.map((row) => row.app_id)).toEqual(["gmail"]);
@@ -183,10 +280,10 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	it("revokes an app's older Composio connections once a new sign-in completes", async () => {
 		const { client, accountId } = await accountWithBot(front, "Resign");
 		const first = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await allow(first.authorizeUrl);
+		await allowApp(client, first.authorizeUrl);
 		await client.post("/api/connections/gmail", { skills: false });
 		const third = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await allow(third.authorizeUrl);
+		await allowApp(client, third.authorizeUrl);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
 		expect(third.authorizeUrl).toContain(`/connect/${(await held(accountId)).rows[0]!.id}?`);
@@ -408,7 +505,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	it("turns on an app the owner switched off for the bot when they approve a use_app card, and the bot goes on with the request", async () => {
 		const { client, bot } = await accountWithBot(front, "Borrower");
 		const started = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await allow(started.authorizeUrl);
+		await allowApp(client, started.authorizeUrl);
 		await catalog(client);
 		await expect.poll(async () => ((await (await client.get(`/api/bots/${bot.id}`)).json()) as { appIds?: string[] }).appIds, { timeout: 10_000 }).toContain("gmail");
 		await client.patch(`/api/bots/${bot.id}`, { appIds: [] });
@@ -564,7 +661,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			{ label: "Main", main: true, status: "connected" },
 			{ label: "Personal", main: false, status: "pending" },
 		]);
-		await allow(added.authorizeUrl);
+		await allowApp(client, added.authorizeUrl);
 		expect(((await (await otherClient(client).get("/api/connections/gmail/accounts")).json()) as { accounts: { status: string }[] }).accounts[1]?.status).toBe("connected");
 		expect((await (await client.patch(`/api/connections/gmail/accounts/${(await held(accountId)).rows[0]!.id}`, { label: "Work" })).status)).toBe(200);
 		expect((await client.post("/api/connections/gmail/accounts", { label: "work" })).status).toBe(400);
@@ -770,7 +867,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await provider.deleteConnection(previous);
 		const started = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { entry: CatalogEntry; authorizeUrl: string };
 		expect(started.entry.connection?.status).toBe("reconnect");
-		await allow(started.authorizeUrl);
+		await allowApp(client, started.authorizeUrl);
 		await catalog(client);
 		expect((await turn(client, bot.id, "Profile?", "GMAIL_GET_PROFILE", { user_id: "me" })).result).toContain("owner@example.com");
 	}, 60_000);
@@ -834,7 +931,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	it("revokes the account's Composio connections when it is deleted, and removes its panels", async () => {
 		const { client, accountId } = await accountWithBot(front, "Leaving");
 		const started = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await allow(started.authorizeUrl);
+		await allowApp(client, started.authorizeUrl);
 		const connection = (await held(accountId)).rows[0]!.id;
 		await harness.storage.put(`panels/${accountId}/${"a".repeat(64)}.html`, new TextEncoder().encode("<p>panel</p>"));
 		const report = (await (await client.post("/__dev/delete", { accountId })).json()) as { revoked: { composio: number }; r2Objects: number };
