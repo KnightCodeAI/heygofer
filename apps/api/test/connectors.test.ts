@@ -210,7 +210,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const mine = await start();
 		const sent = await start();
 		const [own, other] = (await held(accountId)).rows.map((row) => row.id);
-		await composioFails(1);
+		await composioFails(2);
 		const finished = allowApp(client, mine);
 		await new Promise((resolve) => setTimeout(resolve, 1_000));
 		const late = await allowApp(client, sent);
@@ -230,6 +230,32 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const again = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
 		await allowApp(client, again.authorizeUrl);
 		await expect(firstApi.connectors(accountId).connectionFor("gmail", "Work")).rejects.toThrow("needs to be reconnected");
+	}, 60_000);
+
+	it("removes an older connection later when Composio does not delete it at once", async () => {
+		const { client, accountId } = await accountWithBot(front, "Older");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		await allowApp(client, await start());
+		const [older] = (await held(accountId)).rows.map((row) => row.id);
+		const next = await start();
+		await composioFails(1);
+		await allowApp(client, next);
+		const queued = () => harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`connector-revoke:${accountId}`]);
+		await expect.poll(async () => (await queued()).rowCount, { timeout: 10_000 }).toBe(1);
+		expect(await connectorsOf(harness.processes[0]!, accountId).revokeLeftovers()).toBe(true);
+		const left = (await held(accountId)).rows.map((row) => row.id);
+		expect(left).toHaveLength(1);
+		expect(left).not.toContain(older);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+	}, 60_000);
+
+	it("asks to connect a second account again once its sign-in has run out", async () => {
+		const { client, accountId } = await gmailBot("Slow");
+		await client.post("/api/connections/gmail/accounts", { label: "Work" });
+		const work = async () => ((await (await client.get("/api/connections/gmail/accounts")).json()) as { accounts: { status: string }[] }).accounts[1]?.status;
+		expect(await work()).toBe("pending");
+		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND extra", [accountId]);
+		expect(await work()).toBe("reconnect");
 	}, 60_000);
 
 	it("goes back to the older connection when a new sign-in was never finished", async () => {
