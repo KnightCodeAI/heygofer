@@ -14,14 +14,19 @@ left no trace in the chat.
 
 - The owner's message is stored first, marked `waiting`, and confirmed only then. Whoever holds the lease takes waiting
   messages before each turn, and looks once more after it lets the lease go, so one that came in between is not missed.
+- A bot is never given a message that still waits: the run has to decide who answers it first.
 - A message is stored once per request id, since the live connection sends an unconfirmed one again.
 - A turn records the last message its member was given (`seen`). The next turn starts after that and not after the
   member's own last message, which can be newer than a question it never saw.
-- Stop deletes the lease. The run checks its lease before each turn and every second during one, on whichever process
-  it is, and then drops the model call. The group reads as stopped at once.
+- Every write of a run checks its lease in the same transaction (`GroupTurns`' guard). Stop deletes the lease, drops the
+  waiting messages, cancels the open turns and says so in one transaction. So nothing is written after a Stop, and a
+  stopped run cannot touch the turns of the next one.
+- The run also checks its lease every second, on whichever process it is, and then drops the model call.
+- After a Stop, a bot that is asked again still sees the question that was stopped, with the Stop after it: "shorter,
+  please" needs it.
 - A member that could not answer is named in the chat, and the next one goes on.
 
 ## Consequences
 
-A run must not write to the group without a lease check before it. A message in a group whose process died waits for the
-next message there.
+A run that writes to the group outside `GroupTurns` would bypass the check. A message that a run took is not answered if
+its process dies; one that still waits is answered with the next message in that group.

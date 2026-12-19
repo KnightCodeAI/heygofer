@@ -1,7 +1,7 @@
 import { type BotMessagesConfig, otherBots, receiveBotMessage, sendBotMessage } from "@heygofer/adapters";
 import { type BotMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@heygofer/core/groups";
 import { hostEntries } from "@heygofer/core/threads";
-import { scopedDatabase } from "@heygofer/db";
+import { assertLeaseHeld, scopedDatabase, withLease } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Entry, Group } from "@heygofer/protocol";
 import pg from "pg";
@@ -185,6 +185,59 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect(said()).toEqual(["user: who takes this?", "event: You stopped the group."]);
 		expect([...(await asked("Una")), ...(await asked("Vik"))]).toEqual([]);
 		socket.ws.close();
+	}, 60_000);
+
+	it("with Auto answer, gives a message sent while the router thinks to one bot, once", async () => {
+		const { client, group, latest, said, submit, socket } = await openGroup(["Wes", "Xan"], "Routed");
+		expect((await client.patch(`/api/groups/${group.id}`, { autoAnswer: true })).ok).toBe(true);
+		await script({ forBot: { "the router": [{ text: "Xan", delayMs: 2_000 }, "Wes"], Xan: ["Answer one."], Wes: ["Answer two."] } });
+		submit("question one", "r-routed-1");
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(true);
+		submit("question two", "r-routed-2");
+		await expect.poll(() => said().filter((line) => line.includes("Answer")), { timeout: 30_000 }).toEqual(["Xan: Answer one.", "Wes: Answer two."]);
+		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(false);
+		const requests = ((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests;
+		const told = (bot: string) => requests.filter((request) => request.bot === bot).map((request) => `${request.user}${request.recent}`);
+		expect(told("Xan")).toEqual([expect.not.stringContaining("question two")]);
+		expect(told("Wes")).toEqual([expect.stringContaining("question two")]);
+		socket.ws.close();
+	}, 60_000);
+
+	it("lets a run that lost the group write nothing more, and leaves the next run's turns alone", async () => {
+		const { accountId, client, bots } = await team(["Yan", "Zoe"]);
+		const group = await groupOf(client, "Fenced", bots.map((bot) => bot.id));
+		const database = scopedDatabase(pool);
+		const key = `group:${group.id}`;
+		const member = bots[0]!.id;
+		const ask = { since: 0, peers: [], deadline: Date.now() + 20_000, windingDown: false };
+		let answerNew = (_: TurnAnswer) => undefined as void;
+		const held = (work: (turns: GroupTurns) => Promise<unknown>) =>
+			withLease(pool, key, { ttlMs: 20_000 }, (lease) => work(new GroupTurns(database, accountId, Date.now, (sql) => assertLeaseHeld(sql, lease))));
+		const owner = new GroupTurns(database, accountId);
+		await owner.ask(group.id, "first", "f-1");
+		let next: Promise<unknown> = Promise.resolve();
+		await held(async (old) => {
+			await old.take(group.id);
+			await owner.stop(group.id, key, "You stopped the group.");
+			await owner.ask(group.id, "second", "f-2");
+			const started = new Promise<void>((resolve) => {
+				next = held(async (turns) => {
+					await turns.take(group.id);
+					const turn = turns.requestTurn(group.id, member, ask, () => {
+						resolve();
+						return new Promise<TurnAnswer>((answer) => (answerNew = answer));
+					});
+					return (await turn).outcome;
+				});
+			});
+			await started;
+			await expect(old.requestTurn(group.id, member, ask, async () => ({ reply: "from the stopped run" }))).rejects.toThrow("Lost the lease");
+			await expect(old.post(group.id, "event", "from the stopped run")).rejects.toThrow("Lost the lease");
+			await expect(old.take(group.id)).rejects.toThrow("Lost the lease");
+		});
+		answerNew({ reply: "from the new run" });
+		expect(await next).toBe("sent");
+		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["first", "You stopped the group.", "second", "from the new run"]);
 	}, 60_000);
 
 	it("says which bot could not answer, and goes on with the next", async () => {

@@ -65,20 +65,34 @@ export class GroupTurns {
 	readonly #database: Database;
 	readonly #accountId: string;
 	readonly #now: () => number;
+	readonly #guard: (sql: Sql) => Promise<void>;
 
-	constructor(database: Database, accountId: string, now: () => number = Date.now) {
+	constructor(
+		database: Database,
+		accountId: string,
+		now: () => number = Date.now,
+		guard: (sql: Sql) => Promise<void> = async () => undefined,
+	) {
 		this.#database = database;
 		this.#accountId = accountId;
 		this.#now = now;
+		this.#guard = guard;
 	}
 
 	#sql<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
 		return this.#database.account(this.#accountId, work);
 	}
 
+	#write<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+		return this.#sql(async (sql) => {
+			await this.#guard(sql);
+			return work(sql);
+		});
+	}
+
 	async post(groupId: string, author: string, text: string): Promise<GroupMessage> {
 		const at = this.#now();
-		const seq = await this.#sql((sql) => addGroupMessage(sql, this.#accountId, groupId, { author, text, at }));
+		const seq = await this.#write((sql) => addGroupMessage(sql, this.#accountId, groupId, { author, text, at }));
 		return { seq: seq!, author, text, at };
 	}
 
@@ -94,26 +108,34 @@ export class GroupTurns {
 		return rows.length > 0;
 	}
 
-	async take(groupId: string): Promise<string[]> {
-		const { rows } = await this.#sql((sql) =>
+	async take(groupId: string): Promise<{ seq: number; text: string }[]> {
+		const { rows } = await this.#write((sql) =>
 			sql.query<{ seq: number; text: string }>(
 				"UPDATE group_messages SET waiting = false WHERE group_id = $1 AND waiting RETURNING seq, text",
 				[groupId],
 			),
 		);
-		return rows.sort((a, b) => a.seq - b.seq).map((row) => row.text);
+		return rows.sort((a, b) => a.seq - b.seq);
 	}
 
-	async cancelAll(groupId: string): Promise<void> {
-		await this.#sql((sql) =>
-			sql.query("UPDATE group_turns SET state = 'cancelled' WHERE group_id = $1 AND state = 'open'", [groupId]),
-		);
+	async stop(groupId: string, leaseKey: string, said: string): Promise<void> {
+		await this.#sql(async (sql) => {
+			const held = await sql.query("DELETE FROM leases WHERE key = $1", [leaseKey]);
+			const waiting = await sql.query("UPDATE group_messages SET waiting = false WHERE group_id = $1 AND waiting", [
+				groupId,
+			]);
+			await sql.query("UPDATE group_turns SET state = 'cancelled' WHERE group_id = $1 AND state = 'open'", [groupId]);
+			if (held.rowCount || waiting.rowCount)
+				await addGroupMessage(sql, this.#accountId, groupId, { author: GROUP_EVENT, text: said, at: this.#now() });
+		});
 	}
 
 	async messages(groupId: string, afterSeq = 0): Promise<GroupMessage[]> {
 		const { rows } = await this.#sql((sql) =>
 			sql.query<{ seq: number; author: string; text: string; at: string }>(
-				"SELECT seq, author, text, at FROM group_messages WHERE group_id = $1 AND seq > $2 ORDER BY seq",
+				`SELECT seq, author, text, at FROM group_messages WHERE group_id = $1 AND seq > $2
+				 AND NOT EXISTS (SELECT 1 FROM group_messages w WHERE w.group_id = $1 AND w.waiting AND w.seq <= group_messages.seq)
+				 ORDER BY seq`,
 				[groupId, afterSeq],
 			),
 		);
@@ -122,7 +144,7 @@ export class GroupTurns {
 
 	async issue(groupId: string, member: string, seen: number): Promise<string> {
 		const turnId = `turn_${crypto.randomUUID()}`;
-		await this.#sql(async (sql) => {
+		await this.#write(async (sql) => {
 			await sql.query(
 				"UPDATE group_turns SET state = 'superseded' WHERE group_id = $1 AND member = $2 AND state = 'open'",
 				[groupId, member],
@@ -141,11 +163,23 @@ export class GroupTurns {
 		);
 	}
 
-	async close(turnId: string, state: "answered" | "passed" | "timed_out" | "failed"): Promise<boolean> {
+	async close(turnId: string, state: "passed" | "timed_out" | "failed"): Promise<boolean> {
 		const closed = await this.#sql((sql) =>
 			sql.query("UPDATE group_turns SET state = $1 WHERE turn_id = $2 AND state = 'open'", [state, turnId]),
 		);
 		return closed.rowCount === 1;
+	}
+
+	async #answer(turnId: string, groupId: string, member: string, text: string): Promise<boolean> {
+		return this.#write(async (sql) => {
+			const closed = await sql.query(
+				"UPDATE group_turns SET state = 'answered' WHERE turn_id = $1 AND state = 'open'",
+				[turnId],
+			);
+			if (closed.rowCount !== 1) return false;
+			await addGroupMessage(sql, this.#accountId, groupId, { author: member, text, at: this.#now() });
+			return true;
+		});
 	}
 
 	async requestTurn(
@@ -157,7 +191,8 @@ export class GroupTurns {
 		const { rows } = await this.#sql((sql) =>
 			sql.query<{ seq: number }>(
 				`SELECT COALESCE(
-					(SELECT MAX(seen) FROM group_turns WHERE group_id = $1 AND member = $2 AND state = 'answered'),
+					(SELECT seen FROM group_turns WHERE group_id = $1 AND member = $2 AND state = 'answered'
+						ORDER BY issued_at DESC LIMIT 1),
 					(SELECT MAX(seq) FROM group_messages WHERE group_id = $1 AND author = $2),
 					0) AS seq`,
 				[groupId, member],
@@ -166,7 +201,7 @@ export class GroupTurns {
 		const since = (await this.messages(groupId, Math.max(options.since, rows[0]?.seq ?? 0))).filter(
 			(message) => message.author !== member,
 		);
-		if (since.length === 0) return { outcome: "skipped" };
+		if (!since.some((message) => message.author !== GROUP_EVENT)) return { outcome: "skipped" };
 		const turnId = await this.issue(groupId, member, since.at(-1)!.seq);
 		const timeout = Math.max(0, options.deadline - this.#now());
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -200,8 +235,7 @@ export class GroupTurns {
 		if (answer === "timeout")
 			return { outcome: (await this.close(turnId, "timed_out")) ? "timeout" : "cancelled", turnId };
 		if ("pass" in answer) return { outcome: (await this.close(turnId, "passed")) ? "pass" : "cancelled", turnId };
-		if (!(await this.close(turnId, "answered"))) return { outcome: "cancelled", turnId };
-		await this.post(groupId, member, answer.reply);
+		if (!(await this.#answer(turnId, groupId, member, answer.reply))) return { outcome: "cancelled", turnId };
 		return { outcome: "sent", turnId, ...(answer.handoff ? { handoff: answer.handoff } : {}) };
 	}
 }

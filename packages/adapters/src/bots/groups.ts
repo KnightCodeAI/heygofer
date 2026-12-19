@@ -93,11 +93,7 @@ export async function postToGroup(
 }
 
 export async function stopGroup(config: BotGroupsConfig, accountId: string, groupId: string): Promise<void> {
-	const turns = new GroupTurns(config.database, accountId);
-	const waiting = await turns.take(groupId);
-	const held = await config.pool.query("DELETE FROM leases WHERE key = $1", [leaseKey(groupId)]);
-	await turns.cancelAll(groupId);
-	if (held.rowCount || waiting.length > 0) await turns.post(groupId, GROUP_EVENT, "You stopped the group.");
+	await new GroupTurns(config.database, accountId).stop(groupId, leaseKey(groupId), "You stopped the group.");
 	await groupChanged(config, accountId, groupId);
 }
 
@@ -116,14 +112,14 @@ export async function answerGroup(config: BotGroupsConfig, accountId: string, gr
 				);
 				try {
 					const signal = AbortSignal.any([lease.signal, stopped.signal]);
-					await takeTurns(config, accountId, groupId, turns, lease, signal);
+					await takeTurns(config, accountId, groupId, lease, signal);
 				} finally {
 					clearInterval(watching);
 				}
 			});
 		} catch (error) {
-			if (error instanceof LeaseHeldError || error instanceof LeaseLostError) return;
-			throw error;
+			if (error instanceof LeaseHeldError) return;
+			if (!(error instanceof LeaseLostError)) throw error;
 		}
 		await groupChanged(config, accountId, groupId);
 	}
@@ -150,32 +146,32 @@ async function takeTurns(
 	config: BotGroupsConfig,
 	accountId: string,
 	groupId: string,
-	turns: GroupTurns,
 	lease: HeldLease,
 	signal: AbortSignal,
 ): Promise<void> {
+	const turns = new GroupTurns(config.database, accountId, Date.now, (sql) => assertLeaseHeld(sql, lease));
+	const say = (text: string) => turns.post(groupId, GROUP_EVENT, text);
 	const queue: string[] = [];
 	const addressed = new Set<string>();
 	let present: Awaited<ReturnType<typeof presentMembers>>;
 	let spent = 0;
-	const say = async (text: string) => {
-		await assertLeaseHeld(config.pool, lease);
-		await turns.post(groupId, GROUP_EVENT, text);
-	};
 	for (;;) {
-		await assertLeaseHeld(config.pool, lease);
 		for (const asked of await turns.take(groupId)) {
 			present = await presentMembers(config, accountId, groupId);
 			if (!present) return;
 			await groupChanged(config, accountId, groupId);
 			const { group, names, members } = present;
-			const { text } = splitAttachments(asked);
+			const { text } = splitAttachments(asked.text);
 			let called = addressees(text, members, group.leadId);
 			if (called.length === 0)
 				await say("Nobody here can answer now: each bot is paused, archived or at its usage cap.");
 			if (/@/.test(text)) for (const id of called) addressed.add(id);
 			if (group.autoAnswer && namedIn(text, members).length === 0 && members.length > 1) {
-				const picked = await pickAnswerer(config, accountId, groupId, group.leadId, members, names, text);
+				const picked = await pickAnswerer(config, accountId, groupId, group.leadId, members, names, {
+					text,
+					seq: asked.seq,
+					signal,
+				});
 				if (picked) {
 					called = [picked];
 					addressed.add(picked);
@@ -236,7 +232,7 @@ async function pickAnswerer(
 	leadId: string,
 	members: readonly { id: string; name: string }[],
 	names: ReadonlyMap<string, string>,
-	text: string,
+	asked: { text: string; seq: number; signal: AbortSignal },
 ): Promise<string | undefined> {
 	try {
 		const { route, model, history } = await config.database.account(accountId, async (sql) => {
@@ -247,22 +243,22 @@ async function pickAnswerer(
 			}
 			const judge = (await new AccountState(sql, accountId).profile()).helperModels.groupJudge;
 			const { rows } = await sql.query<{ author: string; text: string }>(
-				"SELECT author, text FROM group_messages WHERE group_id = $1 AND author <> $2 ORDER BY seq DESC LIMIT $3",
-				[groupId, GROUP_EVENT, ROUTE_CONTEXT + 1],
+				"SELECT author, text FROM group_messages WHERE group_id = $1 AND author <> $2 AND seq < $3 ORDER BY seq DESC LIMIT $4",
+				[groupId, GROUP_EVENT, asked.seq, ROUTE_CONTEXT],
 			);
 			const history = rows.reverse().map((row) => ({ ...row, text: splitAttachments(row.text).text }));
 			return { route, model: judge ?? (await botModel(sql, leadId)), history };
 		});
 		if (!model) return undefined;
-		const recent = history.slice(0, -1).map((row) => ({
+		const recent = history.map((row) => ({
 			author: row.author === "user" ? "Owner" : (names.get(row.author) ?? row.author),
 			text: row.text,
 		}));
-		const { system, user } = routePrompt(route, recent, text);
+		const { system, user } = routePrompt(route, recent, asked.text);
 		const helper = modelHelper(countedModels(config, accountId, leadId, { helper: true, routineId: null }), model);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const answer = await Promise.race([
-			helper(system, user),
+			helper(system, user, asked.signal),
 			new Promise<string>((resolve) => (timer = setTimeout(() => resolve("LEAD"), ROUTE_MS))),
 		]).finally(() => clearTimeout(timer));
 		return routedMember(answer, route);
