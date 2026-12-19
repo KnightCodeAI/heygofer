@@ -9,7 +9,11 @@ export async function botsToRecover(pool: pg.Pool, limit = 100): Promise<{ botId
 			 WHERE s.storage_key LIKE 'bot:%'
 			   AND EXISTS (SELECT 1 FROM durable_tasks t WHERE t.storage_key = s.storage_key AND t.status <> 'terminal')
 			   AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.key = s.storage_key AND l.expires_at > clock_timestamp())
-			 ORDER BY s.storage_key LIMIT $1`,
+			 UNION
+			 SELECT 'bot:' || i.bot_id, i.account_id FROM bot_inputs i
+			 WHERE i.created_at BETWEEN now() - interval '10 minutes' AND now() - interval '1 minute'
+			   AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.key = 'bot:' || i.bot_id AND l.expires_at > clock_timestamp())
+			 ORDER BY storage_key LIMIT $1`,
 			[limit],
 		),
 	);

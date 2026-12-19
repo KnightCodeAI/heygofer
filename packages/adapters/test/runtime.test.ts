@@ -17,6 +17,8 @@ import {
 	type Wake,
 } from "@knightcode/durable";
 import { obj } from "@knightcode/schema";
+import { addHostEntry, hostEntry } from "@heygofer/core/threads";
+import type { Sql } from "@heygofer/ports";
 import { asSystem, inAccount, openFanout, type Fanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import pg from "pg";
@@ -178,6 +180,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(kinds).toEqual(["knightcode.user", "knightcode.assistant", "knightcode.user", "knightcode.assistant"]);
 		expect(JSON.parse(asks[1]!)).toEqual(["user", "assistant", "user"]);
 		await wakeRun(running.pool, running.runner, ACCOUNT, "steered", { requestId: "m2", content: "and second" });
+		await expect.poll(() => stored(running.pool, "m2"), { timeout: 10_000 }).toBe(0);
 		const again = await running.runner.wake("steered", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
 			return (await entriesOf(bot)).filter((entry) => entry.kind === "knightcode.user").length;
@@ -271,6 +274,50 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		logged.mockRestore();
 		expect(failures).toBe(-1);
 	}, 30_000);
+
+	it("offers Retry again when another run took the bot first, and takes what was stored after it", async () => {
+		const world = botWorld();
+		let release!: () => void;
+		const holding = new Promise<void>((resolve) => (release = resolve));
+		world.faux.setResponses([
+			async () => (await holding, fauxAssistantMessage([fauxText("done")])),
+			fauxAssistantMessage([fauxText("that too")]),
+		]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await asSystem(pool, "test", async (db) => {
+			await db.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [ACCOUNT]);
+			await db.query(
+				"INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('retried', $1, 'Bot', '', 0)",
+				[ACCOUNT],
+			);
+		});
+		await inAccount(pool, ACCOUNT, (db) =>
+			addHostEntry(db as Sql, ACCOUNT, "retried", { kind: "event", id: "failed-1", text: "It failed.", createdAt: 1 }),
+		);
+		await wakeRun(pool, runner, ACCOUNT, "retried", { requestId: "r-1", content: "a routine's run" });
+		await expect.poll(() => stored(pool, "r-1"), { timeout: 10_000 }).toBe(0);
+		await wakeRun(pool, runner, ACCOUNT, "retried", { kind: "retry", requestId: "retry:failed-1" });
+		await wakeRun(pool, runner, ACCOUNT, "retried", { requestId: "r-2", content: "and this" });
+		await expect.poll(() => stored(pool, "r-2"), { timeout: 10_000 }).toBe(0);
+		release();
+		expect(await inAccount(pool, ACCOUNT, (db) => hostEntry(db as Sql, "retried", "failed-1"))).toMatchObject({
+			retry: true,
+		});
+	}, 30_000);
+
+	it("recovers a bot whose stored input was not taken for a minute, and gives up on one after ten", async () => {
+		const { pool } = await startProcess(botWorld());
+		await inAccount(pool, ACCOUNT, (db) =>
+			db.query(
+				`INSERT INTO bot_inputs (id, account_id, bot_id, input, created_at)
+				 SELECT 'w-' || minutes, $1, 'waits-' || minutes, '{}', now() - minutes * interval '1 minute' FROM unnest(ARRAY[0, 2, 20]) minutes`,
+				[ACCOUNT],
+			),
+		);
+		const found = (await botsToRecover(pool)).map((bot) => bot.botId).filter((id) => id.startsWith("waits-"));
+		await inAccount(pool, ACCOUNT, (db) => db.query("DELETE FROM bot_inputs WHERE bot_id LIKE 'waits-%'"));
+		expect(found).toEqual(["waits-2"]);
+	});
 
 	it("does not open a bot of a deleted account, and leaves nothing behind for it", async () => {
 		const { pool, runner } = await startProcess(botWorld());

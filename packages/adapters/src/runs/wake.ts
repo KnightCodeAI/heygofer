@@ -3,7 +3,7 @@ import type { Grant } from "@heygofer/protocol";
 import { type AgentChange, ConversationBusy, type InputEntry, LiveDoc, type UserInput } from "@knightcode/durable";
 import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
-import { addHostEntry, HANDOVER_EVENT, type RoutineRunShown } from "@heygofer/core/threads";
+import { addHostEntry, HANDOVER_EVENT, hostEntry, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
@@ -162,6 +162,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		else if (input.kind === "retry")
 			await root.submit({ type: "continue", requestId: input.requestId }, context).catch((error: unknown) => {
 				if (!(error instanceof ConversationBusy)) throw error;
+				return offerRetryAgain(pool, bot, input.requestId.slice("retry:".length));
 			});
 		else if (input.kind === "note")
 			await root.submit(
@@ -179,6 +180,14 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
 	}
 	return taken;
+}
+
+async function offerRetryAgain(pool: pg.Pool, { accountId, botId }: RunningBot, entryId: string): Promise<void> {
+	await inAccount(pool, accountId, async (db) => {
+		const entry = await hostEntry(db as Sql, botId, entryId);
+		if (entry?.kind === "event") await addHostEntry(db as Sql, accountId, botId, { ...entry, retry: true });
+	});
+	await publish(pool, { topic: topics.botCards(botId) });
 }
 
 async function submitInput(

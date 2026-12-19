@@ -163,7 +163,13 @@ export function botNudges(config: BotNudgesConfig, accountId: string, botId: str
 
 async function queueAndWake(config: BotNudgesConfig, accountId: string, botId: string, input: BotInput): Promise<void> {
 	await config.database.account(accountId, (sql) => queueInput(sql, accountId, botId, input));
-	await wakeBot(config.pool, config.runner(), accountId, botId);
+	wakeFromTool(config, accountId, botId);
+}
+
+function wakeFromTool(config: BotNudgesConfig, accountId: string, botId: string): void {
+	void wakeBot(config.pool, config.runner(), accountId, botId).catch((error: unknown) =>
+		console.error(`bot ${botId}: could not take what its preparation stored`, error),
+	);
 }
 
 async function attention(
@@ -284,7 +290,7 @@ async function startTask(
 		return true;
 	});
 	if (!started) return "exists";
-	await wakeBot(config.pool, config.runner(), accountId, botId);
+	wakeFromTool(config, accountId, botId);
 	return "started";
 }
 

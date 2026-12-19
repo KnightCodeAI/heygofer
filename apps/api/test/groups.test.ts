@@ -100,6 +100,23 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect(seen).toEqual(["how far are we?"]);
 	}, 60_000);
 
+	it("gives a member at most the newest 100 messages, and ends its model call when its time is up", async () => {
+		const { client, accountId, bots } = await team(["Moe", "Ned"]);
+		const group = await groupOf(client, "Long", bots.map((bot) => bot.id));
+		const turns = new GroupTurns(scopedDatabase(pool), accountId);
+		for (let index = 1; index <= 105; index++) await turns.post(group.id, "user", `message ${index}`);
+		let given: string[] = [];
+		let ended = false;
+		const asked = await turns.requestTurn(group.id, bots[0]!.id, { since: 0, peers: [], deadline: Date.now() + 100, windingDown: false }, (_member, request) => {
+			given = request.since.map((message) => message.text);
+			request.signal!.addEventListener("abort", () => (ended = true));
+			return new Promise<TurnAnswer>(() => undefined);
+		});
+		expect(asked.outcome).toBe("timeout");
+		expect([given.length, given[0], given.at(-1)]).toEqual([100, "message 6", "message 105"]);
+		expect(ended).toBe(true);
+	}, 60_000);
+
 	it("lists a group with no messages without a preview", async () => {
 		const { client, bots } = await team(["Quill", "Rook"]);
 		const group = await groupOf(client, "Quiet", bots.map((bot) => bot.id));
@@ -300,12 +317,13 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		let run: Promise<unknown> = Promise.resolve();
 		const stopping = during("DELETE FROM leases", async () => {
 			await owner.ask(group.id, "new question", "idle-1");
-			await new Promise<void>((asked) => {
+			await new Promise<void>((asked, failed) => {
 				run = withLease(pool, key, { ttlMs: 20_000 }, async (lease) => {
 					const turns = new GroupTurns(scopedDatabase(pool), accountId, Date.now, (sql) => assertLeaseHeld(sql, lease));
 					await turns.take(group.id);
 					return (await turns.requestTurn(group.id, bots[0]!.id, ask, () => (asked(), new Promise<TurnAnswer>((resolve) => (answer = resolve))))).outcome;
 				});
+				run.catch(failed);
 			});
 		});
 		await new GroupTurns(stopping, accountId).stop(group.id, key, "You stopped the group.");

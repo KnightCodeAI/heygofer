@@ -15,7 +15,8 @@ export function modelHelper(models: Models, ref: ModelRef): Helper {
 			{ systemPrompt: system, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
 			signal ? { signal } : {},
 		);
-		if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the memory model failed");
+		if (reply.stopReason === "error" || reply.stopReason === "aborted")
+			throw new Error(reply.errorMessage ?? "the memory model failed");
 		return reply.content
 			.filter((block) => block.type === "text")
 			.map((block) => block.text)
