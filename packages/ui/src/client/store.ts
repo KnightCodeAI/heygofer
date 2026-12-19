@@ -15,7 +15,7 @@ import {
 } from "react";
 import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, stepScreen } from "./cursor.ts";
 import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
-import { ThreadSocket, type ThreadTarget } from "./socket.ts";
+import { threadKey, ThreadSocket, type ThreadTarget } from "./socket.ts";
 
 type Entry = { data?: unknown; error?: Error; pending?: Promise<void>; loader?: () => Promise<unknown> };
 
@@ -32,6 +32,11 @@ export class BotsStore {
 	private readonly entries = new Map<string, Entry>();
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
+
+	stop(target: ThreadTarget): void {
+		this.desks.stopPending(threadKey(target));
+		this.socket.stop(target);
+	}
 
 	constructor(api: ApiClient, socket: ThreadSocket) {
 		this.api = api;

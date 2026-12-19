@@ -9,7 +9,15 @@ export interface ChatDraft {
 	setup?: boolean;
 }
 
-export type WaitingRow = { id: string; text: string; at: number; seen?: string; seenAt?: number; stored?: boolean };
+export type WaitingRow = {
+	id: string;
+	text: string;
+	at: number;
+	seen?: string;
+	seenAt?: number;
+	stored?: boolean;
+	stopped?: boolean;
+};
 
 export interface ChatDesk {
 	draft: ChatDraft;
@@ -47,7 +55,20 @@ export class ChatDesks {
 	}
 
 	forgetPending(chat: string): void {
-		for (const key of this.desks.keys()) if (key === chat || key.startsWith(`${chat}:`)) this.pending(key, () => NONE);
+		for (const key of this.keysOf(chat)) this.pending(key, () => NONE);
+	}
+
+	stopPending(chat: string): void {
+		for (const key of this.keysOf(chat))
+			this.pending(key, (rows) => rows.map((row) => ({ ...row, stopped: true as const })));
+	}
+
+	giveBack(key: string, dropped: readonly WaitingRow[]): void {
+		const ids = new Set(dropped.map((row) => row.id));
+		const rows = (this.read(key).pending ?? NONE).filter((row) => ids.has(row.id));
+		if (rows.length === 0) return;
+		this.pending(key, (now) => now.filter((row) => !ids.has(row.id)));
+		this.putBack(key, { text: rows.map((row) => row.text).join("\n"), files: [] });
 	}
 
 	async whileUploading<T>(key: string, names: readonly string[], work: () => Promise<T>): Promise<T> {
@@ -76,6 +97,10 @@ export class ChatDesks {
 		return [...this.desks.values()].some(
 			({ draft }) => draft.text.trim() !== "" || draft.files.length > 0 || draft.paste !== undefined,
 		);
+	}
+
+	private keysOf(chat: string): string[] {
+		return [...this.desks.keys()].filter((key) => key === chat || key.startsWith(`${chat}:`));
 	}
 
 	private write(key: string, desk: ChatDesk): void {

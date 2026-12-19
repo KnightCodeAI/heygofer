@@ -1,7 +1,7 @@
 import type { Entry } from "@heygofer/protocol";
 import { expect, it } from "vitest";
 import { ChatDesks, deskKey } from "../src/client/drafts.ts";
-import { lastSeen, stillWaiting } from "../src/features/chat/waiting.ts";
+import { droppedByStop, lastSeen, stillWaiting } from "../src/features/chat/waiting.ts";
 
 const mine = (id: string, sentAs?: string, text = id): Entry => ({
 	kind: "message",
@@ -12,7 +12,10 @@ const mine = (id: string, sentAs?: string, text = id): Entry => ({
 	...(sentAs ? { sentAs } : {}),
 });
 const reply = (id: string): Entry => ({ kind: "message", id, role: "assistant", text: id, createdAt: 0 });
-const row = (id: string, more: { seen?: string; seenAt?: number; stored?: boolean; text?: string } = {}) => ({
+const row = (
+	id: string,
+	more: { seen?: string; seenAt?: number; stored?: boolean; stopped?: boolean; text?: string } = {},
+) => ({
 	id,
 	text: id,
 	at: 0,
@@ -78,4 +81,27 @@ it("takes the last settled entry as seen", () => {
 		seenAt: 0,
 	});
 	expect(lastSeen(undefined)).toEqual({});
+});
+
+it("puts what Stop dropped back in the box of its own chat, once the bot has stopped", () => {
+	const desks = new ChatDesks();
+	const [chat, weekly, other] = [
+		deskKey({ botId: "ana" }),
+		deskKey({ botId: "ana" }, "weekly"),
+		deskKey({ botId: "bo" }),
+	];
+	desks.draft(chat, () => ({ text: "half a thought" }));
+	desks.pending(chat, () => [row("took"), row("a", { stored: true }), row("b", { stored: true })]);
+	for (const key of [weekly, other]) desks.pending(key, () => [row("c", { stored: true })]);
+	desks.stopPending(chat);
+	const rows = desks.read(chat).pending!;
+	const now = [mine("m1", "took")];
+	expect(droppedByStop(now, true, rows)).toEqual([]);
+	expect(stillWaiting(now, true, rows).map((one) => one.id)).toEqual(["a", "b"]);
+	expect(stillWaiting(now, false, rows)).toEqual([]);
+	desks.giveBack(chat, droppedByStop(now, false, rows));
+	desks.giveBack(chat, droppedByStop(now, false, rows));
+	expect(desks.read(chat).draft.text).toBe("a\nb\nhalf a thought");
+	expect(droppedByStop([], false, desks.read(weekly).pending!).map((one) => one.id)).toEqual(["c"]);
+	expect(droppedByStop([], false, desks.read(other).pending!)).toEqual([]);
 });

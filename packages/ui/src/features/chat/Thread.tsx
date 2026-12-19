@@ -38,7 +38,7 @@ import { ChatNotice, useChatNotice } from "./ChatNotice.tsx";
 import { BUILT_IN_COMMANDS, commandWords } from "./commands.ts";
 import { Composer, type Draft, type Suggestion } from "./Composer.tsx";
 import type { ChatActions } from "./Message.tsx";
-import { lastSeen, stillWaiting } from "./waiting.ts";
+import { droppedByStop, lastSeen, stillWaiting } from "./waiting.ts";
 import { usePinAction, usePins } from "./PinnedMenu.tsx";
 import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
@@ -348,10 +348,20 @@ export function Thread({
 	const latest = useLatest(view?.entries);
 	const pending = usePending(chatKey) ?? [];
 	const uploading = useUploading(chatKey);
-	const settle = (rows: readonly WaitingRow[]) => stillWaiting(view!.entries, busy ?? view!.running, rows);
+	const working = busy ?? view?.running ?? false;
+	const settle = (rows: readonly WaitingRow[]) => stillWaiting(view!.entries, working, rows);
 	const unconfirmed = view ? settle(pending) : pending.filter((row) => !row.stored);
 	usePromise(
-		async () => store.desks.pending(chatKey, settle),
+		async () => {
+			const dropped = droppedByStop(view!.entries, working, pending);
+			store.desks.giveBack(chatKey, dropped);
+			store.desks.pending(chatKey, settle);
+			if (dropped.length > 0)
+				notify({
+					text: dropped.length === 1 ? "Your waiting message was not read" : "Your waiting messages were not read",
+					detail: "What you wrote is back in the box.",
+				});
+		},
 		view && unconfirmed !== pending ? [pending, view] : null,
 	);
 	const shown: ConversationView | undefined =
@@ -389,11 +399,7 @@ export function Thread({
 							focus={entry}
 							tail={
 								tail ?? (
-									<Working
-										view={view}
-										bot={botId ? bots.get(botId) : undefined}
-										onStop={() => store.socket.stop(target)}
-									/>
+									<Working view={view} bot={botId ? bots.get(botId) : undefined} onStop={() => store.stop(target)} />
 								)
 							}
 							scrollerRef={transcript}
@@ -428,7 +434,7 @@ export function Thread({
 									: error;
 							})
 						}
-						onStop={() => store.socket.stop(target)}
+						onStop={() => store.stop(target)}
 						blocked={pausedBot !== undefined}
 						model={composerModel}
 						mentions={mentions}

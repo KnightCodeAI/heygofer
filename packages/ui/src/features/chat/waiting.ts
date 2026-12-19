@@ -23,6 +23,9 @@ export function lastSeen(entries: readonly Entry[] = []): Pick<WaitingRow, "seen
 	return last ? { seen: last.id, seenAt: last.createdAt } : {};
 }
 
+export const droppedByStop = (entries: readonly Entry[], busy: boolean, rows: readonly WaitingRow[]) =>
+	busy ? [] : rows.filter((row) => row.stopped && row.stored && !arrived(entries, row));
+
 export function stillWaiting(
 	entries: readonly Entry[],
 	busy: boolean,
@@ -30,7 +33,8 @@ export function stillWaiting(
 ): readonly WaitingRow[] {
 	const newest = lastSeen(entries);
 	const done = (row: WaitingRow) =>
-		arrived(entries, row) || (row.stored && (startedOver(entries, row) || (!busy && answeredSince(entries, row))));
+		arrived(entries, row) ||
+		(row.stored && (startedOver(entries, row) || (!busy && (row.stopped || answeredSince(entries, row)))));
 	const kept = rows
 		.map((row) => (row.seen === undefined && newest.seen !== undefined ? { ...row, ...newest } : row))
 		.filter((row) => !done(row));
