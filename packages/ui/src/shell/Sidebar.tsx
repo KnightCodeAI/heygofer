@@ -440,10 +440,18 @@ function AvatarMark({ item }: { item: Item }) {
 	return isGroup(item) ? null : <StarBadge of={item} />;
 }
 
+function ignoreThisRelease(): void {
+	const over = new AbortController();
+	const end = () => over.abort();
+	const { signal } = over;
+	window.addEventListener("pointerup", (release) => (release.preventDefault(), end()), { capture: true, signal });
+	for (const kind of ["pointerdown", "pointercancel"]) window.addEventListener(kind, end, { capture: true, signal });
+	window.addEventListener("blur", end, { signal });
+}
+
 function openOnRightClick(event: MouseEvent, open: (is: boolean) => void): void {
 	event.preventDefault();
-	if (event.buttons !== 0)
-		window.addEventListener("pointerup", (release) => release.preventDefault(), { capture: true, once: true });
+	if (event.buttons !== 0) ignoreThisRelease();
 	open(true);
 }
 

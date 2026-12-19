@@ -35,6 +35,11 @@ export interface ViewExtras {
 	mask?: (text: string) => string;
 }
 
+const sentAsOf = (data: unknown): { sentAs?: string } => {
+	const sentAs = (data as { sentAs?: unknown } | undefined)?.sentAs;
+	return typeof sentAs === "string" ? { sentAs } : {};
+};
+
 const NO_EXTRAS: ViewExtras = { entries: [], reactions: {} };
 
 export const COMPUTER_ALLOWED_NOTE = "The owner allowed you to keep using the computer. Go on with the task.";
@@ -231,6 +236,7 @@ export function project(
 			id: String(entry.id),
 			role: entry.kind === UserEntry.kind ? "user" : "assistant",
 			...(other ? { from: other.from } : {}),
+			...(entry.kind === UserEntry.kind && !other ? sentAsOf(entry.data) : {}),
 			text,
 			createdAt: message.timestamp ?? 0,
 			...(context.replyTo ? { replyTo: context.replyTo } : {}),

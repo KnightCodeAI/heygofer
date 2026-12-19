@@ -28,3 +28,12 @@ for (const [how, button, buttons, key] of [
 		await expect(menu).toHaveCount(0);
 		await expect(tile).toHaveCount(0);
 	});
+
+test("a release the page never saw does not cost the next menu its choice", async ({ page }) => {
+	await page.goto("/bots/analyst?pane=closed");
+	const tile = page.locator(".kb-pin-tile", { hasText: "Reviewer" });
+	await tile.dispatchEvent("contextmenu", { button: 2, buttons: 2 });
+	await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+	const ignored = await page.evaluate(() => !document.body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true })));
+	expect(ignored).toBe(false);
+});

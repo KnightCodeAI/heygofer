@@ -1,6 +1,6 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
-import { type ChatDraft, deskKey, type PendingSends } from "../../client/drafts.ts";
+import { type ChatDraft, deskKey, type WaitingRow } from "../../client/drafts.ts";
 import {
 	BOTS,
 	INBOX,
@@ -38,6 +38,7 @@ import { ChatNotice, useChatNotice } from "./ChatNotice.tsx";
 import { BUILT_IN_COMMANDS, commandWords } from "./commands.ts";
 import { Composer, type Draft, type Suggestion } from "./Composer.tsx";
 import type { ChatActions } from "./Message.tsx";
+import { lastSeen, stillWaiting } from "./waiting.ts";
 import { usePinAction, usePins } from "./PinnedMenu.tsx";
 import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
@@ -59,6 +60,7 @@ export function Thread({
 	onType,
 	onReact,
 	routineId,
+	busy,
 	intro,
 	placeholder,
 	extraActions,
@@ -73,6 +75,7 @@ export function Thread({
 	onType?: () => void;
 	onReact?: (state: AvatarState) => void;
 	routineId?: string;
+	busy?: boolean;
 	intro?: ReactNode;
 	placeholder?: string;
 	extraActions?: Partial<ChatActions>;
@@ -269,21 +272,12 @@ export function Thread({
 
 	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
 		if (text)
-			store.desks.pending(chatKey, (was) => {
-				const waiting = was && unconfirmedSends(latestSent.current, was).length > 0 ? was : undefined;
-				return {
-					after: waiting ? waiting.after : latestSent.current.at(-1)?.id,
-					rows: [...(waiting?.rows ?? []), { id, text, at: Date.now() }],
-				};
-			});
+			store.desks.pending(chatKey, (rows) => [...rows, { id, text, at: Date.now(), ...lastSeen(latest.current) }]);
 		try {
 			await delivered;
-			store.desks.pending(
-				chatKey,
-				(was) => was && { ...was, rows: was.rows.map((row) => (row.id === id ? { ...row, stored: true } : row)) },
-			);
+			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
-			store.desks.pending(chatKey, (was) => was && { ...was, rows: was.rows.filter((row) => row.id !== id) });
+			store.desks.pending(chatKey, (rows) => rows.filter((row) => row.id !== id));
 			throw error;
 		}
 	};
@@ -351,20 +345,14 @@ export function Thread({
 				}}
 			/>
 		) : undefined;
-	const sent: { id: string; text: string }[] = (view?.entries ?? []).flatMap((e) =>
-		e.kind === "message" && e.role === "user" && !e.from ? [{ id: e.id, text: e.text }] : [],
-	);
-	const latestSent = useLatest(sent);
-	const pending = usePending(chatKey);
+	const latest = useLatest(view?.entries);
+	const pending = usePending(chatKey) ?? [];
 	const uploading = useUploading(chatKey);
-	const unconfirmed = !pending
-		? []
-		: view
-			? unconfirmedSends(sent, pending)
-			: pending.rows.filter((row) => !row.stored);
+	const settle = (rows: readonly WaitingRow[]) => stillWaiting(view!.entries, busy ?? view!.running, rows);
+	const unconfirmed = view ? settle(pending) : pending.filter((row) => !row.stored);
 	usePromise(
-		async () => store.desks.pending(chatKey, (now) => (now === pending ? undefined : now)),
-		view && pending && allArrived(sent, pending) ? [pending] : null,
+		async () => store.desks.pending(chatKey, settle),
+		view && unconfirmed !== pending ? [pending, view] : null,
 	);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
@@ -682,15 +670,3 @@ function useMentions(currentBot: string | undefined): Suggestion[] {
 		return list;
 	}, [data, routines, catalog, currentBot]);
 }
-
-const reaches = (sent: readonly { id: string }[], { after }: PendingSends) =>
-	after === undefined || sent.some((message) => message.id === after);
-
-export function unconfirmedSends(sent: readonly { id: string }[], pending: PendingSends): PendingSends["rows"] {
-	if (!reaches(sent, pending)) return pending.rows.filter((row) => !row.stored);
-	const at = pending.after === undefined ? -1 : sent.findIndex((message) => message.id === pending.after);
-	return pending.rows.slice(sent.length - (at + 1));
-}
-
-export const allArrived = (sent: readonly { id: string }[], pending: PendingSends): boolean =>
-	reaches(sent, pending) && unconfirmedSends(sent, pending).length === 0;

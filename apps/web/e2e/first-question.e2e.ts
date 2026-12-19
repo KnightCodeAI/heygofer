@@ -2,7 +2,7 @@ import { defaultSeed } from "@heygofer/protocol";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 
-async function openBlank(page: Page) {
+async function openBlank(page: Page, more = "") {
 	const seed = defaultSeed();
 	const base = seed.bots.find((bot) => bot.id === "inbox")!;
 	seed.bots.push({
@@ -19,7 +19,7 @@ async function openBlank(page: Page) {
 	});
 	const name = `fresh-${Array.from({ length: 8 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("")}`;
 	await page.route(`**/__seed/${name}.json`, (route) => route.fulfill({ json: seed }));
-	await page.goto(`/bots/fresh?seed=${name}`);
+	await page.goto(`/bots/fresh?seed=${name}${more}`);
 }
 
 test("a pick on a new bot's first question is sent as the owner's answer", async ({ page }) => {
@@ -62,6 +62,17 @@ test("a chat waits for the answer to Something else while another one is open", 
 	await box.press("Enter");
 	await expect(page.locator(".kb-bubble").filter({ hasText: "Sort my inbox every morning" })).toBeVisible();
 	await expect(box).toHaveAttribute("placeholder", "Message Fresh");
+});
+
+test("a file on its way locks the first question and answers nothing", async ({ page }) => {
+	await openBlank(page, "&slow=uploadFile:2500");
+	const other = page.getByRole("button", { name: "Something else" });
+	await expect(other).toBeEnabled();
+	await page.locator("input[type=file]").first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+	await page.getByRole("textbox", { name: /message/i }).first().press("Enter");
+	await expect(other).toBeDisabled();
+	await expect(other).toHaveAttribute("aria-pressed", "false");
+	await expect(page.getByText(/Tell me what you'd like help with, in your own words/)).toHaveCount(0);
 });
 
 test("closing the first question brings back the usual first moves, and it stays closed", async ({ page }) => {
