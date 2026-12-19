@@ -81,18 +81,19 @@ export function VoiceCallBar({
 					const waited = new AbortController();
 					const settle = (text: string | undefined) => {
 						waited.abort();
-						waiting.current = undefined;
+						if (waiting.current === turn) waiting.current = undefined;
 						resolve(text);
 					};
 					void delay(ANSWER_WAIT_MS, waited.signal).then(
 						() => settle(undefined),
 						() => undefined,
 					);
-					waiting.current = {
+					const turn = {
 						before: new Set((latest?.entries ?? []).map((entry) => entry.id)),
 						sawRunning: false,
 						resolve: settle,
 					};
+					waiting.current = turn;
 					if (send !== undefined)
 						void sendRef.current(send).catch((error: unknown) => {
 							settle(undefined);
