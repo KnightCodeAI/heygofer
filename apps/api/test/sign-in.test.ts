@@ -2,7 +2,7 @@ import type { OutgoingMail } from "@heygofer/ports";
 import { testServerUrl } from "@heygofer/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { type ApiHarness, browser, linkGitHub, openApiHarness, signInWithGitHub } from "./support/api-harness.ts";
+import { type ApiHarness, browser, consentAtGitHub, linkGitHub, openApiHarness, signInWithGitHub } from "./support/api-harness.ts";
 
 const json = async <T>(response: Response) => (await response.json()) as T;
 
@@ -181,6 +181,41 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		} finally {
 			logged.mockRestore();
 		}
+	});
+
+	it("lets a sign-in's code be used only by the browser that started it", async () => {
+		const challenges = new Map<string, string>();
+		const oauthFetch: typeof fetch = async (url, init) => {
+			if (String(url).endsWith("/access_token")) {
+				const sent = new URLSearchParams(String(init?.body));
+				const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sent.get("code_verifier") ?? ""));
+				if (Buffer.from(digest).toString("base64url") !== challenges.get(sent.get("code")!)) return Response.json({ error: "bad_verification_code" });
+			}
+			return fetch(url, init);
+		};
+		const guarded = (await harness.start({ oauthFetch })).base;
+		const started = async (client: ReturnType<typeof browser>) => {
+			const start = await client.get("/auth/github?next=/");
+			const asked = new URL(start.headers.get("location")!).searchParams;
+			expect(asked.get("code_challenge_method")).toBe("S256");
+			return { start, state: asked.get("state")!, challenge: asked.get("code_challenge")! };
+		};
+		const victim = browser(guarded);
+		const theirs = await started(victim);
+		const back = await consentAtGitHub(theirs.start);
+		challenges.set(back.searchParams.get("code")!, theirs.challenge);
+
+		const thief = browser(guarded);
+		const own = await started(thief);
+		const stolen = await thief.get(`/auth/github/callback?state=${own.state}&code=${back.searchParams.get("code")}`);
+		expect(stolen.headers.get("location")).toBe("/signin?error=state");
+		expect((await thief.get("/api/account")).status).toBe(401);
+		const named = browser(guarded);
+		await started(named);
+		expect((await named.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=state");
+
+		expect((await victim.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/handle?next=%2F");
+		expect((await victim.get("/api/account")).status).toBe(200);
 	});
 
 	it("links a GitHub sign-in to the signed-in account from settings, whatever its email, and never moves one", async () => {

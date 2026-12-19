@@ -9,7 +9,7 @@ import {
 	SignupsClosed,
 } from "./accounts.ts";
 import { issueSession, sessionCookie } from "./session.ts";
-import { cookie, randomToken, safeNext } from "./util.ts";
+import { cookie, randomToken, safeEqual, safeNext, sha256 } from "./util.ts";
 
 export type OAuthProvider = "github" | "google";
 
@@ -65,6 +65,8 @@ function endpoints(config: OAuthConfig, provider: OAuthProvider): Endpoints {
 	};
 }
 
+const stateOf = (verifier: string) => sha256(`sign-in state:${verifier}`);
+
 const callbackUrl = (config: OAuthConfig, provider: OAuthProvider) => `${config.appOrigin}/auth/${provider}/callback`;
 
 export async function startOAuth(
@@ -75,7 +77,8 @@ export async function startOAuth(
 	linkAccountId?: string,
 ): Promise<Redirect> {
 	const endpoint = endpoints(config, provider);
-	const state = randomToken(24);
+	const verifier = randomToken(32);
+	const state = await stateOf(verifier);
 	await db.system("start sign-in", (sql) =>
 		sql.query(
 			"INSERT INTO oauth_states (state, provider, next, created_at, link_account_id) VALUES ($1, $2, $3, $4, $5)",
@@ -87,10 +90,12 @@ export async function startOAuth(
 	url.searchParams.set("redirect_uri", callbackUrl(config, provider));
 	url.searchParams.set("scope", endpoint.scope);
 	url.searchParams.set("state", state);
+	url.searchParams.set("code_challenge", await sha256(verifier));
+	url.searchParams.set("code_challenge_method", "S256");
 	if (provider === "google") url.searchParams.set("response_type", "code");
 	return {
 		location: url.toString(),
-		cookies: [cookie(STATE_COOKIE, state, { path: "/auth", maxAgeSeconds: STATE_TTL_MS / 1000 })],
+		cookies: [cookie(STATE_COOKIE, verifier, { path: "/auth", maxAgeSeconds: STATE_TTL_MS / 1000 })],
 	};
 }
 
@@ -128,6 +133,7 @@ async function readIdentity(
 	config: OAuthConfig,
 	provider: OAuthProvider,
 	code: string,
+	verifier: string,
 ): Promise<ProviderIdentity | "unreachable" | "profile" | "state"> {
 	const endpoint = endpoints(config, provider);
 	const ask = async (url: string, init: RequestInit) => {
@@ -153,6 +159,7 @@ async function readIdentity(
 			client_id: endpoint.clientId,
 			client_secret: endpoint.clientSecret,
 			code,
+			code_verifier: verifier,
 			redirect_uri: callbackUrl(config, provider),
 			grant_type: "authorization_code",
 		}),
@@ -213,8 +220,8 @@ export async function completeOAuth(
 ): Promise<Redirect> {
 	const provider = callback.provider as OAuthProvider;
 	if (provider !== "github" && provider !== "google") return failed("provider");
-	const { state, code } = callback;
-	if (!state || callback.stateCookie !== state) return failed("state");
+	const { state, code, stateCookie: verifier } = callback;
+	if (!state || !verifier || !(await safeEqual(await stateOf(verifier), state))) return failed("state");
 	const { rows } = await db.system("finish sign-in", (sql) =>
 		sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
 			"DELETE FROM oauth_states WHERE state = $1 AND provider = $2 RETURNING next, created_at, link_account_id",
@@ -234,7 +241,7 @@ export async function completeOAuth(
 		return refuse("unreachable");
 	}
 
-	const identity = await readIdentity(config, provider, code);
+	const identity = await readIdentity(config, provider, code, verifier);
 	if (typeof identity === "string") return refuse(identity);
 
 	if (linking) {
