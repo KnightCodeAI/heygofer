@@ -1,6 +1,13 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { Grant } from "@heygofer/protocol";
-import { type AgentChange, ConversationBusy, type InputEntry, LiveDoc, type UserInput } from "@knightcode/durable";
+import {
+	type AgentChange,
+	ConversationBusy,
+	type InputEntry,
+	LiveDoc,
+	UserEntry,
+	type UserInput,
+} from "@knightcode/durable";
 import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, type RoutineRunShown } from "@heygofer/core/threads";
@@ -195,7 +202,7 @@ async function submitInput(
 				content: input.content,
 				requestId: input.requestId,
 				whenBusy: input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
-				...(input.entry ? { entry: input.entry } : {}),
+				entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
 			},
 			context,
 		)

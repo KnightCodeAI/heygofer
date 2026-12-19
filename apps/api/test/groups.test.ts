@@ -141,6 +141,7 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		await expect
 			.poll(said, { timeout: 30_000 })
 			.toEqual(["user: Draft the launch post", `${nova!.id}: Draft is ready.`, "event: Nova handed the next step to Finley", `${finley!.id}: Reviewed: looks good.`]);
+		expect(latest()?.entries[0]).toMatchObject({ role: "user", sentAs: "r-group" });
 		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(false);
 		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups).toEqual([expect.objectContaining({ id: group.id, preview: "Reviewed: looks good." })]);
 		const { rows: used } = (await (await client.post("/api/usage", {})).json()) as { rows: { botId: string; runs: number; inputTokens: number }[] };

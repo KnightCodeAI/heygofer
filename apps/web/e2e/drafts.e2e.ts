@@ -1,4 +1,5 @@
 import { expect, REAL, test } from "./fixtures.ts";
+import { apiOf, script, until } from "./stop-helpers.ts";
 
 test.describe("what is written in a chat stays there", () => {
 	test.skip(REAL, "the fake backend holds the chats and the routines");
@@ -80,4 +81,58 @@ test.describe("what is written in a chat stays there", () => {
 		await expect(page.locator(".kb-composer").getByText("notes.txt")).toBeVisible();
 		await expect(page.locator('[data-ref="chat-notice"]')).toHaveCount(0);
 	});
+});
+
+test("a message that waits for a busy bot stays shown, also after the chat was cleared on another device", async ({ context, page }) => {
+	test.skip(!REAL, "only the real backend keeps a message waiting until the bot takes it");
+	const api = apiOf(context.request);
+	const idle = () => until(async () => !(await api.getHistory({ botId: "reviewer", limit: 500 })).running, "the bot to finish");
+	const work = (text: string, delay: number) => ({ text, delay });
+	await page.addInitScript(() => localStorage.setItem("kb.prefs", JSON.stringify({ waitWhileBusy: true })));
+	await page.goto("/bots/reviewer?pane=closed");
+	const box = page.getByRole("textbox", { name: /Message/ });
+	const bubble = (text: string) => page.locator(".kb-bubble", { hasText: text });
+	const open = (name: string) => page.getByRole("link", { name: new RegExp(`^${name}`) }).first().click();
+	const send = async (text: string) => {
+		await box.fill(text);
+		await box.press("Enter");
+		await expect(bubble(text)).toHaveCount(1);
+	};
+	const staysShown = async (texts: string[]) => {
+		await page.waitForTimeout(2_000);
+		for (const text of texts) await expect(bubble(text)).toHaveCount(1, { timeout: 1 });
+	};
+
+	await script(context.request, { Reviewer: [work("First round done.", 12_000), work("Second round done.", 1_000)] });
+	await send("Start the review");
+	await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+	await send("Then read the tests");
+	await open("Analyst");
+	await expect(page).toHaveURL(/analyst/);
+	await open("Reviewer");
+	await send("And the docs");
+	await staysShown(["Start the review", "Then read the tests", "And the docs"]);
+	await open("Analyst");
+	await expect(page).toHaveURL(/analyst/);
+	await expect.poll(async () => (await api.getHistory({ botId: "reviewer", limit: 500 })).entries.some((entry) => entry.kind === "message" && entry.text === "And the docs"), { timeout: 60_000 }).toBe(true);
+	await idle();
+	const botCloses = 15_000;
+	await page.waitForTimeout(botCloses);
+
+	await api.clearConversation({ botId: "reviewer" });
+	const otherDevice = await context.newPage();
+	await otherDevice.goto("/bots/reviewer?pane=closed");
+	await expect(otherDevice.getByRole("textbox", { name: /Message/ })).toBeVisible();
+	await otherDevice.waitForTimeout(3_000);
+	await expect(otherDevice.locator(".kb-bubble", { hasText: "And the docs" })).toHaveCount(0);
+	await otherDevice.close();
+	await script(context.request, { Reviewer: [work("Third round done.", 12_000), work("Fourth round done.", 1_000)] });
+	await open("Reviewer");
+	await expect(bubble("And the docs")).toHaveCount(0);
+	await send("Start again");
+	await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+	await send("Then the last part");
+	await staysShown(["Start again", "Then the last part"]);
+	await expect(bubble("Fourth round done.")).toBeVisible({ timeout: 60_000 });
+	await staysShown(["Start again", "Then the last part"]);
 });

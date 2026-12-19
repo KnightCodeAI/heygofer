@@ -14,7 +14,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, stepScreen } from "./cursor.ts";
-import { type ChatDraft, ChatDesks, type PendingSends } from "./drafts.ts";
+import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
 import { ThreadSocket, type ThreadTarget } from "./socket.ts";
 
 type Entry = { data?: unknown; error?: Error; pending?: Promise<void>; loader?: () => Promise<unknown> };
@@ -330,7 +330,7 @@ export function useUploading(key: string): string[] {
 	return useSyncExternalStore(desks.subscribe, read, read)?.flat() ?? [];
 }
 
-export function usePending(key: string): PendingSends | undefined {
+export function usePending(key: string): readonly WaitingRow[] | undefined {
 	const { desks } = useStore();
 	const read = () => desks.read(key).pending;
 	return useSyncExternalStore(desks.subscribe, read, read);

@@ -1,41 +1,58 @@
+import type { ConversationView, Entry } from "@heygofer/protocol";
 import { expect, it } from "vitest";
-import { allArrived, unconfirmedSends, withSend } from "../src/features/chat/Thread.tsx";
+import { lastSeen, notArrived, waitingRows } from "../src/features/chat/waiting.ts";
 
-const row = (id: string) => ({ id, text: id, at: 0 });
-const msgs = (...ids: string[]) => ids.map((id) => ({ id }));
+const mine = (id: string, sentAs?: string, text = id): Entry => ({
+	kind: "message",
+	id,
+	role: "user",
+	text,
+	createdAt: 0,
+	...(sentAs ? { sentAs } : {}),
+});
+const reply = (id: string): Entry => ({ kind: "message", id, role: "assistant", text: id, createdAt: 0 });
+const row = (id: string, more: { seen?: string; stored?: boolean; text?: string } = {}) => ({
+	id,
+	text: id,
+	at: 0,
+	...more,
+});
+const view = (entries: Entry[], running = false): ConversationView => ({ entries, running, hasEarlier: false });
+const drawn = (shown: ConversationView | undefined, rows: ReturnType<typeof row>[]) =>
+	waitingRows(shown, rows).map((one) => one.id);
 
-it("confirms sends by the user messages that arrive after the last one at send time", () => {
-	const pending = { after: "m3", rows: [row("a"), row("b")] };
-	expect(unconfirmedSends(msgs("m1", "m2", "m3"), pending)).toHaveLength(2);
-	expect(unconfirmedSends(msgs("m1", "m2", "m3", "n1"), pending)).toEqual([row("b")]);
-	expect(unconfirmedSends(msgs("m2", "m3", "n1"), pending)).toEqual([row("b")]);
-	expect(unconfirmedSends(msgs("m3", "n1", "n2"), pending)).toEqual([]);
-	expect(unconfirmedSends(msgs("m0", "m1", "m2", "m3"), pending)).toHaveLength(2);
-	expect(unconfirmedSends(msgs(), { rows: [row("a")] })).toHaveLength(1);
-	expect(unconfirmedSends(msgs("n1"), { rows: [row("a")] })).toEqual([]);
+it("stops drawing a message once the chat has it, by the id it was sent with", () => {
+	const rows = [row("a", { seen: "m1" }), row("b", { seen: "m1" })];
+	expect(drawn(view([mine("m1")]), rows)).toEqual(["a", "b"]);
+	expect(drawn(view([mine("m1"), mine("m2", "from-the-phone")]), rows)).toEqual(["a", "b"]);
+	expect(drawn(view([mine("m1"), mine("m2", "a")]), rows)).toEqual(["b"]);
+	expect(drawn(view([mine("m1"), mine("m2", "b")]), rows)).toEqual([]);
 });
 
-it("draws only what the server does not have while the view does not reach the last message at send time", () => {
-	const stored = { ...row("a"), stored: true };
-	expect(unconfirmedSends(msgs(), { after: "m3", rows: [stored] })).toEqual([]);
-	expect(unconfirmedSends(msgs(), { after: "m3", rows: [stored, row("b")] })).toEqual([row("b")]);
-	expect(unconfirmedSends(msgs("m3"), { after: "m3", rows: [stored] })).toEqual([stored]);
+it("knows a message from a server that does not say the id by its words, after what was seen", () => {
+	const rows = [row("a", { seen: "m1", text: "yes" })];
+	expect(drawn(view([mine("m1", undefined, "yes")]), rows)).toEqual(["a"]);
+	expect(drawn(view([mine("m1", undefined, "yes"), mine("m2", undefined, "yes")]), rows)).toEqual([]);
 });
 
-it("keeps a queued message through the older view the server sends first when a chat opens again", () => {
-	const queued = { after: "m3", rows: [{ ...row("a"), stored: true }] };
-	expect([msgs("m1"), msgs("m1", "m2"), msgs("m1", "m2", "m3")].map((sent) => allArrived(sent, queued))).toEqual([
-		false,
-		false,
-		false,
-	]);
-	expect(allArrived(msgs("m1", "m2", "m3", "n1"), queued)).toBe(true);
+it("keeps a queued message through the older view the server sends first, and one sent meanwhile", () => {
+	const rows = [row("a", { seen: "m3", stored: true }), row("b", { seen: "m1" })];
+	expect(drawn(undefined, rows)).toEqual(["b"]);
+	expect(drawn(view([mine("m1")]), rows)).toEqual(["b"]);
+	expect(notArrived([mine("m1")], rows)).toEqual(rows);
+	expect(drawn(view([mine("m1"), mine("m2"), mine("m3")], true), rows)).toEqual(["a", "b"]);
 });
 
-it("adds a second send to a queued message that the view does not reach yet", () => {
-	const queued = { after: "m3", rows: [{ ...row("a"), stored: true }] };
-	const both = withSend(msgs("m1"), queued, row("b"));
-	expect(both).toEqual({ after: "m3", rows: [...queued.rows, row("b")] });
-	expect(unconfirmedSends(msgs("m1", "m2", "m3"), both)).toEqual(both.rows);
-	expect(withSend(msgs("m3", "n1"), queued, row("b"))).toEqual({ after: "n1", rows: [row("b")] });
+it("draws a stored message until the bot that was idle takes it, and not once the chat moved on without it", () => {
+	const rows = [row("a", { seen: "r1", stored: true })];
+	expect(drawn(view([mine("m1"), reply("r1")]), rows)).toEqual(["a"]);
+	expect(drawn(view([mine("m1"), reply("r1"), reply("r2")], true), rows)).toEqual(["a"]);
+	expect(drawn(view([mine("m1"), reply("r1"), reply("r2")]), rows)).toEqual([]);
+	expect(drawn(view([]), rows)).toEqual([]);
+	expect(drawn(view([mine("m9")], true), [...rows, row("b", { seen: "m9", stored: true })])).toEqual(["a", "b"]);
+});
+
+it("takes the last settled entry as seen", () => {
+	expect(lastSeen([mine("m1"), { ...reply("streaming"), streaming: true } as Entry])).toBe("m1");
+	expect(lastSeen(undefined)).toBeUndefined();
 });
