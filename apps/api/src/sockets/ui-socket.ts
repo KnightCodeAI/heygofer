@@ -113,6 +113,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 			.then(async () => {
 				if (watched.get(botId) !== watch) return;
 				const frames = upToDate(botId, await framesSince(dependencies.pool, accountId, botId, watch.sent));
+				if (watched.get(botId) !== watch) return;
 				if (frames.length === 0 && watch.sent === undefined && principal) await dependencies.open(principal, botId);
 				for (const frame of frames) {
 					socket.send(frame.frame);

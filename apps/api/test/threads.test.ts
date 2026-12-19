@@ -1,6 +1,6 @@
-import { addCard, decodeEntities, hostEntries } from "@heygofer/core/threads";
+import { addCard, addHostEntry, decodeEntities, hostEntries } from "@heygofer/core/threads";
 import { vaultList } from "@heygofer/core/vault";
-import { scopedDatabase } from "@heygofer/db";
+import { FRAME_WINDOW, publish, scopedDatabase, topics } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import { type Bot, type Card, type ConversationView, type Group, type InboxItem, type PinnedMessage, PINS_MAX } from "@heygofer/protocol";
 import pg from "pg";
@@ -66,6 +66,25 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		expect(view.entries[0]).toMatchObject({ id: `${group.id}-1`, reactions: [{ emoji: "🎉", count: 1, mine: true }] });
 		expect((await client.post(`/api/groups/${group.id}/entries/nowhere/reactions`, { emoji: "🎉" })).status).toBe(404);
 	}, 60_000);
+
+	it("opens a chat in a new tab, and its history, once a bot that stays open has made more changes than are kept", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Talker");
+		await harness.models.script({ forBot: { Talker: ["Here I am."] } });
+		const first = await run(client, bot.id, "Are you there?", "r-long");
+		const note = (view: ConversationView | undefined) => view?.entries.find((entry) => entry.id === "event-count");
+		for (let count = 1; count <= FRAME_WINDOW + 5; count++) {
+			const text = `Change ${count}`;
+			await db().account(accountId, (sql) => addHostEntry(sql, accountId, bot.id, { kind: "event", id: "event-count", text, createdAt: Date.now() }));
+			await publish(pool, { topic: topics.botCards(bot.id) });
+			await expect.poll(() => note(first.view(bot.id)), { timeout: 10_000, interval: 2 }).toMatchObject({ text });
+		}
+		const second = await uiSocket(front, await socketTicket(client));
+		second.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => second.view(bot.id), { timeout: 5_000 }).toEqual(first.view(bot.id));
+		const history = await json<ConversationView>(await client.post(`/api/bots/${bot.id}/history`, {}));
+		expect(history.entries).toEqual(first.view(bot.id)!.entries);
+		for (const socket of [first, second]) socket.ws.close();
+	}, 120_000);
 
 	it("pins messages newest first, once each, up to the limit, and a fresh start clears them", async () => {
 		const { client, bot } = await accountWithBot(front, "Pinner");
