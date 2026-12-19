@@ -4,16 +4,11 @@ import { Dialog } from "../primitives/Dialog.tsx";
 import { deskKey } from "../client/drafts.ts";
 import { useStore } from "../client/store.ts";
 import { navigate } from "../framework/routes.ts";
-import { clearShare } from "../framework/share.ts";
 
 export function SharePicker({ text, bots, onClose }: { text: string; bots: Bot[]; onClose: () => void }) {
 	const { desks } = useStore();
-	const close = () => {
-		clearShare();
-		onClose();
-	};
 	return (
-		<Dialog open onOpenChange={(open) => !open && close()} title="Send to a bot" width={420} dataRef="share-picker">
+		<Dialog open onOpenChange={(open) => !open && onClose()} title="Send to a bot" width={420} dataRef="share-picker">
 			<div className="kb-dialog__body kb-settings">
 				<p className="kb-share__text">{text}</p>
 				{bots.length === 0 ? (
@@ -30,7 +25,7 @@ export function SharePicker({ text, bots, onClose }: { text: string; bots: Bot[]
 										desks.draft(deskKey({ botId: bot.id }), (now) => ({
 											text: now.text ? `${now.text}\n${text}` : text,
 										}));
-										close();
+										onClose();
 									}}
 								>
 									<span className="kb-share__avatar" aria-hidden>

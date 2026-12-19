@@ -6,9 +6,10 @@ export interface ChatDraft {
 	replyTo?: { id: string; text: string };
 	quote?: string;
 	paste?: { text: string; start: number; end: number };
+	setup?: boolean;
 }
 
-export type PendingSends = { after?: string; rows: { id: string; text: string; at: number }[] };
+export type PendingSends = { after?: string; rows: { id: string; text: string; at: number; stored?: boolean }[] };
 
 export interface ChatDesk {
 	draft: ChatDraft;

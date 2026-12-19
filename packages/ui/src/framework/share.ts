@@ -1,7 +1,5 @@
 import { viewParam } from "./routes.ts";
 
-let shared: string | undefined;
-
 export function sharedText(params: URLSearchParams): string | undefined {
 	const [title, text, url] = ["title", "text", "url"].map((name) => (params.get(name) ?? "").trim());
 	const parts = [title, text, url && !text!.includes(url) ? url : ""].filter(Boolean);
@@ -10,7 +8,7 @@ export function sharedText(params: URLSearchParams): string | undefined {
 
 export function takeShareFromLocation(): string | undefined {
 	if (typeof location === "undefined" || location.pathname !== "/share") return undefined;
-	shared = sharedText(
+	const shared = sharedText(
 		new URLSearchParams(
 			["title", "text", "url"].flatMap((name) => {
 				const value = viewParam(name);
@@ -20,8 +18,4 @@ export function takeShareFromLocation(): string | undefined {
 	);
 	history.replaceState(null, "", "/");
 	return shared;
-}
-
-export function clearShare(): void {
-	shared = undefined;
 }

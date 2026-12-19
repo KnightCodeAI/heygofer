@@ -318,6 +318,12 @@ export function useDraft(key: string): [ChatDraft, (change: (draft: ChatDraft) =
 	return [useSyncExternalStore(desks.subscribe, read, read), change];
 }
 
+export function useSetupStep(key: string): boolean {
+	const { desks } = useStore();
+	const read = () => desks.read(key).draft.setup ?? false;
+	return useSyncExternalStore(desks.subscribe, read, read);
+}
+
 export function useUploading(key: string): string[] {
 	const { desks } = useStore();
 	const read = () => desks.read(key).uploading;

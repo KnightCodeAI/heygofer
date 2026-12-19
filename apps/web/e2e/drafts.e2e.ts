@@ -14,7 +14,7 @@ test.describe("what is written in a chat stays there", () => {
 		await open("Analyst");
 		await expect(page).toHaveURL(/analyst/);
 		await expect(box).toHaveValue("");
-		await box.fill("For the analyst");
+		await box.fill("Ask @Rev");
 		await open("Reviewer");
 		await expect(page).toHaveURL(/reviewer/);
 		await expect(box).toHaveValue("Half a thought");
@@ -24,7 +24,28 @@ test.describe("what is written in a chat stays there", () => {
 		await box.press("Enter");
 		await expect(box).toHaveValue("");
 		await open("Analyst");
-		await expect(box).toHaveValue("For the analyst");
+		await expect(box).toHaveValue("Ask @Rev");
+		await expect(page.getByRole("listbox", { name: "Mentions" })).toHaveCount(0);
+	});
+
+	test("a message that arrived does not come back once the chat is cleared", async ({ page }) => {
+		await page.goto("/bots/reviewer?pane=closed");
+		const box = page.getByRole("textbox", { name: /Message/ });
+		const bubble = (text: string) => page.locator(".kb-bubble", { hasText: text });
+		await box.fill("Before the clear");
+		await box.press("Enter");
+		await expect(bubble("Before the clear")).toBeVisible();
+		await expect(page.locator('[data-ref="working"]')).toHaveCount(0);
+		await page.getByRole("link", { name: /^Reviewer/ }).first().click({ button: "right" });
+		await page.getByRole("menuitem", { name: "Clear chat…" }).click();
+		await page.getByRole("button", { name: "Clear chat" }).click();
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(bubble("Before the clear")).toHaveCount(0);
+		await box.fill("After the clear");
+		await box.press("Enter");
+		await expect(bubble("After the clear")).toHaveCount(1);
+		await page.waitForTimeout(1_500);
+		await expect(bubble("After the clear")).toHaveCount(1);
 	});
 
 	test("a message that waits to go out is still shown after another chat was open", async ({ page }) => {
@@ -51,7 +72,7 @@ test.describe("what is written in a chat stays there", () => {
 		await page.getByRole("link", { name: /^Analyst/ }).first().click();
 		await expect(page).toHaveURL(/analyst/);
 		await expect(page.locator('[data-ref="chat-notice"]')).toHaveCount(0);
-		await expect(page.locator("[data-sileo-toast]")).toContainText("Refused for this test.");
+		await expect(page.locator("[data-sileo-toast]")).toContainText("Refused for this test. Your message is back in the box in Reviewer.");
 		await expect(box).toHaveValue("");
 		await page.getByRole("link", { name: /^Reviewer/ }).first().click();
 		await expect(box).toHaveValue("Read this");

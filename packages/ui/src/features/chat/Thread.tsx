@@ -1,7 +1,16 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
 import { type ChatDraft, deskKey, type PendingSends } from "../../client/drafts.ts";
-import { BOTS, INBOX, useBots, usePending, useResource, useStore, useUploading } from "../../client/store.ts";
+import {
+	BOTS,
+	INBOX,
+	useBots,
+	usePending,
+	useResource,
+	useSetupStep,
+	useStore,
+	useUploading,
+} from "../../client/store.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -36,7 +45,7 @@ import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
 import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { useDerivedState, useLatest, usePromise } from "../../framework/hooks.ts";
+import { useLatest, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
 export function Thread({
@@ -115,7 +124,8 @@ export function Thread({
 		store.desks.draft(chatKey, () => change);
 		setContext((was) => ({ nonce: next(was), ...(change.text === undefined ? {} : { caret: change.text.length }) }));
 	};
-	const [setupNext, setSetupNext] = useDerivedState(false, [botId]);
+	const setupNext = useSetupStep(chatKey);
+	const setSetupNext = (setup: boolean) => store.desks.draft(chatKey, () => ({ setup }));
 	const entry = useViewParam("entry");
 	const pinIds = new Set(usePins(botId && "botId" in target ? botId : undefined).map((pin) => pin.entryId));
 	const pin = usePinAction(botId && "botId" in target ? botId : undefined);
@@ -228,10 +238,7 @@ export function Thread({
 		...("botId" in target && !routineId
 			? {
 					setup: (text?: string) => {
-						if (text === undefined) {
-							setSetupNext(true);
-							return setContext((was) => ({ nonce: next(was) }));
-						}
+						if (text === undefined) return write({ setup: true });
 						if (botId && "botId" in target) text = commandWords(text) ?? text;
 						void shownUntilSent(text, store.socket.submit(target, text, { setup: true }));
 					},
@@ -270,6 +277,10 @@ export function Thread({
 			});
 		try {
 			await delivered;
+			store.desks.pending(
+				chatKey,
+				(was) => was && { ...was, rows: was.rows.map((row) => (row.id === id ? { ...row, stored: true } : row)) },
+			);
 		} catch (error) {
 			store.desks.pending(chatKey, (was) => was && { ...was, rows: was.rows.filter((row) => row.id !== id) });
 			throw error;
@@ -288,7 +299,7 @@ export function Thread({
 			Promise.all(
 				draft.files.map(async (file) => (await uploadPicked(store.api, file, { kind: "attachment", botId })).id),
 			);
-		const setup = setupNext && text !== "";
+		const setup = store.desks.read(chatKey).draft.setup === true && text !== "";
 		if (setup) setSetupNext(false);
 		try {
 			const attachments =
@@ -345,7 +356,15 @@ export function Thread({
 	const latestSent = useLatest(sent);
 	const pending = usePending(chatKey);
 	const uploading = useUploading(chatKey);
-	const unconfirmed = pending ? unconfirmedSends(sent, pending) : [];
+	const unconfirmed = !pending
+		? []
+		: view
+			? unconfirmedSends(sent, pending)
+			: pending.rows.filter((row) => !row.stored);
+	usePromise(
+		async () => store.desks.pending(chatKey, (now) => (now === pending ? undefined : now)),
+		pending && unconfirmed.length === 0 ? [pending] : null,
+	);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
 			? {
@@ -411,7 +430,13 @@ export function Thread({
 						onSend={(text, draft) =>
 							void send(text, draft).catch((error: unknown) => {
 								store.desks.putBack(chatKey, { text, ...draft });
-								throw error;
+								throw error instanceof ApiError && error.code !== "not_found"
+									? new ApiError(
+											error.status,
+											error.code,
+											`${error.message} Your message is back in the box in ${name}.`,
+										)
+									: error;
 							})
 						}
 						onStop={() => store.socket.stop(target)}

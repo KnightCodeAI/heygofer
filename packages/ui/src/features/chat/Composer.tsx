@@ -109,7 +109,7 @@ export function Composer({
 	});
 	const listening = dictation.phase !== "idle";
 	const [caret, setCaret] = useState(text.length);
-	const [dismissed, setDismissed] = useState<number | undefined>();
+	const [dismissed, setDismissed] = useState(() => findTrigger(text, text.length)?.start);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const form = useRef<HTMLFormElement>(null);
