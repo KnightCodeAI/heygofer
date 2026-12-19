@@ -17,7 +17,7 @@ import {
 	type Wake,
 } from "@knightcode/durable";
 import { obj } from "@knightcode/schema";
-import { openFanout, type Fanout } from "@heygofer/db";
+import { asSystem, inAccount, openFanout, type Fanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -28,8 +28,10 @@ import {
 	nextAlarm,
 	type BotRunner,
 	type RunningBot,
+	takeInputs,
 	wakeRun,
 } from "../src/runs/index.ts";
+import { queueInput } from "../src/runs/wake.ts";
 import { jobQueueTemplateVariant, migrateJobQueue, openJobAdder } from "../src/providers/jobs/graphile/index.ts";
 import { armBotAlarm } from "../src/runs/alarm.ts";
 
@@ -108,6 +110,9 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		return process;
 	}
 
+	const stored = async (pool: pg.Pool, id: string) =>
+		(await inAccount(pool, ACCOUNT, (db) => db.query("SELECT 1 FROM bot_inputs WHERE id = $1", [id]))).rowCount;
+
 	const entriesOf = async (bot: RunningBot): Promise<EntryRecord[]> => {
 		const root = await bot.harness.root(context);
 		return [...(await root.entries({}, 1000, undefined, context)).items].reverse();
@@ -159,7 +164,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await wakeRun(front.pool, front.runner, ACCOUNT, "steered", { requestId: "m2", content: "and second" });
 		expect(front.runner.running()).toEqual([]);
 		await expect
-			.poll(async () => (await front.pool.query("SELECT 1 FROM bot_inputs WHERE id = 'm2'")).rowCount, {
+			.poll(() => stored(front.pool, "m2"), {
 				timeout: 10_000,
 			})
 			.toBe(0);
@@ -196,7 +201,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await wakeRun(pool, flaky, ACCOUNT, "late", { requestId: "late-1", content: "hello" });
 		expect(logged).toHaveBeenCalledOnce();
 		logged.mockRestore();
-		const waiting = async () => (await pool.query("SELECT 1 FROM bot_inputs WHERE id = 'late-1'")).rowCount;
+		const waiting = () => stored(pool, "late-1");
 		await expect.poll(() => runner.running(), { timeout: 10_000 }).toEqual(["late"]);
 		await expect.poll(waiting, { timeout: 10_000 }).toBe(0);
 		const outcome = await runner.wake("late", ACCOUNT, async (bot) => {
@@ -205,6 +210,81 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		});
 		expect(outcome.where === "here" ? outcome.result : undefined).toEqual(["knightcode.user", "knightcode.assistant"]);
 	}, 30_000);
+
+	it("stops only the run a Stop was meant for, when two passes over the stored inputs overlap", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("not stopped")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		const stops: string[] = [];
+		const hooks = {
+			stopped: async () => void (await new Promise((resolve) => setTimeout(resolve, 50)), stops.push("stop")),
+		};
+		await inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "overlap", { kind: "stop", requestId: "o-stop" }));
+		await runner.wake("overlap", ACCOUNT, async (bot) => {
+			const first = takeInputs(pool, bot, hooks);
+			await inAccount(pool, ACCOUNT, (db) =>
+				queueInput(db, ACCOUNT, "overlap", { requestId: "o-1", content: "go on" }),
+			);
+			await Promise.all([first, takeInputs(pool, bot, hooks)]);
+			await bot.harness.waitForIdle(context);
+			expect((await entriesOf(bot)).map((entry) => entry.kind)).toEqual(["knightcode.user", "knightcode.assistant"]);
+		});
+		expect(stops).toEqual(["stop"]);
+	}, 30_000);
+
+	it("lets work of the bot itself wake it while a Stop waits for that work", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("after the stop")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		let woken = false;
+		const own: BotRunner = {
+			...runner,
+			inputHooks: {
+				stopped: async () => {
+					await wakeRun(pool, own, ACCOUNT, "itself", { requestId: "i-1", content: "found something" });
+					woken = true;
+				},
+			},
+		};
+		await wakeRun(pool, own, ACCOUNT, "itself", { kind: "stop", requestId: "i-stop" });
+		await expect.poll(() => woken, { timeout: 5_000 }).toBe(true);
+		await expect.poll(() => stored(pool, "i-1"), { timeout: 5_000 }).toBe(0);
+	}, 30_000);
+
+	it("tries a bot again when it is open but could not take its stored inputs", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("seen")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let failures = 1;
+		const flaky: BotRunner = {
+			...runner,
+			inputHooks: {
+				beforeSubmit: async () => {
+					if (failures-- > 0) throw new Error("no database");
+				},
+			},
+		};
+		await wakeRun(pool, flaky, ACCOUNT, "stuck", { requestId: "s-1", content: "hello" });
+		await expect.poll(() => logged.mock.calls.length, { timeout: 5_000 }).toBe(1);
+		await expect.poll(() => stored(pool, "s-1"), { timeout: 10_000 }).toBe(0);
+		logged.mockRestore();
+		expect(failures).toBe(-1);
+	}, 30_000);
+
+	it("does not open a bot of a deleted account, and leaves nothing behind for it", async () => {
+		const { pool, runner } = await startProcess(botWorld());
+		await asSystem(pool, "test", (db) =>
+			db.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ('acct-gone', 1)"),
+		);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		await expect(runner.wake("gone", "acct-gone")).rejects.toThrow("its account was deleted");
+		logged.mockRestore();
+		const left = await asSystem(pool, "test", (db) =>
+			db.query("SELECT 1 FROM durable_storages WHERE storage_key = 'bot:gone'"),
+		);
+		expect(left.rowCount).toBe(0);
+	});
 
 	it("resumes a model retry's backoff in the process holding the bot when the alarm fires in another", async () => {
 		const world = botWorld();
