@@ -2,13 +2,13 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { Grant } from "@heygofer/protocol";
 import { type AgentChange, ConversationBusy, type InputEntry, LiveDoc, type UserInput } from "@knightcode/durable";
 import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
-import { isPaused } from "@heygofer/core/bots";
+import { isPaused, SettingsStore } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
 import type pg from "pg";
-import type { BotRunner, RunningBot } from "./runner.ts";
+import { AccountDeleted, type BotRunner, type RunningBot } from "./runner.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -54,16 +54,47 @@ export async function wakeRun(
 	input: BotInput,
 ): Promise<void> {
 	await inAccount(pool, accountId, (db) => queueInput(db, accountId, botId, input));
-	const wake = async (tried: number): Promise<void> => {
-		try {
-			await wakeBot(pool, runner, accountId, botId);
-		} catch (error) {
-			console.error(`bot ${botId}: did not wake for stored input ${input.requestId}`, error);
-			const wait = WAKE_AGAIN_MS[tried];
-			if (wait !== undefined) setTimeout(() => void wake(tried + 1), wait).unref();
+	try {
+		await wakeBot(pool, runner, accountId, botId);
+	} catch (error) {
+		console.error(`bot ${botId}: could not take stored input ${input.requestId}`, error);
+		void wakeLater(pool, runner, accountId, botId).catch((failed: unknown) =>
+			console.error(`bot ${botId}: waking it again`, failed),
+		);
+	}
+}
+
+const wakingLater = new WeakMap<BotRunner, Set<string>>();
+
+async function wakeLater(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string): Promise<void> {
+	const bots = wakingLater.get(runner) ?? new Set<string>();
+	wakingLater.set(runner, bots);
+	if (bots.has(botId)) return;
+	bots.add(botId);
+	try {
+		for (const wait of WAKE_AGAIN_MS) {
+			await new Promise<void>((resolve) => setTimeout(resolve, wait).unref());
+			try {
+				return await wakeBot(pool, runner, accountId, botId);
+			} catch (error) {
+				if (error instanceof AccountDeleted) return;
+				console.error(`bot ${botId}: could not take its stored inputs`, error);
+			}
 		}
-	};
-	await wake(0);
+	} finally {
+		bots.delete(botId);
+	}
+	await inAccount(pool, accountId, async (db) => {
+		const sql = db as Sql;
+		const name = (await new SettingsStore(sql, accountId, botId).read()).name;
+		await addHostEntry(sql, accountId, botId, {
+			kind: "event",
+			id: `not-taken-${botId}`,
+			text: `${name} could not start, so it has not seen what came last. It takes it with the next message.`,
+			createdAt: Date.now(),
+		});
+	});
+	await publish(pool, { topic: topics.botCards(botId) });
 }
 
 export async function queueInput(
@@ -91,7 +122,19 @@ export interface InputHooks {
 	stopped?(bot: RunningBot): Promise<void>;
 }
 
-export async function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
+const taking = new WeakMap<RunningBot["harness"], Promise<unknown>>();
+
+export function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
+	const before = taking.get(bot.harness) ?? Promise.resolve();
+	const next = before.then(
+		() => takeStored(pool, bot, hooks),
+		() => takeStored(pool, bot, hooks),
+	);
+	taking.set(bot.harness, next);
+	return next;
+}
+
+async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
 	const { rows } = await inAccount(pool, bot.accountId, (db) =>
 		db.query<{ id: string; input: string }>(
 			"SELECT id, input FROM bot_inputs WHERE bot_id = $1 ORDER BY created_at, id",

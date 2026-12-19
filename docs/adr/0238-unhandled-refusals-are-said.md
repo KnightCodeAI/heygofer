@@ -31,8 +31,8 @@ a room rule looked saved and was gone on the next load.
   puts the message back, and the shell says why. A Stop or Retry that fails has no request id and is said as a plain
   failure.
 - The server refuses only what it did not store, since the person is told to send it again. Once an input is stored
-  (`packages/adapters/src/runs/wake.ts`, `wakeRun`) it is accepted: a bot that does not start is logged and woken again,
-  three times, and takes the input at its next start in any case.
+  (`packages/adapters/src/runs/wake.ts`, `wakeRun`) it is accepted: when its bot cannot take it, that is logged and the
+  bot is woken again, up to three times. After that the chat says so, and the bot takes the input at its next start.
 - A notice gets an id of its own when it comes while the last one is leaving (`packages/ui/src/primitives/Toast.tsx`):
   the library (sileo 0.1.6) removes a leaving notice by id, and all of them had the same one.
 

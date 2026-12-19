@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@knightcode/chord/context";
 import { Harness, type HarnessOptions, type Wake } from "@knightcode/durable";
 import {
+	asSystem,
 	type Fanout,
 	type HeldLease,
 	LeaseHeldError,
@@ -10,6 +11,8 @@ import {
 	topics,
 	withLease,
 } from "@heygofer/db";
+import { isDeleted } from "@heygofer/core/auth";
+import type { Sql } from "@heygofer/ports";
 import type pg from "pg";
 import type { InputHooks } from "./wake.ts";
 
@@ -48,6 +51,12 @@ export function sleepUntil(at: number, due: () => void, clock: SleepClock = REAL
 	};
 	arm();
 	return () => clock.clear(timer);
+}
+
+export class AccountDeleted extends Error {
+	constructor(botId: string) {
+		super(`bot ${botId}: its account was deleted`);
+	}
 }
 
 export interface BotRunnerOptions {
@@ -97,6 +106,8 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 			failed = reject;
 		});
 		const done = withLease(options.pool, topics.bot(botId), { ttlMs: leaseTtlMs }, async (lease) => {
+			if (await asSystem(options.pool, "bot start: deleted?", (db) => isDeleted(db as Sql, accountId)))
+				throw new AccountDeleted(botId);
 			const storage = await openHarnessStorage({ pool: options.pool, accountId, botId, lease });
 			let bot: OpenBot | undefined;
 			let idle: ReturnType<typeof setTimeout> | undefined;
