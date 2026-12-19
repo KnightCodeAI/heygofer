@@ -9,18 +9,19 @@ export interface ChatDraft {
 	setup?: boolean;
 }
 
-export type PendingSends = { after?: string; rows: { id: string; text: string; at: number; stored?: boolean }[] };
+export type WaitingRow = { id: string; text: string; at: number; seen?: string; seenAt?: number; stored?: boolean };
 
 export interface ChatDesk {
 	draft: ChatDraft;
-	pending?: PendingSends;
+	pending?: readonly WaitingRow[];
 	uploading?: readonly (readonly string[])[];
 }
 
+const NONE: readonly WaitingRow[] = [];
 const CLEAR: ChatDesk = { draft: { text: "", files: [] } };
 
 export const deskKey = (target: ThreadTarget, routineId?: string) =>
-	routineId ? `routine:${routineId}` : threadKey(target);
+	routineId ? `${threadKey(target)}:routine:${routineId}` : threadKey(target);
 
 export class ChatDesks {
 	private readonly desks = new Map<string, ChatDesk>();
@@ -40,9 +41,13 @@ export class ChatDesks {
 		this.write(key, { ...desk, draft: { ...desk.draft, ...change(desk.draft) } });
 	}
 
-	pending(key: string, change: (pending: PendingSends | undefined) => PendingSends | undefined): void {
+	pending(key: string, change: (rows: readonly WaitingRow[]) => readonly WaitingRow[]): void {
 		const desk = this.read(key);
-		this.write(key, { ...desk, pending: change(desk.pending) });
+		this.write(key, { ...desk, pending: change(desk.pending ?? NONE) });
+	}
+
+	forgetPending(chat: string): void {
+		for (const key of this.desks.keys()) if (key === chat || key.startsWith(`${chat}:`)) this.pending(key, () => NONE);
 	}
 
 	async whileUploading<T>(key: string, names: readonly string[], work: () => Promise<T>): Promise<T> {

@@ -170,7 +170,8 @@ export function BotIntro({
 			</div>
 			{typed && offer && (
 				<SetupCard
-					asked={askedOther || sending}
+					asked={askedOther}
+					locked={askedOther || sending}
 					onPick={(text) => {
 						onSetup(text);
 					}}
@@ -215,10 +216,12 @@ export function BotIntro({
 
 function SetupCard({
 	asked,
+	locked,
 	onPick,
 	onClose,
 }: {
 	asked: boolean;
+	locked: boolean;
 	onPick: (text?: string) => void;
 	onClose: () => void;
 }) {
@@ -228,7 +231,7 @@ function SetupCard({
 	];
 	const byLetter = (event: KeyboardEvent<HTMLElement>) => {
 		const index = LETTERS.indexOf(event.key.toUpperCase());
-		if (asked || event.key.length !== 1 || index < 0 || index >= options.length) return;
+		if (locked || event.key.length !== 1 || index < 0 || index >= options.length) return;
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		event.preventDefault();
 		onPick(options[index]!.text);
@@ -253,7 +256,7 @@ function SetupCard({
 							key={option.label}
 							type="button"
 							className="kb-answer"
-							disabled={asked}
+							disabled={locked}
 							aria-pressed={asked && option.text === undefined}
 							onClick={() => onPick(option.text)}
 						>

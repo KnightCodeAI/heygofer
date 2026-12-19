@@ -14,7 +14,7 @@ export function ClearChat({ bot, onClose }: { bot: Bot; onClose: () => void }) {
 		setProblem(undefined);
 		try {
 			await store.api.clearConversation({ botId: bot.id });
-			store.desks.pending(deskKey({ botId: bot.id }), () => undefined);
+			store.desks.forgetPending(deskKey({ botId: bot.id }));
 			store.reload(BOTS);
 			onClose();
 		} catch (cause) {

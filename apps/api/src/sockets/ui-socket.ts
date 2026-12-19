@@ -1,5 +1,6 @@
 import { type ClientFrame, type ConversationView, decodeFrame, encodeFrame, ProtocolError, requestIdIn, type ServerEvent, type ServerFrame } from "@heygofer/protocol";
-import { accountEventsSince, framesSince, latestAccountEvent, topics } from "@heygofer/db";
+import { viewOfFrames } from "@heygofer/core/threads";
+import { accountEventsSince, framesSince, latestAccountEvent, type StoredFrame, topics } from "@heygofer/db";
 import type pg from "pg";
 import type { ServerSocket, SocketPrincipal } from "./bot-socket.ts";
 import type { HubSocket, SocketHub } from "./hub.ts";
@@ -25,6 +26,13 @@ interface Watched {
 	sent?: number;
 	reading: Promise<void>;
 	member: HubSocket;
+}
+
+function upToDate(botId: string, frames: StoredFrame[]): StoredFrame[] {
+	const from = frames.findLastIndex((frame) => frame.kind === "view");
+	if (from === -1 || frames.length === 1) return frames;
+	const { version } = frames.at(-1)!;
+	return [{ kind: "view", version, frame: encodeFrame({ type: "view", botId, version, view: viewOfFrames(frames.slice(from)) }) }];
 }
 
 export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencies) {
@@ -104,7 +112,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 		watch.reading = watch.reading
 			.then(async () => {
 				if (watched.get(botId) !== watch) return;
-				const frames = await framesSince(dependencies.pool, accountId, botId, watch.sent);
+				const frames = upToDate(botId, await framesSince(dependencies.pool, accountId, botId, watch.sent));
 				if (frames.length === 0 && watch.sent === undefined && principal) await dependencies.open(principal, botId);
 				for (const frame of frames) {
 					socket.send(frame.frame);
