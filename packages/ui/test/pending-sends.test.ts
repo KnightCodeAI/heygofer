@@ -14,3 +14,10 @@ it("confirms sends by the user messages that arrive after the last one at send t
 	expect(unconfirmedSends(msgs(), { rows: [row("a")] })).toHaveLength(1);
 	expect(unconfirmedSends(msgs("n1"), { rows: [row("a")] })).toEqual([]);
 });
+
+it("does not bring back what the server has once the chat was cleared, and keeps what it has not", () => {
+	const stored = { ...row("a"), stored: true };
+	expect(unconfirmedSends(msgs(), { after: "m3", rows: [stored] })).toEqual([]);
+	expect(unconfirmedSends(msgs(), { after: "m3", rows: [stored, row("b")] })).toEqual([row("b")]);
+	expect(unconfirmedSends(msgs("m3"), { after: "m3", rows: [stored] })).toEqual([stored]);
+});

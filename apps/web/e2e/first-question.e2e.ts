@@ -57,6 +57,8 @@ test("a chat waits for the answer to Something else while another one is open", 
 	await page.getByRole("link", { name: /^Fresh/ }).first().click();
 	await expect(box).toHaveValue("Sort my inbox every morning");
 	await expect(box).toHaveAttribute("placeholder", "Tell Fresh what you'd like help with");
+	await expect(page.getByText(/Tell me what you'd like help with, in your own words/)).toBeVisible();
+	await expect(page.getByRole("button", { name: "Something else" })).toBeDisabled();
 	await box.press("Enter");
 	await expect(page.locator(".kb-bubble").filter({ hasText: "Sort my inbox every morning" })).toBeVisible();
 	await expect(box).toHaveAttribute("placeholder", "Message Fresh");
@@ -64,7 +66,11 @@ test("a chat waits for the answer to Something else while another one is open", 
 
 test("closing the first question brings back the usual first moves, and it stays closed", async ({ page }) => {
 	await openBlank(page);
+	await page.getByRole("button", { name: "Something else" }).click();
+	const box = page.getByRole("textbox", { name: /message/i }).first();
+	await expect(box).toHaveAttribute("placeholder", /^Tell Fresh/);
 	await page.getByRole("button", { name: "Close question" }).click();
+	await expect(box).not.toHaveAttribute("placeholder", /^Tell Fresh/);
 	await expect(page.getByRole("group", { name: "What should I help you with first?" })).toHaveCount(0);
 	await expect(page.getByRole("list", { name: "Things to ask" })).toBeVisible();
 	await page.reload();

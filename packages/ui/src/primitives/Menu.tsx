@@ -78,6 +78,9 @@ export function MenuItem({ children, icon, hint, onSelect, disabled, danger, ope
 				if (opensView && chosenRef && onSelect) chosenRef.current = onSelect;
 				else onSelect?.();
 			}}
+			onPointerUp={(event) => {
+				if (event.button !== 0 || event.ctrlKey) event.preventDefault();
+			}}
 			disabled={disabled}
 		>
 			{icon && <span className="kb-menu__item-icon">{icon}</span>}
