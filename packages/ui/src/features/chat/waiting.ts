@@ -1,28 +1,38 @@
-import type { ConversationView, Entry } from "@heygofer/protocol";
+import type { Entry } from "@heygofer/protocol";
 import type { WaitingRow } from "../../client/drafts.ts";
+
+type Said = Extract<Entry, { kind: "message" }>;
+
+const ownWords = (entry: Entry): entry is Said => entry.kind === "message" && entry.role === "user" && !entry.from;
 
 const since = (entries: readonly Entry[], { seen }: WaitingRow) =>
 	entries.slice(entries.findIndex((entry) => entry.id === seen) + 1);
 
 const arrived = (entries: readonly Entry[], row: WaitingRow) =>
-	since(entries, row).some(
-		(entry) =>
-			entry.kind === "message" &&
-			entry.role === "user" &&
-			!entry.from &&
-			(entry.sentAs === undefined ? entry.text === row.text : entry.sentAs === row.id),
-	);
+	entries.some((entry) => ownWords(entry) && entry.sentAs === row.id) ||
+	since(entries, row).some((entry) => ownWords(entry) && entry.sentAs === undefined && entry.text === row.text);
 
-export const lastSeen = (entries: readonly Entry[] = []): string | undefined =>
-	entries.findLast((entry) => !(entry.kind === "message" && entry.streaming))?.id;
+const startedOver = (entries: readonly Entry[], { seenAt }: WaitingRow) =>
+	seenAt !== undefined && !entries.some((entry) => entry.createdAt <= seenAt);
 
-export const notArrived = (entries: readonly Entry[], rows: readonly WaitingRow[]): readonly WaitingRow[] =>
-	rows.slice(rows.findLastIndex((row) => arrived(entries, row)) + 1);
+const answeredSince = (entries: readonly Entry[], row: WaitingRow) =>
+	since(entries, row).some((entry) => entry.kind === "message" && entry.role === "assistant");
 
-export function waitingRows(view: ConversationView | undefined, rows: readonly WaitingRow[]): readonly WaitingRow[] {
-	if (!view) return rows.filter((row) => !row.stored);
-	const movedOn = (row: WaitingRow) =>
-		(row.seen !== undefined && !view.entries.some((entry) => entry.id === row.seen)) ||
-		since(view.entries, row).some((entry) => entry.kind === "message" && entry.role === "assistant");
-	return notArrived(view.entries, rows).filter((row) => !row.stored || view.running || !movedOn(row));
+export function lastSeen(entries: readonly Entry[] = []): Pick<WaitingRow, "seen" | "seenAt"> {
+	const last = entries.findLast((entry) => !(entry.kind === "message" && entry.streaming));
+	return last ? { seen: last.id, seenAt: last.createdAt } : {};
+}
+
+export function stillWaiting(
+	entries: readonly Entry[],
+	busy: boolean,
+	rows: readonly WaitingRow[],
+): readonly WaitingRow[] {
+	const newest = lastSeen(entries);
+	const done = (row: WaitingRow) =>
+		arrived(entries, row) || (row.stored && (startedOver(entries, row) || (!busy && answeredSince(entries, row))));
+	const kept = rows
+		.map((row) => (row.seen === undefined && newest.seen !== undefined ? { ...row, ...newest } : row))
+		.filter((row) => !done(row));
+	return kept.length === rows.length && kept.every((row, index) => row === rows[index]) ? rows : kept;
 }

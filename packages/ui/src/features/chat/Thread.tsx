@@ -1,6 +1,6 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
-import { type ChatDraft, deskKey } from "../../client/drafts.ts";
+import { type ChatDraft, deskKey, type WaitingRow } from "../../client/drafts.ts";
 import {
 	BOTS,
 	INBOX,
@@ -38,7 +38,7 @@ import { ChatNotice, useChatNotice } from "./ChatNotice.tsx";
 import { BUILT_IN_COMMANDS, commandWords } from "./commands.ts";
 import { Composer, type Draft, type Suggestion } from "./Composer.tsx";
 import type { ChatActions } from "./Message.tsx";
-import { lastSeen, notArrived, waitingRows } from "./waiting.ts";
+import { lastSeen, stillWaiting } from "./waiting.ts";
 import { usePinAction, usePins } from "./PinnedMenu.tsx";
 import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
@@ -60,6 +60,7 @@ export function Thread({
 	onType,
 	onReact,
 	routineId,
+	busy,
 	intro,
 	placeholder,
 	extraActions,
@@ -74,6 +75,7 @@ export function Thread({
 	onType?: () => void;
 	onReact?: (state: AvatarState) => void;
 	routineId?: string;
+	busy?: boolean;
 	intro?: ReactNode;
 	placeholder?: string;
 	extraActions?: Partial<ChatActions>;
@@ -270,7 +272,7 @@ export function Thread({
 
 	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
 		if (text)
-			store.desks.pending(chatKey, (rows) => [...rows, { id, text, at: Date.now(), seen: lastSeen(latest.current) }]);
+			store.desks.pending(chatKey, (rows) => [...rows, { id, text, at: Date.now(), ...lastSeen(latest.current) }]);
 		try {
 			await delivered;
 			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
@@ -346,10 +348,11 @@ export function Thread({
 	const latest = useLatest(view?.entries);
 	const pending = usePending(chatKey) ?? [];
 	const uploading = useUploading(chatKey);
-	const unconfirmed = waitingRows(view, pending);
+	const settle = (rows: readonly WaitingRow[]) => stillWaiting(view!.entries, busy ?? view!.running, rows);
+	const unconfirmed = view ? settle(pending) : pending.filter((row) => !row.stored);
 	usePromise(
-		async () => store.desks.pending(chatKey, (rows) => notArrived(view!.entries, rows)),
-		view && notArrived(view.entries, pending).length < pending.length ? [pending, view] : null,
+		async () => store.desks.pending(chatKey, settle),
+		view && unconfirmed !== pending ? [pending, view] : null,
 	);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0

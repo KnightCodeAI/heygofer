@@ -2,7 +2,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { appendAccountEvent, appendFrame, type Fanout, openFanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
-import { encodeFrame } from "@heygofer/protocol";
+import { type ConversationView, encodeFrame } from "@heygofer/protocol";
+import type { Op } from "@knightcode/chord/delta";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
@@ -93,6 +94,31 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		await expect.poll(() => received.filter((frame) => frame.type === "event").map((frame) => frame.event?.kind)).toEqual(["bot-status"]);
 		ws.send(JSON.stringify({ type: "submit", botId: "uibot", text: "hi", requestId: "r-acked" }));
 		await expect.poll(() => received.filter((frame) => frame.type === "ack")).toEqual([{ type: "ack", requestId: "r-acked" }]);
+		ws.close();
+		await expect.poll(() => hub.topics()).toEqual([]);
+	});
+
+	it("answers a new subscription with the chat as it is now, not with its older view and every change since", async () => {
+		const entry = (id: string) => ({ kind: "event", id, text: id, createdAt: 1 });
+		const add = (id: string, at: number) => [["p", ["entries"], at, 0, [entry(id)]]] as Op[];
+		const store = (version: number, frame: { view: ConversationView } | { ops: Op[] }) =>
+			appendFrame(pool, "acct-ws", "nowbot", { version, kind: "view" in frame ? "view" : "ops", frame: JSON.stringify({ type: "view" in frame ? "view" : "ops", botId: "nowbot", version, ...frame }) });
+		await store(1, { view: { entries: [], running: false, hasEarlier: false } });
+		await store(2, { ops: add("first", 0) });
+		await store(3, { ops: add("second", 1) });
+		const ws = new WebSocket(`${base}/api/socket`);
+		const received: { type: string; version?: number; view?: ConversationView }[] = [];
+		ws.on("message", (data) => received.push(JSON.parse(data.toString())));
+		await new Promise((resolve) => ws.once("open", resolve));
+		ws.send(JSON.stringify({ type: "auth", ticket: "good" }));
+		await expect.poll(() => received.map((frame) => frame.type)).toEqual(["ready"]);
+		ws.send(JSON.stringify({ type: "subscribe", botId: "nowbot" }));
+		await expect.poll(() => received.length).toBe(2);
+		expect(received[1]).toMatchObject({ type: "view", version: 3, view: { entries: [{ id: "first" }, { id: "second" }] } });
+		await store(4, { ops: add("third", 2) });
+		await expect.poll(() => received.slice(2).map((frame) => [frame.type, frame.version])).toEqual([["ops", 4]]);
+		ws.send(JSON.stringify({ type: "subscribe", botId: "nowbot", since: 2 }));
+		await expect.poll(() => received.slice(3).map((frame) => [frame.type, frame.version])).toEqual([["ops", 3], ["ops", 4]]);
 		ws.close();
 		await expect.poll(() => hub.topics()).toEqual([]);
 	});

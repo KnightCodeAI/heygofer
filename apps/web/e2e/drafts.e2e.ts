@@ -125,14 +125,16 @@ test("a message that waits for a busy bot stays shown, also after the chat was c
 	await expect(otherDevice.getByRole("textbox", { name: /Message/ })).toBeVisible();
 	await otherDevice.waitForTimeout(3_000);
 	await expect(otherDevice.locator(".kb-bubble", { hasText: "And the docs" })).toHaveCount(0);
-	await otherDevice.close();
-	await script(context.request, { Reviewer: [work("Third round done.", 12_000), work("Fourth round done.", 1_000)] });
+	await script(context.request, { Reviewer: [work("Third round done.", 14_000), work("Fourth round done.", 1_000)] });
+	await otherDevice.getByRole("textbox", { name: /Message/ }).fill("Asked on the other device");
+	await otherDevice.getByRole("textbox", { name: /Message/ }).press("Enter");
+	await expect(otherDevice.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+
 	await open("Reviewer");
-	await expect(bubble("And the docs")).toHaveCount(0);
-	await send("Start again");
-	await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+	await staysShown(["Asked on the other device"]);
+	for (const answered of ["Then read the tests", "And the docs"]) await expect(bubble(answered)).toHaveCount(0, { timeout: 1 });
 	await send("Then the last part");
-	await staysShown(["Start again", "Then the last part"]);
+	await staysShown(["Asked on the other device", "Then the last part"]);
 	await expect(bubble("Fourth round done.")).toBeVisible({ timeout: 60_000 });
-	await staysShown(["Start again", "Then the last part"]);
+	await staysShown(["Asked on the other device", "Then the last part"]);
 });
