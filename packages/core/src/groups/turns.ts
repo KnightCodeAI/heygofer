@@ -37,13 +37,16 @@ export function addressees(text: string, members: { id: string; name: string }[]
 	return members.some((member) => member.id === lead) ? [lead] : members.slice(0, 1).map((member) => member.id);
 }
 
+const lockMessages = (sql: Sql, groupId: string) =>
+	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`group-message:${groupId}`]);
+
 export async function addGroupMessage(
 	sql: Sql,
 	accountId: string,
 	groupId: string,
 	message: { author: string; text: string; at: number; requestId?: string },
 ): Promise<number | undefined> {
-	await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`group-message:${groupId}`]);
+	await lockMessages(sql, groupId);
 	const { rows } = await sql.query<{ seq: number }>(
 		`INSERT INTO group_messages (account_id, group_id, seq, author, text, at, request_id, waiting)
 		 VALUES ($1, $2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM group_messages WHERE group_id = $2), $3, $4, $5, $6, $7)
@@ -121,10 +124,12 @@ export class GroupTurns {
 	async stop(groupId: string, leaseKey: string, said: string): Promise<void> {
 		await this.#sql(async (sql) => {
 			const held = await sql.query("DELETE FROM leases WHERE key = $1", [leaseKey]);
+			await lockMessages(sql, groupId);
 			const waiting = await sql.query("UPDATE group_messages SET waiting = false WHERE group_id = $1 AND waiting", [
 				groupId,
 			]);
-			await sql.query("UPDATE group_turns SET state = 'cancelled' WHERE group_id = $1 AND state = 'open'", [groupId]);
+			if (held.rowCount)
+				await sql.query("UPDATE group_turns SET state = 'cancelled' WHERE group_id = $1 AND state = 'open'", [groupId]);
 			if (held.rowCount || waiting.rowCount)
 				await addGroupMessage(sql, this.#accountId, groupId, { author: GROUP_EVENT, text: said, at: this.#now() });
 		});
@@ -164,7 +169,7 @@ export class GroupTurns {
 	}
 
 	async close(turnId: string, state: "passed" | "timed_out" | "failed"): Promise<boolean> {
-		const closed = await this.#sql((sql) =>
+		const closed = await this.#write((sql) =>
 			sql.query("UPDATE group_turns SET state = $1 WHERE turn_id = $2 AND state = 'open'", [state, turnId]),
 		);
 		return closed.rowCount === 1;
@@ -190,11 +195,7 @@ export class GroupTurns {
 	): Promise<{ outcome: TurnOutcome; turnId?: string; handoff?: string }> {
 		const { rows } = await this.#sql((sql) =>
 			sql.query<{ seq: number }>(
-				`SELECT COALESCE(
-					(SELECT seen FROM group_turns WHERE group_id = $1 AND member = $2 AND state = 'answered'
-						ORDER BY issued_at DESC LIMIT 1),
-					(SELECT MAX(seq) FROM group_messages WHERE group_id = $1 AND author = $2),
-					0) AS seq`,
+				"SELECT COALESCE(MAX(seen), 0) AS seq FROM group_turns WHERE group_id = $1 AND member = $2 AND state = 'answered'",
 				[groupId, member],
 			),
 		);

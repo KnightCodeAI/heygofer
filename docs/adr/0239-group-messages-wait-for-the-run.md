@@ -17,10 +17,12 @@ left no trace in the chat.
 - A bot is never given a message that still waits: the run has to decide who answers it first.
 - A message is stored once per request id, since the live connection sends an unconfirmed one again.
 - A turn records the last message its member was given (`seen`). The next turn starts after that and not after the
-  member's own last message, which can be newer than a question it never saw.
+  member's own last message, which can be newer than a question it never saw (a routine's report, for one).
 - Every write of a run checks its lease in the same transaction (`GroupTurns`' guard). Stop deletes the lease, drops the
   waiting messages, cancels the open turns and says so in one transaction. So nothing is written after a Stop, and a
   stopped run cannot touch the turns of the next one.
+- Locks are taken in one order: the lease, the group's message lock, then rows. Stop cancels turns only when it ended a
+  run, so pressing it as a new run starts leaves that run alone.
 - The run also checks its lease every second, on whichever process it is, and then drops the model call.
 - After a Stop, a bot that is asked again still sees the question that was stopped, with the Stop after it: "shorter,
   please" needs it.

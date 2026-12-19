@@ -3,6 +3,7 @@ import { type BotMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@h
 import { hostEntries } from "@heygofer/core/threads";
 import { assertLeaseHeld, scopedDatabase, withLease } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
+import type { Database, SqlValue } from "@heygofer/ports";
 import type { Entry, Group } from "@heygofer/protocol";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -83,6 +84,20 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		await turns.post(group.id, "user", "second question");
 		await turns.requestTurn(group.id, member, { since: 0, peers, deadline, windingDown: false }, ask);
 		expect(seen).toEqual([["first question"], ["second question"]]);
+	}, 60_000);
+
+	it("gives a member the question that came before its own routine's report", async () => {
+		const { client, accountId, bots } = await team(["Kai", "Lou"]);
+		const group = await groupOf(client, "Report", bots.map((bot) => bot.id));
+		const turns = new GroupTurns(scopedDatabase(pool), accountId);
+		const member = bots[0]!.id;
+		await turns.post(group.id, "user", "how far are we?");
+		await turns.post(group.id, member, "Daily report: all green.");
+		const turn = { since: 0, peers: [], deadline: Date.now() + 2_000, windingDown: false };
+		const seen: string[] = [];
+		const asked = await turns.requestTurn(group.id, member, turn, async (_member, request) => (seen.push(...request.since.map((m) => m.text)), { reply: "Halfway." }));
+		expect(asked.outcome).toBe("sent");
+		expect(seen).toEqual(["how far are we?"]);
 	}, 60_000);
 
 	it("lists a group with no messages without a preview", async () => {
@@ -238,6 +253,65 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		answerNew({ reply: "from the new run" });
 		expect(await next).toBe("sent");
 		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["first", "You stopped the group.", "second", "from the new run"]);
+	}, 60_000);
+
+	const during = (query: string, work: () => Promise<unknown>): Database => {
+		const database = scopedDatabase(pool);
+		return {
+			...database,
+			account: (accountId, use) =>
+				database.account(accountId, (sql) =>
+					use({
+						...sql,
+						query: async <Row extends object>(text: string, values?: readonly SqlValue[]) => {
+							const result = await sql.query<Row>(text, values);
+							if (text.startsWith(query)) await work();
+							return result;
+						},
+					}),
+				),
+		};
+	};
+
+	it("stops while another tab sends the same waiting message again", async () => {
+		const { accountId, client, bots } = await team(["Abe", "Bo"]);
+		const group = await groupOf(client, "Resent", bots.map((bot) => bot.id));
+		const owner = new GroupTurns(scopedDatabase(pool), accountId);
+		await owner.ask(group.id, "go", "again-1");
+		let resent: Promise<void> = Promise.resolve();
+		const stopping = during("UPDATE group_messages SET waiting = false", async () => {
+			resent = owner.ask(group.id, "go", "again-1");
+			resent.catch(() => undefined);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		await new GroupTurns(stopping, accountId).stop(group.id, `group:${group.id}`, "You stopped the group.");
+		await resent;
+		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["go", "You stopped the group."]);
+		expect(await owner.waiting(group.id)).toBe(false);
+	}, 60_000);
+
+	it("leaves a run alone that starts while a Stop finds nothing to stop", async () => {
+		const { accountId, client, bots } = await team(["Cal", "Dee"]);
+		const group = await groupOf(client, "Idle", bots.map((bot) => bot.id));
+		const key = `group:${group.id}`;
+		const owner = new GroupTurns(scopedDatabase(pool), accountId);
+		const ask = { since: 0, peers: [], deadline: Date.now() + 20_000, windingDown: false };
+		let answer = (_: TurnAnswer) => undefined as void;
+		let run: Promise<unknown> = Promise.resolve();
+		const stopping = during("DELETE FROM leases", async () => {
+			await owner.ask(group.id, "new question", "idle-1");
+			await new Promise<void>((asked) => {
+				run = withLease(pool, key, { ttlMs: 20_000 }, async (lease) => {
+					const turns = new GroupTurns(scopedDatabase(pool), accountId, Date.now, (sql) => assertLeaseHeld(sql, lease));
+					await turns.take(group.id);
+					return (await turns.requestTurn(group.id, bots[0]!.id, ask, () => (asked(), new Promise<TurnAnswer>((resolve) => (answer = resolve))))).outcome;
+				});
+			});
+		});
+		await new GroupTurns(stopping, accountId).stop(group.id, key, "You stopped the group.");
+		answer({ reply: "here" });
+		expect(await run).toBe("sent");
+		expect((await owner.messages(group.id)).map((message) => message.text)).toEqual(["new question", "here"]);
 	}, 60_000);
 
 	it("says which bot could not answer, and goes on with the next", async () => {

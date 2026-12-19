@@ -156,6 +156,7 @@ async function takeTurns(
 	let present: Awaited<ReturnType<typeof presentMembers>>;
 	let spent = 0;
 	for (;;) {
+		signal.throwIfAborted();
 		for (const asked of await turns.take(groupId)) {
 			present = await presentMembers(config, accountId, groupId);
 			if (!present) return;
@@ -256,12 +257,8 @@ async function pickAnswerer(
 		}));
 		const { system, user } = routePrompt(route, recent, asked.text);
 		const helper = modelHelper(countedModels(config, accountId, leadId, { helper: true, routineId: null }), model);
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const answer = await Promise.race([
-			helper(system, user, asked.signal),
-			new Promise<string>((resolve) => (timer = setTimeout(() => resolve("LEAD"), ROUTE_MS))),
-		]).finally(() => clearTimeout(timer));
-		return routedMember(answer, route);
+		const signal = AbortSignal.any([asked.signal, AbortSignal.timeout(ROUTE_MS)]);
+		return routedMember(await helper(system, user, signal), route);
 	} catch {
 		return undefined;
 	}
