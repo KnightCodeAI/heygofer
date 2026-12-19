@@ -2,7 +2,7 @@ import { type AnswerCard as Card, answerChoices, SEND_DRAFT } from "@heygofer/pr
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { Check } from "../../primitives/icons/index.ts";
 
-export const AnswerSend = createContext<((text: string) => void) | undefined>(undefined);
+export const AnswerSend = createContext<((text: string) => Promise<void>) | undefined>(undefined);
 
 export function AnswerCard({ card }: { card: Card }) {
 	const send = useContext(AnswerSend);
@@ -11,7 +11,10 @@ export function AnswerCard({ card }: { card: Card }) {
 	const choose = (label: string) => {
 		if (chosen || !send) return;
 		setChosen(label);
-		send(label);
+		void send(label).catch((error: unknown) => {
+			setChosen(undefined);
+			throw error;
+		});
 	};
 	const state = (label: string) => (chosen === undefined ? undefined : chosen === label ? "chosen" : "other");
 	const choiceButtons = (labels: readonly string[]) => (

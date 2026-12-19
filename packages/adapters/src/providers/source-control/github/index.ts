@@ -160,8 +160,11 @@ export async function installationDetails(app: GithubAppConfig | undefined, id: 
 
 export async function userInstallations(app: GithubAppConfig | undefined, githubUserId: string): Promise<string[]> {
 	if (!app) return [];
-	const response = await fetch(`${apiOf(app)}/app/installations?per_page=100`, { headers: await asApp(app) });
-	if (!response.ok) return [];
+	const response = await fetch(`${apiOf(app)}/app/installations?per_page=100`, {
+		headers: await asApp(app),
+		signal: AbortSignal.timeout(10_000),
+	});
+	if (!response.ok) throw new Error(`GitHub did not list the installations (${response.status})`);
 	const list = (await response.json()) as { id: number; account?: { id?: number; type?: string } }[];
 	return list
 		.filter((item) => item.account?.type === "User" && String(item.account.id) === githubUserId)

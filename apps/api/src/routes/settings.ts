@@ -16,7 +16,8 @@ import { notificationChoices, setNotificationChoices } from "@heygofer/core/inbo
 import type { Credential } from "@knightcode/ai";
 import type { HomeRouting, Tailscale } from "@heygofer/protocol";
 import { publish, topics } from "@heygofer/db";
-import { type Handlers, HttpError, localModelsConfig } from "./index.ts";
+import { type Handlers, localModelsConfig } from "./index.ts";
+import { refusing } from "./refusal.ts";
 
 const HOME_ROUTING = "home-routing";
 const TAILSCALE = "tailscale";
@@ -35,12 +36,8 @@ export const SETTINGS_HANDLERS: Handlers = {
 		return model ? { model } : {};
 	},
 	setComputerModel: async (deps, principal, { model }) => {
-		try {
-			const kept = await setComputerModel(deps.database, localModelsConfig(deps), principal.accountId, model);
-			return kept ? { model: kept } : {};
-		} catch (error) {
-			throw new HttpError(400, "invalid", (error instanceof Error ? error.message : String(error)).slice(0, 300));
-		}
+		const kept = await told(setComputerModel(deps.database, localModelsConfig(deps), principal.accountId, model));
+		return kept ? { model: kept } : {};
 	},
 	getNotificationChoices: (deps, principal) =>
 		deps.database.account(principal.accountId, (sql) => notificationChoices(sql, principal.accountId)),
@@ -90,13 +87,7 @@ export const SETTINGS_HANDLERS: Handlers = {
 	},
 };
 
-async function told<T>(work: Promise<T>): Promise<T> {
-	try {
-		return await work;
-	} catch (error) {
-		throw new HttpError(400, "invalid", (error instanceof Error ? error.message : String(error)).slice(0, 300));
-	}
-}
+const told = <T>(work: Promise<T>): Promise<T> => refusing("invalid", () => work);
 
 async function modelsChanged<T>(deps: Parameters<NonNullable<Handlers["getLocalModels"]>>[0], accountId: string, value: T): Promise<T> {
 	await publish(deps.pool, { topic: topics.accountModels(accountId) });

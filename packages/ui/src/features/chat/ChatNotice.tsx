@@ -24,15 +24,23 @@ export function useChatNotice() {
 export function ChatNotice({
 	notice,
 	offline,
+	uploading,
 	onDismiss,
 }: {
 	notice: ChatNoticeMessage | undefined;
 	offline: boolean;
+	uploading: readonly string[];
 	onDismiss: () => void;
 }) {
 	const shown: ChatNoticeMessage | undefined = offline
 		? { text: "Couldn't reach the server", detail: "Trying again. What you send goes once it's back.", tone: "warning" }
-		: notice;
+		: (notice ??
+			(uploading.length > 0
+				? {
+						text: uploading.length === 1 ? `Sending ${uploading[0]}` : `Sending ${uploading.length} files`,
+						tone: "info",
+					}
+				: undefined));
 	if (!shown) return null;
 	const tone = shown.tone ?? "info";
 	return (
@@ -60,7 +68,7 @@ export function ChatNotice({
 					{shown.action.label}
 				</button>
 			)}
-			{!offline && (
+			{!offline && notice && (
 				<button type="button" className="kb-chat-notice__close" aria-label="Dismiss" onClick={onDismiss}>
 					<X size={14} />
 				</button>

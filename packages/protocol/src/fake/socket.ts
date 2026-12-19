@@ -6,6 +6,7 @@ import {
 	type ClientFrame,
 	decodeFrame,
 	encodeFrame,
+	requestIdIn,
 	type ServerEvent,
 	type ServerFrame,
 	type WebSocketLike,
@@ -105,6 +106,7 @@ export class FakeHub {
 				type: "error",
 				code: "bad_frame",
 				message: error instanceof Error ? error.message : "bad frame",
+				requestId: requestIdIn(text),
 			});
 			return;
 		}

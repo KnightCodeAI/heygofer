@@ -31,14 +31,25 @@ export async function createClient(): Promise<Client> {
 		const [route, status = "403"] = one.split(":");
 		if (route) refused.set(route, Number(status));
 	}
+	const slow = viewParam("slow")?.split(":");
 	const answer: typeof fetch = async (input, init) => {
 		const request = new Request(input, init);
 		const route = matchRoute(request.method, new URL(request.url).pathname)?.route.name;
+		if (route === slow?.[0]) await new Promise((resolve) => setTimeout(resolve, Number(slow?.[1])));
 		if (!route || !refused.has(route)) return fake.fetch(input, init);
 		console.info(`refused ${route}`);
 		return Response.json({ error: "refused", message: "Refused for this test." }, { status: refused.get(route) });
 	};
-	return { api: createApiClient(refused.size > 0 ? answer : fake.fetch, location.origin), connect: () => fake.connect() };
+	const connect = () => {
+		const socket = fake.connect();
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			const frame = JSON.parse(data) as { type: string };
+			send(refused.has(frame.type) ? JSON.stringify({ ...frame, type: "refused" }) : data);
+		};
+		return socket;
+	};
+	return { api: createApiClient(refused.size > 0 || slow ? answer : fake.fetch, location.origin), connect };
 }
 
 async function chooseSeed(): Promise<FakeSeed> {

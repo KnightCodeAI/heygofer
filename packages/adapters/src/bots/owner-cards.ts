@@ -206,13 +206,23 @@ export async function answerOwnerCard(
 		await config.database
 			.account(accountId, (sql) => noteSignIn(sql, accountId, botId, answered.site!, "owner"))
 			.catch((error: unknown) => console.error(`bot ${botId}: sign-in note`, error));
-	if (answered.type === "takeover" && config.computers) {
-		await releaseTakeover(config.computers, config.database, accountId, botId);
-		await handBackControl(config.computers, await botComputerName(config.database, accountId, botId), botId);
-	}
+	if (answered.type === "takeover" && config.computers)
+		await handBackComputer(config.computers, config.database, accountId, botId).catch((error: unknown) =>
+			console.error(`bot ${botId}: handing the computer back`, error),
+		);
 	await resolveInboxItem(config.inbox, accountId, { entryId });
 	await cardsChanged(config.inbox.pool, botId);
 	await config.tellBot(accountId, botId, cardAnswerNote(answerNote(answered)), `card:${entryId}`);
+}
+
+async function handBackComputer(
+	computers: BotComputersConfig,
+	database: Database,
+	accountId: string,
+	botId: string,
+): Promise<void> {
+	await releaseTakeover(computers, database, accountId, botId);
+	await handBackControl(computers, await botComputerName(database, accountId, botId), botId);
 }
 
 export async function answerOpenQuestions(

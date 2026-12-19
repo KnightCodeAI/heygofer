@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { ModelPicker, useModels } from "../../shared/models/ModelPicker.tsx";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
+import { Alert } from "../../primitives/Feedback.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
@@ -15,7 +16,7 @@ import { formatDay } from "../../framework/time.ts";
 import { useDesktopHost, usePlatform } from "../../framework/platform.ts";
 import { type Prefs, setPref, usePref } from "../../framework/prefs.ts";
 import { Toggle } from "../../primitives/Toggle.tsx";
-import { viewParam } from "../../framework/routes.ts";
+import { useTakenParam } from "../../framework/routes.ts";
 import { signOut } from "../../client/sign-out.ts";
 import { importAccount, readAccountExport } from "./account-import.ts";
 import { DevicePush } from "./DevicePush.tsx";
@@ -37,7 +38,14 @@ const ZONES = [
 	"Australia/Sydney",
 ];
 
-const LINKABLE = ["github", "google"] as const;
+const PROVIDERS = { github: "GitHub", google: "Google" } as const;
+
+const notLinked = (reason: string, name: string) => {
+	if (reason === "elsewhere") return `That ${name} sign-in already opens another HeyGofer account.`;
+	if (reason === "denied") return "You cancelled. Choose Link under Sign-in below to start again.";
+	if (reason === "state") return "It took too long. Choose Link under Sign-in below to start again.";
+	return `${name} did not finish the sign-in. Choose Link under Sign-in below to try again.`;
+};
 
 export function Account() {
 	const store = useStore();
@@ -57,9 +65,8 @@ export function Account() {
 			detail: `${step} in Settings there: passkeys work in your browser, not in the app.${account?.email ? ` Sign in as ${account.email}.` : ""}`,
 		});
 	};
-	const [linkError] = useState(() => {
-		return viewParam("link_error") ? viewParam("link") : null;
-	});
+	const linkReason = useTakenParam("link_error", signIn !== undefined);
+	const linkTried = useTakenParam("link", signIn !== undefined);
 	const update = (patch: Parameters<typeof store.api.updateAccount>[0]) =>
 		void store.api.updateAccount(patch).then(() => store.reload("account"));
 	const zone = account?.timeZone ?? "UTC";
@@ -122,8 +129,14 @@ export function Account() {
 		await store.api.addPasskey({ name: "This device", response: passkeyCredentialJson(credential) });
 		store.reload("sign-in");
 	};
+	const tried = linkTried === "github" || linkTried === "google" ? PROVIDERS[linkTried] : undefined;
 	return (
 		<>
+			{linkReason && tried && signIn && (
+				<Alert tone={linkReason === "denied" ? "neutral" : "danger"} title={`${tried} was not linked`}>
+					{notLinked(linkReason, tried)}
+				</Alert>
+			)}
 			<SettingsSection title="Account">
 				<SettingsCard>
 					<div className="kb-account-card">
@@ -323,20 +336,22 @@ export function Account() {
 					))}
 					{web &&
 						signIn &&
-						LINKABLE.filter((kind) => !signIn.methods.some((method) => method.kind === kind)).map((kind) => (
-							<SettingsRow
-								key={`link-${kind}`}
-								title={kind === "github" ? "GitHub" : "Google"}
-								hint={linkError === kind ? "That sign-in already opens another account." : "Not linked"}
-								control={
-									<form method="post" action={`/auth/${kind}/link?next=${encodeURIComponent("/settings/account")}`}>
-										<Button variant="subtle" size="sm" type="submit">
-											Link
-										</Button>
-									</form>
-								}
-							/>
-						))}
+						signIn.linkable
+							.filter((kind) => !signIn.methods.some((method) => method.kind === kind))
+							.map((kind) => (
+								<SettingsRow
+									key={`link-${kind}`}
+									title={PROVIDERS[kind]}
+									hint="Not linked"
+									control={
+										<form method="post" action={`/auth/${kind}/link?next=${encodeURIComponent("/settings/account")}`}>
+											<Button variant="subtle" size="sm" type="submit">
+												Link
+											</Button>
+										</form>
+									}
+								/>
+							))}
 					{(signIn?.passkeys ?? []).map((passkey) => (
 						<SettingsRow
 							key={passkey.id}

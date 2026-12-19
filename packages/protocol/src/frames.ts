@@ -22,6 +22,7 @@ export interface WebSocketLike {
 }
 
 const Id = Type.String({ minLength: 1 });
+export const MAX_MESSAGE_CHARS = 100_000;
 
 const threaded = <T extends string, P extends TProperties>(type: T, properties: P) =>
 	Type.Union([
@@ -37,7 +38,7 @@ export const ClientFrameSchema = Type.Union([
 	threaded("subscribe", { since: Type.Optional(Type.Number()) }),
 	threaded("unsubscribe", {}),
 	threaded("submit", {
-		text: Type.String({ maxLength: 100_000 }),
+		text: Type.String({ maxLength: MAX_MESSAGE_CHARS }),
 		requestId: Id,
 		attachments: Type.Optional(Type.Array(Id)),
 		replyTo: Type.Optional(Id),
@@ -90,6 +91,15 @@ const FrameSchema = Type.Union([ClientFrameSchema, ServerFrameSchema]);
 
 export function encodeFrame(frame: Frame): string {
 	return JSON.stringify(frame);
+}
+
+export function requestIdIn(text: string): string | undefined {
+	try {
+		const id: unknown = (JSON.parse(text) as { requestId?: unknown } | null)?.requestId;
+		return typeof id === "string" && id ? id : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export function decodeFrame(text: string): Frame {

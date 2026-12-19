@@ -18,8 +18,10 @@ import {
 	resolveInboxItem,
 	createBotHost,
 	groupView,
+	answerGroup,
+	postToGroup,
+	stopGroup,
 	ownerPresence,
-	runGroup,
 	createBotRunner,
 	accountConnectors,
 	gateContext,
@@ -433,9 +435,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const stopDiscord = channels.discord ? holdDiscordGateway(pool, channels.discord, chatRouting) : undefined;
 	const hub = new SocketHub(composition.fanout);
 	const socketTicket = (ticket: string) => verifyTicket(composition.sessionSecret, database, ticket, "socket");
-	const handle = async (principal: { accountId: string }, botId: string, frame: Parameters<typeof botFrame>[3]) => {
-		await botFrame(work, principal, botId, frame);
-	};
+	const handle = (principal: { accountId: string }, botId: string, frame: Parameters<typeof botFrame>[3]) => botFrame(work, principal, botId, frame);
 	const open = async ({ accountId }: { accountId: string }, botId: string) => {
 		const { rows } = await database.account(accountId, (sql) => sql.query("SELECT 1 FROM bots WHERE id = $1", [botId]));
 		if (rows.length > 0) await runner.wake(botId, accountId);
@@ -473,12 +473,14 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					const group = await database.account(principal.accountId, (sql) => groupOf(sql, principal.accountId, groupId));
 					return group && groupView(groupsConfig, principal.accountId, groupId, undefined, Number.MAX_SAFE_INTEGER);
 				},
-				submit: async (principal, groupId, text, attachments) => {
+				submit: async (principal, groupId, text, requestId, attachments) => {
 					const posted = attachments?.length
 						? await withAttachedFiles(files, principal.accountId, text, attachments, false)
 						: text;
-					await runGroup(groupsConfig, principal.accountId, groupId, text, typeof posted === "string" ? posted : text);
+					await postToGroup(groupsConfig, principal.accountId, groupId, typeof posted === "string" ? posted : text, requestId);
+					void answerGroup(groupsConfig, principal.accountId, groupId).catch((error: unknown) => console.error(`group ${groupId} run failed`, error));
 				},
+				stop: (principal, groupId) => stopGroup(groupsConfig, principal.accountId, groupId),
 			},
 		},
 	});
