@@ -1,9 +1,5 @@
 import type { Sql } from "@heygofer/ports";
-
-export const jsonbText = (value: unknown): string =>
-	JSON.stringify(value, (_key, part: unknown) =>
-		typeof part === "string" ? part.replaceAll("\0", "").toWellFormed() : part,
-	);
+import { jsonbText } from "@heygofer/protocol";
 
 export async function readDoc<T>(sql: Sql, accountId: string, key: string, fallback: () => T): Promise<T> {
 	const { rows } = await sql.query<{ value: T }>("SELECT value FROM account_docs WHERE account_id = $1 AND key = $2", [

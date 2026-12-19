@@ -1,6 +1,8 @@
 import {
 	freeRoutineColor,
 	isReminder,
+	jsonbText,
+	storedText,
 	type Grant,
 	type ModelRef,
 	type Routine,
@@ -10,7 +12,6 @@ import {
 	type Trigger,
 } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
-import { jsonbText } from "../account/docs.ts";
 import { runCosts } from "../billing/usage.ts";
 import type { ChainRead, ChainRoutine } from "./chain.ts";
 import type { WatchState } from "./watch.ts";
@@ -317,7 +318,7 @@ export class RoutineStore {
 				this.#botId,
 				routine.id,
 				run.firedAt,
-				run.title.slice(0, 200),
+				storedText(run.title).slice(0, 200),
 				run.startedBy,
 				run.lateMs,
 				run.delivery ?? null,

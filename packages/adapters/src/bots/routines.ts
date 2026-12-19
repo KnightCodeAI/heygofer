@@ -41,8 +41,7 @@ import {
 } from "@heygofer/core/routines";
 import { Inbox } from "@heygofer/core/inbox";
 import { addHostEntry, routineRunShown } from "@heygofer/core/threads";
-import type { Grant, Routine, RoutineWatch } from "@heygofer/protocol";
-import { jsonbText } from "@heygofer/core/account";
+import { type Grant, jsonbText, type Routine, type RoutineWatch, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { type Harness, LiveDoc, type Wake } from "@knightcode/durable";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
@@ -680,7 +679,7 @@ export async function routineOutcome(
 			await say(
 				`Routine "${routine.name}" failed ${failures} times in a row${why} and is paused. Turn it on again in its settings once the cause is fixed.`,
 			);
-			paused = { name: routine.name, failures, detail: failure!.detail?.slice(0, 300) ?? failure!.reason };
+			paused = { name: routine.name, failures, detail: storedText(failure!.detail?.slice(0, 300) ?? failure!.reason) };
 			await new Inbox(sql, accountId).add({
 				kind: "question",
 				botId,
