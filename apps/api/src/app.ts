@@ -17,7 +17,7 @@ import { stripeBillingFor } from "@heygofer/adapters/providers/payment-wallet/st
 import { applyBilling, billingChanges, type StripeEvent, verifyStripeSignature } from "@heygofer/core/billing";
 import { BotError } from "@heygofer/core/bots";
 import { isDeleted } from "@heygofer/core/auth";
-import { isSandboxRequest, panelKey, panelResponse, readPanelToken } from "@heygofer/core/connectors";
+import { appSignIn, isSandboxRequest, panelKey, panelResponse, readPanelToken } from "@heygofer/core/connectors";
 import type { Database, IntegrationProvider, ObjectStorage } from "@heygofer/ports";
 import { guardedFetch } from "@heygofer/core/web";
 import { deleteAccountObjects, getFile } from "@heygofer/core/files";
@@ -187,6 +187,7 @@ export function createApp(dependencies: AppDependencies): Hono {
 		});
 		app.get("/api/files/:id/content", (c) => fileContent(c, routes));
 		app.get("/api/mcp/callback", (c) => serverSignedIn(c, routes));
+		app.get("/api/apps/callback/:state", (c) => appSignedIn(c, routes));
 		for (const route of ROUTES) {
 			const handler = HANDLERS[route.name] as Handler<RouteName> | undefined;
 			if (handler) app.on(route.method, route.path, (c) => api(c, routes, route, handler));
@@ -587,10 +588,37 @@ async function servePanel(c: Context, routes: Routes): Promise<Response> {
 	return panelResponse(Buffer.concat(chunks).toString("utf8"), [routes.appOrigin, routes.desktopOrigin, ...routes.panels.ancestors]);
 }
 
+function backToApps(c: Context, routes: Routes, appId: string | undefined, problem?: string): Response {
+	return c.redirect(`${routes.appOrigin}/connectors${appId ? `/${encodeURIComponent(appId)}` : ""}${problem ? `?problem=${encodeURIComponent(problem)}` : ""}`, 302);
+}
+
+async function appSignedIn(c: Context, routes: Routes): Promise<Response> {
+	const signIn = await appSignIn(routes.database, c.req.param("state") ?? "");
+	if (!signIn) return backToApps(c, routes, undefined, "This sign-in link is no longer valid. Connect the app again.");
+	const principal = await readSession(routes.database, credentials(c));
+	const owner = routes.connectorRoutes.connectors(signIn.accountId);
+	if (principal?.accountId !== signIn.accountId) {
+		await owner.refuseAppSignIn(signIn);
+		return backToApps(
+			c,
+			routes,
+			undefined,
+			principal
+				? "Another HeyGofer account started this sign-in, so nothing was connected."
+				: "Nothing was connected, because this browser is not signed in to HeyGofer. Sign in here, then connect the app again.",
+		);
+	}
+	try {
+		await owner.finishAppSignIn(signIn);
+		return backToApps(c, routes, signIn.appId);
+	} catch (error) {
+		return backToApps(c, routes, undefined, (error instanceof Error ? error.message : String(error)).slice(0, 200));
+	}
+}
+
 async function serverSignedIn(c: Context, routes: Routes): Promise<Response> {
 	const principal = await readSession(routes.database, credentials(c));
-	const back = (appId: string | undefined, problem?: string) =>
-		c.redirect(`${routes.appOrigin}/connectors${appId ? `/${encodeURIComponent(appId)}` : ""}${problem ? `?problem=${encodeURIComponent(problem)}` : ""}`, 302);
+	const back = (appId: string | undefined, problem?: string) => backToApps(c, routes, appId, problem);
 	if (!principal) return back(undefined, "Sign in to HeyGofer, then connect the app again.");
 	const state = c.req.query("state");
 	const code = c.req.query("code");

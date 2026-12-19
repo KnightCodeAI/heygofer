@@ -239,14 +239,20 @@ export async function startStack(options: {
 				}),
 			});
 		if (world.notificationRule) await ok("PATCH", "/api/settings/preparation", { rule: world.notificationRule });
-		for (const appId of world.apps?.services ?? []) await ok("POST", `/api/connections/${appId}`, { skills: false });
+		const comeBack = async (appId: string, back: string) => {
+			const done = await client.request("GET", new URL(back).pathname + new URL(back).search);
+			if (done.status !== 302) throw new Error(`${appId}'s sign-in answered ${done.status}: ${JSON.stringify(done.body)}`);
+		};
+		for (const appId of world.apps?.services ?? []) {
+			const { authorizeUrl } = (await ok("POST", `/api/connections/${appId}`, { skills: false })) as { authorizeUrl: string };
+			await comeBack(appId, new URL(authorizeUrl).searchParams.get("next")!);
+		}
 		const signIn = async (appId: string, site: (request: Request) => Promise<Response>) => {
 			const { authorizeUrl } = (await ok("POST", `/api/connections/${appId}`, { skills: false })) as { authorizeUrl?: string };
 			if (!authorizeUrl) throw new Error(`${appId} did not ask for a sign-in.`);
 			const back = (await site(new Request(authorizeUrl))).headers.get("location");
 			if (!back) throw new Error(`${appId}'s sign-in did not send the owner back.`);
-			const done = await client.request("GET", new URL(back).pathname + new URL(back).search);
-			if (done.status !== 302) throw new Error(`${appId}'s sign-in answered ${done.status}: ${JSON.stringify(done.body)}`);
+			await comeBack(appId, back);
 		};
 		for (const app of remote) await signIn(app.appId, app.site);
 		const custom: Array<{ appId: string }> = [];

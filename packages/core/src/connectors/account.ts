@@ -26,6 +26,7 @@ import { addAppSkills, addPluginParts, HELPER_PRESETS, type HelperPreset } from 
 import { pluginEntries, pluginParts } from "./plugin-index.ts";
 import { SkillLibrary } from "../skills/library.ts";
 import { giveAppToBots } from "../bots/bots.ts";
+import { type AppSignIn, newAppSignIn } from "./app-sign-in.ts";
 
 export interface Connection {
 	status: "connected" | "reconnect";
@@ -60,6 +61,7 @@ export interface AppAccount {
 }
 const CUSTOM = "custom-servers";
 const CUSTOM_MAX = 50;
+const SIGN_IN_CHECKS = 5;
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
 
 export class AccountConnectors {
@@ -137,7 +139,7 @@ export class AccountConnectors {
 		const provider = this.#config.integration;
 		if (provider && Object.values(connections).some((connection) => connection.status === "reconnect")) {
 			for (const row of await this.#scope((sql) => latestIntegrationAccounts(sql))) {
-				if (connections[row.app_id]?.status !== "reconnect") continue;
+				if (connections[row.app_id]?.status !== "reconnect" || !row.approved) continue;
 				if ((await provider.connectionStatus(row.connected_account_id).catch(() => "")) !== "ACTIVE") continue;
 				await this.#scope(async (sql) => {
 					await updateDoc(
@@ -275,18 +277,21 @@ export class AccountConnectors {
 		if (provider) {
 			const key = options.keys ?? options.apiKey;
 			if (entry.auth === "api_key" && !key) throw new Error(`${entry.name} needs an API key.`);
+			const signIn = await newAppSignIn(this.#config.appOrigin);
 			const started: { connectionId: string; redirectUrl?: string } =
 				entry.auth === "api_key"
 					? await provider.connectWithKey(appId, this.#accountId, key!)
-					: await provider.connect(
-							appId,
-							this.#accountId,
-							`${this.#config.appOrigin}/connectors/${encodeURIComponent(appId)}`,
-						);
+					: await provider.connect(appId, this.#accountId, signIn.callbackUrl);
 			await this.#scope((sql) =>
 				sql.query(
-					"INSERT INTO integration_accounts (connected_account_id, account_id, app_id) VALUES ($1, $2, $3) ON CONFLICT (connected_account_id) DO UPDATE SET app_id = excluded.app_id",
-					[started.connectionId, this.#accountId, appId],
+					"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, approved, state_hash) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (connected_account_id) DO UPDATE SET app_id = excluded.app_id",
+					[
+						started.connectionId,
+						this.#accountId,
+						appId,
+						!started.redirectUrl,
+						started.redirectUrl ? signIn.stateHash : null,
+					],
 				),
 			);
 			authorizeUrl = started.redirectUrl;
@@ -480,6 +485,39 @@ export class AccountConnectors {
 				await this.#scope((sql) => sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]));
 	}
 
+	async finishAppSignIn(signIn: AppSignIn): Promise<void> {
+		const provider = this.#config.integration;
+		for (let tries = 1; (await provider?.connectionStatus(signIn.connectionId)) !== "ACTIVE"; tries++) {
+			if (tries >= SIGN_IN_CHECKS) throw new Error("The sign-in did not finish. Connect the app again.");
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+		}
+		await this.#scope((sql) =>
+			sql.query("UPDATE integration_accounts SET approved = true WHERE connected_account_id = $1", [
+				signIn.connectionId,
+			]),
+		);
+		if (signIn.extra) await this.refreshAppAccounts(signIn.appId);
+		else await this.catalog({ ids: [signIn.appId] });
+	}
+
+	async refuseAppSignIn(signIn: AppSignIn): Promise<void> {
+		const current = await this.latestConnection(signIn.appId);
+		const revoked = await this.#config.integration?.deleteConnection(signIn.connectionId).catch(() => false);
+		await this.#scope((sql) =>
+			sql.query(
+				revoked
+					? "DELETE FROM integration_accounts WHERE connected_account_id = $1"
+					: "UPDATE integration_accounts SET approved = false, state_hash = NULL WHERE connected_account_id = $1",
+				[signIn.connectionId],
+			),
+		);
+		if (current === signIn.connectionId) await this.#setConnection(signIn.appId, "reconnect");
+		await this.#log(
+			"app",
+			`Refused a sign-in to ${await this.#appName(signIn.appId)}: it was finished in a browser that is not signed in to this account`,
+		);
+	}
+
 	async updateConnection(
 		appId: string,
 		patch: { usageNote?: string; permissions?: CatalogEntry["permissions"]; name?: string },
@@ -671,7 +709,7 @@ export class AccountConnectors {
 	latestConnection(appId: string): Promise<string | undefined> {
 		return this.#scope(async (sql) => {
 			const { rows } = await sql.query<{ id: string }>(
-				"SELECT connected_account_id AS id FROM integration_accounts WHERE app_id = $1 AND NOT extra ORDER BY seq DESC LIMIT 1",
+				"SELECT connected_account_id AS id FROM integration_accounts WHERE app_id = $1 AND NOT extra AND approved ORDER BY seq DESC LIMIT 1",
 				[appId],
 			);
 			return rows[0]?.id;
@@ -687,8 +725,14 @@ export class AccountConnectors {
 		const rows = await this.#scope(
 			async (sql) =>
 				(
-					await sql.query<{ id: string; extra: boolean; label: string | null; status: AppAccount["status"] }>(
-						"SELECT connected_account_id AS id, extra, label, status FROM integration_accounts WHERE app_id = $1 ORDER BY seq",
+					await sql.query<{
+						id: string;
+						extra: boolean;
+						label: string | null;
+						status: AppAccount["status"];
+						approved: boolean;
+					}>(
+						"SELECT connected_account_id AS id, extra, label, status, approved FROM integration_accounts WHERE app_id = $1 ORDER BY seq",
 						[appId],
 					)
 				).rows,
@@ -707,7 +751,7 @@ export class AccountConnectors {
 		const provider = this.#config.integration;
 		for (const row of rows.filter((one) => one.extra)) {
 			let state = row.status;
-			if (state === "pending" && provider) {
+			if (state === "pending" && row.approved && provider) {
 				const now = await provider.connectionStatus(row.id).catch(() => "");
 				if (now === "ACTIVE" || ENDED_STATES.has(now)) {
 					state = now === "ACTIVE" ? "connected" : "reconnect";
@@ -746,18 +790,23 @@ export class AccountConnectors {
 			throw new Error(`${entry.name} already has an account named ${name}.`);
 		if (accounts.length >= APP_ACCOUNTS_MAX) throw new Error(`An app can have up to ${APP_ACCOUNTS_MAX} accounts.`);
 		if (entry.auth === "api_key" && !key) throw new Error(`${entry.name} needs an API key for each account.`);
+		const signIn = await newAppSignIn(this.#config.appOrigin);
 		const started: { connectionId: string; redirectUrl?: string } =
 			entry.auth === "api_key"
 				? await provider.connectWithKey(appId, this.#accountId, key!)
-				: await provider.connect(
-						appId,
-						this.#accountId,
-						`${this.#config.appOrigin}/connectors/${encodeURIComponent(appId)}`,
-					);
+				: await provider.connect(appId, this.#accountId, signIn.callbackUrl);
 		await this.#scope((sql) =>
 			sql.query(
-				"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, extra, label, status) VALUES ($1, $2, $3, true, $4, $5)",
-				[started.connectionId, this.#accountId, appId, name, started.redirectUrl ? "pending" : "connected"],
+				"INSERT INTO integration_accounts (connected_account_id, account_id, app_id, extra, label, status, approved, state_hash) VALUES ($1, $2, $3, true, $4, $5, $6, $7)",
+				[
+					started.connectionId,
+					this.#accountId,
+					appId,
+					name,
+					started.redirectUrl ? "pending" : "connected",
+					!started.redirectUrl,
+					started.redirectUrl ? signIn.stateHash : null,
+				],
 			),
 		);
 		if (!started.redirectUrl) await this.#log("app", `Connected another ${entry.name} account: ${name}`);

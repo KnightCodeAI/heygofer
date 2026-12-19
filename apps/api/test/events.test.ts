@@ -8,7 +8,7 @@ import { testServerUrl } from "@heygofer/db/testing";
 import type { Routine, Run } from "@heygofer/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness } from "./support/api-harness.ts";
-import { COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
+import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 
 const GITHUB_SECRET = "test-github-webhook-secret";
 const SLACK_SECRET = "test-slack-signing-secret";
@@ -232,7 +232,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 	};
 	const connectGmail = async (client: Browser, accountId: string) => {
 		const started = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await fetch(`${started.authorizeUrl}&allow=1`, { redirect: "manual" });
+		await allowApp(client, started.authorizeUrl);
 		await client.post("/api/catalog", {});
 		await client.get("/api/catalog/gmail/events");
 		const { rows } = await harness.database.query<{ id: string }>("SELECT connected_account_id AS id FROM integration_accounts WHERE account_id = $1 ORDER BY seq DESC LIMIT 1", [accountId]);

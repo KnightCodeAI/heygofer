@@ -1,5 +1,10 @@
 import { createServer, type IncomingMessage } from "node:http";
 
+export async function allowApp(client: { get(path: string): Promise<Response> }, authorizeUrl: string): Promise<Response> {
+	const back = (await fetch(`${authorizeUrl}&allow=1`, { redirect: "manual" })).headers.get("location")!;
+	return client.get(new URL(back).pathname);
+}
+
 export const COMPOSIO_TEST_KEY = "composio-test-key";
 
 const TOOLKITS = [
