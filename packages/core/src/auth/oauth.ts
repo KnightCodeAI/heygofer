@@ -2,6 +2,7 @@ import type { Database } from "@heygofer/ports";
 import {
 	type AccountRef,
 	accountForIdentity,
+	EmailUnread,
 	handleOf,
 	linkIdentity,
 	type Signups,
@@ -14,6 +15,7 @@ export type OAuthProvider = "github" | "google";
 
 const STATE_COOKIE = "kb_oauth";
 const STATE_TTL_MS = 10 * 60 * 1000;
+const PROVIDER_WAIT_MS = 15_000;
 
 export interface OAuthConfig {
 	appOrigin: string;
@@ -92,9 +94,12 @@ export async function startOAuth(
 	};
 }
 
-function failed(reason: string): Redirect {
+export type OAuthFailure =
+	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "signups_closed" | "elsewhere";
+
+function failed(reason: OAuthFailure, next = "/"): Redirect {
 	return {
-		location: `/signin?error=${reason}`,
+		location: `/signin?error=${reason}${next === "/" ? "" : `&next=${encodeURIComponent(next)}`}`,
 		cookies: [cookie(STATE_COOKIE, "", { path: "/auth", maxAgeSeconds: 0 })],
 	};
 }
@@ -103,12 +108,93 @@ export interface OAuthCallback {
 	provider: string;
 	state: string;
 	code: string;
+	error?: string | undefined;
 	stateCookie: string | undefined;
 	sessionAccountId?: string | undefined;
 	userAgent?: string | undefined;
 }
 
-function linkFailed(next: string, provider: OAuthProvider, reason: string): Redirect {
+interface ProviderIdentity {
+	subject: string;
+	email?: string | undefined;
+	emailVerified: boolean;
+	emailUnread?: "unreachable" | "email" | undefined;
+	name?: string | undefined;
+}
+
+const EXPIRED_CODE = new Set(["bad_verification_code", "invalid_grant"]);
+
+async function readIdentity(
+	config: OAuthConfig,
+	provider: OAuthProvider,
+	code: string,
+): Promise<ProviderIdentity | "unreachable" | "profile" | "state"> {
+	const endpoint = endpoints(config, provider);
+	const ask = async (url: string, init: RequestInit) => {
+		try {
+			const response = await (config.fetch ?? fetch)(url, { ...init, signal: AbortSignal.timeout(PROVIDER_WAIT_MS) });
+			const limited = response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0";
+			return {
+				status: response.status,
+				ok: response.ok,
+				busy: response.status >= 500 || response.status === 429 || limited,
+				body: (await response.json().catch(() => undefined)) as unknown,
+			};
+		} catch (error) {
+			console.error(`sign-in: ${provider} did not answer`, error);
+			return undefined;
+		}
+	};
+
+	const token = await ask(endpoint.token, {
+		method: "POST",
+		headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+		body: new URLSearchParams({
+			client_id: endpoint.clientId,
+			client_secret: endpoint.clientSecret,
+			code,
+			redirect_uri: callbackUrl(config, provider),
+			grant_type: "authorization_code",
+		}),
+	});
+	const grant = token?.body as { access_token?: string; error?: string } | null | undefined;
+	if (!token?.ok || !grant?.access_token) {
+		if (token) console.error(`sign-in: ${provider} gave no token`, token.status, grant?.error);
+		return EXPIRED_CODE.has(grant?.error ?? "") ? "state" : "unreachable";
+	}
+	const headers = {
+		authorization: `Bearer ${grant.access_token}`,
+		accept: "application/json",
+		"user-agent": "HeyGofer",
+	};
+
+	const answer = await ask(endpoint.profile, { headers });
+	if (!answer || answer.busy) return "unreachable";
+	const profile = answer.body as Record<string, unknown> | undefined;
+	const id = provider === "github" ? profile?.id : (profile?.sub ?? profile?.id);
+	if (!answer.ok || !profile || !id) return "profile";
+	if (provider === "google")
+		return {
+			subject: String(id),
+			email: typeof profile.email === "string" ? profile.email : undefined,
+			emailVerified: profile.email_verified === true || profile.verified_email === true,
+			name: typeof profile.name === "string" ? profile.name : undefined,
+		};
+	const emails = endpoint.emails ? await ask(endpoint.emails, { headers }) : undefined;
+	const read = emails?.ok === true && Array.isArray(emails.body);
+	if (emails && !read) console.error("sign-in: github gave no readable email list", emails.status);
+	const list = (read ? emails.body : []) as { email: string; primary: boolean; verified: boolean }[];
+	const primary = list.find((entry) => entry.primary) ?? list[0];
+	return {
+		subject: String(id),
+		email: primary?.email,
+		emailVerified: primary?.verified === true,
+		emailUnread: read ? undefined : !emails || emails.busy ? "unreachable" : "email",
+		name: typeof profile.name === "string" ? profile.name : String(profile.login ?? ""),
+	};
+}
+
+function linkFailed(next: string, provider: OAuthProvider, reason: OAuthFailure): Redirect {
 	const url = new URL(next, "https://app.invalid");
 	url.searchParams.set("link_error", reason);
 	url.searchParams.set("link", provider);
@@ -128,7 +214,7 @@ export async function completeOAuth(
 	const provider = callback.provider as OAuthProvider;
 	if (provider !== "github" && provider !== "google") return failed("provider");
 	const { state, code } = callback;
-	if (!state || !code || callback.stateCookie !== state) return failed("state");
+	if (!state || callback.stateCookie !== state) return failed("state");
 	const { rows } = await db.system("finish sign-in", (sql) =>
 		sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
 			"DELETE FROM oauth_states WHERE state = $1 AND provider = $2 RETURNING next, created_at, link_account_id",
@@ -136,60 +222,26 @@ export async function completeOAuth(
 		),
 	);
 	const stored = rows[0];
-	if (!stored || Date.now() - Number(stored.created_at) > STATE_TTL_MS) return failed("state");
+	if (!stored) return failed("state");
 	const linking = stored.link_account_id ?? undefined;
-	if (linking && callback.sessionAccountId !== linking) return failed("state");
-
-	const http = config.fetch ?? fetch;
-	const endpoint = endpoints(config, provider);
-	const token = await http(endpoint.token, {
-		method: "POST",
-		headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({
-			client_id: endpoint.clientId,
-			client_secret: endpoint.clientSecret,
-			code,
-			redirect_uri: callbackUrl(config, provider),
-			grant_type: "authorization_code",
-		}),
-	});
-	const grant = (await token.json().catch(() => ({}))) as { access_token?: string };
-	if (!token.ok || !grant.access_token) return failed("token");
-	const auth = {
-		authorization: `Bearer ${grant.access_token}`,
-		accept: "application/json",
-		"user-agent": "HeyGofer",
-	};
-
-	const profileResponse = await http(endpoint.profile, { headers: auth });
-	if (!profileResponse.ok) return failed("profile");
-	const profile = (await profileResponse.json()) as Record<string, unknown>;
-	let identity: { subject: string; email?: string; emailVerified: boolean; name?: string };
-	if (provider === "github") {
-		const emails = endpoint.emails ? await http(endpoint.emails, { headers: auth }) : undefined;
-		const list = emails?.ok ? ((await emails.json()) as { email: string; primary: boolean; verified: boolean }[]) : [];
-		const primary = list.find((entry) => entry.primary) ?? list[0];
-		identity = {
-			subject: String(profile.id),
-			email: primary?.email,
-			emailVerified: primary?.verified === true,
-			name: typeof profile.name === "string" ? profile.name : String(profile.login ?? ""),
-		};
-	} else {
-		identity = {
-			subject: String(profile.sub ?? profile.id),
-			email: typeof profile.email === "string" ? profile.email : undefined,
-			emailVerified: profile.email_verified === true || profile.verified_email === true,
-			name: typeof profile.name === "string" ? profile.name : undefined,
-		};
+	if (linking && callback.sessionAccountId !== linking) return failed("state", stored.next);
+	const refuse = (reason: OAuthFailure) =>
+		linking ? linkFailed(stored.next, provider, reason) : failed(reason, stored.next);
+	if (Date.now() - Number(stored.created_at) > STATE_TTL_MS) return refuse("state");
+	if (!code) {
+		if (callback.error === "access_denied") return refuse("denied");
+		console.error(`sign-in: ${provider} sent the person back without a code`, callback.error);
+		return refuse("unreachable");
 	}
-	if (!identity.subject || identity.subject === "undefined") return failed("profile");
+
+	const identity = await readIdentity(config, provider, code);
+	if (typeof identity === "string") return refuse(identity);
 
 	if (linking) {
 		const result = await db.system("link sign-in", (sql) =>
 			linkIdentity(sql, linking, { provider, subject: identity.subject, email: identity.email }),
 		);
-		if (result === "elsewhere") return linkFailed(stored.next, provider, "elsewhere");
+		if (result === "elsewhere") return refuse("elsewhere");
 		if (result === "linked") {
 			await signedIn?.(linking, provider, true).catch((error: unknown) => console.error("security log", error));
 			await identified?.(linking, provider, identity.subject);
@@ -201,10 +253,13 @@ export async function completeOAuth(
 	try {
 		account = await db.system("sign in", (sql) => accountForIdentity(sql, { provider, ...identity }, config.signups));
 	} catch (error) {
-		if (error instanceof SignupsClosed) return failed("signups_closed");
+		if (error instanceof SignupsClosed) return refuse("signups_closed");
+		if (error instanceof EmailUnread) return refuse(identity.emailUnread ?? "email");
 		throw error;
 	}
-	if (account.linked) await identified?.(account.accountId, provider, identity.subject);
+	await identified?.(account.accountId, provider, identity.subject).catch((error: unknown) =>
+		console.error("sign-in: what comes with the identity", error),
+	);
 	const session = await issueSession(db, account.accountId, "web", callback.userAgent);
 	await signedIn?.(account.accountId, provider, false).catch((error: unknown) => console.error("security log", error));
 	const handle = await db.account(account.accountId, (sql) => handleOf(sql, account.accountId));
