@@ -5,7 +5,8 @@ import { AppTile } from "../../primitives/browser.tsx";
 import { ArrowUp, CalendarClock, Monitor, Plus, X } from "../../primitives/icons/index.ts";
 import { triggerWords } from "../../framework/schedule-words.ts";
 import { navigate } from "../../framework/routes.ts";
-import { useResource } from "../../client/store.ts";
+import { deskKey } from "../../client/drafts.ts";
+import { useResource, useSetupStep, useStore, useUploading } from "../../client/store.ts";
 import { useDerivedState, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
@@ -80,7 +81,9 @@ export function BotIntro({
 	usePromise((signal) => delay(TYPING_MS, signal).then(() => setTyped(true)), still ? null : [bot.id]);
 
 	const [closed, setClosed] = useDerivedState(wasClosed(bot.id), [bot.id]);
-	const [askedOther, setAskedOther] = useDerivedState(false, [bot.id]);
+	const { desks } = useStore();
+	const askedOther = useSetupStep(deskKey({ botId: bot.id }));
+	const sending = useUploading(deskKey({ botId: bot.id })).length > 0;
 	const offer = onSetup !== undefined && blankBot(bot) && !closed;
 	const kit = introKit(bot, catalog?.entries ?? [], routineList?.routines ?? []);
 	const tasks = onPick && !bot.archived && !offer ? firstTasks(bot) : [];
@@ -167,16 +170,15 @@ export function BotIntro({
 			</div>
 			{typed && offer && (
 				<SetupCard
-					asked={askedOther}
+					asked={askedOther || sending}
 					onPick={(text) => {
-						if (text) return onSetup(text);
-						setAskedOther(true);
-						onSetup();
+						onSetup(text);
 					}}
 					onClose={() => {
 						try {
 							localStorage.setItem(closedKey(bot.id), "1");
 						} catch {}
+						desks.draft(deskKey({ botId: bot.id }), () => ({ setup: false }));
 						setClosed(true);
 					}}
 				/>

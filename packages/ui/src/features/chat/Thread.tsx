@@ -239,6 +239,7 @@ export function Thread({
 			? {
 					setup: (text?: string) => {
 						if (text === undefined) return write({ setup: true });
+						setSetupNext(false);
 						if (botId && "botId" in target) text = commandWords(text) ?? text;
 						void shownUntilSent(text, store.socket.submit(target, text, { setup: true }));
 					},
@@ -363,7 +364,7 @@ export function Thread({
 			: pending.rows.filter((row) => !row.stored);
 	usePromise(
 		async () => store.desks.pending(chatKey, (now) => (now === pending ? undefined : now)),
-		pending && unconfirmed.length === 0 ? [pending] : null,
+		view && pending && allArrived(sent, pending) ? [pending] : null,
 	);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
@@ -434,7 +435,7 @@ export function Thread({
 									? new ApiError(
 											error.status,
 											error.code,
-											`${error.message} Your message is back in the box in ${name}.`,
+											`${error.message} Your message is back in the box in ${routineId ? `${name}'s routine` : name}.`,
 										)
 									: error;
 							})
@@ -682,8 +683,14 @@ function useMentions(currentBot: string | undefined): Suggestion[] {
 	}, [data, routines, catalog, currentBot]);
 }
 
+const reaches = (sent: readonly { id: string }[], { after }: PendingSends) =>
+	after === undefined || sent.some((message) => message.id === after);
+
 export function unconfirmedSends(sent: readonly { id: string }[], pending: PendingSends): PendingSends["rows"] {
+	if (!reaches(sent, pending)) return pending.rows.filter((row) => !row.stored);
 	const at = pending.after === undefined ? -1 : sent.findIndex((message) => message.id === pending.after);
-	const arrived = pending.after !== undefined && at < 0 ? sent.length : sent.length - (at + 1);
-	return pending.rows.slice(arrived);
+	return pending.rows.slice(sent.length - (at + 1));
 }
+
+export const allArrived = (sent: readonly { id: string }[], pending: PendingSends): boolean =>
+	reaches(sent, pending) && unconfirmedSends(sent, pending).length === 0;

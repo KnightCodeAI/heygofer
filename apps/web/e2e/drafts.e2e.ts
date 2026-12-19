@@ -35,7 +35,7 @@ test.describe("what is written in a chat stays there", () => {
 		await box.fill("Before the clear");
 		await box.press("Enter");
 		await expect(bubble("Before the clear")).toBeVisible();
-		await expect(page.locator('[data-ref="working"]')).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
 		await page.getByRole("link", { name: /^Reviewer/ }).first().hover();
 		await page.getByRole("button", { name: "Reviewer actions" }).first().click();
 		await page.getByRole("menuitem", { name: "Clear chat…" }).click();

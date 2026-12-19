@@ -451,7 +451,7 @@ jobs:
 
       - name: Check where a sign-in goes on to, and that a refused call is said
         working-directory: apps/web
-        run: bunx playwright test e2e/signin.e2e.ts e2e/refused.e2e.ts e2e/drafts.e2e.ts e2e/first-question.e2e.ts --project ui
+        run: bunx playwright test e2e/signin.e2e.ts e2e/refused.e2e.ts e2e/drafts.e2e.ts e2e/first-question.e2e.ts e2e/menu-press.e2e.ts --project ui
 
       - name: Upload the evidence
         if: always()

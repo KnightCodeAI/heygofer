@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { unconfirmedSends } from "../src/features/chat/Thread.tsx";
+import { allArrived, unconfirmedSends } from "../src/features/chat/Thread.tsx";
 
 const row = (id: string) => ({ id, text: id, at: 0 });
 const msgs = (...ids: string[]) => ids.map((id) => ({ id }));
@@ -13,4 +13,21 @@ it("confirms sends by the user messages that arrive after the last one at send t
 	expect(unconfirmedSends(msgs("m0", "m1", "m2", "m3"), pending)).toHaveLength(2);
 	expect(unconfirmedSends(msgs(), { rows: [row("a")] })).toHaveLength(1);
 	expect(unconfirmedSends(msgs("n1"), { rows: [row("a")] })).toEqual([]);
+});
+
+it("draws only what the server does not have while the view does not reach the last message at send time", () => {
+	const stored = { ...row("a"), stored: true };
+	expect(unconfirmedSends(msgs(), { after: "m3", rows: [stored] })).toEqual([]);
+	expect(unconfirmedSends(msgs(), { after: "m3", rows: [stored, row("b")] })).toEqual([row("b")]);
+	expect(unconfirmedSends(msgs("m3"), { after: "m3", rows: [stored] })).toEqual([stored]);
+});
+
+it("keeps a queued message through the older view the server sends first when a chat opens again", () => {
+	const queued = { after: "m3", rows: [{ ...row("a"), stored: true }] };
+	expect([msgs("m1"), msgs("m1", "m2"), msgs("m1", "m2", "m3")].map((sent) => allArrived(sent, queued))).toEqual([
+		false,
+		false,
+		false,
+	]);
+	expect(allArrived(msgs("m1", "m2", "m3", "n1"), queued)).toBe(true);
 });

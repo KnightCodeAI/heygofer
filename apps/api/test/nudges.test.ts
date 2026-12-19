@@ -8,7 +8,7 @@ import { ComposioClient } from "@heygofer/adapters/providers/integration/composi
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Reply } from "./support/fake-model-server.ts";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
-import { COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
+import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 
 describe.skipIf(!testServerUrl)("nudges", () => {
 	let harness: ApiHarness;
@@ -41,7 +41,7 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 	async function watcher(name: string) {
 		const account = await accountWithBot(front, name);
 		const started = (await (await account.client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
-		await fetch(`${started.authorizeUrl}&allow=1`, { redirect: "manual" });
+		await allowApp(account.client, started.authorizeUrl);
 		await account.client.post("/api/catalog", {});
 		await account.client.put(`/api/bots/${account.bot.id}/apps`, { appIds: ["gmail"] });
 		await account.client.patch(`/api/bots/${account.bot.id}`, { preparation: true });
