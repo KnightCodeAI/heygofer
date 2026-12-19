@@ -212,6 +212,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/groups
 
 - [0149. Group turns run as short transactions and give each bot only what is new to it](0149-group-turns-short-transactions.md)
+- [0239. An owner's message in a group waits for the run, and Stop takes the group's lease away](0239-group-messages-wait-for-the-run.md)
 
 ### core/help
 

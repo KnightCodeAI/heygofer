@@ -72,13 +72,15 @@ export {
 	resolveInboxItem,
 } from "./inbox.ts";
 export {
+	answerGroup,
 	type BotGroupsConfig,
 	GROUP_REACTIONS,
 	groupChanged,
 	groupRunning,
 	groupTurn,
 	groupView,
-	runGroup,
+	postToGroup,
+	stopGroup,
 } from "./groups.ts";
 export { type SelfSettingsConfig, undoOwnSettings, updateOwnSettings } from "./self-settings.ts";
 export { FLEET_ACTIONS, fleetAdapter, fleetDeps, offeredToolNames, offerFleet } from "./fleet.ts";

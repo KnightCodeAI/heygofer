@@ -8,6 +8,8 @@ afterEach(() => vi.restoreAllMocks());
 it.each([
 	["too long to read", { type: "submit", botId: "b1", text: "a".repeat(100_001), requestId: "r1" }, "bad_frame"],
 	["for a group that is gone", { type: "submit", groupId: "g1", text: "hi", requestId: "r1" }, "not_found"],
+	["for a card in a group, which has none", { type: "answer", groupId: "open", entryId: "e1", value: "yes", requestId: "r1" }, "failed"],
+	["for a group it cannot look up", { type: "submit", groupId: "broken", text: "hi", requestId: "r1" }, "failed"],
 	["the bot takes no messages for now", { type: "submit", botId: "paused", text: "hi", requestId: "r1" }, "held"],
 	["that fails", { type: "submit", botId: "b1", text: "hi", requestId: "r1" }, "failed"],
 ])("names the message it refuses: one %s", async (_, frame, code) => {
@@ -25,7 +27,14 @@ it.each([
 			},
 			isNotFound: () => false,
 			open: async () => undefined,
-			groups: { view: async () => undefined, submit: async () => undefined },
+			groups: {
+				view: async (_, groupId) => {
+					if (groupId === "broken") throw new Error("no database");
+					return groupId === "open" ? { entries: [], running: false, hasEarlier: false } : undefined;
+				},
+				submit: async () => undefined,
+				stop: async () => undefined,
+			},
 		},
 	);
 	await socket.message(JSON.stringify({ type: "auth", ticket: "good" }));
