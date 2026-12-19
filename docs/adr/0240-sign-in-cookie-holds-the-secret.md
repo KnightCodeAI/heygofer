@@ -18,6 +18,9 @@ exchange sends the secret as the code's verifier, so the provider refuses a code
 
 The secret is not stored: `oauth_states` holds the state, from which it cannot be worked out.
 
+The cookie lives an hour and the stored state ten minutes. With the same life, the cookie went first, and the person
+lost where they were going along with it; now a sign-in that took too long still knows.
+
 ## Consequences
 
 Putting the state back in the cookie would give away nothing a test of the state alone could see, and would lose the

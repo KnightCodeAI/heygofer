@@ -15,6 +15,8 @@ export type OAuthProvider = "github" | "google";
 
 const STATE_COOKIE = "kb_oauth";
 const STATE_TTL_MS = 10 * 60 * 1000;
+const COOKIE_SECONDS = 60 * 60;
+const ABANDONED_MS = 24 * 60 * 60 * 1000;
 const PROVIDER_WAIT_MS = 15_000;
 
 export interface OAuthConfig {
@@ -79,12 +81,14 @@ export async function startOAuth(
 	const endpoint = endpoints(config, provider);
 	const verifier = randomToken(32);
 	const state = await stateOf(verifier);
-	await db.system("start sign-in", (sql) =>
-		sql.query(
+	const now = Date.now();
+	await db.system("start sign-in", async (sql) => {
+		await sql.query("DELETE FROM oauth_states WHERE created_at < $1", [now - ABANDONED_MS]);
+		await sql.query(
 			"INSERT INTO oauth_states (state, provider, next, created_at, link_account_id) VALUES ($1, $2, $3, $4, $5)",
-			[state, provider, safeNext(next), Date.now(), linkAccountId ?? null],
-		),
-	);
+			[state, provider, safeNext(next), now, linkAccountId ?? null],
+		);
+	});
 	const url = new URL(endpoint.authorize);
 	url.searchParams.set("client_id", endpoint.clientId);
 	url.searchParams.set("redirect_uri", callbackUrl(config, provider));
@@ -95,12 +99,12 @@ export async function startOAuth(
 	if (provider === "google") url.searchParams.set("response_type", "code");
 	return {
 		location: url.toString(),
-		cookies: [cookie(STATE_COOKIE, verifier, { path: "/auth", maxAgeSeconds: STATE_TTL_MS / 1000 })],
+		cookies: [cookie(STATE_COOKIE, verifier, { path: "/auth", maxAgeSeconds: COOKIE_SECONDS })],
 	};
 }
 
 export type OAuthFailure =
-	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "signups_closed" | "elsewhere";
+	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "unverified" | "signups_closed" | "elsewhere";
 
 function failed(reason: OAuthFailure, next = "/"): Redirect {
 	return {
@@ -127,24 +131,32 @@ interface ProviderIdentity {
 	name?: string | undefined;
 }
 
-const EXPIRED_CODE = new Set(["bad_verification_code", "invalid_grant"]);
+const NO_TOKEN = new Map<string, "state" | "unverified">([
+	["bad_verification_code", "state"],
+	["invalid_grant", "state"],
+	["unverified_user_email", "unverified"],
+]);
 
 async function readIdentity(
 	config: OAuthConfig,
 	provider: OAuthProvider,
 	code: string,
 	verifier: string,
-): Promise<ProviderIdentity | "unreachable" | "profile" | "state"> {
+): Promise<ProviderIdentity | "unreachable" | "profile" | "state" | "unverified"> {
 	const endpoint = endpoints(config, provider);
 	const ask = async (url: string, init: RequestInit) => {
 		try {
 			const response = await (config.fetch ?? fetch)(url, { ...init, signal: AbortSignal.timeout(PROVIDER_WAIT_MS) });
-			const limited = response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0";
+			const body = (await response.json().catch(() => undefined)) as unknown;
+			const limited =
+				response.status === 403 &&
+				(response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after"));
+			const cutOff = response.ok && body === undefined;
 			return {
 				status: response.status,
 				ok: response.ok,
-				busy: response.status >= 500 || response.status === 429 || limited,
-				body: (await response.json().catch(() => undefined)) as unknown,
+				busy: response.status >= 500 || response.status === 429 || limited || cutOff,
+				body,
 			};
 		} catch (error) {
 			console.error(`sign-in: ${provider} did not answer`, error);
@@ -167,7 +179,7 @@ async function readIdentity(
 	const grant = token?.body as { access_token?: string; error?: string } | null | undefined;
 	if (!token?.ok || !grant?.access_token) {
 		if (token) console.error(`sign-in: ${provider} gave no token`, token.status, grant?.error);
-		return EXPIRED_CODE.has(grant?.error ?? "") ? "state" : "unreachable";
+		return NO_TOKEN.get(grant?.error ?? "") ?? "unreachable";
 	}
 	const headers = {
 		authorization: `Bearer ${grant.access_token}`,
@@ -237,22 +249,28 @@ export async function completeOAuth(
 	if (Date.now() - Number(stored.created_at) > STATE_TTL_MS) return refuse("state");
 	if (!code) {
 		if (callback.error === "access_denied") return refuse("denied");
-		console.error(`sign-in: ${provider} sent the person back without a code`, callback.error);
+		console.error(
+			`sign-in: ${provider} sent the person back without a code`,
+			JSON.stringify(callback.error?.slice(0, 64)),
+		);
 		return refuse("unreachable");
 	}
 
 	const identity = await readIdentity(config, provider, code, verifier);
 	if (typeof identity === "string") return refuse(identity);
+	const comesWith = async (accountId: string) =>
+		identified?.(accountId, provider, identity.subject).catch((error: unknown) =>
+			console.error("sign-in: what comes with the identity", error),
+		);
 
 	if (linking) {
 		const result = await db.system("link sign-in", (sql) =>
 			linkIdentity(sql, linking, { provider, subject: identity.subject, email: identity.email }),
 		);
 		if (result === "elsewhere") return refuse("elsewhere");
-		if (result === "linked") {
+		if (result === "linked")
 			await signedIn?.(linking, provider, true).catch((error: unknown) => console.error("security log", error));
-			await identified?.(linking, provider, identity.subject);
-		}
+		await comesWith(linking);
 		return { location: stored.next, cookies: [cookie(STATE_COOKIE, "", { path: "/auth", maxAgeSeconds: 0 })] };
 	}
 
@@ -264,9 +282,7 @@ export async function completeOAuth(
 		if (error instanceof EmailUnread) return refuse(identity.emailUnread ?? "email");
 		throw error;
 	}
-	await identified?.(account.accountId, provider, identity.subject).catch((error: unknown) =>
-		console.error("sign-in: what comes with the identity", error),
-	);
+	await comesWith(account.accountId);
 	const session = await issueSession(db, account.accountId, "web", callback.userAgent);
 	await signedIn?.(account.accountId, provider, false).catch((error: unknown) => console.error("security log", error));
 	const handle = await db.account(account.accountId, (sql) => handleOf(sql, account.accountId));

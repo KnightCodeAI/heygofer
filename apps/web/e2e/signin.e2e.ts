@@ -46,6 +46,9 @@ test.describe("the address a sign-in goes on to", () => {
 	test("is kept when a Google or GitHub sign-in fails and the person signs in another way", async ({ page }) => {
 		await page.goto(`/signin?error=unreachable&next=${encodeURIComponent("/settings/usage")}`);
 		await expect(page.getByRole("alert")).toContainText("did not answer");
+		await page.reload();
+		await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+		await expect(page.getByRole("alert")).toHaveCount(0);
 		await page.getByRole("button", { name: "Sign in with a passkey" }).click();
 		await expect(page).toHaveURL(/\/settings\/usage$/);
 	});

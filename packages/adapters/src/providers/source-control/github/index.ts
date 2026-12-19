@@ -111,17 +111,21 @@ export async function installationDetails(app: GithubAppConfig | undefined, id: 
 	};
 }
 
+const PAGE = 100;
+
 export async function userInstallations(app: GithubAppConfig | undefined, githubUserId: string): Promise<string[]> {
 	if (!app) return [];
-	const response = await fetch(`${apiOf(app)}/app/installations?per_page=100`, {
-		headers: await asApp(app),
-		signal: AbortSignal.timeout(10_000),
-	});
-	if (!response.ok) throw new Error(`GitHub did not list the installations (${response.status})`);
-	const list = (await response.json()) as { id: number; account?: { id?: number; type?: string } }[];
-	return list
-		.filter((item) => item.account?.type === "User" && String(item.account.id) === githubUserId)
-		.map((item) => String(item.id));
+	const headers = await asApp(app);
+	const signal = AbortSignal.timeout(10_000);
+	const found: string[] = [];
+	for (let page = 1; ; page++) {
+		const response = await fetch(`${apiOf(app)}/app/installations?per_page=${PAGE}&page=${page}`, { headers, signal });
+		if (!response.ok) throw new Error(`GitHub did not list the installations (${response.status})`);
+		const list = (await response.json()) as { id: number; account?: { id?: number; type?: string } }[];
+		for (const item of list)
+			if (item.account?.type === "User" && String(item.account.id) === githubUserId) found.push(String(item.id));
+		if (found.length || list.length < PAGE) return found;
+	}
 }
 
 export async function installationFor(

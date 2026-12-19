@@ -136,10 +136,12 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		let broken = "";
 		const oauthFetch: typeof fetch = async (url, init) => {
 			if (broken === "down" && String(url).endsWith("/access_token")) throw new TypeError("fetch failed");
+			if (broken === "unverified" && String(url).endsWith("/access_token")) return Response.json({ error: "unverified_user_email" });
 			if (broken === "expired" && String(url).endsWith("/access_token")) return Response.json({ error: "bad_verification_code" });
 			if (String(url).endsWith("/user/emails")) {
 				if (broken === "emails") return new Response("<html>Unicorn!</html>", { status: 502 });
 				if (broken === "limited") return Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+				if (broken === "secondary") return Response.json({ message: "You have exceeded a secondary rate limit" }, { status: 403, headers: { "retry-after": "60" } });
 				if (broken === "garbled") return new Response('[{"email":"ada@ex', { status: 200 });
 				if (broken === "barred") return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
 			}
@@ -161,11 +163,23 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 			expect(await signInWithGitHub(person, goal)).toBe(`/signin?error=unreachable${kept}`);
 			broken = "expired";
 			expect(await signInWithGitHub(person, goal)).toBe(`/signin?error=state${kept}`);
-			for (const [why, reason] of [["emails", "unreachable"], ["limited", "unreachable"], ["garbled", "email"], ["barred", "email"]] as const) {
+			for (const [why, reason] of [["emails", "unreachable"], ["limited", "unreachable"], ["secondary", "unreachable"], ["garbled", "unreachable"], ["barred", "email"], ["unverified", "unverified"]] as const) {
 				broken = why;
 				expect(await signInWithGitHub(person, goal), why).toBe(`/signin?error=${reason}${kept}`);
 			}
 			expect(await accounts()).toBe(before);
+
+			broken = "";
+			const slow = await person.get(`/auth/github?next=${encodeURIComponent(goal)}`);
+			expect(slow.headers.get("set-cookie")).toMatch(/kb_oauth=.*Max-Age=3600/);
+			await harness.database.query("UPDATE oauth_states SET created_at = created_at - 11 * 60 * 1000");
+			expect(await refused(person, slow)).toBe(`/signin?error=state${kept}`);
+			await harness.database.query("INSERT INTO oauth_states (state, provider, next, created_at) VALUES ('abandoned', 'github', '/', 1)");
+			logged.mockClear();
+			const forged = await person.get("/auth/github");
+			await person.get(`/auth/github/callback?state=${new URL(forged.headers.get("location")!).searchParams.get("state")}&error=${encodeURIComponent(`x\nNo mail service is set up`)}`);
+			expect(logged.mock.calls.flat().join(" ")).toContain('"x\\nNo mail service is set up"');
+			expect((await harness.database.query("SELECT 1 FROM oauth_states WHERE state = 'abandoned'")).rows).toEqual([]);
 
 			const member = browser(flaky);
 			await member.post("/__dev/session", { email: `${crypto.randomUUID()}@example.com` });
