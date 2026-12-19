@@ -14,6 +14,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, stepScreen } from "./cursor.ts";
+import { type ChatDraft, ChatDesks, type PendingSends } from "./drafts.ts";
 import { ThreadSocket, type ThreadTarget } from "./socket.ts";
 
 type Entry = { data?: unknown; error?: Error; pending?: Promise<void>; loader?: () => Promise<unknown> };
@@ -27,19 +28,10 @@ const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-to
 export class BotsStore {
 	readonly api: ApiClient;
 	readonly socket: ThreadSocket;
-	private readonly messageBoxes = new Set<() => boolean>();
+	readonly desks = new ChatDesks();
 	private readonly entries = new Map<string, Entry>();
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
-
-	get draftInBox(): boolean {
-		return [...this.messageBoxes].some((filled) => filled());
-	}
-
-	addMessageBox(filled: () => boolean): () => void {
-		this.messageBoxes.add(filled);
-		return () => void this.messageBoxes.delete(filled);
-	}
 
 	constructor(api: ApiClient, socket: ThreadSocket) {
 		this.api = api;
@@ -319,13 +311,17 @@ export function useSocketErrors(listener: (code: string) => void): void {
 	useEffect(() => store.socket.onError((code) => latest.current(code)), [store]);
 }
 
-export function useMessageBox(filled: boolean): void {
-	const store = useStore();
-	const latest = useRef(filled);
-	useLayoutEffect(() => {
-		latest.current = filled;
-	});
-	useEffect(() => store.addMessageBox(() => latest.current), [store]);
+export function useDraft(key: string): [ChatDraft, (change: (draft: ChatDraft) => Partial<ChatDraft>) => void] {
+	const { desks } = useStore();
+	const read = () => desks.read(key).draft;
+	const change = useCallback((how: (draft: ChatDraft) => Partial<ChatDraft>) => desks.draft(key, how), [desks, key]);
+	return [useSyncExternalStore(desks.subscribe, read, read), change];
+}
+
+export function usePending(key: string): PendingSends | undefined {
+	const { desks } = useStore();
+	const read = () => desks.read(key).pending;
+	return useSyncExternalStore(desks.subscribe, read, read);
 }
 
 export function useSignedOut(listener: () => void): void {

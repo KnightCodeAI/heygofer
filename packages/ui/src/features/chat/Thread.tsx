@@ -1,6 +1,7 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
-import { BOTS, INBOX, useBots, useResource, useStore } from "../../client/store.ts";
+import { type ChatDraft, deskKey, type PendingSends } from "../../client/drafts.ts";
+import { BOTS, INBOX, useBots, usePending, useResource, useStore } from "../../client/store.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -35,7 +36,7 @@ import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
 import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { useDerivedState, usePromise } from "../../framework/hooks.ts";
+import { useDerivedState, useLatest, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
 export function Thread({
@@ -110,12 +111,12 @@ export function Thread({
 		],
 		[skillList, botId, target],
 	);
-	const [context, setContext] = useState<{
-		replyTo?: { id: string; text: string };
-		quote?: string;
-		text?: string;
-		nonce: number;
-	}>();
+	const chatKey = deskKey(target, routineId);
+	const [context, setContext] = useState<{ caret?: number; nonce: number }>();
+	const write = (change: Partial<ChatDraft>) => {
+		store.desks.draft(chatKey, () => change);
+		setContext((was) => ({ nonce: next(was), ...(change.text === undefined ? {} : { caret: change.text.length }) }));
+	};
 	const [setupNext, setSetupNext] = useDerivedState(false, [botId]);
 	const entry = useViewParam("entry");
 	const pinIds = new Set(usePins(botId && "botId" in target ? botId : undefined).map((pin) => pin.entryId));
@@ -223,10 +224,9 @@ export function Thread({
 			if ("botId" in target) void store.api.react({ botId: target.botId, entryId, emoji });
 			else void store.api.reactInGroup({ groupId: target.groupId, entryId, emoji });
 		},
-		reply: (entry) =>
-			setContext((was) => ({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) }, nonce: next(was) })),
-		quote: (text) => setContext((was) => ({ quote: text.slice(0, 500), nonce: next(was) })),
-		draft: (text) => setContext((was) => ({ text, nonce: next(was) })),
+		reply: (entry) => write({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) } }),
+		quote: (text) => write({ quote: text.slice(0, 500) }),
+		draft: (text) => write({ text }),
 		...("botId" in target && !routineId
 			? {
 					setup: (text?: string) => {
@@ -263,14 +263,17 @@ export function Thread({
 
 	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
 		if (text)
-			setPending((p) => ({
-				after: p ? p.after : sent.at(-1)?.id,
-				rows: [...(p?.rows ?? []), { id, text, at: Date.now() }],
-			}));
+			store.desks.pending(chatKey, (was) => {
+				const waiting = was && unconfirmedSends(latestSent.current, was).length > 0 ? was : undefined;
+				return {
+					after: waiting ? waiting.after : latestSent.current.at(-1)?.id,
+					rows: [...(waiting?.rows ?? []), { id, text, at: Date.now() }],
+				};
+			});
 		try {
 			await delivered;
 		} catch (error) {
-			setPending((p) => p && { ...p, rows: p.rows.filter((row) => row.id !== id) });
+			store.desks.pending(chatKey, (was) => was && { ...was, rows: was.rows.filter((row) => row.id !== id) });
 			throw error;
 		}
 	};
@@ -330,9 +333,9 @@ export function Thread({
 	const sent: { id: string; text: string }[] = (view?.entries ?? []).flatMap((e) =>
 		e.kind === "message" && e.role === "user" && !e.from ? [{ id: e.id, text: e.text }] : [],
 	);
-	const [pending, setPending] = useState<PendingSends>();
+	const latestSent = useLatest(sent);
+	const pending = usePending(chatKey);
 	const unconfirmed = pending ? unconfirmedSends(sent, pending) : [];
-	if (pending && unconfirmed.length === 0) setPending(undefined);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
 			? {
@@ -394,14 +397,19 @@ export function Thread({
 								: (placeholder ?? `Message ${name}`)
 						}
 						running={view?.running ?? false}
-						onSend={send}
+						draftKey={chatKey}
+						onSend={(text, draft) =>
+							void send(text, draft).catch((error: unknown) => {
+								store.desks.putBack(chatKey, { text, ...draft });
+								throw error;
+							})
+						}
 						onStop={() => store.socket.stop(target)}
 						blocked={pausedBot !== undefined}
 						model={composerModel}
 						mentions={mentions}
 						skills={skills}
 						context={context}
-						shareFor={botId}
 						onTeach={botId ? () => navigate(`/bots/${encodeURIComponent(botId)}/computer?teach=1`) : undefined}
 						suggestions={
 							"botId" in target &&
@@ -638,8 +646,6 @@ function useMentions(currentBot: string | undefined): Suggestion[] {
 		return list;
 	}, [data, routines, catalog, currentBot]);
 }
-
-export type PendingSends = { after?: string; rows: { id: string; text: string; at: number }[] };
 
 export function unconfirmedSends(sent: readonly { id: string }[], pending: PendingSends): PendingSends["rows"] {
 	const at = pending.after === undefined ? -1 : sent.findIndex((message) => message.id === pending.after);

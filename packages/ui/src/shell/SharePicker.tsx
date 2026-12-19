@@ -1,10 +1,13 @@
 import type { Bot } from "@heygofer/protocol";
 import { BotAvatar } from "../primitives/avatar/BotAvatar.tsx";
 import { Dialog } from "../primitives/Dialog.tsx";
+import { deskKey } from "../client/drafts.ts";
+import { useStore } from "../client/store.ts";
 import { navigate } from "../framework/routes.ts";
-import { clearShare, sendShareTo } from "../framework/share.ts";
+import { clearShare } from "../framework/share.ts";
 
 export function SharePicker({ text, bots, onClose }: { text: string; bots: Bot[]; onClose: () => void }) {
+	const { desks } = useStore();
 	const close = () => {
 		clearShare();
 		onClose();
@@ -24,8 +27,10 @@ export function SharePicker({ text, bots, onClose }: { text: string; bots: Bot[]
 									className="kb-share__bot"
 									onClick={() => {
 										navigate({ name: "bot", botId: bot.id, pane: "closed" });
-										sendShareTo(bot.id);
-										onClose();
+										desks.draft(deskKey({ botId: bot.id }), (now) => ({
+											text: now.text ? `${now.text}\n${text}` : text,
+										}));
+										close();
 									}}
 								>
 									<span className="kb-share__avatar" aria-hidden>

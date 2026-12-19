@@ -1,0 +1,43 @@
+import { expect, REAL, test } from "./fixtures.ts";
+
+test.describe("what is written in a chat stays there", () => {
+	test.skip(REAL, "the fake backend holds the chats and the routines");
+
+	test("a message, its file and its reply wait in their own chat while another one is open", async ({ page }) => {
+		await page.goto("/bots/reviewer?pane=closed");
+		const box = page.getByRole("textbox", { name: /Message/ });
+		const open = (name: string) => page.getByRole("link", { name: new RegExp(`^${name}`) }).first().click();
+		await page.locator(".kb-bubble", { hasText: "I left both as review comments." }).hover();
+		await page.getByRole("button", { name: "Reply" }).last().click();
+		await box.fill("Half a thought");
+		await page.locator("input[type=file]").first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+		await open("Analyst");
+		await expect(page).toHaveURL(/analyst/);
+		await expect(box).toHaveValue("");
+		await box.fill("For the analyst");
+		await open("Reviewer");
+		await expect(page).toHaveURL(/reviewer/);
+		await expect(box).toHaveValue("Half a thought");
+		await expect(page.locator(".kb-composer").getByText("notes.txt")).toBeVisible();
+		await expect(page.locator(".kb-composer--replying")).toBeVisible();
+		await page.keyboard.press("Tab");
+		await box.press("Enter");
+		await expect(box).toHaveValue("");
+		await open("Analyst");
+		await expect(box).toHaveValue("For the analyst");
+	});
+
+	test("a message that waits to go out is still shown after another chat was open", async ({ page }) => {
+		await page.goto("/bots/reviewer?pane=closed&refuse=issueTicket:401");
+		const box = page.getByRole("textbox", { name: /Message/ });
+		await box.fill("Please check the last pull request");
+		await box.press("Enter");
+		const waiting = page.locator(".kb-bubble", { hasText: "Please check the last pull request" });
+		await expect(waiting).toBeVisible();
+		await page.getByRole("link", { name: /^Analyst/ }).first().click();
+		await expect(page).toHaveURL(/analyst/);
+		await expect(waiting).toHaveCount(0);
+		await page.getByRole("link", { name: /^Reviewer/ }).first().click();
+		await expect(waiting).toBeVisible();
+	});
+});
