@@ -16,15 +16,14 @@ export async function noteCap(
 	return true;
 }
 
-export async function noteLapsed(sql: Sql, accountId: string, botId: string, routine: string): Promise<boolean> {
-	const id = `plan-lapsed-${(await billingState(sql, accountId)).lapsedAt ?? 0}`;
-	if (await hostEntry(sql, botId, id)) return false;
+export async function noteLapsed(sql: Sql, accountId: string, botId: string, routine: string): Promise<void> {
+	const id = `plan-lapsed-${botId}-${(await billingState(sql, accountId)).lapsedAt ?? 0}`;
+	if (await hostEntry(sql, botId, id)) return;
 	await addHostEntry(sql, accountId, botId, {
 		kind: "event",
 		id,
-		text: `Routine "${routine}" did not run: your plan has lapsed, so routines are off. They run again at their next times once you subscribe in Settings, Usage & billing.`,
+		text: `Routine "${routine}" did not run: your plan has lapsed, so routines are off. Routines with a later time run again once you subscribe in Settings, Usage & billing.`,
 		createdAt: Date.now(),
 	});
 	await publish(sql as never, { topic: topics.botCards(botId) });
-	return true;
 }

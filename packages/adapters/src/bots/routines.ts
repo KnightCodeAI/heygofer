@@ -128,9 +128,33 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 
 type PendingRoutine = { requestId: string; submission?: string; routineId: string; run: RoutineRunSpec };
 
-export type Fired = { ran: true } | { ran: false; why?: string; told?: boolean };
+export type Fired = { ran: true } | { ran: false; why?: string };
 
-const heard = (fired: Fired) => fired.ran || fired.told === true;
+const RATE_WAIT_MS = 60_000;
+
+async function offReason(
+	sql: Sql,
+	accountId: string,
+	botId: string,
+): Promise<{ why: string; lapsed?: true } | undefined> {
+	if (!(await accountAllows(sql, accountId, "routines")))
+		return { why: "your plan has lapsed, so routines are off", lapsed: true };
+	if (await isArchived(sql, accountId, botId)) return { why: "its bot is archived" };
+	if (await isPaused(sql, accountId, botId)) return { why: "its bot is paused" };
+	return undefined;
+}
+
+async function missedLastTime(sql: Sql, accountId: string, store: RoutineStore, routine: Routine, why: string) {
+	const ended = await store.end(routine.id, `It was due and did not run: ${why}`);
+	if (ended) await indexRoutine(sql, ended, accountId);
+	await addHostEntry(sql, accountId, routine.botId, {
+		kind: "event",
+		id: `event-${crypto.randomUUID()}`,
+		text: `Routine "${routine.name}" was due and did not run: ${why}. It has no later time, so it is over. Give it a new time to run it.`,
+		createdAt: Date.now(),
+	});
+	await publish(sql as never, { topic: topics.botCards(routine.botId) });
+}
 
 export async function fireRoutine(
 	config: BotRoutinesConfig,
@@ -140,7 +164,7 @@ export async function fireRoutine(
 	attempt = 0,
 ): Promise<Fired> {
 	const fired = await config.database.account(accountId, (sql) => fireIn(sql, accountId, routine, run, attempt));
-	if (!heard(fired)) return fired;
+	if (!fired.ran) return fired;
 	await wakeBot(config.pool, config.runner(), accountId, routine.botId);
 	await rearmBot(config, accountId, routine.botId);
 	await routinesChanged(config.pool, accountId, routine.botId);
@@ -157,19 +181,21 @@ async function fireIn(
 ): Promise<Fired> {
 	const botId = routine.botId;
 	const store = new RoutineStore(sql, accountId, botId);
-	const notRun = async (why: string, told = false): Promise<Fired> => {
-		await store.skipRun(routine);
-		return { ran: false, why, told };
+	const due =
+		!run.test && !run.event && !run.after && routine.nextRunAt !== undefined && routine.nextRunAt <= routineNow();
+	const notRun = async (why: string, note?: () => Promise<unknown>): Promise<Fired> => {
+		const next = await store.skipRun(routine);
+		if (due && next === undefined && routine.triggers.every((trigger) => trigger.kind === "schedule"))
+			await missedLastTime(sql, accountId, store, routine, why);
+		else await note?.();
+		return { ran: false, why };
 	};
-	if (!(await accountAllows(sql, accountId, "routines")))
-		return notRun("routines are off for this account", await noteLapsed(sql, accountId, botId, routine.name));
-	if (await isArchived(sql, accountId, botId)) return notRun("its bot is archived");
-	if (await isPaused(sql, accountId, botId)) return notRun("its bot is paused");
+	const off = await offReason(sql, accountId, botId);
+	if (off) return notRun(off.why, off.lapsed ? () => noteLapsed(sql, accountId, botId, routine.name) : undefined);
 	const cap = await reachedCap(sql, accountId, botId, run.test === true);
 	if (cap)
-		return notRun(
-			"a usage cap is reached",
-			await noteCap(sql, accountId, botId, cap, `Routine "${routine.name}" did not run.`),
+		return notRun("a usage cap is reached", () =>
+			noteCap(sql, accountId, botId, cap, `Routine "${routine.name}" did not run.`),
 		);
 	if (routine.endsAt !== undefined && routineNow() >= routine.endsAt && !run.test) {
 		if (routine.active) {
@@ -181,8 +207,8 @@ async function fireIn(
 	const delivery = run.event?.fields.delivery;
 	if (delivery && attempt === 0 && (await store.ranDelivery(routine.id, delivery))) return { ran: false };
 	if (!(await store.underRate(routine.id, routineNow(), TRIGGERS_PER_MINUTE))) {
-		const why = "it ran too often in the last minute";
-		return run.event ? { ran: false, why } : notRun(why);
+		if (due) await store.skipRun(routine, routineNow() + RATE_WAIT_MS);
+		return { ran: false, why: "it ran too often in the last minute" };
 	}
 	const readFrom = routine.chain?.readFrom?.filter((id) => id !== routine.id) ?? [];
 	const reads = readFrom.length ? chainReadBlock(await latestReports(sql, accountId, readFrom)) : "";
@@ -352,29 +378,51 @@ export async function dispatchEvent(
 		routesFor(sql, event.kind, event.routeKey),
 	);
 	let fired = 0;
-	let tried = 0;
+	let answered = 0;
 	let why: string | undefined;
-	const failures: unknown[] = [];
+	const failures: { accountId: string; routineId: string; error: unknown }[] = [];
 	for (const route of routes) {
-		if (
-			event.kind === "github" &&
-			!(await holdsInstallation(config.database, route.accountId, event.fields.installation))
-		)
-			continue;
-		tried++;
 		try {
+			if (
+				event.kind === "github" &&
+				!(await holdsInstallation(config.database, route.accountId, event.fields.installation))
+			)
+				continue;
 			const extra = perAccount ? await perAccount(route.accountId) : {};
 			const fields = { ...event.fields, ...extra };
 			const result = await routineEvent(config, route.accountId, route.routineId, { ...event, fields });
+			answered++;
 			if (result.ran) fired++;
 			else why ??= result.why;
 		} catch (error) {
 			console.error(`routine ${route.routineId}: ${event.kind} event`, error);
-			failures.push(error);
+			failures.push({ accountId: route.accountId, routineId: route.routineId, error });
 		}
 	}
-	if (failures.length && failures.length === tried) throw failures[0];
+	if (failures.length && answered === 0) throw failures[0]!.error;
+	for (const { accountId, routineId } of failures)
+		await noteLostEvent(config.database, accountId, routineId, event.title).catch((error: unknown) =>
+			console.error(`routine ${routineId}: lost event note`, error),
+		);
 	return { fired, ...(why ? { why } : {}) };
+}
+
+async function noteLostEvent(database: Database, accountId: string, routineId: string, title: string): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		const { rows } = await sql.query<{ bot_id: string; name: string }>(
+			"SELECT bot_id, name FROM routines WHERE id = $1 AND active",
+			[routineId],
+		);
+		const routine = rows[0];
+		if (!routine) return;
+		await addHostEntry(sql, accountId, routine.bot_id, {
+			kind: "event",
+			id: `event-${crypto.randomUUID()}`,
+			text: `Routine "${routine.name}" missed an event (${title.slice(0, 120)}): something failed on our side, and it is not sent again.`,
+			createdAt: Date.now(),
+		});
+		await publish(sql as never, { topic: topics.botCards(routine.bot_id) });
+	});
 }
 
 async function holdsInstallation(
@@ -416,12 +464,14 @@ export async function routineEvent(
 export async function fireDue(config: BotRoutinesConfig, accountId: string, botId: string): Promise<void> {
 	const now = routineNow();
 	const readings = new Map<string, { watch: string; reading: WatchReading | { error: string } }>();
-	const { rows: watched } = await config.database.account(accountId, (sql) =>
-		sql.query<{ id: string; watch: RoutineWatch }>(
+	const watched = await config.database.account(accountId, async (sql) => {
+		if (await offReason(sql, accountId, botId)) return [];
+		const { rows } = await sql.query<{ id: string; watch: RoutineWatch }>(
 			"SELECT id, watch FROM routines WHERE bot_id = $1 AND active AND watch IS NOT NULL AND next_at IS NOT NULL AND next_at <= $2",
 			[botId, now],
-		),
-	);
+		);
+		return rows;
+	});
 	for (const row of watched)
 		readings.set(row.id, { watch: watchKey(row.watch), reading: await readWatch(config, row.watch) });
 	const fired = await config.database.account(accountId, async (sql) => {
@@ -433,19 +483,9 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 		);
 		for (const retry of retries) {
 			const routine = await store.get(retry.routine_id);
-			if (!routine?.active) await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [retry.routine_id]);
-			else if (
-				heard(
-					await fireIn(
-						sql,
-						accountId,
-						routine,
-						{ ...retry.run, firedAt: now, title: `Retry of ${routine.name}` },
-						retry.failures,
-					),
-				)
-			)
-				count++;
+			const again = { ...retry.run, firedAt: now, title: `Retry of ${routine?.name}` };
+			if (routine?.active && (await fireIn(sql, accountId, routine, again, retry.failures)).ran) count++;
+			else await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [retry.routine_id]);
 		}
 		const handoverAt = Number((await meta(sql, botId, HANDOVER_AT)) || 0);
 		if (handoverAt && handoverAt <= now) {
@@ -480,7 +520,7 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 				startedBy: "routine",
 				lateMs: now - (routine.nextRunAt ?? now),
 			};
-			if (routine.watch) {
+			if (routine.watch && !(await offReason(sql, accountId, botId))) {
 				const prefetched = readings.get(routine.id);
 				const reading =
 					prefetched?.watch === watchKey(routine.watch) ? prefetched.reading : await readWatch(config, routine.watch);
@@ -498,11 +538,11 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 					continue;
 				}
 				run.watched = { title: step.title, change: step.change, url: routine.watch.url };
-				if (heard(await fireIn(sql, accountId, routine, run, 0, () => store.setWatchState(routine.id, step.state))))
-					count++;
+				const keepState = () => store.setWatchState(routine.id, step.state);
+				if ((await fireIn(sql, accountId, routine, run, 0, keepState)).ran) count++;
 				continue;
 			}
-			if (heard(await fireIn(sql, accountId, routine, run, 0))) count++;
+			if ((await fireIn(sql, accountId, routine, run, 0)).ran) count++;
 		}
 		return count;
 	});

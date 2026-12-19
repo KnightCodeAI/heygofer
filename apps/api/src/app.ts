@@ -450,7 +450,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 		);
 		if (!event) return c.json({ error: "unauthorized" }, 401);
 		const { fired, why } = await routes.routines.dispatch(event);
-		const ignored = fired > 0 ? undefined : why ? `Not run: ${why}.` : await webhookIgnored(routes.database, event);
+		const ignored = fired > 0 ? undefined : why ? "Not run: the routine could not start." : await webhookIgnored(routes.database, event);
 		return c.json({ ok: true, fired, ...(ignored ? { ignored } : {}) });
 	});
 	app.post("/hooks/stripe", async (c) => {
