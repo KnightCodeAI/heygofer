@@ -106,14 +106,16 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		const turns = new GroupTurns(scopedDatabase(pool), accountId);
 		for (let index = 1; index <= 105; index++) await turns.post(group.id, "user", `message ${index}`);
 		let given: string[] = [];
+		let left = 0;
 		let ended = false;
 		const asked = await turns.requestTurn(group.id, bots[0]!.id, { since: 0, peers: [], deadline: Date.now() + 100, windingDown: false }, (_member, request) => {
 			given = request.since.map((message) => message.text);
+			left = request.left;
 			request.signal!.addEventListener("abort", () => (ended = true));
 			return new Promise<TurnAnswer>(() => undefined);
 		});
 		expect(asked.outcome).toBe("timeout");
-		expect([given.length, given[0], given.at(-1)]).toEqual([100, "message 6", "message 105"]);
+		expect([given.length, given[0], given.at(-1), left]).toEqual([100, "message 6", "message 105", 5]);
 		expect(ended).toBe(true);
 	}, 60_000);
 
@@ -323,7 +325,7 @@ describe.skipIf(!testServerUrl)("groups", () => {
 					await turns.take(group.id);
 					return (await turns.requestTurn(group.id, bots[0]!.id, ask, () => (asked(), new Promise<TurnAnswer>((resolve) => (answer = resolve))))).outcome;
 				});
-				run.catch(failed);
+				run.then(() => asked(), failed);
 			});
 		});
 		await new GroupTurns(stopping, accountId).stop(group.id, key, "You stopped the group.");

@@ -11,6 +11,7 @@ export interface GroupMessage {
 
 export interface TurnRequest {
 	since: GroupMessage[];
+	left: number;
 	peers: string[];
 	deadline: number;
 	windingDown: boolean;
@@ -199,9 +200,10 @@ export class GroupTurns {
 				[groupId, member],
 			),
 		);
-		const since = (await this.messages(groupId, Math.max(options.since, rows[0]?.seq ?? 0)))
-			.filter((message) => message.author !== member)
-			.slice(-GROUP_SINCE_MAX);
+		const unseen = (await this.messages(groupId, Math.max(options.since, rows[0]?.seq ?? 0))).filter(
+			(message) => message.author !== member,
+		);
+		const since = unseen.slice(-GROUP_SINCE_MAX);
 		if (!since.some((message) => message.author !== GROUP_EVENT)) return { outcome: "skipped" };
 		const turnId = await this.issue(groupId, member, since.at(-1)!.seq);
 		const timeout = Math.max(0, options.deadline - this.#now());
@@ -216,6 +218,7 @@ export class GroupTurns {
 					member,
 					{
 						since,
+						left: unseen.length - since.length,
 						peers: options.peers,
 						deadline: options.deadline,
 						windingDown: options.windingDown,

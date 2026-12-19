@@ -247,6 +247,6 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			});
 	});
 	await cardsChanged(config.pool, botId);
-	if (text) await wakeBot(config.pool, config.runner(), accountId, botId);
+	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	await followUp?.().catch((error: unknown) => console.error(`bot ${botId}: routine chain`, error));
 }
