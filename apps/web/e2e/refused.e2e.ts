@@ -58,7 +58,7 @@ test.describe("a call the server refuses", () => {
 
 	for (const [refuse, said] of [
 		["uploadFile", "Refused for this test."],
-		["uploadFile:401", "Signing in empties the message box. Copy what is in it first."],
+		["uploadFile:401", "Signing in empties your message boxes"],
 	] as const)
 		test(`puts a message back in the box when its file does not upload: ${refuse}`, async ({ page }) => {
 			await page.goto(`/bots/reviewer?refuse=${refuse}`);
@@ -71,6 +71,25 @@ test.describe("a call the server refuses", () => {
 			await expect(box).toHaveValue("Read this");
 			await expect(page.locator(".kb-composer").getByText("notes.txt")).toBeVisible();
 		});
+
+	test("puts a message back in the box when the server does not take it", async ({ page }) => {
+		await page.goto("/bots/reviewer?refuse=submit");
+		const box = page.getByRole("textbox", { name: /Message/ });
+		await box.fill("Please check the last pull request");
+		await page.keyboard.press("Enter");
+		await expect(page.locator("[data-sileo-toast]")).toContainText("Your message was not accepted");
+		await expect(box).toHaveValue("Please check the last pull request");
+		await expect(page.getByRole("main").locator(".kb-bubble", { hasText: "Please check the last" })).toHaveCount(0);
+	});
+
+	test("says a message is too long, and keeps it", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const box = page.getByRole("textbox", { name: /Message/ });
+		await box.fill("a".repeat(100_001));
+		await page.keyboard.press("Enter");
+		await expect(page.locator("[data-sileo-toast]")).toContainText("100,000 characters at most");
+		expect((await box.inputValue()).length).toBe(100_001);
+	});
 
 	test("says signing in empties the message box while it holds something, and keeps another refusal's reason", async ({ page }) => {
 		await page.goto("/bots/reviewer?refuse=react:401,pinMessage:500");
@@ -86,13 +105,17 @@ test.describe("a call the server refuses", () => {
 		await expect(toast).toContainText("Sign in again to go on.");
 		await box.fill("Read this");
 		await react();
-		await expect(toast).toContainText("Signing in empties the message box.");
+		await expect(toast).toContainText("Signing in empties your message boxes");
 		await message.hover();
 		await page.getByRole("button", { name: "More message actions" }).last().click();
 		await page.getByRole("menuitem", { name: "Pin" }).click();
 		await expect(toast).toContainText("You are signed out");
-		await expect(toast).toContainText("Refused for this test. Signing in empties the message box.");
+		await expect(toast).toContainText("Refused for this test. Signing in empties your message boxes");
 		await box.fill("");
+		await page.locator("input[type=file]").first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+		await react();
+		await expect(toast).toContainText("Signing in empties your message boxes");
+		await page.getByRole("button", { name: /^Remove notes/ }).click();
 		await react();
 		await expect(toast).toContainText("Sign in again to go on.");
 	});

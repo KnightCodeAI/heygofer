@@ -8,7 +8,7 @@ import type { OutsideSource } from "@heygofer/core/approvals";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
 import type pg from "pg";
-import type { BotRunner, RunningBot } from "./runner.ts";
+import { AccountDeleted, type BotRunner, type RunningBot } from "./runner.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -44,6 +44,7 @@ export type BotInput =
 export type RoutineStart = { routineId: string; run: RoutineRunSpec; ownerRequest: string; outside: OutsideSource[] };
 
 export const RECALL_TEXT_MAX = 2000;
+const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 
 export async function wakeRun(
 	pool: pg.Pool,
@@ -53,7 +54,36 @@ export async function wakeRun(
 	input: BotInput,
 ): Promise<void> {
 	await inAccount(pool, accountId, (db) => queueInput(db, accountId, botId, input));
-	await wakeBot(pool, runner, accountId, botId);
+	try {
+		await wakeBot(pool, runner, accountId, botId);
+	} catch (error) {
+		if (error instanceof AccountDeleted) return;
+		console.error(`bot ${botId}: could not take stored input ${input.requestId}`, error);
+		void wakeLater(pool, runner, accountId, botId);
+	}
+}
+
+const wakingLater = new WeakMap<BotRunner, Set<string>>();
+
+async function wakeLater(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string): Promise<void> {
+	const bots = wakingLater.get(runner) ?? new Set<string>();
+	wakingLater.set(runner, bots);
+	if (bots.has(botId)) return;
+	bots.add(botId);
+	try {
+		for (const wait of WAKE_AGAIN_MS) {
+			await new Promise<void>((resolve) => setTimeout(resolve, wait).unref());
+			try {
+				await takeAll(pool, runner, accountId, botId);
+				return;
+			} catch (error) {
+				if (error instanceof AccountDeleted) return;
+				console.error(`bot ${botId}: could not take its stored inputs`, error);
+			}
+		}
+	} finally {
+		bots.delete(botId);
+	}
 }
 
 export async function queueInput(
@@ -68,8 +98,26 @@ export async function queueInput(
 	);
 }
 
+function takeAll(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string, opened?: () => void) {
+	return runner.wake(botId, accountId, (bot) => {
+		opened?.();
+		return takeInputs(pool, bot, runner.inputHooks);
+	});
+}
+
 export async function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string): Promise<void> {
-	await runner.wake(botId, accountId, (bot) => takeInputs(pool, bot, runner.inputHooks));
+	let isOpen = false;
+	await new Promise<void>((resolve, reject) => {
+		const opened = () => {
+			isOpen = true;
+			resolve();
+		};
+		takeAll(pool, runner, accountId, botId, opened).then(opened, (error: unknown) => {
+			if (!isOpen) return reject(error);
+			console.error(`bot ${botId}: could not take its stored inputs`, error);
+			void wakeLater(pool, runner, accountId, botId);
+		});
+	});
 }
 
 export interface InputHooks {
@@ -81,7 +129,19 @@ export interface InputHooks {
 	stopped?(bot: RunningBot): Promise<void>;
 }
 
-export async function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
+const taking = new WeakMap<RunningBot["harness"], Promise<unknown>>();
+
+export function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
+	const before = taking.get(bot.harness) ?? Promise.resolve();
+	const next = before.then(
+		() => takeStored(pool, bot, hooks),
+		() => takeStored(pool, bot, hooks),
+	);
+	taking.set(bot.harness, next);
+	return next;
+}
+
+async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
 	const { rows } = await inAccount(pool, bot.accountId, (db) =>
 		db.query<{ id: string; input: string }>(
 			"SELECT id, input FROM bot_inputs WHERE bot_id = $1 ORDER BY created_at, id",
@@ -99,7 +159,10 @@ export async function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHo
 			await hooks?.stopped?.(bot);
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") await root.reset(undefined, context);
-		else if (input.kind === "retry") await root.submit({ type: "continue", requestId: input.requestId }, context);
+		else if (input.kind === "retry")
+			await root.submit({ type: "continue", requestId: input.requestId }, context).catch((error: unknown) => {
+				if (!(error instanceof ConversationBusy)) throw error;
+			});
 		else if (input.kind === "note")
 			await root.submit(
 				{

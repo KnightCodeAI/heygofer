@@ -26,6 +26,16 @@ export const ACK_MS = 10_000;
 
 type Acked = Extract<ClientFrame, { type: "submit" | "answer" }>;
 const isAcked = (frame: ClientFrame): frame is Acked => frame.type === "submit" || frame.type === "answer";
+type Waiting = { frame: Acked; accept: () => void; refuse: (error: ApiError) => void };
+
+const REFUSED = { submit: "Your message was not accepted.", answer: "Your answer was not accepted." };
+const BECAUSE: Record<string, string> = {
+	not_found: "This chat no longer exists.",
+	bad_frame: "It cannot be sent as it is.",
+	held: "The last line in the chat says why.",
+};
+const refusal = (type: Acked["type"], code: string) =>
+	new ApiError(400, code, `${REFUSED[type]} ${BECAUSE[code] ?? "Try again."}`);
 
 export const threadKey = (target: ThreadTarget) =>
 	"botId" in target ? `bot:${target.botId}` : `group:${target.groupId}`;
@@ -46,9 +56,9 @@ export class ThreadSocket {
 	private readonly downListeners = new Set<() => void>();
 	private readonly signedOutListeners = new Set<() => void>();
 	private wasReady = false;
-	private readonly errorListeners = new Set<(code: string, message: string) => void>();
+	private readonly errorListeners = new Set<(code: string) => void>();
 	private readonly queue: ClientFrame[] = [];
-	private readonly unacked = new Map<string, Acked>();
+	private readonly unacked = new Map<string, Waiting>();
 
 	constructor(connect: () => WebSocketLike, ticket: () => Promise<string>) {
 		this.connect = connect;
@@ -104,7 +114,7 @@ export class ThreadSocket {
 		return () => this.readyListeners.delete(listener);
 	}
 
-	onError(listener: (code: string, message: string) => void): () => void {
+	onError(listener: (code: string) => void): () => void {
 		this.errorListeners.add(listener);
 		return () => this.errorListeners.delete(listener);
 	}
@@ -113,9 +123,9 @@ export class ThreadSocket {
 		target: ThreadTarget,
 		text: string,
 		extra: { attachments?: string[]; replyTo?: string; quote?: string; routineId?: string; setup?: boolean } = {},
-	): string {
+	): { id: string; delivered: Promise<void> } {
 		const requestId = crypto.randomUUID();
-		this.send({
+		const delivered = this.deliver({
 			type: "submit",
 			...target,
 			text,
@@ -123,7 +133,7 @@ export class ThreadSocket {
 			...extra,
 			...(getPrefs().waitWhileBusy ? { later: true } : {}),
 		});
-		return requestId;
+		return { id: requestId, delivered };
 	}
 
 	stop(target: ThreadTarget): void {
@@ -134,8 +144,8 @@ export class ThreadSocket {
 		this.send({ type: "retry", ...target, entryId });
 	}
 
-	answer(target: ThreadTarget, entryId: string, value: string): void {
-		this.send({ type: "answer", ...target, entryId, value, requestId: crypto.randomUUID() });
+	answer(target: ThreadTarget, entryId: string, value: string): Promise<void> {
+		return this.deliver({ type: "answer", ...target, entryId, value, requestId: crypto.randomUUID() });
 	}
 
 	close(): void {
@@ -160,8 +170,14 @@ export class ThreadSocket {
 		if (this.ended) this.reopen();
 	}
 
+	private deliver(frame: Acked): Promise<void> {
+		return new Promise((accept, refuse) => {
+			this.unacked.set(frame.requestId, { frame, accept, refuse });
+			this.send(frame);
+		});
+	}
+
 	private send(frame: ClientFrame): void {
-		if (isAcked(frame)) this.unacked.set(frame.requestId, frame);
 		this.queue.push(frame);
 		if (frame.type !== "subscribe" && frame.type !== "unsubscribe") this.resume();
 		if (this.socket) this.flush();
@@ -172,7 +188,7 @@ export class ThreadSocket {
 		const waiting = this.queue.splice(0).filter((frame) => frame.type !== "subscribe" && frame.type !== "unsubscribe");
 		for (const watch of this.watches.values())
 			this.queue.push({ type: "subscribe", ...watch.target, since: watch.version });
-		for (const frame of this.unacked.values()) if (!waiting.includes(frame)) this.queue.push(frame);
+		for (const { frame } of this.unacked.values()) if (!waiting.includes(frame)) this.queue.push(frame);
 		this.queue.push(...waiting);
 	}
 
@@ -258,10 +274,15 @@ export class ThreadSocket {
 			this.wasReady = true;
 			for (const listener of this.readyListeners) listener(resumed);
 		} else if (frame.type === "event") for (const listener of this.eventListeners) listener(frame.event);
-		else if (frame.type === "ack") this.unacked.delete(frame.requestId);
-		else if (frame.type === "error") {
-			if (frame.requestId) this.unacked.delete(frame.requestId);
-			for (const listener of this.errorListeners) listener(frame.code, frame.message);
+		else if (frame.type === "ack") {
+			this.unacked.get(frame.requestId)?.accept();
+			this.unacked.delete(frame.requestId);
+		} else if (frame.type === "error" && frame.requestId) {
+			const waiting = this.unacked.get(frame.requestId);
+			this.unacked.delete(frame.requestId);
+			waiting?.refuse(refusal(waiting.frame.type, frame.code));
+		} else if (frame.type === "error") {
+			for (const listener of this.errorListeners) listener(frame.code);
 		} else if (frame.type === "view" || frame.type === "ops") this.applyThread(frame);
 	}
 

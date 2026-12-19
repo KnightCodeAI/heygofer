@@ -4,16 +4,17 @@ import type { ContextView } from "@knightcode/durable";
 import type { StoredNote } from "./notes.ts";
 import type { NoteHit } from "./search.ts";
 
-export type Helper = (system: string, user: string) => Promise<string>;
+export type Helper = (system: string, user: string, signal?: AbortSignal) => Promise<string>;
 
 export function modelHelper(models: Models, ref: ModelRef): Helper {
-	return async (system, user) => {
+	return async (system, user, signal) => {
 		const model = models.getModel(ref.provider, ref.modelId);
 		if (!model) throw new Error("the memory model is unavailable");
-		const reply = await models.completeSimple(model, {
-			systemPrompt: system,
-			messages: [{ role: "user", content: user, timestamp: Date.now() }],
-		});
+		const reply = await models.completeSimple(
+			model,
+			{ systemPrompt: system, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
+			signal ? { signal } : {},
+		);
 		if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the memory model failed");
 		return reply.content
 			.filter((block) => block.type === "text")

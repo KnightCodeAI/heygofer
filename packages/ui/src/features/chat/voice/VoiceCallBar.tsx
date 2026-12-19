@@ -55,7 +55,15 @@ const FACE: Record<CallPhase, AvatarState> = {
 	ended: "idle",
 };
 
-export function VoiceCallBar({ bot, onSend, onEnd }: { bot: Bot; onSend: (words: string) => void; onEnd: () => void }) {
+export function VoiceCallBar({
+	bot,
+	onSend,
+	onEnd,
+}: {
+	bot: Bot;
+	onSend: (words: string) => Promise<void>;
+	onEnd: () => void;
+}) {
 	const store = useStore();
 	const sendRef = useLatest(onSend);
 	const waiting = useRef<
@@ -73,19 +81,24 @@ export function VoiceCallBar({ bot, onSend, onEnd }: { bot: Bot; onSend: (words:
 					const waited = new AbortController();
 					const settle = (text: string | undefined) => {
 						waited.abort();
-						waiting.current = undefined;
+						if (waiting.current === turn) waiting.current = undefined;
 						resolve(text);
 					};
 					void delay(ANSWER_WAIT_MS, waited.signal).then(
 						() => settle(undefined),
 						() => undefined,
 					);
-					waiting.current = {
+					const turn = {
 						before: new Set((latest?.entries ?? []).map((entry) => entry.id)),
 						sawRunning: false,
 						resolve: settle,
 					};
-					if (send !== undefined) sendRef.current(send);
+					waiting.current = turn;
+					if (send !== undefined)
+						void sendRef.current(send).catch((error: unknown) => {
+							settle(undefined);
+							throw error;
+						});
 				});
 			// The computer's own voice plays outside the page, where the echo canceller cannot take it out of the
 			// microphone, so cutting in over it takes a louder, longer voice than over a speech service's audio.

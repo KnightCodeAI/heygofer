@@ -1,6 +1,16 @@
-import type { ThreadTarget } from "../../client/socket.ts";
+import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
-import { BOTS, INBOX, useBots, useResource, useStore, useSocketErrors } from "../../client/store.ts";
+import { type ChatDraft, deskKey, type PendingSends } from "../../client/drafts.ts";
+import {
+	BOTS,
+	INBOX,
+	useBots,
+	usePending,
+	useResource,
+	useSetupStep,
+	useStore,
+	useUploading,
+} from "../../client/store.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -33,9 +43,9 @@ import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
 import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
-import { type Bot, type ConversationView, previewLine } from "@heygofer/protocol";
+import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { useDerivedState, usePromise } from "../../framework/hooks.ts";
+import { useLatest, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
 export function Thread({
@@ -47,7 +57,6 @@ export function Thread({
 	tail,
 	cover,
 	onType,
-	onUploading,
 	onReact,
 	routineId,
 	intro,
@@ -62,7 +71,6 @@ export function Thread({
 	tail?: ReactNode;
 	cover?: ReactNode;
 	onType?: () => void;
-	onUploading?: (isUploading: boolean) => void;
 	onReact?: (state: AvatarState) => void;
 	routineId?: string;
 	intro?: ReactNode;
@@ -110,13 +118,14 @@ export function Thread({
 		],
 		[skillList, botId, target],
 	);
-	const [context, setContext] = useState<{
-		replyTo?: { id: string; text: string };
-		quote?: string;
-		text?: string;
-		nonce: number;
-	}>();
-	const [setupNext, setSetupNext] = useDerivedState(false, [botId]);
+	const chatKey = deskKey(target, routineId);
+	const [context, setContext] = useState<{ caret?: number; nonce: number }>();
+	const write = (change: Partial<ChatDraft>) => {
+		store.desks.draft(chatKey, () => change);
+		setContext((was) => ({ nonce: next(was), ...(change.text === undefined ? {} : { caret: change.text.length }) }));
+	};
+	const setupNext = useSetupStep(chatKey);
+	const setSetupNext = (setup: boolean) => store.desks.draft(chatKey, () => ({ setup }));
 	const entry = useViewParam("entry");
 	const pinIds = new Set(usePins(botId && "botId" in target ? botId : undefined).map((pin) => pin.entryId));
 	const pin = usePinAction(botId && "botId" in target ? botId : undefined);
@@ -142,7 +151,7 @@ export function Thread({
 
 	const actions: ChatActions = {
 		answer: (entryId, value) => {
-			store.socket.answer(target, entryId, value);
+			void store.socket.answer(target, entryId, value);
 			onReact?.("approving");
 		},
 		connectApp: (appId) => navigate({ name: "connectors", appId }),
@@ -198,8 +207,8 @@ export function Thread({
 			}),
 		discardSkillDraft: (entryId) => botId && void store.api.discardSkillDraft({ botId, entryId }),
 		answerSecret: (entryId, answer) => botId && void store.api.answerSecretRequest({ botId, entryId, ...answer }),
-		runSetup: (skill) => store.socket.submit(target, `/${skill}`),
-		testSkillDraft: (draft) => store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
+		runSetup: (skill) => void store.socket.submit(target, `/${skill}`),
+		testSkillDraft: (draft) => void store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
 		addDraftToRoutine: (draft) =>
 			botId && navigate(`/bots/${encodeURIComponent(botId)}/routines/new?skill=${encodeURIComponent(draft.name)}`),
 		appAction: async (entryId, action) => {
@@ -223,23 +232,15 @@ export function Thread({
 			if ("botId" in target) void store.api.react({ botId: target.botId, entryId, emoji });
 			else void store.api.reactInGroup({ groupId: target.groupId, entryId, emoji });
 		},
-		reply: (entry) =>
-			setContext((was) => ({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) }, nonce: next(was) })),
-		quote: (text) => setContext((was) => ({ quote: text.slice(0, 500), nonce: next(was) })),
-		draft: (text) => setContext((was) => ({ text, nonce: next(was) })),
+		reply: (entry) => write({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) } }),
+		quote: (text) => write({ quote: text.slice(0, 500) }),
+		draft: (text) => write({ text }),
 		...("botId" in target && !routineId
 			? {
 					setup: (text?: string) => {
-						if (text === undefined) {
-							setSetupNext(true);
-							return setContext((was) => ({ nonce: next(was) }));
-						}
+						if (text === undefined) return write({ setup: true });
 						if (botId && "botId" in target) text = commandWords(text) ?? text;
-						const id = store.socket.submit(target, text, { setup: true });
-						setPending((p) => ({
-							after: p ? p.after : sent.at(-1)?.id,
-							rows: [...(p?.rows ?? []), { id, text, at: Date.now() }],
-						}));
+						void shownUntilSent(text, store.socket.submit(target, text, { setup: true }));
 					},
 				}
 			: {}),
@@ -265,25 +266,62 @@ export function Thread({
 		...extraActions,
 	};
 
-	const send = async (text: string, draft: Draft) => {
-		if (draft.files.length > 0) onUploading?.(true);
-		const attachments = await Promise.all(
-			draft.files.map(async (file) => (await uploadPicked(store.api, file, { kind: "attachment", botId })).id),
-		).finally(() => onUploading?.(false));
-		if (botId && "botId" in target) text = commandWords(text) ?? text;
-		const id = store.socket.submit(target, text, {
-			attachments: attachments.length ? attachments : undefined,
-			replyTo: draft.replyTo?.id,
-			quote: draft.quote,
-			...(routineId ? { routineId } : {}),
-			...(setupNext && text ? { setup: true } : {}),
-		});
-		if (text) setSetupNext(false);
+	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
 		if (text)
-			setPending((p) => ({
-				after: p ? p.after : sent.at(-1)?.id,
-				rows: [...(p?.rows ?? []), { id, text, at: Date.now() }],
-			}));
+			store.desks.pending(chatKey, (was) => {
+				const waiting = was && unconfirmedSends(latestSent.current, was).length > 0 ? was : undefined;
+				return {
+					after: waiting ? waiting.after : latestSent.current.at(-1)?.id,
+					rows: [...(waiting?.rows ?? []), { id, text, at: Date.now() }],
+				};
+			});
+		try {
+			await delivered;
+			store.desks.pending(
+				chatKey,
+				(was) => was && { ...was, rows: was.rows.map((row) => (row.id === id ? { ...row, stored: true } : row)) },
+			);
+		} catch (error) {
+			store.desks.pending(chatKey, (was) => was && { ...was, rows: was.rows.filter((row) => row.id !== id) });
+			throw error;
+		}
+	};
+
+	const send = async (text: string, draft: Draft) => {
+		if (botId && "botId" in target) text = commandWords(text) ?? text;
+		if (text.length > MAX_MESSAGE_CHARS)
+			throw new ApiError(
+				400,
+				"too_long",
+				`A message can be ${MAX_MESSAGE_CHARS.toLocaleString("en")} characters at most. Shorten it, or attach it as a file.`,
+			);
+		const upload = () =>
+			Promise.all(
+				draft.files.map(async (file) => (await uploadPicked(store.api, file, { kind: "attachment", botId })).id),
+			);
+		const setup = store.desks.read(chatKey).draft.setup === true && text !== "";
+		if (setup) setSetupNext(false);
+		try {
+			const attachments =
+				draft.files.length > 0
+					? await store.desks.whileUploading(
+							chatKey,
+							draft.files.map((file) => file.name),
+							upload,
+						)
+					: undefined;
+			const submitted = store.socket.submit(target, text, {
+				attachments,
+				replyTo: draft.replyTo?.id,
+				quote: draft.quote,
+				...(routineId ? { routineId } : {}),
+				...(setup ? { setup: true } : {}),
+			});
+			await shownUntilSent(text, submitted);
+		} catch (error) {
+			if (setup) setSetupNext(true);
+			throw error;
+		}
 	};
 
 	const streamReplies = usePref("streamReplies");
@@ -315,10 +353,18 @@ export function Thread({
 	const sent: { id: string; text: string }[] = (view?.entries ?? []).flatMap((e) =>
 		e.kind === "message" && e.role === "user" && !e.from ? [{ id: e.id, text: e.text }] : [],
 	);
-	const [pending, setPending] = useState<PendingSends>();
-	const unconfirmed = pending ? unconfirmedSends(sent, pending) : [];
-	if (pending && unconfirmed.length === 0) setPending(undefined);
-	useSocketErrors(() => setPending(undefined));
+	const latestSent = useLatest(sent);
+	const pending = usePending(chatKey);
+	const uploading = useUploading(chatKey);
+	const unconfirmed = !pending
+		? []
+		: view
+			? unconfirmedSends(sent, pending)
+			: pending.rows.filter((row) => !row.stored);
+	usePromise(
+		async () => store.desks.pending(chatKey, (now) => (now === pending ? undefined : now)),
+		pending && unconfirmed.length === 0 ? [pending] : null,
+	);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
 			? {
@@ -344,7 +390,7 @@ export function Thread({
 				{openPage ? (
 					<PageStage pageId={openPage} onClose={() => setViewParam("page", null)} />
 				) : (
-					<AnswerSend.Provider value={(text) => void send(text, { files: [] })}>
+					<AnswerSend.Provider value={(text) => send(text, { files: [] })}>
 						<Transcript
 							view={streamReplies || !shown ? shown : withoutStreaming(shown)}
 							bots={bots}
@@ -371,11 +417,7 @@ export function Thread({
 				{calling && callBot && liveCalls && !turnsThisCall ? (
 					<LiveCallBar bot={callBot} onEnd={() => setCalling(false)} onTakeTurns={() => setTurnsThisCall(true)} />
 				) : calling && callBot ? (
-					<VoiceCallBar
-						bot={callBot}
-						onSend={(words) => void send(words, { files: [] })}
-						onEnd={() => setCalling(false)}
-					/>
+					<VoiceCallBar bot={callBot} onSend={(words) => send(words, { files: [] })} onEnd={() => setCalling(false)} />
 				) : (
 					<Composer
 						placeholder={
@@ -384,14 +426,25 @@ export function Thread({
 								: (placeholder ?? `Message ${name}`)
 						}
 						running={view?.running ?? false}
-						onSend={send}
+						draftKey={chatKey}
+						onSend={(text, draft) =>
+							void send(text, draft).catch((error: unknown) => {
+								store.desks.putBack(chatKey, { text, ...draft });
+								throw error instanceof ApiError && error.code !== "not_found"
+									? new ApiError(
+											error.status,
+											error.code,
+											`${error.message} Your message is back in the box in ${name}.`,
+										)
+									: error;
+							})
+						}
 						onStop={() => store.socket.stop(target)}
 						blocked={pausedBot !== undefined}
 						model={composerModel}
 						mentions={mentions}
 						skills={skills}
 						context={context}
-						shareFor={botId}
 						onTeach={botId ? () => navigate(`/bots/${encodeURIComponent(botId)}/computer?teach=1`) : undefined}
 						suggestions={
 							"botId" in target &&
@@ -409,8 +462,8 @@ export function Thread({
 						onCall={callBot ? () => setCalling(true) : undefined}
 						color={chatBot?.avatar.color}
 						above={
-							offline || notice ? (
-								<ChatNotice notice={notice} offline={offline} onDismiss={dismiss} />
+							offline || notice || uploading.length > 0 ? (
+								<ChatNotice uploading={uploading} notice={notice} offline={offline} onDismiss={dismiss} />
 							) : pausedBot ? (
 								<PausedBar bot={pausedBot} onResume={() => void resume(pausedBot)} />
 							) : openPage ? (
@@ -628,8 +681,6 @@ function useMentions(currentBot: string | undefined): Suggestion[] {
 		return list;
 	}, [data, routines, catalog, currentBot]);
 }
-
-export type PendingSends = { after?: string; rows: { id: string; text: string; at: number }[] };
 
 export function unconfirmedSends(sent: readonly { id: string }[], pending: PendingSends): PendingSends["rows"] {
 	const at = pending.after === undefined ? -1 : sent.findIndex((message) => message.id === pending.after);

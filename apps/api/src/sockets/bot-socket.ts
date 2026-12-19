@@ -1,4 +1,4 @@
-import { type ClientFrame, decodeFrame, encodeFrame, ProtocolError, type ServerFrame } from "@heygofer/protocol";
+import { type ClientFrame, decodeFrame, encodeFrame, ProtocolError, requestIdIn, type ServerFrame } from "@heygofer/protocol";
 import { framesSince, topics } from "@heygofer/db";
 import type pg from "pg";
 import type { SocketHub } from "./hub.ts";
@@ -16,7 +16,7 @@ export interface BotSocketDependencies {
 	pool: pg.Pool;
 	hub: SocketHub;
 	verifyTicket(ticket: string, botId: string): Promise<SocketPrincipal | undefined>;
-	handle(principal: SocketPrincipal, botId: string, frame: Extract<ClientFrame, { botId: string }>): Promise<void>;
+	handle(principal: SocketPrincipal, botId: string, frame: Extract<ClientFrame, { botId: string }>): Promise<boolean>;
 	open?(principal: SocketPrincipal, botId: string): Promise<void>;
 }
 
@@ -51,7 +51,13 @@ export function botSocket(socket: ServerSocket, botId: string, dependencies: Bot
 			try {
 				frame = decodeFrame(text) as ClientFrame;
 			} catch (error) {
-				send({ type: "error", code: "bad_frame", message: error instanceof ProtocolError ? error.message : "bad frame" });
+				const requestId = requestIdIn(text);
+				send({
+					type: "error",
+					code: "bad_frame",
+					message: error instanceof ProtocolError ? error.message : "bad frame",
+					...(requestId ? { requestId } : {}),
+				});
 				return;
 			}
 			if (!principal) {
@@ -79,7 +85,8 @@ export function botSocket(socket: ServerSocket, botId: string, dependencies: Bot
 			}
 			try {
 				await dependencies.handle(principal, botId, frame);
-			} catch {
+			} catch (error) {
+				console.error(`bot socket ${botId}: ${frame.type} failed`, error);
 				send({
 					type: "error",
 					code: "failed",

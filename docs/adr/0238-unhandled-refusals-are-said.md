@@ -16,8 +16,9 @@ a room rule looked saved and was gone on the next load.
 - A call that never reached the server is an `ApiError` too (`unreachable`), so it has words a person can read.
 - A button that can say something more useful catches the refusal itself, and the listener stays silent.
 - A 401 is said as "You are signed out", with a button that loads the sign-in page. Loading it empties the message
-  boxes, so the notice says so when one holds something. Another refusal while signed out adds its reason to that notice
-  and does not replace it.
+  boxes, so the notice says so when one holds something. Another refusal while the live connection is signed out, or
+  within 20 seconds of a 401, adds its reason to that notice and does not replace it: the connection can outlive the
+  session, and the notice itself stays for 9 seconds.
 - The live connection (`packages/ui/src/client/socket.ts`) stops at a 401. It tries once more when something is sent or
   the tab is used again, so a tab goes on after a sign-in in another one. Messages and answers wait for that; a Stop or
   Retry does not, since it could reach a later run, and the notice says when a Stop did not go through.
@@ -25,6 +26,16 @@ a room rule looked saved and was gone on the next load.
   it kept too long is refused the same way as an ended session.
 - A call the app makes by itself, not for a click, must catch its refusal; `useResource` and `usePromise` do when the
   call is awaited.
+- Each message and answer ends with the server's word for it: `submit` and `answer` of the live connection give a
+  promise that fails when the server refuses that one, by request id, also for a frame it cannot read. The composer then
+  puts the message back, and the shell says why. A Stop or Retry that fails has no request id and is said as a plain
+  failure.
+- The server refuses only what it did not store, since the person is told to send it again. Once an input is stored
+  (`packages/adapters/src/runs/wake.ts`, `wakeRun`) it is accepted: when its bot cannot take it, that is logged and the
+  bot is woken again, up to three times. After that the input waits for the bot's next start. The chat does not say so:
+  only an open bot writes to its chat.
+- A bot takes its stored inputs one pass at a time, so a Stop cannot reach the run of a message sent after it. Waking a
+  bot waits until it is open and not for the pass: a tool of the bot may wake it, and a Stop waits for that tool.
 - A notice gets an id of its own when it comes while the last one is leaving (`packages/ui/src/primitives/Toast.tsx`):
   the library (sileo 0.1.6) removes a leaving notice by id, and all of them had the same one.
 

@@ -1,9 +1,8 @@
-import { takeDraftFor, useShareSent } from "../../framework/share.ts";
 import { getPrefs } from "../../framework/prefs.ts";
 import { Check, FileText, Paperclip, RecordMark, X } from "../../primitives/icons/index.ts";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { Menu, MenuItem } from "../../primitives/Menu.tsx";
-import { useMessageBox } from "../../client/store.ts";
+import { useDraft } from "../../client/store.ts";
 import { useToast } from "../../primitives/Toast.tsx";
 import { dictationShortcut, useDictation } from "./voice/useDictation.ts";
 import { VoiceStrip } from "./voice/VoiceStrip.tsx";
@@ -38,15 +37,15 @@ export interface Draft {
 export interface ComposerProps {
 	placeholder: string;
 	running: boolean;
-	onSend: (text: string, draft: Draft) => Promise<void>;
+	draftKey: string;
+	onSend: (text: string, draft: Draft) => void;
 	onStop: () => void;
 	mentions: Suggestion[];
 	skills: Suggestion[];
-	context?: { replyTo?: { id: string; text: string }; quote?: string; text?: string; nonce: number };
+	context?: { caret?: number; nonce: number };
 	onTeach?: () => void;
 	onType?: () => void;
 	above?: ReactNode;
-	shareFor?: string;
 	blocked?: boolean;
 	model?: ReactNode;
 	suggestions?: readonly string[];
@@ -82,7 +81,7 @@ export function Composer({
 	onTeach,
 	onType,
 	above,
-	shareFor,
+	draftKey,
 	blocked,
 	model,
 	suggestions,
@@ -90,7 +89,11 @@ export function Composer({
 	onCall,
 	color,
 }: ComposerProps) {
-	const [text, setText] = useState(() => takeDraftFor(shareFor) ?? "");
+	const [{ text, files, replyTo, quote, paste: bigPaste }, change] = useDraft(draftKey);
+	const setText = (next: string | ((current: string) => string)) =>
+		change((now) => ({ text: typeof next === "string" ? next : next(now.text) }));
+	const setFiles = (next: (current: File[]) => File[]) => change((now) => ({ files: next(now.files) }));
+	const setBigPaste = (paste: typeof bigPaste) => change(() => ({ paste }));
 	const toast = useToast();
 	const dictation = useDictation({
 		dictate,
@@ -105,16 +108,8 @@ export function Composer({
 		onProblem: (message) => toast({ text: "Couldn’t hear that", detail: message, tone: "warning" }),
 	});
 	const listening = dictation.phase !== "idle";
-	useShareSent(() => {
-		const shared = takeDraftFor(shareFor);
-		if (shared !== undefined) setText((current) => (current ? `${current}\n${shared}` : shared));
-	});
-	const [files, setFiles] = useState<File[]>([]);
-	const [replyTo, setReplyTo] = useState<Draft["replyTo"]>();
-	const [quote, setQuote] = useState<string>();
-	const [caret, setCaret] = useState(0);
-	const [dismissed, setDismissed] = useState<number | undefined>();
-	const [bigPaste, setBigPaste] = useState<{ text: string; start: number; end: number }>();
+	const [caret, setCaret] = useState(text.length);
+	const [dismissed, setDismissed] = useState(() => findTrigger(text, text.length)?.start);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const form = useRef<HTMLFormElement>(null);
@@ -134,19 +129,14 @@ export function Composer({
 	const [takenContext, setTakenContext] = useState<typeof context>(undefined);
 	if (context !== takenContext) {
 		setTakenContext(context);
-		if (context?.replyTo) setReplyTo(context.replyTo);
-		if (context?.quote) setQuote(context.quote);
-		if (context?.text !== undefined) {
-			setText(context.text);
-			setCaret(context.text.length);
-		}
+		if (context?.caret !== undefined) setCaret(context.caret);
 	}
 	useLayoutMeasure(
 		field,
 		(element) => {
 			if (!context) return;
 			element.focus();
-			if (context.text !== undefined) element.setSelectionRange(context.text.length, context.text.length);
+			if (context.caret !== undefined) element.setSelectionRange(context.caret, context.caret);
 		},
 		[context],
 	);
@@ -179,7 +169,6 @@ export function Composer({
 		field.current?.setSelectionRange(position, position);
 	};
 	const filled = text.trim() !== "" || files.length > 0;
-	useMessageBox(filled);
 	const stacked = useStackedField(field, text) || files.length > 0;
 	const multiline = stacked || Boolean(replyTo) || Boolean(quote);
 	useSlideOnChange(() => field.current, stacked);
@@ -193,19 +182,8 @@ export function Composer({
 	const send = () => {
 		const trimmed = text.trim();
 		if ((!trimmed && files.length === 0) || blocked || listening) return;
-		void onSend(trimmed, { files, replyTo, quote }).catch((error: unknown) => {
-			flushSync(() => {
-				setText((current) => [trimmed, current].filter((part) => part.trim()).join("\n"));
-				setFiles((current) => [...files, ...current]);
-				setReplyTo((current) => current ?? replyTo);
-				setQuote((current) => current ?? quote);
-			});
-			throw error;
-		});
-		setText("");
-		setFiles([]);
-		setReplyTo(undefined);
-		setQuote(undefined);
+		onSend(trimmed, { files, replyTo, quote });
+		change(() => ({ text: "", files: [], replyTo: undefined, quote: undefined }));
 	};
 	const addFiles = (list: FileList | null) => {
 		if (!list) return;
@@ -319,8 +297,8 @@ export function Composer({
 						)}
 						{(replyTo || quote || files.length > 0) && (
 							<div className="kb-composer__context">
-								{replyTo && <ReplyPill reply={replyTo} onCancel={() => setReplyTo(undefined)} />}
-								{quote && <Chip label={`“${quote}”`} onRemove={() => setQuote(undefined)} />}
+								{replyTo && <ReplyPill reply={replyTo} onCancel={() => change(() => ({ replyTo: undefined }))} />}
+								{quote && <Chip label={`“${quote}”`} onRemove={() => change(() => ({ quote: undefined }))} />}
 								{files.map((file, i) => (
 									<Chip
 										key={`${file.name}-${i}`}

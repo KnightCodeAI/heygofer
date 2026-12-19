@@ -30,7 +30,6 @@ import {
 	createAccount,
 	handleOf,
 	issueSession,
-	type OAuthConfig,
 	type Principal,
 	readSession,
 	revokeSession,
@@ -87,13 +86,13 @@ import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
 import { claimInstallations } from "./routes/github.ts";
 import { type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
+import { refusal } from "./routes/refusal.ts";
 
 export interface AppDependencies {
 	pool: Pick<pg.Pool, "query">;
 	expectedMigrations: readonly string[];
 	version?: string;
 	routes?: RouteDependencies & {
-		oauth: OAuthConfig;
 		appOrigin: string;
 		desktopOrigin: string;
 		devRoutes: boolean;
@@ -231,7 +230,7 @@ function mountAuth(app: Hono, routes: Routes): void {
 		app.get(`/auth/${provider}`, async (c) => redirect(c, await startOAuth(routes.database, routes.oauth, provider, c.req.query("next") ?? "/")));
 		app.post(`/auth/${provider}/link`, async (c) => {
 			const principal = await readSession(routes.database, credentials(c));
-			if (!principal) return c.redirect("/signin", 303);
+			if (!principal) return c.redirect(`/signin?next=${encodeURIComponent(safeNext(c.req.query("next") ?? "/settings/account"))}`, 303);
 			return redirect(c, await startOAuth(routes.database, routes.oauth, provider, c.req.query("next") ?? "/settings/account", principal.accountId), 303);
 		});
 		app.get(`/auth/${provider}/callback`, async (c) => {
@@ -245,6 +244,7 @@ function mountAuth(app: Hono, routes: Routes): void {
 						provider,
 						state: c.req.query("state") ?? "",
 						code: c.req.query("code") ?? "",
+						error: c.req.query("error"),
 						stateCookie: cookieOf(c, STATE_COOKIE),
 						sessionAccountId: session?.accountId,
 						userAgent: c.req.header("user-agent"),
@@ -598,7 +598,9 @@ async function serverSignedIn(c: Context, routes: Routes): Promise<Response> {
 	try {
 		return back(await routes.connectorRoutes.connectors(principal.accountId).finishServerSignIn(state, code, c.req.query("iss")));
 	} catch (error) {
-		return back(undefined, (error instanceof Error ? error.message : String(error)).slice(0, 200));
+		const said = refusal(error, "connector");
+		if (!(said instanceof HttpError)) console.error("connector sign-in", error);
+		return back(undefined, said instanceof HttpError ? said.message.slice(0, 200) : "The sign-in did not finish. Try again.");
 	}
 }
 

@@ -71,5 +71,8 @@ describe.skipIf(!testServerUrl)("GitHub App installations", () => {
 		expect(await signInWithGitHub(client)).toBe("/handle?next=%2F");
 		const { id } = await json<{ id: string }>(await client.get("/api/account"));
 		expect(await installed(id)).toEqual(["9001"]);
+		await harness.database.query("DELETE FROM source_control_installations");
+		expect(await signInWithGitHub(browser(base))).toBe("/handle?next=%2F");
+		expect(await installed(id)).toEqual(["9001"]);
 	});
 });

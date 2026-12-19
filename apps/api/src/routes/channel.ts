@@ -15,6 +15,7 @@ import type { Sql } from "@heygofer/ports";
 import type { Principal } from "@heygofer/core/auth";
 import type { Handlers, RouteDependencies } from "./index.ts";
 import { HttpError } from "./index.ts";
+import { refusal } from "./refusal.ts";
 
 export interface ChannelRoutes {
 	mailDomain?: string;
@@ -67,7 +68,7 @@ export const CHANNEL_HANDLERS: Handlers = {
 			await inAccount(deps, principal, (sql) => recordSecurityEvent(sql, principal.accountId, { kind: "app", text: `Connected ${where}` }));
 			return connected;
 		} catch (error) {
-			throw new HttpError(400, "imessage", (error instanceof Error ? error.message : String(error)).slice(0, 300));
+			throw refusal(error, "imessage");
 		}
 	},
 	disconnectIMessage: async (deps, principal) => {

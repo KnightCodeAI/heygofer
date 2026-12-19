@@ -77,3 +77,24 @@ test("bot settings open from the row menu in the panel's Advanced tab, a page pe
 });
 for (const screen of ["bot-create", "templates", "bot-settings", "memory"])
 	test(`${screen} matches the reference`, async ({ page }) => compareToReference(page, screen));
+
+test("adds the other knowledge files when one cannot be read, and names the one it left out", async ({ page }) => {
+	test.skip(REAL, "the unreadable file is made here");
+	await page.addInitScript(() => {
+		const read = Blob.prototype.arrayBuffer;
+		Blob.prototype.arrayBuffer = function () {
+			return this instanceof File && this.name === "moved.txt" ? Promise.reject(new DOMException("gone", "NotReadableError")) : read.call(this);
+		};
+	});
+	await page.goto("/bots/analyst?pane=details");
+	const pane = page.getByRole("complementary", { name: "Conversation details" });
+	await pane.getByRole("tab", { name: "Advanced" }).click();
+	await pane.getByRole("button", { name: /^Knowledge files/ }).click();
+	const files = ["prices.txt", "moved.txt", "terms.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) }));
+	await page.locator(".kb-knowledge input[type=file]").setInputFiles(files);
+	const listed = page.getByRole("list", { name: "Knowledge files" });
+	await expect(listed.getByText("prices.txt")).toBeVisible();
+	await expect(listed.getByText("terms.txt")).toBeVisible();
+	await expect(listed.getByText("moved.txt")).toHaveCount(0);
+	await expect(page.locator("[data-sileo-toast]")).toContainText("moved.txt was not added");
+});
