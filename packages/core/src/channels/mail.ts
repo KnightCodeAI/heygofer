@@ -1,4 +1,4 @@
-import type { Database, MailSender, Sql } from "@heygofer/ports";
+import type { Database, MailSender, OutgoingMail, Sql } from "@heygofer/ports";
 import { SettingsStore } from "../bots/settings.ts";
 import { accountAddress, namedAddress, taggedAddress } from "./mail-addresses.ts";
 import { hmacHex, sameSignature } from "../auth/util.ts";
@@ -15,6 +15,16 @@ export interface MailConfig {
 	database: Database;
 	sender: MailSender | undefined;
 	domain: string;
+}
+
+export class MailNotSent extends Error {
+	readonly waitMs: number | undefined;
+
+	constructor(message: string, options: ErrorOptions & { waitMs?: number } = {}) {
+		super(message, options);
+		this.name = "MailNotSent";
+		this.waitMs = options.waitMs;
+	}
 }
 
 function entity(raw: string): { headers: Map<string, string>; body: string } {
@@ -244,6 +254,15 @@ export async function admitSend(
 	return { ok: true };
 }
 
+async function forgetSend(sql: Sql, accountId: string, recipient: string, at: number): Promise<void> {
+	await sql.query("SELECT 1 FROM mail_health WHERE account_id = $1 FOR UPDATE", [accountId]);
+	const { rowCount } = await sql.query(
+		"DELETE FROM mail_sends WHERE ctid = (SELECT ctid FROM mail_sends WHERE account_id = $1 AND day = $4 AND recipient = $2 AND at = $3 LIMIT 1)",
+		[accountId, recipient.toLowerCase(), at, day(at)],
+	);
+	if (rowCount) await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
+}
+
 export const messageId = (domain: string) => `<${crypto.randomUUID()}@${domain}>`;
 
 export function threadHeaders(replyTo: string | undefined, references: string[] = []): Record<string, string> {
@@ -268,10 +287,13 @@ export async function sendMail(
 	},
 ): Promise<ChannelDelivery> {
 	if (!config.sender) return { ok: false, error: "email sending is not set up", retryable: false };
-	const admitted = await config.database.account(input.accountId, (sql) => admitSend(sql, input.accountId, input.to));
+	const at = Date.now();
+	const admitted = await config.database.account(input.accountId, (sql) =>
+		admitSend(sql, input.accountId, input.to, at),
+	);
 	if (!admitted.ok) return { ok: false, error: admitted.error, retryable: false };
 	const id = messageId(config.domain);
-	const sent = await config.sender.send({
+	const mail: OutgoingMail = {
 		to: input.to,
 		from: input.from,
 		subject: input.subject,
@@ -291,8 +313,28 @@ export async function sendMail(
 					],
 				}
 			: {}),
-	});
-	return { ok: true, messageId: (sent && sent.messageId) || id };
+	};
+	const recount = (change: (sql: Sql) => Promise<void>) =>
+		config.database
+			.account(input.accountId, change)
+			.catch((error: unknown) => console.error("mail: the count of sent mail is one off", error));
+	const forget = () => recount((sql) => forgetSend(sql, input.accountId, input.to, at));
+	try {
+		const sent = await config.sender.send(mail);
+		if (!sent || !sent.undelivered) return { ok: true, messageId: (sent && sent.messageId) || id };
+		if (sent.undelivered === "bounced") await recount((sql) => recordBounce(sql, input.accountId));
+		else await forget();
+		return { ok: false, error: `Mail to ${input.to} bounces, so it was not delivered.`, retryable: false };
+	} catch (error) {
+		if (!(error instanceof MailNotSent)) throw error;
+		await forget();
+		return {
+			ok: false,
+			error: error.message,
+			retryable: error.waitMs !== undefined,
+			...(error.waitMs !== undefined ? { waitMs: error.waitMs } : {}),
+		};
+	}
 }
 
 export async function botSender(
