@@ -64,9 +64,14 @@ const CUSTOM_MAX = 50;
 const SIGN_IN_CHECKS = 3;
 const APPROVAL_HOLD_MS = 2_000;
 
+const extraStatus = (row: Pick<AppAccount, "status"> & { approved: boolean; open: boolean }): AppAccount["status"] =>
+	row.approved || (row.status === "pending" && row.open) ? row.status : "reconnect";
+
 const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
 	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
+
+const notRevoked = (error: unknown) => console.error("revoke superseded", error);
 
 export class AccountConnectors {
 	readonly #config: ConnectorsConfig;
@@ -166,9 +171,7 @@ export class AccountConnectors {
 				});
 				if (!promoted) continue;
 				void this.syncAppTriggers();
-				void this.#revokeSuperseded(row.app_id, row.connected_account_id).catch((error: unknown) =>
-					console.error("revoke superseded", error),
-				);
+				void this.#revokeSuperseded(row.app_id, row.connected_account_id).catch(notRevoked);
 				this.#config.onConnected?.(this.#accountId, row.app_id);
 			}
 			connections = await this.connections();
@@ -183,8 +186,9 @@ export class AccountConnectors {
 				label: string | null;
 				status: AppAccount["status"];
 				approved: boolean;
+				open: boolean;
 			}>(
-				"SELECT connected_account_id AS id, app_id, extra, label, status, approved FROM integration_accounts ORDER BY seq",
+				"SELECT connected_account_id AS id, app_id, extra, label, status, approved, COALESCE(state_until > now(), false) AS open FROM integration_accounts ORDER BY seq",
 			);
 			const byApp = new Map<string, typeof rows>();
 			for (const row of rows) byApp.set(row.app_id, [...(byApp.get(row.app_id) ?? []), row]);
@@ -199,7 +203,7 @@ export class AccountConnectors {
 						id: row.id,
 						label: row.label ?? "Another account",
 						main: false,
-						status: row.status,
+						status: extraStatus(row),
 					})),
 				];
 			};
@@ -496,13 +500,16 @@ export class AccountConnectors {
 		if (!provider) return;
 		const older = await this.#scope((sql) =>
 			sql.query<{ id: string }>(
-				"SELECT connected_account_id AS id FROM integration_accounts WHERE app_id = $1 AND connected_account_id <> $2 AND NOT extra",
+				`UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL WHERE app_id = $1 AND NOT extra AND connected_account_id <> $2
+				   AND (seq < (SELECT seq FROM integration_accounts WHERE connected_account_id = $2 AND approved) OR (NOT approved AND COALESCE(state_until < now(), true)))
+				 RETURNING connected_account_id AS id`,
 				[appId, keep],
 			),
 		);
 		for (const { id } of older.rows)
 			if (await provider.deleteConnection(id).catch(() => false))
 				await this.#scope((sql) => sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]));
+			else await this.#config.retryRevokes?.(this.#accountId);
 	}
 
 	async finishAppSignIn(signIn: AppSignIn): Promise<{ changed: boolean }> {
@@ -523,18 +530,22 @@ export class AccountConnectors {
 		await new Promise((resolve) => setTimeout(resolve, APPROVAL_HOLD_MS));
 		const { rowCount } = await this.#scope((sql) =>
 			sql.query(
-				"UPDATE integration_accounts SET approved = true, state_until = now() + interval '10 minutes' WHERE connected_account_id = $1 AND state_hash IS NOT NULL",
+				"UPDATE integration_accounts SET approved = true, state_until = now() + interval '10 minutes' WHERE connected_account_id = $1 AND state_hash IS NOT NULL AND state_until > now()",
 				[signIn.connectionId],
 			),
 		);
-		if (!rowCount) throw new Error("This sign-in was finished somewhere else. Connect the app again.");
+		if (!rowCount) {
+			await this.#dropAppSignIn(signIn);
+			throw new Error("This sign-in has ended. If the app is not connected, connect it again.");
+		}
 		if (signIn.extra) return this.refreshAppAccounts(signIn.appId);
 		await this.#scope((sql) =>
 			sql.query(
-				"UPDATE integration_accounts SET state_until = now() WHERE app_id = $1 AND NOT extra AND NOT approved",
+				"UPDATE integration_accounts SET state_hash = NULL, state_until = NULL WHERE app_id = $1 AND NOT extra AND NOT approved",
 				[signIn.appId],
 			),
 		);
+		void this.#revokeSuperseded(signIn.appId, signIn.connectionId).catch(notRevoked);
 		await this.catalog({ ids: [signIn.appId] });
 		return { changed: false };
 	}
@@ -781,8 +792,9 @@ export class AccountConnectors {
 						label: string | null;
 						status: AppAccount["status"];
 						approved: boolean;
+						open: boolean;
 					}>(
-						"SELECT connected_account_id AS id, extra, label, status, approved FROM integration_accounts WHERE app_id = $1 ORDER BY seq",
+						"SELECT connected_account_id AS id, extra, label, status, approved, COALESCE(state_until > now(), false) AS open FROM integration_accounts WHERE app_id = $1 ORDER BY seq",
 						[appId],
 					)
 				).rows,
@@ -800,7 +812,7 @@ export class AccountConnectors {
 		];
 		const provider = this.#config.integration;
 		for (const row of rows.filter((one) => one.extra)) {
-			let state = row.status;
+			let state = extraStatus(row);
 			if (state === "pending" && row.approved && provider) {
 				const now = await provider.connectionStatus(row.id).catch(() => "");
 				if (now === "ACTIVE" || ENDED_STATES.has(now)) {

@@ -1,4 +1,7 @@
+import { MailNotSent } from "@heygofer/core/channels";
+import { neverConnected } from "@heygofer/core/web";
 import type { MailSender, OutgoingMail } from "@heygofer/ports";
+import { askedWait, WAIT_MS } from "../../../channels/refused.ts";
 
 export interface CloudflareMailConfig {
 	accountId: string;
@@ -6,10 +9,18 @@ export interface CloudflareMailConfig {
 	apiUrl?: string;
 }
 
+const NOT_SENT_RETRY_LATER = /"code":\s*10206\b/;
+
+interface SendResult {
+	message_id?: unknown;
+	permanent_bounces?: unknown[];
+	suppressed_recipients?: unknown[];
+}
+
 export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 	const url = `${config.apiUrl ?? "https://api.cloudflare.com/client/v4"}/accounts/${config.accountId}/email/sending/send`;
 	return {
-		async send(mail: OutgoingMail): Promise<{ messageId?: string }> {
+		async send(mail: OutgoingMail): Promise<{ messageId?: string; undelivered?: "bounced" | "suppressed" }> {
 			// The API gives each mail its own Message-ID and refuses one in `headers` (email.invalid); the threading
 			// headers, In-Reply-To and References, go as given.
 			const headers = Object.fromEntries(
@@ -38,13 +49,21 @@ export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 						: {}),
 				}),
 				signal: AbortSignal.timeout(30_000),
+			}).catch((error: unknown) => {
+				if (neverConnected(error))
+					throw new MailNotSent("the mail provider could not be reached", { cause: error, waitMs: WAIT_MS });
+				throw error;
 			});
-			if (!response.ok)
-				throw new Error(
-					`mail provider answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`,
-				);
-			const body = (await response.json().catch(() => ({}))) as { result?: { message_id?: unknown } };
-			const messageId = body.result?.message_id;
+			if (!response.ok) {
+				const said = `mail provider answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`;
+				if (response.status >= 500 || response.status === 408) throw new Error(said);
+				const later = response.status === 429 || NOT_SENT_RETRY_LATER.test(said);
+				throw new MailNotSent(said, later ? { waitMs: askedWait(response) } : {});
+			}
+			const { result } = (await response.json().catch(() => ({}))) as { result?: SendResult };
+			if (result?.permanent_bounces?.length) return { undelivered: "bounced" };
+			if (result?.suppressed_recipients?.length) return { undelivered: "suppressed" };
+			const messageId = result?.message_id;
 			return typeof messageId === "string" ? { messageId } : {};
 		},
 	};

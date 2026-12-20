@@ -204,6 +204,88 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 	}, 60_000);
 
+	it("leaves a sign-in alone that starts while an earlier one is being connected", async () => {
+		const { client, accountId } = await accountWithBot(front, "Again");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const first = await start();
+		let second: string | undefined;
+		let starting = false;
+		const real = ComposioClient.prototype.connectionStatus;
+		const status = vi.spyOn(ComposioClient.prototype, "connectionStatus").mockImplementation(async function (this: ComposioClient, id) {
+			const { rowCount } = await harness.database.query("SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 AND approved", [id]);
+			if (rowCount && !starting) {
+				starting = true;
+				second = await start();
+			}
+			return real.call(this, id);
+		});
+		try {
+			await allowApp(client, first);
+		} finally {
+			status.mockRestore();
+		}
+		expect(second).toBeDefined();
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect((await allowApp(client, second!)).headers.get("location")).toMatch(/\/connectors\/gmail$/);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
+		expect(second).toContain(`/connect/${(await held(accountId)).rows[0]!.id}?`);
+	}, 60_000);
+
+	it("ends a visit that waits on one sign-in when another one of the app is approved", async () => {
+		const { client, accountId } = await accountWithBot(front, "Waiter");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		const mine = await start();
+		const sent = await start();
+		const [own, other] = (await held(accountId)).rows.map((row) => row.id);
+		await composioFails(3);
+		const finished = allowApp(client, mine);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		const late = await allowApp(client, sent);
+		expect((await finished).headers.get("location")).toMatch(/\/connectors\/gmail$/);
+		expect(late.headers.get("location")).toContain("has%20ended");
+		expect((await held(accountId)).rows.map((row) => row.id)).toContain(other);
+		expect(await firstApi.connectors(accountId).latestConnection("gmail")).toBe(own);
+	}, 60_000);
+
+	it("does not let a bot use a second account of a disconnected app that Composio kept", async () => {
+		const { client, accountId } = await gmailBot("Extras");
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail/accounts", { label: "Work" })).json()) as { authorizeUrl: string };
+		await allowApp(client, authorizeUrl);
+		expect((await firstApi.connectors(accountId).connectionFor("gmail", "Work"))?.label).toBe("Work");
+		await composioFails(2);
+		await client.delete("/api/connections/gmail");
+		const again = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		await allowApp(client, again.authorizeUrl);
+		await expect(firstApi.connectors(accountId).connectionFor("gmail", "Work")).rejects.toThrow("needs to be reconnected");
+	}, 60_000);
+
+	it("removes an older connection later when Composio does not delete it at once", async () => {
+		const { client, accountId } = await accountWithBot(front, "Older");
+		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
+		await allowApp(client, await start());
+		const [older] = (await held(accountId)).rows.map((row) => row.id);
+		const next = await start();
+		await composioFails(2);
+		await allowApp(client, next);
+		const queued = () => harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`connector-revoke:${accountId}`]);
+		await expect.poll(async () => (await queued()).rowCount, { timeout: 10_000 }).toBe(1);
+		expect(await connectorsOf(harness.processes[0]!, accountId).revokeLeftovers()).toBe(true);
+		const left = (await held(accountId)).rows.map((row) => row.id);
+		expect(left).toHaveLength(1);
+		expect(left).not.toContain(older);
+		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
+	}, 60_000);
+
+	it("asks to connect a second account again once its sign-in has run out", async () => {
+		const { client, accountId } = await gmailBot("Slow");
+		await client.post("/api/connections/gmail/accounts", { label: "Work" });
+		const work = async () => ((await (await client.get("/api/connections/gmail/accounts")).json()) as { accounts: { status: string }[] }).accounts[1]?.status;
+		expect(await work()).toBe("pending");
+		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND extra", [accountId]);
+		expect(await work()).toBe("reconnect");
+	}, 60_000);
+
 	it("goes back to the older connection when a new sign-in was never finished", async () => {
 		const { client, accountId } = await accountWithBot(front, "Leaver");
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;

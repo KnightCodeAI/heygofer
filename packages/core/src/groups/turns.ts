@@ -11,6 +11,7 @@ export interface GroupMessage {
 
 export interface TurnRequest {
 	since: GroupMessage[];
+	left: number;
 	peers: string[];
 	deadline: number;
 	windingDown: boolean;
@@ -199,24 +200,35 @@ export class GroupTurns {
 				[groupId, member],
 			),
 		);
-		const since = (await this.messages(groupId, Math.max(options.since, rows[0]?.seq ?? 0))).filter(
+		const unseen = (await this.messages(groupId, Math.max(options.since, rows[0]?.seq ?? 0))).filter(
 			(message) => message.author !== member,
 		);
+		const since = unseen.slice(-GROUP_SINCE_MAX);
 		if (!since.some((message) => message.author !== GROUP_EVENT)) return { outcome: "skipped" };
 		const turnId = await this.issue(groupId, member, since.at(-1)!.seq);
 		const timeout = Math.max(0, options.deadline - this.#now());
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const { signal } = options;
+		const timedOut = new AbortController();
 		let stop = () => undefined as void;
 		let answer: TurnAnswer | "timeout" | "stopped";
 		try {
 			answer = await Promise.race([
 				ask(
 					member,
-					{ since, peers: options.peers, deadline: options.deadline, windingDown: options.windingDown, signal },
+					{
+						since,
+						left: unseen.slice(0, -GROUP_SINCE_MAX).filter((message) => message.author !== GROUP_EVENT).length,
+						peers: options.peers,
+						deadline: options.deadline,
+						windingDown: options.windingDown,
+						signal: AbortSignal.any(signal ? [signal, timedOut.signal] : [timedOut.signal]),
+					},
 					turnId,
 				),
-				new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), timeout))),
+				new Promise<"timeout">(
+					(resolve) => (timer = setTimeout(() => (resolve("timeout"), timedOut.abort()), timeout)),
+				),
 				new Promise<"stopped">((resolve) => {
 					stop = () => resolve("stopped");
 					if (signal?.aborted) stop();
@@ -243,6 +255,7 @@ export class GroupTurns {
 
 export const GROUP_EVENT = "event";
 export const GROUP_TURN_BUDGET = 8;
+const GROUP_SINCE_MAX = 100;
 
 export function splitHandoff(text: string): { reply: string; handoff?: string } {
 	const match = /\n?^[ \t]*HANDOFF:[ \t]*@?(.+?)[ \t]*$/im.exec(text);

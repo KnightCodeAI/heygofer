@@ -1,9 +1,11 @@
 import {
 	receiveMail,
 	admitSend,
+	emailSender,
 	INBOX_DAILY_LIMIT,
 	inboxTools,
 	keepMail,
+	MailNotSent,
 	type ChannelOutbound,
 	type ChannelSenders,
 } from "@heygofer/core/channels";
@@ -15,7 +17,7 @@ import { getFile } from "@heygofer/core/files";
 import { importKek } from "@heygofer/core/vault";
 import { memoryObjectStorage } from "../src/testing/object-storage.ts";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const ACCOUNT = "acct-mailbox";
 const OWNER = "owner@example.com";
@@ -234,6 +236,64 @@ Lunch?`,
 			await other.send({ intent: { args: { to: "jo@else.com", subject: "x", body: "y", inReplyTo: id } } } as never),
 		).toMatchObject({ ok: false, retryable: false });
 		expect(sent).toHaveLength(1);
+	});
+
+	it("sends a mail again only when the provider took nothing and may take it later", async () => {
+		const outcomes: unknown[] = [];
+		const health = await db.account(ACCOUNT, (sql) => sql.query<{ sent: number }>("SELECT sent FROM mail_health"));
+		const before = health.rows[0]?.sent ?? 0;
+		for (const failure of [
+			new MailNotSent("busy", { waitMs: 20_000 }),
+			new MailNotSent("the address is not allowed"),
+			new Error("the connection broke"),
+		]) {
+			const mail = emailSender({
+				database: db,
+				sender: { send: () => Promise.reject(failure) },
+				domain: "bots.example",
+			});
+			const adapter = emailWriteAdapter({ email: mail } as unknown as ChannelSenders, db, ACCOUNT, "mb");
+			const write = { intent: { args: { to: "jo@else.com", subject: "Plans", body: "Yes" } } } as never;
+			outcomes.push(await adapter.send(write).catch((error: Error) => `unknown: ${error.message}`));
+		}
+		expect(outcomes).toEqual([
+			{ ok: false, error: "busy", retryable: true },
+			{ ok: false, error: "the address is not allowed", retryable: false },
+			"unknown: the connection broke",
+		]);
+		const counted = await db.account(ACCOUNT, (sql) =>
+			sql.query<{ sends: string; sent: number }>(
+				"SELECT (SELECT COUNT(*) FROM mail_sends WHERE recipient = 'jo@else.com') AS sends, sent FROM mail_health",
+			),
+		);
+		expect(counted.rows[0]).toMatchObject({ sends: "1", sent: before + 1 });
+	});
+
+	it("counts an address that bounces as a bounce, forgets one that was never tried, and undoes two sends at once", async () => {
+		const counts = async () => {
+			const { rows } = await db.account(ACCOUNT, (sql) =>
+				sql.query<{ sent: number; bounces: number; rows: string }>(
+					"SELECT sent, bounces, (SELECT COUNT(*) FROM mail_sends) AS rows FROM mail_health",
+				),
+			);
+			return [rows[0]!.sent, rows[0]!.bounces, Number(rows[0]!.rows)] as const;
+		};
+		const send = (answer: () => Promise<{ undelivered: "bounced" | "suppressed" }>) => {
+			const mail = emailSender({ database: db, sender: { send: answer }, domain: "bots.example" });
+			const adapter = emailWriteAdapter({ email: mail } as unknown as ChannelSenders, db, ACCOUNT, "mb");
+			return adapter.send({ intent: { args: { to: "gone@else.com", subject: "Hi", body: "Yes" } } } as never);
+		};
+		const [sent, bounces, rows] = await counts();
+		const bounced = await send(async () => ({ undelivered: "bounced" }));
+		expect(bounced).toEqual({ ok: false, error: expect.stringContaining("gone@else.com bounces"), retryable: false });
+		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
+		expect(await send(async () => ({ undelivered: "suppressed" }))).toMatchObject({ ok: false, retryable: false });
+		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
+		vi.spyOn(Date, "now").mockReturnValue(Date.now());
+		const busy = () => Promise.reject(new MailNotSent("busy", { waitMs: 5_000 }));
+		await Promise.all(Array.from({ length: 4 }, () => send(busy)));
+		vi.restoreAllMocks();
+		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
 	});
 
 	it("keeps the files of mail that starts the bot as its library files, and only names a stranger's", async () => {

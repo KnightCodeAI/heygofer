@@ -1,6 +1,8 @@
 import {
 	freeRoutineColor,
 	isReminder,
+	jsonbText,
+	storedText,
 	type Grant,
 	type ModelRef,
 	type Routine,
@@ -284,7 +286,7 @@ export class RoutineStore {
 
 	async recordCheck(id: string, check: NonNullable<Routine["lastCheck"]>): Promise<void> {
 		await this.#sql.query("UPDATE routines SET last_check = $1 WHERE id = $2 AND bot_id = $3", [
-			JSON.stringify(check),
+			jsonbText(check),
 			id,
 			this.#botId,
 		]);
@@ -316,7 +318,7 @@ export class RoutineStore {
 				this.#botId,
 				routine.id,
 				run.firedAt,
-				run.title.slice(0, 200),
+				storedText(run.title).slice(0, 200),
 				run.startedBy,
 				run.lateMs,
 				run.delivery ?? null,
@@ -372,7 +374,7 @@ export class RoutineStore {
 
 	async setWatchState(id: string, state: WatchState): Promise<void> {
 		await this.#sql.query("UPDATE routines SET watch_state = $1 WHERE id = $2 AND bot_id = $3", [
-			JSON.stringify(state),
+			jsonbText(state),
 			id,
 			this.#botId,
 		]);
