@@ -206,11 +206,12 @@ async function takeTurns(
 						author: message.author === "user" ? "Owner" : (names.get(message.author) ?? message.author),
 						text: message.text,
 					})),
+					left: request.left,
 					windingDown: request.windingDown,
 					addressed: byName,
 					signal: request.signal,
 				}).catch((error: unknown) => {
-					if (!signal.aborted) console.error(`group ${groupId}: ${asked} failed`, error);
+					if (!request.signal?.aborted) console.error(`group ${groupId}: ${asked} failed`, error);
 					throw error;
 				}),
 		);
@@ -272,6 +273,7 @@ export async function groupTurn(
 		group: string;
 		peers: string[];
 		since: { author: string; text: string }[];
+		left?: number;
 		windingDown: boolean;
 		addressed?: boolean;
 		signal?: AbortSignal;
@@ -298,7 +300,8 @@ export async function groupTurn(
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const transcript = `${input.since.map((message) => `${message.author}: ${message.text}`).join("\n")}\n\n(Your turn now, ${settings.name}.)`;
+	const left = input.left ? `(Earlier messages not shown: ${input.left}.)\n` : "";
+	const transcript = `${left}${input.since.map((message) => `${message.author}: ${message.text}`).join("\n")}\n\n(Your turn now, ${settings.name}.)`;
 	const raw = (await helper(system, transcript, input.signal)).trim();
 	const text = raw.toLowerCase().startsWith(`${settings.name.toLowerCase()}:`)
 		? raw.slice(settings.name.length + 1).trim()

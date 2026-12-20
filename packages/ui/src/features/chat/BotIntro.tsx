@@ -5,7 +5,8 @@ import { AppTile } from "../../primitives/browser.tsx";
 import { ArrowUp, CalendarClock, Monitor, Plus, X } from "../../primitives/icons/index.ts";
 import { triggerWords } from "../../framework/schedule-words.ts";
 import { navigate } from "../../framework/routes.ts";
-import { useResource } from "../../client/store.ts";
+import { deskKey } from "../../client/drafts.ts";
+import { useResource, useSetupStep, useStore, useUploading } from "../../client/store.ts";
 import { useDerivedState, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
@@ -80,7 +81,9 @@ export function BotIntro({
 	usePromise((signal) => delay(TYPING_MS, signal).then(() => setTyped(true)), still ? null : [bot.id]);
 
 	const [closed, setClosed] = useDerivedState(wasClosed(bot.id), [bot.id]);
-	const [askedOther, setAskedOther] = useDerivedState(false, [bot.id]);
+	const { desks } = useStore();
+	const askedOther = useSetupStep(deskKey({ botId: bot.id }));
+	const sending = useUploading(deskKey({ botId: bot.id })).length > 0;
 	const offer = onSetup !== undefined && blankBot(bot) && !closed;
 	const kit = introKit(bot, catalog?.entries ?? [], routineList?.routines ?? []);
 	const tasks = onPick && !bot.archived && !offer ? firstTasks(bot) : [];
@@ -168,15 +171,15 @@ export function BotIntro({
 			{typed && offer && (
 				<SetupCard
 					asked={askedOther}
+					locked={askedOther || sending}
 					onPick={(text) => {
-						if (text) return onSetup(text);
-						setAskedOther(true);
-						onSetup();
+						onSetup(text);
 					}}
 					onClose={() => {
 						try {
 							localStorage.setItem(closedKey(bot.id), "1");
 						} catch {}
+						desks.draft(deskKey({ botId: bot.id }), () => ({ setup: false }));
 						setClosed(true);
 					}}
 				/>
@@ -213,10 +216,12 @@ export function BotIntro({
 
 function SetupCard({
 	asked,
+	locked,
 	onPick,
 	onClose,
 }: {
 	asked: boolean;
+	locked: boolean;
 	onPick: (text?: string) => void;
 	onClose: () => void;
 }) {
@@ -226,7 +231,7 @@ function SetupCard({
 	];
 	const byLetter = (event: KeyboardEvent<HTMLElement>) => {
 		const index = LETTERS.indexOf(event.key.toUpperCase());
-		if (asked || event.key.length !== 1 || index < 0 || index >= options.length) return;
+		if (locked || event.key.length !== 1 || index < 0 || index >= options.length) return;
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		event.preventDefault();
 		onPick(options[index]!.text);
@@ -251,7 +256,7 @@ function SetupCard({
 							key={option.label}
 							type="button"
 							className="kb-answer"
-							disabled={asked}
+							disabled={locked}
 							aria-pressed={asked && option.text === undefined}
 							onClick={() => onPick(option.text)}
 						>

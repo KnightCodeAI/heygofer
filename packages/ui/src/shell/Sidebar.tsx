@@ -440,6 +440,21 @@ function AvatarMark({ item }: { item: Item }) {
 	return isGroup(item) ? null : <StarBadge of={item} />;
 }
 
+function ignoreThisRelease(): void {
+	const over = new AbortController();
+	const end = () => over.abort();
+	const { signal } = over;
+	window.addEventListener("pointerup", (release) => (release.preventDefault(), end()), { capture: true, signal });
+	for (const kind of ["pointerdown", "pointercancel"]) window.addEventListener(kind, end, { capture: true, signal });
+	window.addEventListener("blur", end, { signal });
+}
+
+function openOnRightClick(event: MouseEvent, open: (is: boolean) => void): void {
+	event.preventDefault();
+	if (event.buttons !== 0) ignoreThisRelease();
+	open(true);
+}
+
 function PinTile({ item, ctx }: { item: Item; ctx: ItemContext }) {
 	const active = item.id === ctx.activeId;
 	const state = useLiveState(isGroup(item) ? undefined : item, active);
@@ -451,7 +466,7 @@ function PinTile({ item, ctx }: { item: Item; ctx: ItemContext }) {
 				aria-label={item.name}
 				{...itemLink(item, active)}
 				{...ctx.bind(item, "pins")}
-				onContextMenu={isGroup(item) ? undefined : (event) => (event.preventDefault(), setMenu(true))}
+				onContextMenu={isGroup(item) ? undefined : (event) => openOnRightClick(event, setMenu)}
 			>
 				<span className="kb-pin-tile__avatar" data-avatar-box="">
 					<ItemAvatar item={item} bots={ctx.bots} size={44} state={state} />
@@ -492,7 +507,7 @@ function RailItem({ item, from, ctx }: { item: Item; from: DropArea; ctx: ItemCo
 						data-ref="sidebar-row"
 						{...itemLink(item, active)}
 						{...ctx.bind(item, from)}
-						onContextMenu={isGroup(item) ? undefined : (event) => (event.preventDefault(), setMenu(true))}
+						onContextMenu={isGroup(item) ? undefined : (event) => openOnRightClick(event, setMenu)}
 					>
 						<span className="kb-rail-item__avatar" data-avatar-box="">
 							<ItemAvatar item={item} bots={ctx.bots} size={36} state={state} />
@@ -867,10 +882,7 @@ function BotRow({ bot, ctx }: { bot: Bot; ctx: ItemContext }) {
 				data-ref="sidebar-row"
 				{...itemLink(bot, active)}
 				{...ctx.bind(bot, "list")}
-				onContextMenu={(event) => {
-					event.preventDefault();
-					setMenu(true);
-				}}
+				onContextMenu={(event) => openOnRightClick(event, setMenu)}
 			>
 				<span className="kb-row__avatar" data-ref="row-avatar" data-avatar-box="">
 					<BotAvatar bot={bot} size={36} pointerArea=".kb-row-wrap" state={state} />

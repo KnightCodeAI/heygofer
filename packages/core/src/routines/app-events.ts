@@ -58,7 +58,7 @@ export async function connectionOwner(
 	connectedAccount: string,
 ): Promise<{ accountId: string; appId: string } | undefined> {
 	const { rows } = await sql.query<{ account_id: string; app_id: string }>(
-		"SELECT account_id, app_id FROM integration_accounts WHERE connected_account_id = $1",
+		"SELECT account_id, app_id FROM integration_accounts WHERE connected_account_id = $1 AND approved",
 		[connectedAccount],
 	);
 	return rows[0] && { accountId: rows[0].account_id, appId: rows[0].app_id };
