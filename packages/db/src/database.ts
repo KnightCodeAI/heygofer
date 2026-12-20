@@ -1,6 +1,6 @@
 import type { Database as ScopedDatabase, Sql } from "@heygofer/ports";
 import type pg from "pg";
-import { asSystem, inAccount, type ScopedClient } from "./scope.ts";
+import { answered, asSystem, inAccount, type ScopedClient } from "./scope.ts";
 
 export function scopedDatabase(pool: pg.Pool): ScopedDatabase {
 	return {
@@ -12,7 +12,7 @@ export function scopedDatabase(pool: pg.Pool): ScopedDatabase {
 function sqlOf(client: ScopedClient): Sql {
 	return {
 		async query<T extends object>(text: string, params: readonly (null | number | string | boolean)[] = []) {
-			const result = await client.query<T>(text, [...params]);
+			const result = await answered(client.query<T>(text, [...params]));
 			return { rows: result.rows, rowCount: result.rowCount };
 		},
 	};

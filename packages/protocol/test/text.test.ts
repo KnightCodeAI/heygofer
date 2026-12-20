@@ -42,5 +42,8 @@ it("texts a reply of a few short paragraphs as one bubble each, and keeps struct
 it("takes a NUL and half an emoji out of text, and leaves whole ones", () => {
 	const halves = "a\ud83d b\udc4d";
 	expect(storedText(`${halves} \0👍🏽 é`)).toBe("a\ufffd b\ufffd 👍🏽 é");
-	expect(storedText(halves)).toBe(halves.toWellFormed());
+	const pieces = ["a", "\ud83d", "\udc4d", "\udffd", "👍🏽", "💚", "é"];
+	for (const one of pieces)
+		for (const two of pieces)
+			for (const three of pieces) expect(storedText(one + two + three)).toBe((one + two + three).toWellFormed());
 });

@@ -17,7 +17,7 @@ export {
 	provisionRuntimeLogin,
 } from "./migrate.ts";
 export { RUNTIME_ROLE } from "./roles.ts";
-export { asSystem, inAccount, type ScopedClient } from "./scope.ts";
+export { asSystem, DatabaseUnavailable, inAccount, type ScopedClient } from "./scope.ts";
 export { type Fanout, type FanoutOptions, openFanout, publish, type Signal, topics } from "./fanout.ts";
 export { accountDatabase, botStorageKey, type HarnessStorageOptions, openHarnessStorage } from "./harness-storage.ts";
 export {
