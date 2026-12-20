@@ -146,7 +146,7 @@ test("Stop puts the messages that still waited back in the box, and the bot neve
 	const box = page.getByRole("textbox", { name: /Message/ });
 	const bubble = (text: string) => page.locator(".kb-bubble", { hasText: text });
 	const stop = page.getByRole("button", { name: "Stop", exact: true });
-	await script(context.request, { Reviewer: [{ text: "First round done.", delay: 20_000 }, { text: "Second round done.", delay: 1_000 }] });
+	await script(context.request, { Reviewer: [{ text: "First round done.", delay: 20_000 }] });
 	for (const text of ["Start the review", "Then read the tests", "And the docs"]) {
 		await box.fill(text);
 		await box.press("Enter");
@@ -156,9 +156,9 @@ test("Stop puts the messages that still waited back in the box, and the bot neve
 	await page.waitForTimeout(1_000);
 	await stop.first().click();
 	await expect(box).toHaveValue("Then read the tests\nAnd the docs");
-	await expect(page.locator('[data-ref="chat-notice"]')).toContainText("back in the box");
+	await expect(page.getByText("Stopped before reading “Then read the tests” and “And the docs”.")).toBeVisible();
 	await expect(stop).toHaveCount(0);
 	await page.waitForTimeout(5_000);
-	for (const gone of ["Then read the tests", "And the docs", "Second round done."]) await expect(bubble(gone)).toHaveCount(0, { timeout: 1 });
+	for (const gone of ["Then read the tests", "And the docs"]) await expect(bubble(gone)).toHaveCount(0, { timeout: 1 });
 	await expect(bubble("Start the review")).toHaveCount(1);
 });

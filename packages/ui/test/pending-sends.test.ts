@@ -1,7 +1,7 @@
 import type { Entry } from "@heygofer/protocol";
 import { expect, it } from "vitest";
 import { ChatDesks, deskKey } from "../src/client/drafts.ts";
-import { droppedByStop, lastSeen, stillWaiting } from "../src/features/chat/waiting.ts";
+import { lastSeen, stillWaiting } from "../src/features/chat/waiting.ts";
 
 const mine = (id: string, sentAs?: string, text = id): Entry => ({
 	kind: "message",
@@ -12,10 +12,7 @@ const mine = (id: string, sentAs?: string, text = id): Entry => ({
 	...(sentAs ? { sentAs } : {}),
 });
 const reply = (id: string): Entry => ({ kind: "message", id, role: "assistant", text: id, createdAt: 0 });
-const row = (
-	id: string,
-	more: { seen?: string; seenAt?: number; stored?: boolean; stopped?: boolean; text?: string } = {},
-) => ({
+const row = (id: string, more: { seen?: string; seenAt?: number; stored?: boolean; text?: string } = {}) => ({
 	id,
 	text: id,
 	at: 0,
@@ -83,25 +80,30 @@ it("takes the last settled entry as seen", () => {
 	expect(lastSeen(undefined)).toEqual({});
 });
 
-it("puts what Stop dropped back in the box of its own chat, once the bot has stopped", () => {
+it("puts back exactly what a Stop dropped, in its own chat, with its files, above what is there", () => {
 	const desks = new ChatDesks();
-	const [chat, weekly, other] = [
-		deskKey({ botId: "ana" }),
-		deskKey({ botId: "ana" }, "weekly"),
-		deskKey({ botId: "bo" }),
-	];
+	const [chat, weekly] = [deskKey({ botId: "ana" }), deskKey({ botId: "ana" }, "weekly")];
+	const file = new File(["notes"], "notes.txt");
 	desks.draft(chat, () => ({ text: "half a thought" }));
-	desks.pending(chat, () => [row("took"), row("a", { stored: true }), row("b", { stored: true })]);
-	for (const key of [weekly, other]) desks.pending(key, () => [row("c", { stored: true })]);
-	desks.stopPending(chat);
-	const rows = desks.read(chat).pending!;
-	const now = [mine("m1", "took")];
-	expect(droppedByStop(now, true, rows)).toEqual([]);
-	expect(stillWaiting(now, true, rows).map((one) => one.id)).toEqual(["a", "b"]);
-	expect(stillWaiting(now, false, rows)).toEqual([]);
-	desks.giveBack(chat, droppedByStop(now, false, rows));
-	desks.giveBack(chat, droppedByStop(now, false, rows));
-	expect(desks.read(chat).draft.text).toBe("a\nb\nhalf a thought");
-	expect(droppedByStop([], false, desks.read(weekly).pending!).map((one) => one.id)).toEqual(["c"]);
-	expect(droppedByStop([], false, desks.read(other).pending!)).toEqual([]);
+	desks.pending(chat, () => [row("a"), row("b"), row("c")]);
+	desks.sent("a", chat, { text: "first", files: [] });
+	desks.sent("b", chat, { text: "second", files: [file], quote: "the plan" });
+	desks.sent("c", chat, { text: "answered", files: [] });
+	desks.sent("w", weekly, { text: "for the report", files: [] });
+	const told: Entry[] = [
+		mine("m1", "c"),
+		{ kind: "event", id: "e1", text: "Stopped", createdAt: 0, unread: ["a", "b", "w", "from-the-phone"] },
+	];
+	expect(desks.hears([mine("m0")])).toBe(false);
+	expect(desks.hears(told)).toBe(true);
+	desks.hear(told);
+	expect(desks.hears(told)).toBe(false);
+	expect(desks.read(chat)).toMatchObject({
+		draft: { text: "first\nsecond\nhalf a thought", files: [file], quote: "the plan" },
+		pending: [],
+	});
+	expect(desks.read(weekly).draft.text).toBe("for the report");
+	desks.sent("d", weekly, { text: "gone with the clear", files: [] });
+	desks.forgetPending(chat);
+	expect(desks.hears([{ kind: "event", id: "e2", text: "Stopped", createdAt: 0, unread: ["d"] }])).toBe(false);
 });

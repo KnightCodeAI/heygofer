@@ -1,3 +1,4 @@
+import type { Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
 
 export interface ChatDraft {
@@ -9,15 +10,7 @@ export interface ChatDraft {
 	setup?: boolean;
 }
 
-export type WaitingRow = {
-	id: string;
-	text: string;
-	at: number;
-	seen?: string;
-	seenAt?: number;
-	stored?: boolean;
-	stopped?: boolean;
-};
+export type WaitingRow = { id: string; text: string; at: number; seen?: string; seenAt?: number; stored?: boolean };
 
 export interface ChatDesk {
 	draft: ChatDraft;
@@ -31,9 +24,13 @@ const CLEAR: ChatDesk = { draft: { text: "", files: [] } };
 export const deskKey = (target: ThreadTarget, routineId?: string) =>
 	routineId ? `${threadKey(target)}:routine:${routineId}` : threadKey(target);
 
+const toldOf = (entry: Entry): readonly string[] =>
+	entry.kind === "event" ? (entry.unread ?? []) : entry.kind === "message" && entry.sentAs ? [entry.sentAs] : [];
+
 export class ChatDesks {
 	private readonly desks = new Map<string, ChatDesk>();
 	private readonly listeners = new Set<() => void>();
+	private readonly unheard = new Map<string, { key: string; draft: ChatDraft }>();
 
 	subscribe = (listener: () => void): (() => void) => {
 		this.listeners.add(listener);
@@ -55,20 +52,32 @@ export class ChatDesks {
 	}
 
 	forgetPending(chat: string): void {
-		for (const key of this.keysOf(chat)) this.pending(key, () => NONE);
+		const ofChat = (key: string) => key === chat || key.startsWith(`${chat}:`);
+		for (const key of this.desks.keys()) if (ofChat(key)) this.pending(key, () => NONE);
+		for (const [id, { key }] of this.unheard) if (ofChat(key)) this.unheard.delete(id);
 	}
 
-	stopPending(chat: string): void {
-		for (const key of this.keysOf(chat))
-			this.pending(key, (rows) => rows.map((row) => ({ ...row, stopped: true as const })));
+	sent(id: string, key: string, draft: ChatDraft): void {
+		this.unheard.set(id, { key, draft });
 	}
 
-	giveBack(key: string, dropped: readonly WaitingRow[]): void {
-		const ids = new Set(dropped.map((row) => row.id));
-		const rows = (this.read(key).pending ?? NONE).filter((row) => ids.has(row.id));
-		if (rows.length === 0) return;
-		this.pending(key, (now) => now.filter((row) => !ids.has(row.id)));
-		this.putBack(key, { text: rows.map((row) => row.text).join("\n"), files: [] });
+	refused(id: string): void {
+		this.unheard.delete(id);
+	}
+
+	hears(entries: readonly Entry[]): boolean {
+		return this.unheard.size > 0 && entries.some((entry) => toldOf(entry).some((id) => this.unheard.has(id)));
+	}
+
+	hear(entries: readonly Entry[]): void {
+		for (const entry of entries.toReversed())
+			for (const id of toldOf(entry).toReversed()) {
+				const own = this.unheard.get(id);
+				if (!own) continue;
+				this.unheard.delete(id);
+				this.pending(own.key, (rows) => rows.filter((row) => row.id !== id));
+				if (entry.kind === "event") this.putBack(own.key, own.draft);
+			}
 	}
 
 	async whileUploading<T>(key: string, names: readonly string[], work: () => Promise<T>): Promise<T> {
@@ -97,10 +106,6 @@ export class ChatDesks {
 		return [...this.desks.values()].some(
 			({ draft }) => draft.text.trim() !== "" || draft.files.length > 0 || draft.paste !== undefined,
 		);
-	}
-
-	private keysOf(chat: string): string[] {
-		return [...this.desks.keys()].filter((key) => key === chat || key.startsWith(`${chat}:`));
 	}
 
 	private write(key: string, desk: ChatDesk): void {

@@ -38,7 +38,7 @@ import { ChatNotice, useChatNotice } from "./ChatNotice.tsx";
 import { BUILT_IN_COMMANDS, commandWords } from "./commands.ts";
 import { Composer, type Draft, type Suggestion } from "./Composer.tsx";
 import type { ChatActions } from "./Message.tsx";
-import { droppedByStop, lastSeen, stillWaiting } from "./waiting.ts";
+import { lastSeen, stillWaiting } from "./waiting.ts";
 import { usePinAction, usePins } from "./PinnedMenu.tsx";
 import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
@@ -277,12 +277,14 @@ export function Thread({
 			await delivered;
 			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
+			store.desks.refused(id);
 			store.desks.pending(chatKey, (rows) => rows.filter((row) => row.id !== id));
 			throw error;
 		}
 	};
 
 	const send = async (text: string, draft: Draft) => {
+		const typed = { text, ...draft };
 		if (botId && "botId" in target) text = commandWords(text) ?? text;
 		if (text.length > MAX_MESSAGE_CHARS)
 			throw new ApiError(
@@ -312,6 +314,7 @@ export function Thread({
 				...(routineId ? { routineId } : {}),
 				...(setup ? { setup: true } : {}),
 			});
+			store.desks.sent(submitted.id, chatKey, typed);
 			await shownUntilSent(text, submitted);
 		} catch (error) {
 			if (setup) setSetupNext(true);
@@ -348,22 +351,14 @@ export function Thread({
 	const latest = useLatest(view?.entries);
 	const pending = usePending(chatKey) ?? [];
 	const uploading = useUploading(chatKey);
-	const working = busy ?? view?.running ?? false;
-	const settle = (rows: readonly WaitingRow[]) => stillWaiting(view!.entries, working, rows);
+	const settle = (rows: readonly WaitingRow[]) => stillWaiting(view!.entries, busy ?? view!.running, rows);
 	const unconfirmed = view ? settle(pending) : pending.filter((row) => !row.stored);
 	usePromise(
-		async () => {
-			const dropped = droppedByStop(view!.entries, working, pending);
-			store.desks.giveBack(chatKey, dropped);
-			store.desks.pending(chatKey, settle);
-			if (dropped.length > 0)
-				notify({
-					text: dropped.length === 1 ? "Your waiting message was not read" : "Your waiting messages were not read",
-					detail: "What you wrote is back in the box.",
-				});
-		},
+		async () => store.desks.pending(chatKey, settle),
 		view && unconfirmed !== pending ? [pending, view] : null,
 	);
+	const told = store.socket.view(target)?.entries ?? view?.entries ?? [];
+	usePromise(async () => store.desks.hear(told), store.desks.hears(told) ? [told] : null);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
 			? {
@@ -399,7 +394,11 @@ export function Thread({
 							focus={entry}
 							tail={
 								tail ?? (
-									<Working view={view} bot={botId ? bots.get(botId) : undefined} onStop={() => store.stop(target)} />
+									<Working
+										view={view}
+										bot={botId ? bots.get(botId) : undefined}
+										onStop={() => store.socket.stop(target)}
+									/>
 								)
 							}
 							scrollerRef={transcript}
@@ -434,7 +433,7 @@ export function Thread({
 									: error;
 							})
 						}
-						onStop={() => store.stop(target)}
+						onStop={() => store.socket.stop(target)}
 						blocked={pausedBot !== undefined}
 						model={composerModel}
 						mentions={mentions}

@@ -300,7 +300,7 @@ export function ComputerPane({ bot }: { bot: Bot }) {
 							onRetry={retry}
 							onTake={() => void setControl(store, bot.id, true)}
 							onStop={() => void setControl(store, bot.id, false)}
-							onStopBot={() => store.stop({ botId: bot.id })}
+							onStopBot={() => store.socket.stop({ botId: bot.id })}
 							onDone={done}
 							onClose={close}
 							onTeachDone={() => navigate(`${path}?full=1`, { replace: true })}
