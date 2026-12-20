@@ -14,6 +14,20 @@ Firings missed during an outage become one catch-up run that is told it is late.
 minute in the zone, so DST is exact: a skipped time fires once just after the jump and a repeated time fires only the
 first time, skipping whole days and hours that cannot match.
 
+A due firing that may not run (the plan has lapsed, the bot is paused or archived, a usage cap is reached) moves to the
+next time all the same. The bot's alarm is set to the earliest due time, so one left in the past sets the alarm to now,
+again and again. A routine with no later time, such as a reminder, ends there instead, and the chat says it was missed
+and why: left on, it would look as if it were still to come. One that ran too often in the last minute is tried again a
+minute later. Watched pages are not read while the bot's routines are off.
+
+An event that reaches several routines goes on to the others when one fails. The sender then hears that it arrived and
+does not send it again, so the failed routine's chat says it missed one. When every routine fails, the sender hears the
+failure; most then send the event again. GitHub does not, so its event is noted in that case too. Only a routine that
+matched and whose run was not recorded is noted: an account that never should have had the event hears nothing.
+
+A notice wakes its bot. The chat shows only what an open bot has put in its view, and most bots are closed, so a notice
+that is only stored would wait for the next message.
+
 ## Consequences
 
 An outage never floods the owner with runs. Computing in UTC would fire at the wrong local time around DST changes.

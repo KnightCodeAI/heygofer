@@ -35,6 +35,7 @@ export {
 	type BotRoutinesConfig,
 	dispatchEvent,
 	fireDue,
+	type Fired,
 	fireRoutine,
 	rearmBot,
 	routineEvent,
