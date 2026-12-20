@@ -117,6 +117,8 @@ export function describeFailure(error: unknown): string {
 		(error instanceof OAuthRegistrationError && error.status >= 400 && error.status < 500 && error.status !== 429)
 	)
 		return "This server does not register apps by itself. Add a client ID from its developer settings.";
+	if (error instanceof SyntaxError) return "The server's answer was not MCP. Check the address.";
+	if (error instanceof TypeError) return "The server could not be reached, or it cut the connection.";
 	return message.slice(0, 300);
 }
 
