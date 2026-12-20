@@ -182,7 +182,7 @@ export async function gate(
 		await recordAction(sql, accountId, botId, intent, { id });
 		await markApproved(sql, id, allowedBy);
 	});
-	return { decision: "run", actionId: id, state: await deliverAction(context, id) };
+	return { decision: "run", actionId: id, state: await deliverAction(context, id, { answersCall: true }) };
 }
 
 export type Explained =
@@ -366,7 +366,11 @@ export async function answerClientApproval(
 	});
 }
 
-export async function deliverAction(context: GateContext, actionId: string): Promise<ActionState> {
+export async function deliverAction(
+	context: GateContext,
+	actionId: string,
+	options: { answersCall?: true } = {},
+): Promise<ActionState> {
 	const before = await context.database.account(context.accountId, (sql) => getAction(sql, actionId));
 	if (!before) return "failed";
 	const adapter = context.adapterFor(before.intent.tool);
@@ -389,7 +393,8 @@ export async function deliverAction(context: GateContext, actionId: string): Pro
 			.failed?.(before.intent, error, undefined, actionId)
 			.catch((failure: unknown) => console.error("action failed note", failure));
 	}
-	if (state === "unknown" && adapter.kind === "neither" && before.approvalId) {
+	const news = before.approvalId || before.state !== "unknown" || before.claimed;
+	if (state === "unknown" && adapter.kind === "neither" && news && !options.answersCall) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
 		await context
 			.failed?.(before.intent, error ?? "the send was cut off", "unknown", actionId)

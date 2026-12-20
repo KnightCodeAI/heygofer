@@ -1,8 +1,8 @@
 import type { ChannelDelivery } from "@heygofer/core/channels";
 
-const WAIT_MS = 5_000;
+export const WAIT_MS = 5_000;
 
-function askedWait(response: Response): number {
+export function askedWait(response: Response): number {
 	const header = response.headers.get("retry-after");
 	if (!header) return WAIT_MS;
 	const ms = /^[\d.]+$/.test(header) ? Number(header) * 1_000 : Date.parse(header) - Date.now();
