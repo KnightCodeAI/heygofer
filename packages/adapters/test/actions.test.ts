@@ -206,14 +206,29 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		}
 	});
 
-	it("posts a GitHub comment once, whatever GitHub answers", async () => {
+	it("posts a GitHub comment once, through the repository's own installation, and again only when GitHub took nothing", async () => {
 		let answer = 201;
+		let token = 201;
+		let elsewhere: string | undefined;
+		let again = false;
+		let said: object = { id: 1 };
 		const posts: string[] = [];
+		const INSTALLED: Record<string, number> = { "mine/app": 1, "work/app": 2, "stranger/app": 3 };
 		const github = createServer((request, response) => {
-			if (request.url?.endsWith("/access_tokens")) return response.writeHead(201).end('{"token":"t"}');
-			posts.push(request.url ?? "");
+			const repo = /^\/repos\/(.+)\/installation$/.exec(request.url ?? "")?.[1];
+			if (repo) {
+				const id = INSTALLED[repo];
+				return response.writeHead(id ? 200 : 404).end(JSON.stringify(id ? { id } : { message: "Not Found" }));
+			}
+			const asked = /installations\/(\d+)\/access_tokens$/.exec(request.url ?? "")?.[1];
+			if (asked) return response.writeHead(token).end(JSON.stringify({ token: `t${asked}` }));
+			posts.push(`${request.headers.authorization} ${request.url}`);
+			if (request.method === "GET") return response.writeHead(200).end("[]");
 			if (answer === 0) return request.socket.destroy();
-			response.writeHead(answer).end('{"id":1}');
+			const here = request.url?.startsWith("/repos/");
+			if (answer === 303 || answer === 307 || answer === 308)
+				response.setHeader("location", `${elsewhere ?? ""}/repositories/7/issues/1/comments`);
+			response.writeHead(answer === 307 && !here && !again ? 201 : answer).end(JSON.stringify(said));
 		});
 		await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
 		const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -231,17 +246,105 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			"github.comment",
 		)!;
 		await withSql((sql) =>
-			sql.query("INSERT INTO source_control_installations (installation_id, account_id) VALUES ('1', $1)", [ACCOUNT]),
+			sql.query("INSERT INTO source_control_installations (installation_id, account_id) VALUES ('1', $1), ('2', $1)", [
+				ACCOUNT,
+			]),
 		);
 		const states: string[] = [];
 		for (answer of [201, 404, 408, 502, 0]) {
-			const actionId = await recordAndDeliver(adapter, commentOnPr("owner/repo"));
+			const actionId = await recordAndDeliver(adapter, commentOnPr("mine/app"));
 			await deliverWithRetries(first, ACCOUNT, actionId, adapter);
 			states.push(String(await actionState(actionId)));
 		}
 		expect(states).toEqual(["confirmed", "failed", "unknown", "unknown", "unknown"]);
 		expect(posts).toHaveLength(5);
+
+		answer = 201;
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("work/app")))).toBe("confirmed");
+		expect(posts.splice(0).at(-1)).toMatch(/^Bearer t2 \/repos\/work\/app\//);
+		const errorOf = (id: string) => withSql(async (sql) => (await getAction(sql, id))?.error);
+		const refusals: string[] = [];
+		for (const repo of ["stranger/app", "nobody/app"]) {
+			const refusedId = await recordAndDeliver(adapter, commentOnPr(repo));
+			expect(await actionState(refusedId)).toBe("failed");
+			refusals.push((await errorOf(refusedId))!.replaceAll(repo, "REPO"));
+		}
+		expect(refusals[0]).toMatch(/no GitHub App installation on REPO/);
+		expect(refusals[1]).toBe(refusals[0]);
+		expect(posts).toEqual([]);
+
+		token = 503;
+		const early = await recordAndDeliver(adapter, commentOnPr("mine/app"));
+		expect([await actionState(early), posts.length]).toEqual(["pending", 0]);
+		token = 201;
+		answer = 403;
+		said = { message: "You have exceeded a secondary rate limit." };
+		await deliverWithRetries(first, ACCOUNT, early, adapter, 1);
+		expect([await actionState(early), posts.length]).toEqual(["pending", 1]);
+		answer = 201;
+		expect(await deliverWithRetries(first, ACCOUNT, early, adapter, 1)).toBe("confirmed");
+		answer = 307;
+		posts.length = 0;
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("confirmed");
+		expect(posts).toEqual([
+			"Bearer t1 /repos/mine/app/issues/1/comments",
+			"Bearer t1 /repositories/7/issues/1/comments",
+		]);
+		elsewhere = "http://localhost:1";
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("failed");
+		elsewhere = undefined;
+		again = true;
+		for (answer of [307, 308]) {
+			posts.length = 0;
+			const twice = await recordAndDeliver(adapter, commentOnPr("mine/app"));
+			expect([await actionState(twice), posts.length]).toEqual(["failed", 2]);
+		}
+		again = false;
+		answer = 303;
+		posts.length = 0;
+		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("unknown");
+		expect(posts).toHaveLength(1);
+		answer = 403;
+		said = { message: "Resource not accessible by integration" };
+		const barred = await recordAndDeliver(adapter, commentOnPr("mine/app"));
+		expect(await actionState(barred)).toBe("failed");
+		expect(await errorOf(barred)).toContain("Resource not accessible by integration");
 		await new Promise((resolve) => github.close(resolve));
+	});
+
+	it("tells the bot when a later try of an action nobody had to approve may have gone through", async () => {
+		const told: string[] = [];
+		const answers: (() => Promise<{ ok: false; error: string; retryable: true }>)[] = [
+			async () => ({ ok: false, error: "busy", retryable: true }),
+			() => Promise.reject(new Error("GitHub failed while posting the comment (502)")),
+		];
+		const adapter: WriteAdapter = { id: "github.comment", kind: "neither", send: () => answers.shift()!() };
+		const withNote: GateContext = {
+			...context(adapter),
+			failed: async (_intent, error, outcome) => void told.push(`${outcome}: ${error}`),
+		};
+		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
+		expect(await deliverAction(withNote, id)).toBe("unknown");
+		expect(told).toEqual(["unknown: GitHub failed while posting the comment (502)"]);
+		expect([await deliverAction(withNote, id), told.length]).toEqual(["unknown", 1]);
+
+		told.length = 0;
+		answers.push(() => Promise.reject(new Error("cut off")));
+		const orphan = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect([await deliverAction(withNote, orphan.id), told]).toEqual(["unknown", ["unknown: cut off"]]);
+
+		told.length = 0;
+		const died = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		await withSql((sql) =>
+			sql.query("UPDATE actions SET state = 'unknown', attempts = 1, sending_until = 1 WHERE id = $1", [died.id]),
+		);
+		expect([await deliverAction(withNote, died.id), told.length]).toEqual(["unknown", 1]);
+
+		told.length = 0;
+		answers.push(() => Promise.reject(new Error("cut off")));
+		const inCall = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect([await deliverAction(withNote, inCall.id, { answersCall: true }), told]).toEqual(["unknown", []]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

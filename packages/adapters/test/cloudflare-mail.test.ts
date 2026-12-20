@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, expect, it } from "vitest";
+import { MailNotSent } from "@heygofer/core/channels";
 import { cloudflareMail } from "../src/providers/email/cloudflare/index.ts";
 
 let server: Server | undefined;
@@ -8,7 +9,7 @@ afterEach(async () => {
 	server = undefined;
 });
 
-async function emailApi(status: number) {
+async function emailApi(status: number, answerHeaders: Record<string, string> = {}, answer?: string) {
 	const seen: { path: string; authorization?: string; body: Record<string, unknown> }[] = [];
 	server = createServer((request, response) => {
 		let body = "";
@@ -27,11 +28,12 @@ async function emailApi(status: number) {
 				return;
 			}
 			response
-				.writeHead(status, { "content-type": "application/json" })
+				.writeHead(status, { "content-type": "application/json", ...answerHeaders })
 				.end(
-					status === 200
-						? '{"success":true,"result":{"message_id":"<cf-given@bots.knightcode.dev>","queued":["ada@example.com"]}}'
-						: '{"success":false,"errors":[{"message":"domain not onboarded"}]}',
+					answer ??
+						(status === 200
+							? '{"success":true,"result":{"message_id":"<cf-given@bots.knightcode.dev>","queued":["ada@example.com"]}}'
+							: '{"success":false,"errors":[{"message":"domain not onboarded"}]}'),
 				);
 		});
 	});
@@ -99,6 +101,42 @@ it("throws when the API refuses the mail", async () => {
 	await expect(
 		sender.send({ from: "a@bots.knightcode.dev", to: "b@example.com", subject: "Hi", text: "Hello" }),
 	).rejects.toThrow(/answered 403: .*domain not onboarded/);
+});
+
+it("tells a mail that never went out from one that may have, and when to try it again", async () => {
+	const failure = async (url: string) =>
+		cloudflareMail({ accountId: "cf-account", apiToken: "cf-token", apiUrl: url })
+			.send({ from: "a@bots.knightcode.dev", to: "b@example.com", subject: "Hi", text: "Hello" })
+			.then(() => undefined)
+			.catch((error: unknown) => error as MailNotSent);
+	const answered = async (status: number, headers?: Record<string, string>, answer?: string) => {
+		const api = await emailApi(status, headers, answer);
+		const error = await failure(api.url);
+		await new Promise((resolve) => server!.close(resolve));
+		server = undefined;
+		return [error instanceof MailNotSent, error?.waitMs];
+	};
+	expect(await answered(400)).toEqual([true, undefined]);
+	expect(await answered(429, { "retry-after": "20" })).toEqual([true, 20_000]);
+	expect(await answered(409, {}, '{"success":false,"errors":[{"code":10206}]}')).toEqual([true, 5_000]);
+	for (const [list, undelivered] of [
+		["permanent_bounces", "bounced"],
+		["suppressed_recipients", "suppressed"],
+	] as const) {
+		const api = await emailApi(200, {}, `{"success":true,"result":{"message_id":"<m>","${list}":["b@example.com"]}}`);
+		const sender = cloudflareMail({ accountId: "cf-account", apiToken: "cf-token", apiUrl: api.url });
+		expect(await sender.send({ from: "a@x.dev", to: "b@example.com", subject: "Hi", text: "Hello" })).toEqual({
+			undelivered,
+		});
+		await new Promise((resolve) => server!.close(resolve));
+		server = undefined;
+	}
+	expect(await answered(502)).toEqual([false, undefined]);
+	const { url: closed } = await emailApi(200);
+	await new Promise((resolve) => server!.close(resolve));
+	server = undefined;
+	const gone = await failure(closed);
+	expect([gone instanceof MailNotSent, gone?.waitMs]).toEqual([true, 5_000]);
 });
 
 it("sends Reply-To as its own field and says which Message-ID the API gave the mail", async () => {
