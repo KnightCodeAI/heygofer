@@ -1,4 +1,4 @@
-import type { Bot, ComputerState, SignIn } from "@heygofer/protocol";
+import type { ApiClient, Bot, ComputerState, SignIn } from "@heygofer/protocol";
 import {
 	FileCode2,
 	KeyRound,
@@ -11,6 +11,7 @@ import {
 import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
+import { Alert } from "../../primitives/Feedback.tsx";
 import { Textarea } from "../../primitives/Input.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../primitives/Menu.tsx";
 import { computerKey, useStore } from "../../client/store.ts";
@@ -23,7 +24,7 @@ export function Maintenance({ computer, bot }: { computer: ComputerState | undef
 	const store = useStore();
 	const scope = bot.privateComputer ? { botId: bot.id } : {};
 	const [confirmReset, setConfirmReset] = useState(false);
-	const [script, setScript] = useState<string>();
+	const [script, setScript] = useState<SetupScriptState>();
 	const [signIns, setSignIns] = useState<SignIn[]>();
 	const busy = computer?.status === "maintenance";
 	const run = async (action: Action) => {
@@ -59,10 +60,7 @@ export function Maintenance({ computer, bot }: { computer: ComputerState | undef
 					Reset computer
 				</MenuItem>
 				<MenuSeparator />
-				<MenuItem
-					icon={<FileCode2 size={14} />}
-					onSelect={() => void store.api.getSetupScript(scope).then((result) => setScript(result.script))}
-				>
+				<MenuItem icon={<FileCode2 size={14} />} onSelect={() => void store.api.getSetupScript(scope).then(setScript)}>
 					Setup script
 				</MenuItem>
 				<MenuItem
@@ -102,15 +100,30 @@ export function Maintenance({ computer, bot }: { computer: ComputerState | undef
 					</p>
 				</Dialog>
 			)}
-			{script !== undefined && <SetupScript initial={script} onClose={() => setScript(undefined)} />}
+			{script !== undefined && (
+				<SetupScript
+					initial={script}
+					save={(text) => store.api.putSetupScript({ script: text, ...scope })}
+					onClose={() => setScript(undefined)}
+				/>
+			)}
 			{signIns !== undefined && <SignedIn bot={bot} initial={signIns} onClose={() => setSignIns(undefined)} />}
 		</>
 	);
 }
 
-function SetupScript({ initial, onClose }: { initial: string; onClose: () => void }) {
-	const store = useStore();
-	const [text, setText] = useDerivedState(initial);
+type SetupScriptState = Awaited<ReturnType<ApiClient["getSetupScript"]>>;
+
+function SetupScript({
+	initial,
+	save,
+	onClose,
+}: {
+	initial: SetupScriptState;
+	save: (text: string) => Promise<unknown>;
+	onClose: () => void;
+}) {
+	const [text, setText] = useDerivedState(initial.script);
 	return (
 		<Dialog
 			open
@@ -122,7 +135,7 @@ function SetupScript({ initial, onClose }: { initial: string; onClose: () => voi
 					<Button variant="secondary" onClick={onClose}>
 						Cancel
 					</Button>
-					<Button variant="primary" onClick={() => void store.api.putSetupScript({ script: text }).then(onClose)}>
+					<Button variant="primary" onClick={() => void save(text).then(onClose)}>
 						Save
 					</Button>
 				</>
@@ -132,6 +145,11 @@ function SetupScript({ initial, onClose }: { initial: string; onClose: () => voi
 				<p className="kb-settings__hint">
 					Runs on every fresh computer and every rebuild, for system packages that saves do not keep.
 				</p>
+				{initial.failed && (
+					<Alert tone="danger" title={`It failed when it last ran (${formatStamp(initial.failed.at)})`}>
+						<pre className="kb-setup__output">{initial.failed.output.trim() || "It gave no output."}</pre>
+					</Alert>
+				)}
 				<Textarea
 					aria-label="Setup script"
 					className="kb-code"

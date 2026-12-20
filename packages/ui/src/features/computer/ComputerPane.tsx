@@ -51,20 +51,31 @@ const FAILED_JOBS: Record<NonNullable<ComputerState["failed"]>["action"], string
 	update: "The update did not finish",
 	recover: "The computer was not recovered",
 	reset: "The reset did not finish",
+	sleep: "The computer could not be saved",
 };
+
+function whatIsLeft({ failed, status, lastSavedAt }: ComputerState): string {
+	if (failed?.action === "sleep") {
+		if (!failed.emptied)
+			return "It stays awake and tries again for an hour. After that it goes to sleep, and anything changed since its last save is lost.";
+		return lastSavedAt
+			? `It went to sleep, and what changed after its last save (${formatStamp(lastSavedAt)}) is lost.`
+			: "It went to sleep without ever being saved, so its files are lost.";
+	}
+	if (!failed?.emptied)
+		return status === "awake"
+			? "The computer is still running with its files. You can try again."
+			: "Nothing on the computer was changed. Its files are still there, and you can try again.";
+	return lastSavedAt
+		? `Your files are kept as they were at the last save (${formatStamp(lastSavedAt)}). The computer gets them back when it next starts.`
+		: "The computer had no save yet, so it starts empty next time.";
+}
 
 function FailedJob({ computer }: { computer: ComputerState }) {
 	if (!computer.failed) return null;
-	const saved = computer.lastSavedAt;
 	return (
 		<Alert tone="danger" title={FAILED_JOBS[computer.failed.action]}>
-			{!computer.failed.emptied
-				? computer.status === "awake"
-					? "The computer is still running with its files. You can try again."
-					: "Nothing on the computer was changed. Its files are still there, and you can try again."
-				: saved
-					? `Your files are kept as they were at the last save (${formatStamp(saved)}). The computer gets them back when it next starts.`
-					: "The computer had no save yet, so it starts empty next time."}
+			{whatIsLeft(computer)}
 		</Alert>
 	);
 }

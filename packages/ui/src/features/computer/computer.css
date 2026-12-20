@@ -982,9 +982,9 @@
 	.kb-stage__mark[data-asleep],
 	.kb-shimmer,
 	.kb-bot-cursor__fill {
-	fill: rgb(8, 128, 247);
-}
-.kb-bot-cursor__glyph[data-pressed] {
+		fill: rgb(8, 128, 247);
+	}
+	.kb-bot-cursor__glyph[data-pressed] {
 		animation: none;
 	}
 	.kb-stage__lines {
@@ -1526,4 +1526,12 @@
 .kb-sign-ins__problem {
 	color: var(--kb-color-danger);
 	font-size: var(--kb-font-size-sm);
+}
+.kb-setup__output {
+	max-height: 160px;
+	margin: var(--kb-space-4) 0 0;
+	overflow: auto;
+	font-size: var(--kb-font-size-sm);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }

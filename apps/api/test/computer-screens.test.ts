@@ -465,6 +465,48 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			expect((await credits(computer)).reserved).toBe(0);
 		});
 
+		it("stays awake while its save before sleep fails, and after an hour sleeps and says what was lost", async () => {
+			const { accountId: computer } = await account("Unsavable", 1_000);
+			const fake = fakeOf(computer);
+			const save = fake.exportWorkspace.bind(fake);
+			const broken = () => {
+				throw new Error("export failed (500)");
+			};
+			const failed = async () => (await computerClientState(config, computer)).failed;
+			const idle = async () => {
+				now += 10 * MINUTE;
+				await runFailing(computer);
+			};
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			fake.files.set("/home/shared/report.md", { owner: "bot", mode: 0o644, data: "a day of work" });
+			fake.exportWorkspace = broken;
+			await idle();
+			expect(fake.running).toBe(true);
+			expect(await failed()).toMatchObject({ action: "sleep", emptied: false });
+			fake.exportWorkspace = save;
+			await idle();
+			expect(fake.running).toBe(false);
+			expect(await failed()).toBeUndefined();
+
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			expect(fake.files.has("/home/shared/report.md")).toBe(true);
+			fake.exportWorkspace = broken;
+			for (let tries = 0; tries < 4; tries++) await idle();
+			now += MINUTE;
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			for (let tries = 0; tries < 6; tries++) await idle();
+			expect(fake.running).toBe(true);
+			await idle();
+			expect(fake.running).toBe(false);
+			expect(await failed()).toMatchObject({ action: "sleep", emptied: true });
+			expect((await credits(computer)).reserved).toBe(0);
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			expect(await failed()).toMatchObject({ action: "sleep", emptied: true });
+			fake.exportWorkspace = save;
+			await idle();
+			expect(await failed()).toBeUndefined();
+		}, 60_000);
+
 		it("a Stop pressed while the computer starts saves it and gives its reserved time back", async () => {
 			const { accountId: computer } = await account("Early", 1_000);
 			const fake = fakeOf(computer);
@@ -481,7 +523,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 		});
 
 		it("a setup script that cannot be run does not throw away the filled computer", async () => {
-			const { accountId: computer } = await account("Scripted", 1_000);
+			const { accountId: computer, client } = await account("Scripted", 1_000);
 			const fake = fakeOf(computer);
 			await inAccount(computer, (sql) => setComputerMeta(sql, computer, computer, "setup_script", "apt install jq"));
 			fake.runSetup = () => Promise.reject(new Error("setup failed (502)"));
@@ -490,6 +532,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			logged.mockRestore();
 			expect(fake.running).toBe(true);
 			expect(await inAccount(computer, (sql) => computerMeta(sql, computer, "setup_result"))).toContain("setup failed (502)");
+			expect(await (await client.post("/api/computer/setup", {})).json()).toMatchObject({ script: "apt install jq", failed: { output: "setup failed (502)" } });
 		});
 
 		it("says when a job could not start, and leaves the running computer as it was", async () => {
