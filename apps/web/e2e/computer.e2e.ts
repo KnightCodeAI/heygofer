@@ -137,6 +137,20 @@ test("an asleep computer waits for a press, then requests its viewer instead of 
 	await expect(page.getByText("Going to sleep…", { exact: true })).toHaveCount(0);
 });
 
+test("a job that failed says what it left behind, until the computer starts again", async ({ page }) => {
+	test.skip(REAL, "the failed job is seeded");
+	const seed = defaultSeed();
+	seed.computer.status = "sleeping";
+	seed.computer.lastSavedAt = new Date(2026, 0, 5, 9, 30).getTime();
+	seed.computer.failed = { action: "update", at: Date.now() };
+	await page.route("**/__seed/sandbox.json", (route) => route.fulfill({ json: seed }));
+	await page.goto("/bots/reviewer/computer?seed=sandbox");
+	const notice = page.getByRole("alert").filter({ hasText: "The update did not finish" });
+	await expect(notice).toContainText("as they were at the last save (Mon, Jan 5 9:30 AM)");
+	await page.getByRole("button", { name: "Wake computer" }).click();
+	await expect(notice).toHaveCount(0);
+});
+
 test("a view-only screen failure can be retried without giving the iframe pointer input", async ({ page }) => {
 	test.skip(REAL, "uses an iframe response at the fake viewer boundary");
 	let opens = 0;

@@ -14,7 +14,7 @@ import { Dialog } from "../../primitives/Dialog.tsx";
 import { Textarea } from "../../primitives/Input.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../primitives/Menu.tsx";
 import { computerKey, useStore } from "../../client/store.ts";
-import { formatDay, formatTime } from "../../framework/time.ts";
+import { formatDay, formatStamp } from "../../framework/time.ts";
 import { useDerivedState } from "../../framework/hooks.ts";
 
 type Action = NonNullable<ComputerState["job"]>["action"];
@@ -97,8 +97,8 @@ export function Maintenance({ computer, bot }: { computer: ComputerState | undef
 				>
 					<p className="kb-dialog__body kb-dialog__text">
 						The computer goes back to its last save
-						{computer?.lastSavedAt ? ` (${formatDay(computer.lastSavedAt)} ${formatTime(computer.lastSavedAt)})` : ""}.
-						Anything changed since then is lost.
+						{computer?.lastSavedAt ? ` (${formatStamp(computer.lastSavedAt)})` : ""}. Anything changed since then is
+						lost.
 					</p>
 				</Dialog>
 			)}

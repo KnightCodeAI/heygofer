@@ -330,6 +330,7 @@ export function conversationHandlers(ctx: FakeContext) {
 				state.computer.status === "starting"
 			) {
 				state.computer.status = "starting";
+				state.computer.failed = undefined;
 				hub.emit({ kind: "computer", state: state.computer });
 				clock.setTimeout(() => {
 					if (state.computer.status !== "starting") return;
@@ -348,6 +349,7 @@ export function conversationHandlers(ctx: FakeContext) {
 		runMaintenance: ({ action }) => {
 			state.computer.status = "maintenance";
 			state.computer.job = { action };
+			state.computer.failed = undefined;
 			hub.emit({ kind: "computer", state: state.computer });
 			const steps =
 				action === "stop"
