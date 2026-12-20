@@ -58,8 +58,10 @@ function FailedJob({ computer }: { computer: ComputerState }) {
 	const saved = computer.lastSavedAt;
 	return (
 		<Alert tone="danger" title={FAILED_JOBS[computer.failed.action]}>
-			{computer.status === "awake"
-				? "The computer is still running with its files. You can try again."
+			{!computer.failed.emptied
+				? computer.status === "awake"
+					? "The computer is still running with its files. You can try again."
+					: "Nothing on the computer was changed. Its files are still there, and you can try again."
 				: saved
 					? `Your files are kept as they were at the last save (${formatStamp(saved)}). The computer gets them back when it next starts.`
 					: "The computer had no save yet, so it starts empty next time."}

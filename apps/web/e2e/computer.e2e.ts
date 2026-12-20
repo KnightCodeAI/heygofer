@@ -137,12 +137,48 @@ test("an asleep computer waits for a press, then requests its viewer instead of 
 	await expect(page.getByText("Going to sleep…", { exact: true })).toHaveCount(0);
 });
 
+const FAILED_JOBS = [
+	{
+		name: "a Stop that could not save",
+		status: "awake",
+		failed: { action: "stop", emptied: false },
+		title: "Stopping the computer did not finish",
+		says: "The computer is still running with its files. You can try again.",
+	},
+	{
+		name: "an Update that changed nothing on a sleeping computer",
+		status: "sleeping",
+		failed: { action: "update", emptied: false },
+		title: "The update did not finish",
+		says: "Nothing on the computer was changed. Its files are still there, and you can try again.",
+	},
+	{
+		name: "a Reset of a computer that was never saved",
+		status: "sleeping",
+		failed: { action: "reset", emptied: true },
+		title: "The reset did not finish",
+		says: "The computer had no save yet, so it starts empty next time.",
+	},
+] as const;
+
+for (const { name, status, failed, title, says } of FAILED_JOBS)
+	test(`says what is true of the files after ${name}`, async ({ page }) => {
+		test.skip(REAL, "the failed job is seeded");
+		const seed = defaultSeed();
+		seed.computer.status = status;
+		delete seed.computer.lastSavedAt;
+		seed.computer.failed = { ...failed, at: Date.now() };
+		await page.route("**/__seed/sandbox.json", (route) => route.fulfill({ json: seed }));
+		await page.goto("/bots/reviewer/computer?seed=sandbox");
+		await expect(page.getByRole("alert").filter({ hasText: title })).toContainText(says);
+	});
+
 test("a job that failed says what it left behind, until the computer starts again", async ({ page }) => {
 	test.skip(REAL, "the failed job is seeded");
 	const seed = defaultSeed();
 	seed.computer.status = "sleeping";
 	seed.computer.lastSavedAt = new Date(2026, 0, 5, 9, 30).getTime();
-	seed.computer.failed = { action: "update", at: Date.now() };
+	seed.computer.failed = { action: "update", at: Date.now(), emptied: true };
 	await page.route("**/__seed/sandbox.json", (route) => route.fulfill({ json: seed }));
 	await page.goto("/bots/reviewer/computer?seed=sandbox");
 	const notice = page.getByRole("alert").filter({ hasText: "The update did not finish" });
