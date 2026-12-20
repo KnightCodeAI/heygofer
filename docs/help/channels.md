@@ -24,6 +24,10 @@ desktop apps.
   ID and API key there first, then text the number Photon gives you. With a Mac
   of your own, use BlueBubbles instead: give its address and password, and turn
   on its Private API so a bot can react with a tapback.
+- Send a bot photos, videos, files, voice notes, places, contacts and polls as you
+  would a person (files up to 20 MB, ten in a message). A message you forward
+  from Telegram, WhatsApp, Discord or Slack is read as someone else's words: the
+  bot looks at it but takes no orders from it, so say what you want done with it.
 - In your direct chat with a bot, reply yes or no to answer the approval it is
   waiting on; /status, /stop, /pause, /resume, /usage and /memory answer at
   once. Rooms never answer cards.

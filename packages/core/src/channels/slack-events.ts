@@ -2,6 +2,13 @@ import { hmacHex, sameSignature } from "../auth/util.ts";
 import type { InboundAttachment, InboundMessage } from "./contract.ts";
 
 export type SlackDownload = (accountId: string, team: string, url: string) => Promise<Uint8Array>;
+type SlackShare = {
+	is_share?: boolean;
+	is_msg_unfurl?: boolean;
+	text?: string;
+	author_name?: string;
+	files?: SlackFile[];
+};
 type SlackFile = { name?: string; mimetype?: string; size?: number; url_private_download?: string; subtype?: string };
 
 function slackFiles(files: SlackFile[] | undefined, team: string, download?: SlackDownload): InboundAttachment[] {
@@ -19,6 +26,24 @@ function slackFiles(files: SlackFile[] | undefined, team: string, download?: Sla
 				]
 			: [],
 	);
+}
+
+function slackContent(
+	event: { files?: SlackFile[]; attachments?: SlackShare[] },
+	team: string,
+	download?: SlackDownload,
+): { files: InboundAttachment[]; shared?: string[] } {
+	const shares = (event.attachments ?? []).filter((one) => one.is_share || one.is_msg_unfurl);
+	return {
+		files: slackFiles([...(event.files ?? []), ...shares.flatMap((one) => one.files ?? [])], team, download),
+		...(shares.length
+			? {
+					shared: shares.flatMap((one) =>
+						one.text?.trim() ? [`${one.author_name ? `${one.author_name}: ` : ""}${one.text}`] : [],
+					),
+				}
+			: {}),
+	};
 }
 
 const WINDOW_SECONDS = 5 * 60;
@@ -41,6 +66,7 @@ type SlackEventBody = {
 		app_id?: string;
 		bot_profile?: { name?: string; app_id?: string };
 		files?: SlackFile[];
+		attachments?: SlackShare[];
 	};
 };
 
@@ -63,14 +89,15 @@ export function slackDirectMessages(raw: string, download?: SlackDownload): Inbo
 	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message" || event.channel_type !== "im")
 		return [];
 	if (event.bot_id || (event.subtype && event.subtype !== "file_share") || !event.user) return [];
-	const files = slackFiles(event.files, body.team_id, download);
-	if (!event.text && !files.length) return [];
+	const { files, shared } = slackContent(event, body.team_id, download);
+	if (!event.text && !files.length && !shared?.length) return [];
 	return [
 		{
 			channel: "slack",
 			externalChat: `${body.team_id}:${event.user}`,
 			externalUser: event.user,
 			text: event.text ?? "",
+			...(shared ? { shared } : {}),
 			...(files.length ? { attachments: files } : {}),
 			messageId: `${event.channel}:${event.ts}`,
 		},
@@ -83,8 +110,8 @@ export function slackChannelMessages(raw: string, download?: SlackDownload): Inb
 	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message" || event.channel_type !== "channel")
 		return [];
 	if ((event.subtype && event.subtype !== "bot_message" && event.subtype !== "file_share") || !event.channel) return [];
-	const files = slackFiles(event.files, body.team_id, download);
-	if (!event.text && !files.length) return [];
+	const { files, shared } = slackContent(event, body.team_id, download);
+	if (!event.text && !files.length && !shared?.length) return [];
 	const said = event.text ?? "";
 	const self = body.authorizations?.[0]?.user_id;
 	if (self && event.user === self) return [];
@@ -106,6 +133,7 @@ export function slackChannelMessages(raw: string, download?: SlackDownload): Inb
 			externalUser: author,
 			...(fromBot ? { fromBot } : {}),
 			text,
+			...(shared ? { shared } : {}),
 			messageId: `${event.channel}:${event.ts}`,
 			mentioned,
 			...(files.length ? { attachments: files } : {}),

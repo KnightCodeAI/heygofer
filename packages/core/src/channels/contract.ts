@@ -7,6 +7,7 @@ export interface InboundMessage {
 	externalUser: string;
 	fromBot?: boolean;
 	text: string;
+	shared?: string[];
 	messageId?: string;
 	references?: string[];
 	subject?: string;

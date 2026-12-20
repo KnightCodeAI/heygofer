@@ -5,7 +5,10 @@ import {
 	type ChannelOutbound,
 	type ChannelSender,
 	type ChatAppMessage,
+	contactText,
 	type InboundAttachment,
+	placeText,
+	type SharedPlace,
 	splitMarkdown,
 	toStarMarks,
 } from "@heygofer/core/channels";
@@ -37,6 +40,14 @@ type Delivery = {
 					image?: Media;
 					document?: Media & { filename?: string };
 					video?: Media;
+					sticker?: Media;
+					location?: SharedPlace;
+					contacts?: {
+						name?: { formatted_name?: string };
+						phones?: { phone?: string }[];
+						emails?: { email?: string }[];
+					}[];
+					context?: { forwarded?: boolean; frequently_forwarded?: boolean };
 				}[];
 				contacts?: { wa_id: string; profile?: { name?: string } }[];
 			};
@@ -186,6 +197,7 @@ export function whatsapp(config: WhatsAppConfig) {
 							message.type === "audio" ||
 							message.type === "image" ||
 							message.type === "document" ||
+							message.type === "sticker" ||
 							message.type === "video"
 								? message[message.type]
 								: undefined;
@@ -194,13 +206,24 @@ export function whatsapp(config: WhatsAppConfig) {
 							message.interactive?.button_reply?.id ??
 							message.interactive?.list_reply?.id ??
 							media?.caption ??
-							"";
+							(message.location
+								? placeText(message.location)
+								: (message.contacts ?? [])
+										.map((contact) =>
+											contactText(contact.name?.formatted_name, [
+												...(contact.phones ?? []).map((one) => one.phone),
+												...(contact.emails ?? []).map((one) => one.email),
+											]),
+										)
+										.join("\n"));
 						if (!text && !media) continue;
+						const forwarded = message.context?.forwarded || message.context?.frequently_forwarded;
 						messages.push({
 							channel: "whatsapp",
 							externalChat: message.from,
 							externalUser: message.from,
-							text,
+							text: forwarded ? "" : text,
+							...(forwarded ? { shared: text ? [text] : [] } : {}),
 							...(media ? { attachments: [mediaFile(message.type, media)] } : {}),
 							messageId: message.id,
 							group: false,

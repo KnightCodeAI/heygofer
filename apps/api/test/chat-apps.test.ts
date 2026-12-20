@@ -355,6 +355,23 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 			parentMessageId: "pho_msg_3",
 		});
 		expect(sentTo("imessage", "pho_spc_1")).not.toContain("PASS");
+
+		await answering("Photo", ["Nice garden.", "Heard you.", "Hello all."]);
+		const sends = (content: Record<string, unknown>, id: string, space: Record<string, unknown> = { id: "pho_spc_1", kind: "direct" }, text = "") =>
+			post(JSON.stringify({ ...JSON.parse(event(text, id)), data: { object: { ...JSON.parse(event(text, id)).data.object, space, content } } }));
+		await sends({ type: "group", parts: [{ type: "attachment", attachmentId: "pho_att_photo" }, { type: "text", format: "xml", text: "what &lt;b&gt; <u>plant</u> is this?" }] }, "pho_msg_4");
+		await expect.poll(async () => (await userMessages("Photo")).at(-1) ?? "", { timeout: 20_000 }).toContain("what <b> plant is this?");
+		expect((await userMessages("Photo")).at(-1)).toMatch(/<attachments>.*IMG_1\.jpeg/);
+		await sends({ type: "voice", attachmentId: "pho_att_voice" }, "pho_msg_5");
+		await expect.poll(async () => (await userMessages("Photo")).at(-1) ?? "", { timeout: 20_000 }).toMatch(/voice note, library file \S+, that could not be transcribed/);
+		const kept = await harness.database.query<{ name: string; mime: string }>("SELECT name, mime FROM files WHERE account_id = $1 AND kind = 'attachment' ORDER BY created_at", [accountId]);
+		expect(kept.rows).toEqual([{ name: "IMG_1.jpeg", mime: "image/jpeg" }, { name: "Voice note.caf", mime: "audio/x-caf" }]);
+
+		const family = { id: "pho_spc_fam", kind: "group", name: "Family" };
+		await sends({ type: "text", format: "plain", text: await code(client, "imessage") }, "pho_msg_6", family);
+		await expect.poll(() => sentTo("imessage", "pho_spc_fam"), { timeout: 15_000 }).toEqual([expect.stringMatching(/^Linked\. Mention me/)]);
+		await sends({ type: "text", format: "plain", text: "@Photo say hello" }, "pho_msg_7", family);
+		await expect.poll(async () => (await userMessages("Photo")).at(-1) ?? "", { timeout: 20_000 }).toMatch(/^~~~ outside text from iMessage[\s\S]*say hello/);
 		expect((await client.delete("/api/channels/imessage")).status).toBe(200);
 	}, 60_000);
 });

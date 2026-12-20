@@ -159,6 +159,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0110. Chat replies are matched to their request, never by time alone](0110-chat-replies-matched-by-request.md)
 - [0111. The chat router never acts on a guess](0111-chat-router-never-guesses.md)
 - [0112. In a group chat only the owner's own messages are the owner's words; the rest is outside text](0112-group-chat-words-are-outside-text.md)
+- [0244. A message the owner forwards is someone else's words](0244-forwarded-words-are-not-the-owners.md)
 - [0113. Mail is always outside text, and only mail from known senders starts a run](0113-mail-never-lets-strangers-start-runs.md)
 - [0114. Slack channel posts from our own app are dropped](0114-slack-drops-its-own-app-posts.md)
 - [0237. A bot answers other bots ten times in a row in a chat, then waits for a person](0237-bot-turns-limit.md)

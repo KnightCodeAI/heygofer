@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { WriteAdapter } from "@heygofer/core/actions";
 import { apiTaskStarted } from "@heygofer/core/api";
+import { markOutside } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
@@ -52,7 +53,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
-import { cardsChanged, markFromOthers, ownerSpoke } from "./actions.ts";
+import { cardsChanged, markFromOthers, ownerSpoke, RUN_KEY } from "./actions.ts";
 import { MODEL_FAILURES } from "./backup-models.ts";
 import { setPaused } from "./pause.ts";
 
@@ -180,10 +181,15 @@ export async function channelToBot(
 		options.outside && kept.length
 			? [`Attached files (library ids): ${kept.map((file) => `${file.name} (${file.id})`).join(", ")}`]
 			: [];
-	const said = received
-		? { ...inbound, text: [inbound.text, ...received.heard, ...named].filter(Boolean).join("\n\n") }
-		: inbound;
-	if (!options.outside) await ownerSpoke(database, accountId, botId, said.text);
+	const heard = [...(received?.heard ?? []), ...named];
+	const said = inbound.shared
+		? { ...inbound, shared: [...inbound.shared, ...heard] }
+		: { ...inbound, text: [inbound.text, ...heard].filter(Boolean).join("\n\n") };
+	if (!options.outside) {
+		await ownerSpoke(database, accountId, botId, said.text);
+		if (inbound.shared)
+			await database.account(accountId, (sql) => markOutside(sql, accountId, botId, RUN_KEY, "channel"));
+	}
 	const text = channelInputText(link, said, options.outside, rules);
 	await wakeRun(pool, runner, accountId, botId, {
 		requestId,
