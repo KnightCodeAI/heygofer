@@ -17,7 +17,7 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const channels = { mail: { send: async (message: OutgoingMail) => (mail.push(message), message.to.startsWith("gone-") ? { undelivered: "bounced" as const } : undefined) } };
+		const channels = { mail: { send: async (message: OutgoingMail) => (mail.push(message), message.to.startsWith("gone-") ? { undelivered: "bounced" as const } : message.to.startsWith("listed-") ? { undelivered: "suppressed" as const } : undefined) } };
 		open = (await harness.start({ channels })).base;
 		closed = (await harness.start({ channels, signups: { open: false, ownerEmail: OWNER } })).base;
 	}, 180_000);
@@ -41,12 +41,11 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 	});
 
 	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists", async () => {
-		const answers = await Promise.all(["", "gone-"].map(async (prefix) => {
+		const answers = await Promise.all(["", "gone-", "listed-"].map(async (prefix) => {
 			const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
 			return [response.status, await response.json()];
 		}));
-		expect(answers[1]).toEqual(answers[0]);
-		expect(answers[0]).toEqual([200, { ok: true }]);
+		expect(answers).toEqual(Array(3).fill([200, { ok: true }]));
 	});
 
 	it("lists the account's signed-in devices and signs out one, or every other, but never this one", async () => {

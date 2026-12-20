@@ -324,7 +324,14 @@ export async function sendMail(
 		if (!sent || !sent.undelivered) return { ok: true, messageId: (sent && sent.messageId) || id };
 		if (sent.undelivered === "bounced") await recount((sql) => recordBounce(sql, input.accountId));
 		else await forget();
-		return { ok: false, error: `Mail to ${input.to} bounces, so it was not delivered.`, retryable: false };
+		return {
+			ok: false,
+			error:
+				sent.undelivered === "bounced"
+					? `Mail to ${input.to} bounces, so it was not delivered.`
+					: `The mail service no longer delivers to ${input.to}: earlier mail bounced or was marked as spam.`,
+			retryable: false,
+		};
 	} catch (error) {
 		if (!(error instanceof MailNotSent)) throw error;
 		await forget();

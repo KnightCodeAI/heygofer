@@ -119,11 +119,12 @@ it("tells a mail that never went out from one that may have, and when to try it 
 	expect(await answered(400)).toEqual([true, undefined]);
 	expect(await answered(429, { "retry-after": "20" })).toEqual([true, 20_000]);
 	expect(await answered(409, {}, '{"success":false,"errors":[{"code":10206}]}')).toEqual([true, 5_000]);
-	for (const [list, undelivered] of [
-		["permanent_bounces", "bounced"],
-		["suppressed_recipients", "suppressed"],
+	for (const [status, said, undelivered] of [
+		[200, '{"success":true,"result":{"message_id":"<m>","permanent_bounces":["b@example.com"]}}', "bounced"],
+		[200, '{"success":true,"result":{"message_id":"<m>","suppressed_recipients":["b@example.com"]}}', "suppressed"],
+		[400, '{"success":false,"errors":[{"code":10205,"message":"recipients suppressed"}]}', "suppressed"],
 	] as const) {
-		const api = await emailApi(200, {}, `{"success":true,"result":{"message_id":"<m>","${list}":["b@example.com"]}}`);
+		const api = await emailApi(status, {}, said);
 		const sender = cloudflareMail({ accountId: "cf-account", apiToken: "cf-token", apiUrl: api.url });
 		expect(await sender.send({ from: "a@x.dev", to: "b@example.com", subject: "Hi", text: "Hello" })).toEqual({
 			undelivered,

@@ -345,6 +345,22 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		answers.push(() => Promise.reject(new Error("cut off")));
 		const inCall = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
 		expect([await deliverAction(withNote, inCall.id, { answersCall: true }), told]).toEqual(["unknown", []]);
+
+		const overlap = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		const set = (until: string) =>
+			withSql((sql) =>
+				sql.query(`UPDATE actions SET state = 'unknown', attempts = 1, sending_until = ${until} WHERE id = $1`, [
+					overlap.id,
+				]),
+			);
+		await set(String(Date.now() + 60_000));
+		const account: GateContext["database"]["account"] = async (accountId, work) => {
+			const read = await withNote.database.account(accountId, work);
+			await set("NULL");
+			return read;
+		};
+		const job = { ...withNote, database: { ...withNote.database, account } };
+		expect([await deliverAction(job, overlap.id), told]).toEqual(["unknown", []]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

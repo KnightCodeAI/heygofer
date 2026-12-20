@@ -18,7 +18,7 @@ export interface ActionRecord {
 	approvalId?: string;
 	state: ActionState;
 	attempts: number;
-	claimed?: true;
+	cutOff?: true;
 	error?: string;
 }
 
@@ -53,7 +53,7 @@ const toRecord = (row: Row): ActionRecord => ({
 	...(row.approval_id ? { approvalId: row.approval_id } : {}),
 	state: row.state,
 	attempts: row.attempts,
-	...(row.sending_until !== null ? { claimed: true as const } : {}),
+	...(row.sending_until !== null && Number(row.sending_until) <= Date.now() ? { cutOff: true as const } : {}),
 	...(row.error ? { error: row.error } : {}),
 });
 

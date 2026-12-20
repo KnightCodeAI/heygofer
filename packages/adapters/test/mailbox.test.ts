@@ -287,12 +287,15 @@ Lunch?`,
 		const bounced = await send(async () => ({ undelivered: "bounced" }));
 		expect(bounced).toEqual({ ok: false, error: expect.stringContaining("gone@else.com bounces"), retryable: false });
 		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
-		expect(await send(async () => ({ undelivered: "suppressed" }))).toMatchObject({ ok: false, retryable: false });
+		expect(await send(async () => ({ undelivered: "suppressed" }))).toEqual({
+			ok: false,
+			error: expect.stringContaining("no longer delivers to gone@else.com"),
+			retryable: false,
+		});
 		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
 		vi.spyOn(Date, "now").mockReturnValue(Date.now());
 		const busy = () => Promise.reject(new MailNotSent("busy", { waitMs: 5_000 }));
-		await Promise.all(Array.from({ length: 4 }, () => send(busy)));
-		vi.restoreAllMocks();
+		await Promise.all(Array.from({ length: 4 }, () => send(busy))).finally(() => vi.restoreAllMocks());
 		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
 	});
 

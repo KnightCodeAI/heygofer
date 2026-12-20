@@ -10,6 +10,7 @@ export interface CloudflareMailConfig {
 }
 
 const NOT_SENT_RETRY_LATER = /"code":\s*10206\b/;
+const SUPPRESSED = /"code":\s*10205\b/;
 
 interface SendResult {
 	message_id?: unknown;
@@ -57,6 +58,7 @@ export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 			if (!response.ok) {
 				const said = `mail provider answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`;
 				if (response.status >= 500 || response.status === 408) throw new Error(said);
+				if (SUPPRESSED.test(said)) return { undelivered: "suppressed" };
 				const later = response.status === 429 || NOT_SENT_RETRY_LATER.test(said);
 				throw new MailNotSent(said, later ? { waitMs: askedWait(response) } : {});
 			}

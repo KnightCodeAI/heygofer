@@ -393,7 +393,7 @@ export async function deliverAction(
 			.failed?.(before.intent, error, undefined, actionId)
 			.catch((failure: unknown) => console.error("action failed note", failure));
 	}
-	const news = before.approvalId || before.state !== "unknown" || before.claimed;
+	const news = before.approvalId || before.state !== "unknown" || before.cutOff;
 	if (state === "unknown" && adapter.kind === "neither" && news && !options.answersCall) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
 		await context

@@ -57,7 +57,8 @@ is not counted as sent: counted, each try would dilute the bounce rate that paus
 pass as one the owner has written to.
 
 A provider that says at once that the address bounced returns that (`undelivered`), and does not throw. The bot hears
-it, and it counts as a bounce. The sign-in form sends through the same provider and must not show it: anyone could then
+it, and it counts as a bounce. After a bounce the provider refuses the address outright (400, code 10205), and the
+sender returns that too. The sign-in form sends through the same provider and must not show either: anyone could then
 ask it whether a mailbox exists.
 
 The rejected alternative is a blanket retry policy; it double-sends anything not naturally idempotent.
