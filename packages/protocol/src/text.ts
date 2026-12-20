@@ -50,7 +50,7 @@ export const jsonbText = (value: unknown): string =>
 	JSON.stringify(value, (_key, part: unknown) => (typeof part === "string" ? storedText(part) : part));
 
 export function previewLine(text: string, max = 200): string {
-	return answerCardsAsText(bubbles(text).join("\n"))
+	const line = answerCardsAsText(bubbles(text).join("\n"))
 		.replace(
 			/```chart[^\n]*\n([\s\S]*?)```/g,
 			(_, spec: string) => `Chart: ${/"title"\s*:\s*"([^"]*)"/.exec(spec)?.[1] ?? "untitled"} `,
@@ -70,4 +70,5 @@ export function previewLine(text: string, max = 200): string {
 		.trim()
 		.slice(0, max)
 		.replace(/[\uD800-\uDBFF]$/, "");
+	return storedText(line);
 }

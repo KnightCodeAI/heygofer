@@ -205,7 +205,7 @@ export class RoutineStore {
 				this.#botId,
 				input.name.trim().slice(0, 120) || "Routine",
 				input.prompt.slice(0, 20_000),
-				JSON.stringify(input.triggers),
+				jsonbText(input.triggers),
 				JSON.stringify(input.grant),
 				input.active !== false,
 				input.model ? JSON.stringify(input.model) : null,
@@ -218,7 +218,7 @@ export class RoutineStore {
 				input.whenBusy === "wait" ? "wait" : null,
 				color,
 				input.chain ? JSON.stringify(input.chain) : null,
-				input.watch ? JSON.stringify(input.watch) : null,
+				input.watch ? jsonbText(input.watch) : null,
 			],
 		);
 		return (await this.get(id))!;
@@ -244,7 +244,7 @@ export class RoutineStore {
 			[
 				next.name,
 				next.prompt,
-				JSON.stringify(next.triggers),
+				jsonbText(next.triggers),
 				JSON.stringify(next.grant),
 				next.active,
 				next.model ? JSON.stringify(next.model) : null,
@@ -266,10 +266,10 @@ export class RoutineStore {
 						: null,
 				"watch" in patch
 					? patch.watch
-						? JSON.stringify(patch.watch)
+						? jsonbText(patch.watch)
 						: null
 					: current.watch
-						? JSON.stringify(current.watch)
+						? jsonbText(current.watch)
 						: null,
 			],
 		);
@@ -353,7 +353,7 @@ export class RoutineStore {
 	async markFailed(requestId: string, reason?: string): Promise<void> {
 		await this.#sql.query(
 			"UPDATE routine_runs SET failed = true, fail_reason = COALESCE($2, fail_reason) WHERE request_id = $1 AND bot_id = $3",
-			[requestId, reason ?? null, this.#botId],
+			[requestId, reason === undefined ? null : storedText(reason), this.#botId],
 		);
 	}
 

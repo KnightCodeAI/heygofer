@@ -344,11 +344,13 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				);
 			if (preview && reply) {
 				const at = Date.now();
-				await database.account(accountId, async (sql) => {
-					await noteActivity(sql, accountId, botId, preview, at);
-					await noteBotSaid(sql, accountId, botId, reply);
-				});
-				await appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at });
+				await database
+					.account(accountId, async (sql) => {
+						await noteActivity(sql, accountId, botId, preview, at);
+						await noteBotSaid(sql, accountId, botId, reply);
+					})
+					.then(() => appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at }))
+					.catch((error: unknown) => console.error(`bot ${botId}: its last words were not noted`, error));
 			}
 			await storeWake(database, accountId, botId, wake);
 			await rearmBot(routines, accountId, botId);
