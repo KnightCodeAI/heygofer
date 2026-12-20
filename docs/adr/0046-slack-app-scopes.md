@@ -8,7 +8,10 @@
 Scopes are fixed when a workspace installs the app. Adding a scope later does not reach existing installs until
 they reinstall. Each scope beyond the basics exists for one feature:
 
+- `files:read`: the pictures, files and voice clips people send. Without it Slack answers a download with its sign-in
+  page and status 200.
 - `files:write`: chart pictures.
+- `groups:history`, `groups:read`: private channels, which Slack's API calls groups: their posts and their names.
 - `channels:read`: a linked channel's name in Settings.
 - `reactions:read`: routines on an emoji reaction (Slack sends no `reaction_added` event without it).
 - `reactions:write`: the bot's own emoji reaction to the owner's message, in place of a reply.
@@ -18,7 +21,8 @@ they reinstall. Each scope beyond the basics exists for one feature:
 
 Keep `SCOPES` to that list, and make every feature tolerate an install that predates its scope: charts go as text
 when the upload fails, a channel shows by id when its name cannot be read, and a shared chat's answer starts with
-the bot's name when it cannot post under it (`canRename`); a reaction Slack refuses turns into a few words
+the bot's name when it cannot post under it (`canRename`); a file it cannot open is named to the bot with the way to
+fix it (`FileWithheld`), never saved as the page Slack sent; a private channel stays silent; a reaction Slack refuses turns into a few words
 of reply. We rejected forcing a reinstall when a scope is added.
 
 ## Consequences

@@ -1,6 +1,6 @@
 import type { UserInput } from "@knightcode/durable";
 import { type FileStore, putFile } from "@heygofer/core/files";
-import type { ChannelLink, InboundAttachment } from "@heygofer/core/channels";
+import { type ChannelLink, FileWithheld, type InboundAttachment } from "@heygofer/core/channels";
 
 /** A chat message keeps at most this many files, each at most this large (Telegram's own download limit). */
 export const CHANNEL_FILES_MAX = 10;
@@ -33,7 +33,14 @@ export async function receiveChannelFiles(
 			received.heard.push(`(${what} was not kept: files go up to 20 MB.)`);
 			continue;
 		}
-		const bytes = await attachment.load(link.accountId).catch(() => undefined);
+		const bytes = await attachment.load(link.accountId).catch((error: unknown) => {
+			console.error(`bot ${link.botId}: a file sent in a chat app was not fetched`, error);
+			return error instanceof FileWithheld ? error : undefined;
+		});
+		if (bytes instanceof Error) {
+			received.heard.push(`(${what} could not be fetched. ${bytes.message}.)`);
+			continue;
+		}
 		if (!bytes?.byteLength || bytes.byteLength > CHANNEL_FILE_MAX) {
 			received.heard.push(
 				bytes?.byteLength

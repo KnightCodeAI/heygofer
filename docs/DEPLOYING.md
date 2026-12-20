@@ -75,8 +75,11 @@ Turn the Telegram bot's privacy mode off (BotFather, `/setprivacy`, Disable). Wi
 only commands and replies to the bot: a link code sent in a group never arrives, and neither do mentions or a
 listening room's talk. A group that added the bot while privacy was on must remove and re-add it.
 
-The Slack app subscribes to the bot events `app_mention`, `message.channels`, `message.im` and `reaction_added`:
-channel posts are how a linked channel reaches its bot. A workspace installed before the `channels:read` scope was
+The Slack app subscribes to the bot events `app_mention`, `message.channels`, `message.groups`, `message.im` and
+`reaction_added`: posts in public and private channels are how a linked channel reaches its bot. An app made before
+`files:read`, `groups:history`, `groups:read` and `message.groups` were in `infra/slack-app.yml` needs them added
+(api.slack.com/apps, App Manifest) before this version asks for them, and each workspace then reinstalls it: until it
+does, its bots cannot open files sent to them and hear nothing in a private channel. A workspace installed before the `channels:read` scope was
 added lists its linked channels by id until it is reinstalled; one installed before `reactions:read` never sees an
 emoji reaction (routines on a reaction do not fire) until it is reinstalled, and one installed before
 `reactions:write` gets a few words of reply where the bot would have reacted.

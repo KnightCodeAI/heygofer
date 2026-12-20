@@ -6,7 +6,7 @@ import type {
 	ChannelSender,
 	SlackChoice,
 } from "@heygofer/core/channels";
-import { bareEmoji, speakerLine, splitMarkdown, toSlackMrkdwn } from "@heygofer/core/channels";
+import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, toSlackMrkdwn } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
 
 export interface SlackConfig {
@@ -22,7 +22,7 @@ export interface SlackConfig {
 }
 
 export const SCOPES =
-	"app_mentions:read,channels:history,channels:read,chat:write,chat:write.customize,files:write,im:history,im:write,reactions:read,reactions:write,users:read";
+	"app_mentions:read,channels:history,channels:read,chat:write,chat:write.customize,files:read,files:write,groups:history,groups:read,im:history,im:write,reactions:read,reactions:write,users:read";
 const STATE_TTL_MS = 10 * 60_000;
 export const SLACK_NAME_TTL_MS = 10 * 60_000;
 const SLACK_NAMES_HELD = 5_000;
@@ -191,6 +191,11 @@ export function slack(config: SlackConfig) {
 				signal: AbortSignal.timeout(60_000),
 			});
 			if (!response.ok) throw new Error(`Slack answered ${response.status}`);
+			const page = response.headers.get("content-type")?.startsWith("text/html");
+			if (page && !/\.html?$/i.test(new URL(url).pathname))
+				throw new FileWithheld(
+					"Slack sent its sign-in page in place of the file, which it does when the app was installed before it could open files. The owner can choose Reinstall under Slack in HeyGofer, Settings, Chat apps, and send the file again",
+				);
 			return new Uint8Array(await response.arrayBuffer());
 		},
 		async channelName(accountId: string, externalChat: string): Promise<string | undefined> {
