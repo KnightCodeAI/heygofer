@@ -27,7 +27,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { Harness } from "@knightcode/durable";
 import type pg from "pg";
 import { type BotChannelsConfig, emailWriteAdapter, tellWaitingChats } from "./channels.ts";
-import { commentAsApp, type GithubAppConfig } from "../providers/source-control/github/index.ts";
+import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/source-control/github/index.ts";
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { COMPUTER_ALLOWED_KEY, computerUseAdapter } from "./bot-computer.ts";
@@ -142,21 +142,27 @@ function githubCommentAdapter(database: Database, app: GithubAppConfig, accountI
 		kind: "neither",
 		send: async (action) => {
 			const args = action.intent.args as { repo: string; number: number; body: string };
-			const { rows } = await database.account(accountId, (sql) =>
-				sql.query<{ installation_id: string }>("SELECT installation_id FROM source_control_installations LIMIT 1"),
-			);
-			if (!rows[0]) return { ok: false, error: "The owner has not installed the GitHub App." };
+			const owns = (installation: string) =>
+				database
+					.account(
+						accountId,
+						async (sql) =>
+							(await sql.query("SELECT 1 FROM source_control_installations WHERE installation_id = $1", [installation]))
+								.rows.length > 0,
+					)
+					.catch((error: unknown) => {
+						throw new GitHubBusy("The repository's installation could not be checked.", { cause: error });
+					});
 			try {
-				await commentAsApp(app, {
-					installationId: rows[0].installation_id,
-					repo: args.repo,
-					number: args.number,
-					body: args.body,
-				});
+				await commentAsApp(app, args, owns);
 				return { ok: true, confirmed: true };
 			} catch (error) {
 				if (error instanceof OutcomeUnknown) throw error;
-				return { ok: false, error: error instanceof Error ? error.message : String(error) };
+				return {
+					ok: false,
+					error: error instanceof Error ? error.message : String(error),
+					retryable: error instanceof GitHubBusy,
+				};
 			}
 		},
 	};
