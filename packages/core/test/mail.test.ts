@@ -96,3 +96,16 @@ it("reads an encoded subject as one line, so it cannot add a header to the reply
 	expect(subject("=?UTF-8?Q?Hi=0D=0ABcc:_eve@example.com=00?=")).toBe("Hi Bcc: eve@example.com");
 	expect(subject("=?nonsense?Q?Hi?= there")).toBe("=?nonsense?Q?Hi?= there");
 });
+
+it("takes only a plain type from an attachment, whatever its header holds", () => {
+	const typeOf = (type: string) =>
+		mailAttachments(
+			`Content-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: ${type}; name="a.txt"\r\n\r\nHi\r\n--b--`,
+		)[0]?.mime;
+	expect(typeOf("Text/Plain")).toBe("text/plain");
+	expect(typeOf("text/plain\0")).toBe("text/plain");
+	expect(typeOf("application/vnd.ms-excel.sheet.macroEnabled.12")).toBe(
+		"application/vnd.ms-excel.sheet.macroenabled.12",
+	);
+	expect(typeOf("nonsense")).toBe("application/octet-stream");
+});
