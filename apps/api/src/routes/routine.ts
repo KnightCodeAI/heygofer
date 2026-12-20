@@ -147,9 +147,10 @@ export const ROUTINE_HANDLERS: Handlers = {
 		if (!routine) throw notFound(`routine ${id}`);
 		if (!(await inAccount(deps, principal, (sql) => accountAllows(sql, principal.accountId, "routines"))))
 			throw new HttpError(402, "plan", "Your plan has lapsed: routines are paused until you subscribe again.");
-		await fireRoutine(deps.routineRoutes.config, principal.accountId, routine, { firedAt: routineNow(), title: `Test run of ${routine.name}`, startedBy: "routine", lateMs: 0, test: true });
+		const started = await fireRoutine(deps.routineRoutes.config, principal.accountId, routine, { firedAt: routineNow(), title: `Test run of ${routine.name}`, startedBy: "routine", lateMs: 0, test: true });
+		if (!started.ran) throw new HttpError(409, "not_run", `"${routine.name}" did not run: ${started.why ?? "try again"}.`);
 		const [run] = await inAccount(deps, principal, (sql) => botRuns(sql, principal.accountId, routine.botId, routine.id));
-		if (!run) throw new HttpError(429, "rate_limited", "This routine ran too often in the last minute.");
+		if (!run) throw notFound(`run of routine ${id}`);
 		return run;
 	},
 	mintWebhook: async (deps, principal, { id }) =>
@@ -182,10 +183,10 @@ export const ROUTINE_HANDLERS: Handlers = {
 			headers: { "webhook-id": `test-${crypto.randomUUID()}` },
 			sender: "the owner's test event",
 		});
-		const fired = await dispatchEvent(deps.routineRoutes.config, event);
+		const { fired, why } = await dispatchEvent(deps.routineRoutes.config, event);
 		if (fired > 0) return { fired };
 		const reason = webhookSkip(trigger, event);
-		return { fired, ignored: reason ? `Not run: ${reason}.` : "This routine ran too often in the last minute." };
+		return { fired, ignored: `Not run: ${reason ?? why ?? "the routine did not take it"}.` };
 	},
 	estimateWatch: async (_deps, _principal, { trigger }) => ({
 		computerHoursPerMonth: trigger.kind === "watch" && trigger.target !== "connector" ? Math.round(computerHoursPerDay(trigger.everyMinutes) * 30 * 10) / 10 : 0,

@@ -1,3 +1,6 @@
+import { asSystem, DatabaseUnavailable } from "@heygofer/db";
+import { describeFailure } from "@heygofer/core/connectors";
+import pg from "pg";
 import { expect, it, vi } from "vitest";
 import { HttpError } from "../src/routes/index.ts";
 import { refusal, refusing } from "../src/routes/refusal.ts";
@@ -12,10 +15,13 @@ it("passes on what a person can act on, says plainly that a service did not answ
 	};
 	expect(told(new Error("Enter the token."))).toEqual([400, "Enter the token."]);
 	expect(told(new HttpError(404, "not_found", "no app"))).toEqual([404, "no app"]);
-	const unreachable = [502, "The other service did not answer. Try again in a moment."];
-	for (const error of [broke("ECONNREFUSED"), broke("UND_ERR_CONNECT_TIMEOUT"), AbortSignal.abort(new DOMException("timed out", "TimeoutError")).reason])
-		expect(told(error)).toEqual(unreachable);
-	expect(logged).toHaveBeenCalledTimes(3);
+	for (const code of ["ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"])
+		expect(told(broke(code))).toEqual([502, "The other service could not be reached. Try again in a moment."]);
+	for (const error of [broke("UND_ERR_SOCKET"), broke("ECONNRESET"), AbortSignal.abort(new DOMException("timed out", "TimeoutError")).reason])
+		expect(told(error)).toEqual([502, "The other service stopped answering. Check whether it worked before you try again."]);
+	expect(logged).toHaveBeenCalledTimes(5);
+	expect(told(new Error("The server refused.", { cause: new Error("401") }))).toEqual([400, "The server refused."]);
+	expect(logged).toHaveBeenCalledTimes(6);
 	logged.mockRestore();
 	let url: unknown;
 	try {
@@ -24,6 +30,9 @@ it("passes on what a person can act on, says plainly that a service did not answ
 		url = error;
 	}
 	expect(told(url)).toEqual([400, "That is not a web address."]);
+	expect(describeFailure(url)).not.toContain("URL");
+	expect(told(new Error("The server could not be reached.", { cause: url }))).toEqual([400, "The server could not be reached."]);
+	expect(told(new DOMException("The operation failed for an operation-specific reason", "OperationError"))).toBe("failed");
 	const database = Object.assign(new Error('duplicate key value violates unique constraint "connections_pkey"'), { severity: "ERROR", code: "23505" });
 	expect(told(database)).toBe("failed");
 	expect(told(new Error("The app was not saved.", { cause: database }))).toBe("failed");
@@ -35,4 +44,15 @@ it("answers with the status its caller gives, also for work that throws before i
 		throw new Error("The key was refused.");
 	};
 	await expect(refusing("voice_failed", work, 502)).rejects.toMatchObject({ status: 502, code: "voice_failed", message: "The key was refused." });
+});
+
+it("keeps a database that does not answer out of what a person reads", async () => {
+	const closed = new pg.Pool({ connectionString: "postgres://nobody@127.0.0.1:1/none", connectionTimeoutMillis: 2_000 });
+	const failed = await asSystem(closed, "refusal test", (client) => client.query("SELECT 1")).catch((error: unknown) => error);
+	expect(failed).toBeInstanceOf(DatabaseUnavailable);
+	expect(refusal(failed, "connector")).toBe(failed);
+	const busy = { connect: () => Promise.reject(new Error("timeout exceeded when trying to connect")) } as unknown as pg.Pool;
+	const waited = await asSystem(busy, "refusal test", async () => undefined).catch((error: unknown) => error);
+	expect(refusal(waited, "connector")).toBe(waited);
+	await closed.end();
 });
