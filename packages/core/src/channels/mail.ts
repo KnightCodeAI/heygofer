@@ -154,7 +154,16 @@ export function mailAttachments(raw: string): MailAttachment[] {
 export function mailHeaders(raw: string): Map<string, string> {
 	const { headers } = entity(raw);
 	return new Map(
-		[...headers].map(([name, value]) => [name, storedText(name === "subject" ? decodeWords(value) : value)]),
+		[...headers].map(([name, value]) => [
+			name,
+			storedText(
+				name === "subject"
+					? decodeWords(value)
+							.replace(/\p{Cc}+/gu, " ")
+							.trim()
+					: value,
+			),
+		]),
 	);
 }
 

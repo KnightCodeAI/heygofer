@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { accountAddress, mailAttachments, mailText, taggedAddress, threadHeaders } from "../src/channels/index.ts";
+import {
+	accountAddress,
+	mailAttachments,
+	mailHeaders,
+	mailText,
+	taggedAddress,
+	threadHeaders,
+} from "../src/channels/index.ts";
 
 it("reads a mail's own words: no headers, the plain part of multipart mail, transfer encodings undone", () => {
 	expect(mailText("From: a@b.c\r\nSubject: Hi\r\n\r\nWhat is 7 times 6?\r\n")).toBe("What is 7 times 6?");
@@ -81,4 +88,11 @@ it("finds a mail's files in nested parts, with their names decoded and their byt
 	]);
 	expect(mailText(raw)).toBe("See attached.");
 	expect(mailAttachments("Content-Type: text/plain\r\n\r\nNo files.")).toEqual([]);
+});
+
+it("reads an encoded subject as one line, so it cannot add a header to the reply", () => {
+	const subject = (value: string) => mailHeaders(`Subject: ${value}\r\n\r\nHi`).get("subject");
+	expect(subject("=?UTF-8?Q?R=C3=A9union_?= =?UTF-8?B?8J+OiQ==?= tomorrow")).toBe("Réunion 🎉 tomorrow");
+	expect(subject("=?UTF-8?Q?Hi=0D=0ABcc:_eve@example.com=00?=")).toBe("Hi Bcc: eve@example.com");
+	expect(subject("=?nonsense?Q?Hi?= there")).toBe("=?nonsense?Q?Hi?= there");
 });
