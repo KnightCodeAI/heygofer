@@ -11,8 +11,12 @@ import {
 	type NotifyLevel,
 	type NotifyTopic,
 	pushFor,
+	type PushPayload,
+	type PushResult,
+	type PushSubscription,
 	removeSubscription,
 	sendPush,
+	subscriptionAt,
 	subscriptions,
 	takeHeld,
 } from "@heygofer/core/inbox";
@@ -130,11 +134,54 @@ export async function flushPushes(config: BotInboxConfig, accountId: string, now
 		return;
 	}
 	if (!taken.push || !config.push) return;
-	for (const subscription of taken.subscriptions) {
-		const result = await sendPush(subscription, taken.push, config.push).catch(() => "failed" as const);
-		if (result === "gone")
-			await config.database.account(accountId, (sql) => removeSubscription(sql, subscription.endpoint));
-	}
+	const { push } = taken;
+	await Promise.all(taken.subscriptions.map((subscription) => pushTo(config, accountId, subscription, push, 1)));
+}
+
+const RETRY_AFTER_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
+const RETRY_WAIT_MAX_MS = 60 * 60_000;
+
+async function pushTo(
+	config: BotInboxConfig,
+	accountId: string,
+	subscription: PushSubscription,
+	push: PushPayload,
+	attempt: number,
+): Promise<void> {
+	const { host } = new URL(subscription.endpoint);
+	const result: PushResult = await sendPush(subscription, push, config.push!).catch((error: unknown) => {
+		console.error(`account ${accountId}: a notification did not reach ${host}`, error);
+		return { outcome: "later", status: 0 };
+	});
+	if (result.outcome === "sent") return;
+	if (result.outcome === "gone")
+		return config.database.account(accountId, (sql) => removeSubscription(sql, subscription.endpoint));
+	if (result.status) console.error(`account ${accountId}: ${host} answered ${result.status} to a notification`);
+	const wait = RETRY_AFTER_MS[attempt - 1];
+	if (result.outcome === "refused" || wait === undefined) return;
+	const runAt = new Date(Date.now() + Math.min(Math.max(wait, result.waitMs ?? 0), RETRY_WAIT_MAX_MS));
+	await config.jobs
+		.add(
+			"push-retry",
+			{ accountId, endpoint: subscription.endpoint, push: { ...push }, attempt: attempt + 1 },
+			{ runAt, maxAttempts: 1 },
+		)
+		.catch((error: unknown) => console.error(`account ${accountId}: a notification was not put off`, error));
+}
+
+export async function retryPush(
+	config: BotInboxConfig,
+	accountId: string,
+	endpoint: string,
+	push: PushPayload,
+	attempt: number,
+	now = Date.now(),
+): Promise<void> {
+	if (!config.push) return;
+	const subscription = await config.database.account(accountId, async (sql) =>
+		(await isActive(sql, accountId, now)) ? undefined : subscriptionAt(sql, endpoint),
+	);
+	if (subscription) await pushTo(config, accountId, subscription, push, attempt);
 }
 
 export function pushKeysFrom(env: Record<string, string | undefined>): PushKeys | undefined {

@@ -16,12 +16,15 @@ export {
 	setNotificationChoices,
 	removeSubscription,
 	setPreviewsAllowed,
+	subscriptionAt,
 	subscriptions,
+	takeFromOtherAccounts,
 	takeHeld,
 } from "./presence.ts";
 export {
 	encryptPayload,
 	type PushPayload,
+	type PushResult,
 	type PushSubscription,
 	sendPush,
 	setPushTransport,

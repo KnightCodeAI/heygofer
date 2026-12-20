@@ -13,6 +13,7 @@ import {
 	gateContext,
 	type OutgoingReply,
 	rearmBot,
+	retryPush,
 	runNudges,
 	sendReply,
 } from "@heygofer/adapters";
@@ -21,6 +22,7 @@ import { getAction, isApproved } from "@heygofer/core/actions";
 import { deliverAction } from "@heygofer/core/approvals";
 import { type AccountConnectors, indexPlugins, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { isDeleted } from "@heygofer/core/auth";
+import type { PushPayload } from "@heygofer/core/inbox";
 import { jobKeys } from "@heygofer/ports";
 
 export const CRONTAB = "17 4 * * * plugin-index";
@@ -95,6 +97,11 @@ export function jobHandlers(
 			if (!actions) throw new Error("push-flush needs the actions configuration");
 			await flushPushes(actions, accountId);
 			record.ran("push-flush");
+		},
+		"push-retry": async ({ accountId, endpoint, push, attempt }) => {
+			if (!actions) throw new Error("push-retry needs the actions configuration");
+			await retryPush(actions, accountId, endpoint, push as unknown as PushPayload, attempt);
+			record.ran("push-retry");
 		},
 		nudges: async ({ botId, accountId }) => {
 			if (!nudges) throw new Error("nudges needs the preparation configuration");

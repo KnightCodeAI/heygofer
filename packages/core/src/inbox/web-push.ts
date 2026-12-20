@@ -14,6 +14,11 @@ export interface PushPayload {
 	tag?: string;
 }
 
+export type PushResult =
+	{ outcome: "sent" } | { outcome: "gone" } | { outcome: "later" | "refused"; status: number; waitMs?: number };
+
+const SEND_TIMEOUT_MS = 15_000;
+
 const encoder = new TextEncoder();
 
 const concat = (...parts: Uint8Array[]): Uint8Array<ArrayBuffer> => {
@@ -96,10 +101,11 @@ export async function sendPush(
 	subscription: PushSubscription,
 	payload: PushPayload,
 	keys: { publicKey: string; privateKey: string; subject: string },
-): Promise<"sent" | "gone" | "failed"> {
-	if (new URL(subscription.endpoint).protocol !== "https:") return "gone";
+): Promise<PushResult> {
+	if (new URL(subscription.endpoint).protocol !== "https:") return { outcome: "gone" };
 	const response = await transport(subscription.endpoint, {
 		method: "POST",
+		signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
 		headers: {
 			authorization: await vapidHeader(subscription.endpoint, keys),
 			"content-encoding": "aes128gcm",
@@ -109,6 +115,12 @@ export async function sendPush(
 		},
 		body: await encryptPayload(subscription, encoder.encode(JSON.stringify(payload))),
 	});
-	if (response.status === 404 || response.status === 410) return "gone";
-	return response.ok ? "sent" : "failed";
+	if (response.status === 404 || response.status === 410) return { outcome: "gone" };
+	if (response.ok) return { outcome: "sent" };
+	const asked = Number(response.headers.get("retry-after") ?? Number.NaN) * 1_000;
+	return {
+		outcome: response.status === 429 || response.status >= 500 ? "later" : "refused",
+		status: response.status,
+		...(asked > 0 ? { waitMs: asked } : {}),
+	};
 }

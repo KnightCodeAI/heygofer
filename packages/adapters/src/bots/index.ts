@@ -65,6 +65,7 @@ export {
 	addInboxItem,
 	type BotInboxConfig,
 	flushPushes,
+	retryPush,
 	needsYouChanged,
 	notifyOwner,
 	ownerPresence,

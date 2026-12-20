@@ -1,6 +1,7 @@
 import type { NotificationChoices } from "@heygofer/protocol";
 import { useState } from "react";
 import { Toggle } from "../../primitives/Toggle.tsx";
+import { subscribeDevice } from "../../client/device-push.ts";
 import { useResource, useStore } from "../../client/store.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { usePromise } from "../../framework/hooks.ts";
@@ -42,9 +43,6 @@ function NotificationKinds() {
 
 type State = "unsupported" | "install" | "blocked" | "off" | "on";
 
-const keyBytes = (key: string) =>
-	Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-
 async function registration(): Promise<ServiceWorkerRegistration | undefined> {
 	return "serviceWorker" in navigator ? navigator.serviceWorker.ready : undefined;
 }
@@ -80,12 +78,7 @@ export function DevicePush() {
 			if (on) {
 				const permission = await Notification.requestPermission();
 				if (permission !== "granted") return setState(permission === "denied" ? "blocked" : "off");
-				const { publicKey } = await store.api.getPushKey({});
-				const subscription = await reg.pushManager.subscribe({
-					userVisibleOnly: true,
-					applicationServerKey: keyBytes(publicKey),
-				});
-				await store.api.subscribePush({ subscription: subscription.toJSON() });
+				await subscribeDevice(store.api, reg);
 			} else {
 				const subscription = await reg.pushManager.getSubscription();
 				if (subscription) {

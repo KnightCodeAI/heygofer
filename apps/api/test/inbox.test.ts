@@ -1,7 +1,7 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { type BotInboxConfig, flushPushes, notifyOwner, ownerPresence } from "@heygofer/adapters";
-import { base64url, fromBase64url } from "@heygofer/core/auth";
-import { ACTIVE_MS, addSubscription, Inbox, setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
+import { type BotInboxConfig, flushPushes, notifyOwner, ownerPresence, retryPush } from "@heygofer/adapters";
+import { base64url, fromBase64url, issueSession } from "@heygofer/core/auth";
+import { ACTIVE_MS, addSubscription, Inbox, type PushPayload, setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
 import { NotesStore } from "@heygofer/core/memory";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -29,17 +29,19 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 	let subscriber: PushSubscriber;
 	const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (_action: ActionRecord) => ({ ok: true }) };
 
+	const record = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const headers = new Headers(init?.headers);
+		expect(headers.get("content-encoding")).toBe("aes128gcm");
+		sent.push({ endpoint: String(input), authorization: headers.get("authorization") ?? "", payload: (await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))) as Sent["payload"] });
+		return new Response(null, { status: 201 });
+	}) as typeof fetch;
+
 	beforeAll(async () => {
 		harness = await openApiHarness();
 		front = (await harness.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		subscriber = await pushSubscriber();
-		setPushTransport((async (input: RequestInfo | URL, init?: RequestInit) => {
-			const headers = new Headers(init?.headers);
-			expect(headers.get("content-encoding")).toBe("aes128gcm");
-			sent.push({ endpoint: String(input), authorization: headers.get("authorization") ?? "", payload: (await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))) as Sent["payload"] });
-			return new Response(null, { status: 201 });
-		}) as typeof fetch);
+		setPushTransport(record);
 	}, 180_000);
 
 	afterEach(() => {
@@ -52,6 +54,10 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		await harness?.close();
 	});
 
+	const withTransport = (answer: (input: RequestInfo | URL) => Promise<Response>) => {
+		setPushTransport(answer as typeof fetch);
+		return () => setPushTransport(record);
+	};
 	const db = () => scopedDatabase(pool);
 	const inbox = (accountId: string) => <T>(work: (inbox: Inbox) => Promise<T>) => db().account(accountId, (sql) => work(new Inbox(sql, accountId)));
 	const itemsOf = async (client: Browser) => ((await (await client.get("/api/inbox")).json()) as { items: InboxItem[]; tasks: Task[] });
@@ -201,6 +207,83 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		expect(sent).toEqual([]);
 		await notifyOwner(input.config, input.accountId, input.bot.id, "input", "Approve sending the invoice?");
 		expect(sent.map((push) => push.payload.body)).toEqual(["Needs your input"]);
+	}, 60_000);
+
+	it("sends a notification again when the push service is down, until the owner is back or it was tried five times", async () => {
+		const { client, bot, accountId } = await pushAccount();
+		const second = { endpoint: `https://slow.example/send/${accountId}`, keys: { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) } };
+		expect((await client.post("/api/push", { subscription: second })).status).toBe(200);
+		const put: { name: string; payload: { endpoint: string; push: PushPayload; attempt: number }; wait: number }[] = [];
+		const config: BotInboxConfig = { pool, database: db(), push: VAPID, jobs: { add: async (name, payload, options) => void put.push({ name, payload: payload as never, wait: options!.runAt!.getTime() - Date.now() }) } };
+		const answers: Record<string, () => Response> = { "push.example": () => new Response(null, { status: 503, headers: { "retry-after": "300" } }), "slow.example": () => new Response(null, { status: 201 }) };
+		const asked: string[] = [];
+		const stop = withTransport(async (input) => {
+			const { host } = new URL(String(input));
+			asked.push(host);
+			return answers[host]!();
+		});
+		try {
+			await ownerPresence(config, accountId, false);
+			await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+			expect(asked.sort()).toEqual(["push.example", "slow.example"]);
+			expect(put.map(({ name, payload }) => [name, new URL(payload.endpoint).host, payload.attempt, payload.push.body])).toEqual([["push-retry", "push.example", 2, "Needs your input"]]);
+			expect(put[0]!.wait).toBeGreaterThan(290_000);
+
+			const again = (attempt: number, now?: number) => retryPush(config, accountId, put[0]!.payload.endpoint, put[0]!.payload.push, attempt, now);
+			answers["push.example"] = () => {
+				throw new TypeError("fetch failed");
+			};
+			await again(4);
+			expect(put.at(-1)!.payload.attempt).toBe(5);
+			await again(5);
+			expect(put).toHaveLength(2);
+			answers["push.example"] = () => new Response(null, { status: 403 });
+			await again(2);
+			expect(put).toHaveLength(2);
+
+			const before = asked.length;
+			await ownerPresence({ ...config, jobs: { add: async () => undefined } }, accountId, true);
+			await again(2);
+			expect(asked).toHaveLength(before);
+			await again(2, Date.now() + ACTIVE_MS + 1);
+			expect(asked).toHaveLength(before + 1);
+		} finally {
+			stop();
+		}
+	}, 60_000);
+
+	it("stops a browser's notifications when its sign-in ends, there or from another device, and when another account takes the browser", async () => {
+		const { client, accountId } = await accountWithBot(front, "Leaver");
+		const device = (name: string) => ({ endpoint: `https://push.example/send/${accountId}/${name}`, keys: { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) } });
+		const held = async () => (await harness.database.query<{ endpoint: string }>("SELECT endpoint FROM push_subscriptions WHERE endpoint LIKE $1 ORDER BY endpoint", [`%${accountId}%`])).rows.map((row) => row.endpoint.split("/").at(-1));
+		const turnOn = async (name: string) => {
+			const token = await issueSession(db(), accountId, "web", `${name} Chrome/1`);
+			const cookie = { cookie: `kb_session=${token}`, "content-type": "application/json" };
+			const on = await fetch(`${front}/api/push`, { method: "POST", headers: { ...cookie, origin: front }, body: JSON.stringify({ subscription: device(name) }) });
+			expect(on.status).toBe(200);
+			return cookie;
+		};
+		const phone = await turnOn("phone");
+		await turnOn("tablet");
+		await turnOn("work");
+		expect((await client.post("/api/push", { subscription: device("here") })).status).toBe(200);
+		expect(await held()).toEqual(["here", "phone", "tablet", "work"]);
+		expect((await fetch(`${front}/auth/sign-out`, { method: "POST", headers: { ...phone, origin: front } })).status).toBe(200);
+		expect(await held()).toEqual(["here", "tablet", "work"]);
+
+		const devices = ((await (await client.get("/api/account/devices")).json()) as { devices: { id: string; current: boolean; lastSeenAt: number }[] }).devices;
+		const [latest] = devices.filter((one) => !one.current);
+		expect((await client.delete(`/api/account/devices/${latest!.id}`)).status).toBe(200);
+		expect(await held()).toHaveLength(2);
+		expect((await client.post("/api/account/devices/sign-out-others", {})).status).toBe(200);
+		expect(await held()).toEqual(["here"]);
+
+		const other = await accountWithBot(front, "Taker");
+		const guessed = { ...device("here"), keys: { ...device("here").keys, auth: base64url(new Uint8Array(16)) } };
+		expect((await other.client.post("/api/push", { subscription: guessed })).status).toBe(200);
+		expect(await held()).toEqual(["here", "here"]);
+		expect((await other.client.post("/api/push", { subscription: device("here") })).status).toBe(200);
+		expect((await harness.database.query("SELECT account_id FROM push_subscriptions WHERE endpoint = $1", [device("here").endpoint])).rows).toEqual([{ account_id: other.accountId }]);
 	}, 60_000);
 
 	it("carries no message content beyond the preview the owner allowed, and drops a subscription the service says is gone", async () => {

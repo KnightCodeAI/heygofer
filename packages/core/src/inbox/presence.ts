@@ -110,20 +110,31 @@ export async function addSubscription(
 	sql: Sql,
 	accountId: string,
 	subscription: PushSubscription,
+	sessionId?: string,
 	now = Date.now(),
 ): Promise<void> {
 	const url = new URL(subscription.endpoint);
 	if (url.protocol !== "https:") throw new Error("a push endpoint is https");
 	if (!subscription.keys?.p256dh || !subscription.keys?.auth) throw new Error("a push subscription has keys");
 	await sql.query(
-		`INSERT INTO push_subscriptions (account_id, endpoint, p256dh, auth, created_at) VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (account_id, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at`,
-		[accountId, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth, now],
+		`INSERT INTO push_subscriptions (account_id, endpoint, p256dh, auth, created_at, session_id) VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (account_id, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at, session_id = excluded.session_id`,
+		[accountId, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth, now, sessionId ?? null],
 	);
 }
 
+export const takeFromOtherAccounts = async (sql: Sql, accountId: string, { endpoint, keys }: PushSubscription) =>
+	void (await sql.query("DELETE FROM push_subscriptions WHERE endpoint = $1 AND auth = $2 AND account_id <> $3", [
+		endpoint,
+		keys.auth,
+		accountId,
+	]));
+
 export const removeSubscription = async (sql: Sql, endpoint: string) =>
 	void (await sql.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [endpoint]));
+
+export const subscriptionAt = async (sql: Sql, endpoint: string): Promise<PushSubscription | undefined> =>
+	(await subscriptions(sql)).find((one) => one.endpoint === endpoint);
 
 export const subscriptions = async (sql: Sql): Promise<PushSubscription[]> =>
 	(
