@@ -1,3 +1,4 @@
+import { sha256 } from "../auth/util.ts";
 import type { Trigger } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { bool, compile, nullable, num, obj, opt, type Static, str } from "@knightcode/schema";
@@ -106,7 +107,7 @@ export type GithubDelivery =
 	| { kind: "none" };
 
 export async function githubDelivery(
-	input: { event: string; signature: string; raw: string; delivery?: string | undefined },
+	input: { event: string; signature: string; raw: string },
 	app: { webhookSecret: string | undefined; appId: string | undefined },
 ): Promise<GithubDelivery | undefined> {
 	if (!app.webhookSecret || !input.signature.startsWith("sha256=")) return undefined;
@@ -140,7 +141,7 @@ export async function githubDelivery(
 				branch,
 				user,
 				installation: String(payload.installation?.id ?? ""),
-				...(input.delivery ? { delivery: input.delivery } : {}),
+				delivery: await sha256(input.raw),
 			},
 		},
 	};

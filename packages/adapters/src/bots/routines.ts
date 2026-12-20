@@ -207,7 +207,10 @@ async function fireIn(
 		return { ran: false };
 	}
 	const delivery = run.event?.fields.delivery;
-	if (delivery && attempt === 0 && (await store.ranDelivery(routine.id, delivery))) return { ran: false };
+	if (delivery && attempt === 0) {
+		await store.lockDelivery(routine.id, delivery);
+		if (await store.ranDelivery(routine.id, delivery)) return { ran: false };
+	}
 	if (!(await store.underRate(routine.id, routineNow(), TRIGGERS_PER_MINUTE))) {
 		if (due) await store.skipRun(routine, routineNow() + RATE_WAIT_MS);
 		return { ran: false, why: "it ran too often in the last minute" };

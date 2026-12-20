@@ -1,3 +1,4 @@
+import { sha256 } from "../auth/util.ts";
 import {
 	freeRoutineColor,
 	isReminder,
@@ -158,6 +159,10 @@ export class RoutineConflict extends Error {
 		this.current = current;
 	}
 }
+
+const DELIVERY_MAX = 256;
+
+const deliveryName = async (delivery: string) => (delivery.length > DELIVERY_MAX ? await sha256(delivery) : delivery);
 
 export class RoutineStore {
 	readonly #sql: Sql;
@@ -321,7 +326,7 @@ export class RoutineStore {
 				storedText(run.title).slice(0, 200),
 				run.startedBy,
 				run.lateMs,
-				run.delivery ?? null,
+				run.delivery ? await deliveryName(run.delivery) : null,
 				run.chainHops ?? 0,
 				requestId,
 			],
@@ -343,12 +348,17 @@ export class RoutineStore {
 	}
 
 	async ranDelivery(routineId: string, delivery: string): Promise<boolean> {
-		await this.#sql.query("SELECT 1 FROM routines WHERE id = $1 FOR UPDATE", [routineId]);
 		const { rows } = await this.#sql.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND delivery = $2", [
 			routineId,
-			delivery,
+			await deliveryName(delivery),
 		]);
 		return rows.length > 0;
+	}
+
+	async lockDelivery(routineId: string, delivery: string): Promise<void> {
+		await this.#sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+			`routine delivery:${routineId}:${delivery}`,
+		]);
 	}
 
 	async markFailed(requestId: string, reason?: string): Promise<void> {

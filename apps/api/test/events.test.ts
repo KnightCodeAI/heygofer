@@ -112,11 +112,11 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		installation: { id: 42 },
 		pull_request: { number: 7, title: "Add a feature", body: "Please review", html_url: `https://github.com/${repo}/pull/7`, base: { ref: "main" } },
 	});
-	const postGitHub = async (event: string, payload: unknown, secret = GITHUB_SECRET, delivery: string = crypto.randomUUID()) => {
+	const postGitHub = async (event: string, payload: unknown, secret = GITHUB_SECRET) => {
 		const body = JSON.stringify(payload);
 		return fetch(`${other}/hooks/github`, {
 			method: "POST",
-			headers: { "x-github-event": event, "x-github-delivery": delivery, "x-hub-signature-256": `sha256=${await hmacHex(secret, body)}`, "content-type": "application/json" },
+			headers: { "x-github-event": event, "x-github-delivery": crypto.randomUUID(), "x-hub-signature-256": `sha256=${await hmacHex(secret, body)}`, "content-type": "application/json" },
 			body,
 		});
 	};
@@ -133,8 +133,8 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect((await postGitHub("pull_request", pullRequestOpened("owner/repo"), "wrong-secret")).status).toBe(401);
 		expect(await (await postGitHub("pull_request", pullRequestOpened("owner/repo"))).json()).toMatchObject({ fired: 1 });
 		expect((await runsOf(client, routine.id)).map((run) => run.title)).toEqual(["pr.opened #7 in owner/repo"]);
-		for (const [delivery, fired] of [["d-1", 1], ["d-1", 0], ["d-2", 1]] as const)
-			expect(await (await postGitHub("pull_request", pullRequestOpened("owner/repo"), GITHUB_SECRET, delivery)).json(), `${delivery} ${fired}`).toMatchObject({ fired });
+		for (const [updated, fired] of [["10:00", 1], ["10:00", 0], ["10:05", 1]] as const)
+			expect(await (await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), updated_at: updated })).json(), `${updated} ${fired}`).toMatchObject({ fired });
 		await postGitHub("pull_request", pullRequestOpened("someone/else"));
 		await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), action: "closed" });
 		expect(await runsOf(client, routine.id)).toHaveLength(3);

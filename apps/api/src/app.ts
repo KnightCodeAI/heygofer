@@ -382,7 +382,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 	app.post("/hooks/github", async (c) => {
 		const github = routes.routines.github;
 		const delivery = github
-			? await githubDelivery({ event: c.req.header("x-github-event") ?? "", signature: c.req.header("x-hub-signature-256") ?? "", delivery: c.req.header("x-github-delivery"), raw: await c.req.text() }, github)
+			? await githubDelivery({ event: c.req.header("x-github-event") ?? "", signature: c.req.header("x-hub-signature-256") ?? "", raw: await c.req.text() }, github)
 			: undefined;
 		if (!delivery) return c.json({ error: "unauthorized" }, 401);
 		if (delivery.kind === "installation") await routes.database.system("github: installation", (sql) => recordInstallation(sql, delivery));

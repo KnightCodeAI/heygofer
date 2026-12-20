@@ -123,8 +123,8 @@ export async function routineInput(
 			})
 		: run.event
 			? crypto.randomUUID()
-			: run.test
-				? `test-${run.firedAt}`
+			: run.test || run.after
+				? `${run.test ? "test" : "after"}-${run.firedAt}`
 				: String(routine.nextRunAt ?? run.firedAt);
 	const late =
 		run.lateMs > LATE_MS
