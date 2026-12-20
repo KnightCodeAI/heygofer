@@ -1,7 +1,8 @@
 # 0241. The Google and GitHub sign-in cookie holds a secret, and the state is its hash
 
 - Status: accepted
-- Code: `packages/core/src/auth/oauth.ts` (`startOAuth`, `completeOAuth`, `stateOf`)
+- Code: `packages/core/src/auth/oauth.ts` (`startOAuth`, `completeOAuth`, `spendCodes`), the `/auth/*` fallback in
+  `apps/api/src/app.ts`
 
 ## Context
 
@@ -23,16 +24,21 @@ lost where they were going along with it; now a sign-in that took too long still
 
 Somebody could still start a sign-in, have another person approve it, read the code from that person's callback address,
 and finish it themselves: the cookie and the state are their own. So a code belongs to the first browser that brings it,
-whether its cookie matches or not. `oauth_codes` keeps a hash of each for an hour, and a code seen before is refused. The
-state cannot do this job, since whoever writes the link can leave it out or change it. A code brought to any other
-address under `/auth/` counts as well: GitHub may send one to a path below the callback.
+whether its cookie matches or not. `oauth_codes` keeps a hash of each for at least an hour, and a code seen before is
+refused. The state cannot do this job, since whoever writes the link can leave it out or change it. A code brought to
+any other address under `/auth/` counts as well: GitHub may send one to a path below the callback. An address that
+names two codes or two states is nobody's sign-in, and spends every code in it.
 
 A callback whose cookie does not match also deletes the stored state, and leaves the cookie. With two tabs, the last one
 started works.
 
-What is left: a code that never reaches this server, because the connection dropped or the link asked for it in the
-address's fragment, can be used by whoever started that sign-in and reads the other person's browser history within the
-ten minutes it lives.
+What is left, for somebody who starts a sign-in and gets another person to approve it:
+
+- A code that never reaches this server: the connection dropped, the link asked for it in the address's fragment, or it
+  went to another registered callback or to a subdomain. So register one callback address, with wildcard matching off.
+- A starter who reads the address before it reaches the server, for example through a browser extension, and is first.
+
+Either way they have to read it within the ten minutes a code lives.
 
 ## Consequences
 

@@ -1,4 +1,4 @@
-import type { Database } from "@heygofer/ports";
+import type { Database, Sql } from "@heygofer/ports";
 import {
 	type AccountRef,
 	accountForIdentity,
@@ -103,17 +103,19 @@ export async function startOAuth(
 	};
 }
 
-export async function claimCode(db: Database, code: string): Promise<boolean> {
-	const hash = await sha256(`sign-in code:${code}`);
+async function claimCodes(sql: Sql, codes: readonly string[]): Promise<number> {
 	const now = Date.now();
-	return db.system("claim sign-in code", async (sql) => {
-		await sql.query("DELETE FROM oauth_codes WHERE seen_at < $1", [now - ABANDONED_MS]);
-		const { rowCount } = await sql.query(
-			"INSERT INTO oauth_codes (code_hash, seen_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-			[hash, now],
-		);
-		return rowCount === 1;
-	});
+	const hashes = await Promise.all(codes.filter(Boolean).map((code) => sha256(`sign-in code:${code}`)));
+	await sql.query("DELETE FROM oauth_codes WHERE seen_at < $1", [now - ABANDONED_MS]);
+	const { rowCount } = await sql.query(
+		"INSERT INTO oauth_codes (code_hash, seen_at) SELECT hash, $2 FROM jsonb_array_elements_text($1::jsonb) AS hash ON CONFLICT DO NOTHING",
+		[JSON.stringify(hashes), now],
+	);
+	return rowCount ?? 0;
+}
+
+export async function spendCodes(db: Database, codes: readonly string[]): Promise<void> {
+	if (codes.some(Boolean)) await db.system("spend sign-in codes", (sql) => claimCodes(sql, codes));
 }
 
 export type OAuthFailure =
@@ -137,8 +139,8 @@ function failed(reason: OAuthFailure, next = "/"): Redirect {
 
 export interface OAuthCallback {
 	provider: string;
-	state: string;
-	code: string;
+	states: readonly string[];
+	codes: readonly string[];
 	error?: string | undefined;
 	stateCookie: string | undefined;
 	sessionAccountId?: string | undefined;
@@ -260,9 +262,11 @@ export async function completeOAuth(
 ): Promise<Redirect> {
 	const provider = callback.provider as OAuthProvider;
 	if (provider !== "github" && provider !== "google") return failed("provider");
-	const { state, code, stateCookie: verifier } = callback;
-	const firstUse = !code || (await claimCode(db, code));
-	if (!verifier || !(await safeEqual(await stateOf(verifier), state))) {
+	const { states, codes, stateCookie: verifier } = callback;
+	const [state = "", code = ""] = [states[0], codes[0]];
+	const repeated = states.length > 1 || codes.length > 1;
+	if (repeated || !verifier || !(await safeEqual(await stateOf(verifier), state))) {
+		await spendCodes(db, codes);
 		const { rows } = await db.system("cancel sign-in", (sql) =>
 			sql.query<{ link_account_id: string | null }>(
 				"DELETE FROM oauth_states WHERE state = $1 RETURNING link_account_id",
@@ -276,13 +280,14 @@ export async function completeOAuth(
 				: failed("other_browser");
 		return { ...back, cookies: [] };
 	}
-	const { rows } = await db.system("finish sign-in", (sql) =>
-		sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
+	const { stored, firstUse } = await db.system("finish sign-in", async (sql) => {
+		const firstUse = !code || (await claimCodes(sql, [code])) === 1;
+		const { rows } = await sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
 			"DELETE FROM oauth_states WHERE state = $1 AND provider = $2 RETURNING next, created_at, link_account_id",
 			[state, provider],
-		),
-	);
-	const stored = rows[0];
+		);
+		return { stored: rows[0], firstUse };
+	});
 	if (!stored) return failed("state");
 	const linking = stored.link_account_id ?? undefined;
 	if (linking && callback.sessionAccountId !== linking) return failed("state", stored.next);

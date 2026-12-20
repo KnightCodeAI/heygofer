@@ -243,6 +243,9 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		const handedOver = {
 			"without its state": (code: string) => `/auth/github/callback?code=${code}`,
 			"with another state": (code: string) => `/auth/github/callback?state=made-up&code=${code}`,
+			"with an empty code before it": (code: string) => `/auth/github/callback?code=&code=${code}`,
+			"with another code before it": (code: string, state: string) => `/auth/github/callback?state=${state}&${"code=junk&".repeat(40)}code=${code}`,
+			"under the callback, after another code": (code: string) => `/auth/github/callback/x?code=&code=${code}`,
 			"to an address under the callback": (code: string, state: string) => `/auth/github/callback/x?state=${state}&code=${code}`,
 		};
 		for (const [how, address] of Object.entries(handedOver)) {

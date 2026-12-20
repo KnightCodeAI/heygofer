@@ -26,8 +26,8 @@ import {
 	CLEAR_SESSION_COOKIE,
 	sha256,
 	randomToken,
-	claimCode,
 	completeOAuth,
+	spendCodes,
 	createAccount,
 	handleOf,
 	issueSession,
@@ -244,8 +244,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 					routes.oauth,
 					{
 						provider,
-						state: c.req.query("state") ?? "",
-						code: c.req.query("code") ?? "",
+						states: c.req.queries("state") ?? [],
+						codes: c.req.queries("code") ?? [],
 						error: c.req.query("error"),
 						stateCookie: cookieOf(c, STATE_COOKIE),
 						sessionAccountId: session?.accountId,
@@ -351,8 +351,7 @@ function mountAuth(app: Hono, routes: Routes): void {
 		return c.json({ ok: true });
 	});
 	app.all("/auth/*", async (c) => {
-		const code = c.req.query("code");
-		if (code) await claimCode(routes.database, code);
+		await spendCodes(routes.database, c.req.queries("code") ?? []);
 		return c.json({ error: "not_found" }, 404);
 	});
 }

@@ -12,8 +12,8 @@ export {
 export { type SendMail, sendEmailCode, TooManyCodes, verifyEmailCode } from "./email-code.ts";
 export { claimHandle } from "./handle.ts";
 export {
-	claimCode,
 	completeOAuth,
+	spendCodes,
 	type OAuthCallback,
 	type OAuthConfig,
 	type OAuthProvider,
