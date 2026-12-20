@@ -199,12 +199,12 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 
 	return {
 		async wake(botId, accountId, work) {
-			if (draining) {
-				await publish(options.pool, { topic: topics.botWork(botId) });
-				return { where: "elsewhere" };
-			}
 			let bot: OpenBot;
 			for (;;) {
+				if (draining) {
+					await publish(options.pool, { topic: topics.botWork(botId) });
+					return { where: "elsewhere" };
+				}
 				try {
 					bot = await (open.get(botId) ?? start(botId, accountId));
 				} catch (error) {

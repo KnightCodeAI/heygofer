@@ -88,10 +88,13 @@ export async function groupEntries(
 	groupId: string,
 	reactions: Record<string, { emoji: string; count: number; mine: boolean }[]> = {},
 ): Promise<Entry[]> {
-	const messages = await sql.query<{ seq: number; author: string; text: string; at: string }>(
-		"SELECT seq, author, text, at FROM group_messages WHERE group_id = $1 ORDER BY seq",
-		[groupId],
-	);
+	const messages = await sql.query<{
+		seq: number;
+		author: string;
+		text: string;
+		at: string;
+		request_id: string | null;
+	}>("SELECT seq, author, text, at, request_id FROM group_messages WHERE group_id = $1 ORDER BY seq", [groupId]);
 	const turns = await sql.query<{ turn_id: string; member: string; state: string; issued_at: string }>(
 		"SELECT turn_id, member, state, issued_at FROM group_turns WHERE group_id = $1 AND state IN ('passed', 'timed_out') ORDER BY issued_at",
 		[groupId],
@@ -106,6 +109,7 @@ export async function groupEntries(
 				id,
 				role: row.author === "user" ? "user" : "assistant",
 				...(row.author === "user" ? {} : { botId: row.author }),
+				...(row.request_id ? { sentAs: row.request_id } : {}),
 				text,
 				...(files?.length ? { attachments: files } : {}),
 				createdAt: Number(row.at),

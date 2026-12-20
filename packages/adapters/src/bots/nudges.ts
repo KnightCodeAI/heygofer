@@ -163,7 +163,7 @@ export function botNudges(config: BotNudgesConfig, accountId: string, botId: str
 
 async function queueAndWake(config: BotNudgesConfig, accountId: string, botId: string, input: BotInput): Promise<void> {
 	await config.database.account(accountId, (sql) => queueInput(sql, accountId, botId, input));
-	await wakeBot(config.pool, config.runner(), accountId, botId);
+	wakeBot(config.pool, config.runner(), accountId, botId);
 }
 
 async function attention(
@@ -284,7 +284,7 @@ async function startTask(
 		return true;
 	});
 	if (!started) return "exists";
-	await wakeBot(config.pool, config.runner(), accountId, botId);
+	wakeBot(config.pool, config.runner(), accountId, botId);
 	return "started";
 }
 
@@ -449,7 +449,7 @@ export async function runNudges(config: BotNudgesConfig, accountId: string, botI
 	const engine = botNudges(config, accountId, botId);
 	if (paused || spent >= allowance) return armNudges(config, accountId, botId, await engine.nextWake());
 	const { checkId, next } = await engine.due();
-	if (checkId) await wakeBot(config.pool, config.runner(), accountId, botId);
+	if (checkId) wakeBot(config.pool, config.runner(), accountId, botId);
 	await armNudges(config, accountId, botId, next);
 }
 

@@ -1,4 +1,4 @@
-import type { CatalogEntry, SkillFile, SkillFileUpload } from "@heygofer/protocol";
+import { type CatalogEntry, jsonbText, type SkillFile, type SkillFileUpload } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { SKILL_FILE_MAX } from "../skills/files.ts";
 import { asUpload, parseSkillFile, skillFolderFiles } from "../skills/github-import.ts";
@@ -204,10 +204,10 @@ export async function indexPlugins(
 					[
 						plugin.entry.id,
 						marketplace.name,
-						JSON.stringify(plugin.entry),
-						JSON.stringify(plugin.servers),
-						JSON.stringify(plugin.skills),
-						JSON.stringify(plugin.inert),
+						jsonbText(plugin.entry),
+						jsonbText(plugin.servers),
+						jsonbText(plugin.skills),
+						jsonbText(plugin.inert),
 						Date.now(),
 					],
 				);

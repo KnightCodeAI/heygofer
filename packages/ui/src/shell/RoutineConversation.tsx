@@ -237,6 +237,7 @@ export function RoutineSheet({
 					<Thread
 						target={{ botId: bot.id }}
 						view={shown}
+						busy={view?.running}
 						name={bot.name}
 						botId={bot.id}
 						routineId={routine.id}

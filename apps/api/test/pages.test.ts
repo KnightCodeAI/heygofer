@@ -7,7 +7,7 @@ import type { Approval, Page, PageSummary, Routine, Run } from "@heygofer/protoc
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
-import { COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
+import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 import type { FakeScript } from "./support/fake-model-server.ts";
 
 const grant = { actions: [], targets: [], limits: {} };
@@ -136,7 +136,7 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		expect((await json<{ runs: Run[] }>(await client.post("/api/runs", { routineId: routine.id }))).runs).toHaveLength(1);
 
 		const started = await json<{ authorizeUrl: string }>(await client.post("/api/connections/gmail", { skills: false }));
-		await fetch(`${started.authorizeUrl}&allow=1`, { redirect: "manual" });
+		await allowApp(client, started.authorizeUrl);
 		await client.post("/api/catalog", {});
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
 		const send = { kind: "connector", appId: "gmail", tool: "GMAIL_SEND_EMAIL", args: { to: "team@example.com" } };

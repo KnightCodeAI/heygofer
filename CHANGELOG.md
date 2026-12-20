@@ -6,6 +6,14 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ## [Unreleased]
 
+### Security
+
+- An app connected through Composio counts only when the sign-in is finished in a browser signed in to the account that
+  started it. Before, whoever opened a connect link connected their own app to the sender's account. Stop the
+  worker before you upgrade, or deploy it right after the API: until then, an older worker can use a sign-in that nobody
+  approved. Sign-ins that are open during the upgrade, and apps that already ask to be reconnected, have to be connected
+  again. Remove a second account that comes back for an app you disconnected just before the upgrade.
+
 ## [0.1.1] - 2026-12-18
 
 A security release for servers. Upgrade now: run `heygofer/install.sh` again, or pull the new image and recreate the

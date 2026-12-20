@@ -22,7 +22,7 @@ const notFound = (what: string) => new HttpError(404, "not_found", `no ${what}`)
 
 const connectorsOf = (deps: RouteDependencies, principal: Principal) => deps.connectorRoutes.connectors(principal.accountId);
 
-async function appToolsChanged(deps: RouteDependencies, principal: Principal, appId: string): Promise<void> {
+export async function appToolsChanged(deps: Pick<RouteDependencies, "database" | "connectorRoutes">, principal: Principal, appId: string): Promise<void> {
 	const users = await deps.database.account(principal.accountId, async (sql) => {
 		const ids: string[] = [];
 		for (const botId of await accountBotIds(sql)) if (((await botEntity(sql, principal.accountId, botId)).appIds ?? []).includes(appId)) ids.push(botId);

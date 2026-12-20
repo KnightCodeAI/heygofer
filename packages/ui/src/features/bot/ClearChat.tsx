@@ -2,6 +2,7 @@ import type { Bot } from "@heygofer/protocol";
 import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
+import { deskKey } from "../../client/drafts.ts";
 import { BOTS, useStore } from "../../client/store.ts";
 
 export function ClearChat({ bot, onClose }: { bot: Bot; onClose: () => void }) {
@@ -13,6 +14,7 @@ export function ClearChat({ bot, onClose }: { bot: Bot; onClose: () => void }) {
 		setProblem(undefined);
 		try {
 			await store.api.clearConversation({ botId: bot.id });
+			store.desks.forgetPending(deskKey({ botId: bot.id }));
 			store.reload(BOTS);
 			onClose();
 		} catch (cause) {
