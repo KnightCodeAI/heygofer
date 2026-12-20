@@ -52,7 +52,9 @@ export async function learnStyleFromGmail(
 ): Promise<void> {
 	const provider = connectors.integration;
 	const { database } = memory;
-	const helper = provider && (await accountHelper(memory, accountId).catch(() => undefined));
+	const helper =
+		provider &&
+		(await accountHelper(memory, accountId).catch((error: unknown) => console.error("writing style", error)));
 	if (!provider || !helper) return;
 	const account = accountConnectors(connectors, memory.kek, accountId);
 	const shared = () => database.account(accountId, (sql) => readDoc(sql, accountId, SHARED_MEMORY, emptyShared));

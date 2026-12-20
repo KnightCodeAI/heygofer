@@ -18,7 +18,7 @@ const LABELLED =
 const QUERY =
 	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>]+/gi;
 const URL_LOGIN = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
-const CARD = /\b[2-6]\d(?:[ -]?\d){11,17}(?!\d)/g;
+const UUID_OR_CARD = /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|\b[2-6]\d(?:[ -]?\d){11,17}(?!\d)/gi;
 
 export const REDACTED = "[redacted]";
 
@@ -41,6 +41,9 @@ export function redactSecrets(text: string): string {
 	out = out
 		.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
 		.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`);
-	out = out.replace(CARD, (match) => (luhn(match.replace(/[ -]/g, "")) ? REDACTED : match));
+	out = out.replace(UUID_OR_CARD, (match) => {
+		const digits = match.replace(/[ -]/g, "");
+		return /^\d{13,19}$/.test(digits) && luhn(digits) ? REDACTED : match;
+	});
 	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
 }

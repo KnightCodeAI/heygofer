@@ -103,7 +103,10 @@ export async function learnWritingStyle(input: {
 		const emails = styleInput(await input.read());
 		if (emails.length === 0) return undefined;
 		const style = parseStyle(await input.helper(WRITING_STYLE_INSTRUCTIONS, JSON.stringify({ emails })));
-		if (!style) return undefined;
+		if (!style) {
+			console.error("writing style: the model's answer held no style that could be kept");
+			return undefined;
+		}
 		const note: StyleNote = {
 			name: WRITING_STYLE_NOTE,
 			description: WRITING_STYLE_LABEL,

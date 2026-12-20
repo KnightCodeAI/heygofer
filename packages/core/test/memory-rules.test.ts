@@ -9,6 +9,12 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		"visa [redacted], amex [redacted], diners [redacted]",
 	);
 	expect(redactSecrets("at 1731772800000, order 4242424242424241")).toBe("at 1731772800000, order 4242424242424241");
+	for (const id of [
+		"639095a1-6ca4-4242-8424-242424242424",
+		"https://app.example/doc/06228056-4242-4242-8424-24242bf2dd46",
+	])
+		expect(redactSecrets(id)).toBe(id);
+	expect(redactSecrets("card-4242424242424242")).toBe("card-[redacted]");
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
 		"Authorization: [redacted] [redacted]",
 	);
