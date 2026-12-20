@@ -44,7 +44,10 @@ function paragraphBubbles(bubble: string): string[] {
 	return chatty ? paragraphs : [bubble];
 }
 
-export const storedText = (text: string): string => text.replaceAll("\0", "").replace(/\p{Cs}/gu, "\ufffd");
+export const storedText = (text: string): string =>
+	text
+		.replaceAll("\0", "")
+		.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (found) => (found.length === 2 ? found : "\ufffd"));
 
 export const jsonbText = (value: unknown): string =>
 	JSON.stringify(value, (_key, part: unknown) => (typeof part === "string" ? storedText(part) : part));
