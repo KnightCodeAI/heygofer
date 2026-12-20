@@ -25,7 +25,8 @@ compute was reserved; viewers and runs try to wake the computer while a job work
 - A job that fails is stored in `job_failed`, with whether the machine was emptied, and shown until the computer next
   starts or sleeps. It is not run again by itself: the owner decides.
 - A Stop that fails leaves the computer running, with its holds and its reserved time, since the machine is still up. It
-  then sleeps when idle, like any other.
+  then sleeps when idle, like any other. Where the provider keeps the files of a stopped machine, a save that fails
+  does not stop the Stop.
 - A job reads whether the computer runs when the job begins, not when it was asked for: a start may have finished
   between.
 - A computer whose provider keeps nothing when it stops is not put to sleep while its save fails: it stays awake and
@@ -35,6 +36,6 @@ compute was reserved; viewers and runs try to wake the computer while a job work
 
 ## Consequences
 
-Jobs survive a lost process and cost nothing when they fail. Reordering any of these (marking saved later, leaving
-maintenance before restore, dropping the `unfilled` mark, skipping the stop after a rebuild) either overwrites saved
-work or leaves a paid machine running with nobody holding it.
+Jobs survive a lost process. A failed one costs nothing, except a Stop that leaves the computer running. Reordering any
+of these (marking saved later, leaving maintenance before restore, dropping the `unfilled` mark, skipping the stop after
+a rebuild) either overwrites saved work or leaves a paid machine running with nobody holding it.

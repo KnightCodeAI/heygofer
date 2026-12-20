@@ -853,6 +853,7 @@ export async function startMaintenance(
 ): Promise<ClientComputerState> {
 	const { accountId } = parseComputerName(computer);
 	const started = await inAccount(config, accountId, async (sql) => {
+		await sql.query("SELECT 1 FROM computer_meta WHERE computer = $1 AND key = 'state' FOR UPDATE", [computer]);
 		const running = (await computerState(sql, computer)) === "running";
 		const job: MaintenanceJob = { kind, running };
 		const { rowCount } = await sql.query(
@@ -864,10 +865,8 @@ export async function startMaintenance(
 		await setComputerMeta(sql, accountId, computer, "job_failed", undefined);
 		return true;
 	});
-	if (started) {
-		await armComputer(config, computer);
-		await changed(config, computer);
-	}
+	await armComputer(config, computer);
+	if (started) await changed(config, computer);
 	return computerClientState(config, computer);
 }
 
@@ -908,7 +907,10 @@ async function runJob(config: BotComputersConfig, computer: string, job: Mainten
 					}
 				: {}),
 			save: async () => {
-				await saveComputer(config, computer, `maintenance:${kind}`);
+				await saveComputer(config, computer, `maintenance:${kind}`).catch((error: unknown) => {
+					if (kind !== "stop" || !provider.keepsMemory) throw error;
+					console.error(`computer ${computer}: save before stop`, error);
+				});
 				await markSaved();
 			},
 			emptying: () => markUnfilled(config, computer),

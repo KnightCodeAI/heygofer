@@ -456,6 +456,12 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			});
 			expect((await credits(computer)).reserved).toBe(reserved);
 
+			await releaseHold(config, computer, (await inAccount(computer, (sql) => sql.query<{ id: string }>("SELECT id FROM computer_holds"))).rows[0]!.id);
+			now += 10 * MINUTE;
+			await runFailing(computer);
+			expect(fake.running).toBe(true);
+			expect((await computerClientState(config, computer)).failed).toMatchObject({ action: "sleep", emptied: false });
+
 			fake.exportWorkspace = save;
 			await startMaintenance(config, computer, "stop");
 			await alarm(computer);
@@ -463,6 +469,23 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			expect(await computerClientState(config, computer)).toMatchObject({ status: "off" });
 			expect((await computerClientState(config, computer)).failed).toBeUndefined();
 			expect((await credits(computer)).reserved).toBe(0);
+		});
+
+		it("stops a computer that keeps its files while it sleeps, also when its save fails", async () => {
+			const { accountId: computer } = await account("Pausable", 1_000);
+			const fake = pausing(computer);
+			await acquire(computer, "b1");
+			fake.files.set("/home/shared/report.md", { owner: "bot", mode: 0o644, data: "never saved" });
+			fake.exportWorkspace = () => {
+				throw new Error("export failed (500)");
+			};
+			await startMaintenance(config, computer, "stop");
+			await runFailing(computer);
+			expect(fake.running).toBe(false);
+			expect(await computerClientState(config, computer)).toMatchObject({ status: "off" });
+			expect((await computerClientState(config, computer)).failed).toBeUndefined();
+			await acquire(computer, "b1");
+			expect(fake.files.has("/home/shared/report.md")).toBe(true);
 		});
 
 		it("stays awake while its save before sleep fails, and after an hour sleeps and says what was lost", async () => {
@@ -507,7 +530,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			expect(await failed()).toBeUndefined();
 		}, 60_000);
 
-		it("a Stop pressed while the computer starts saves it and gives its reserved time back", async () => {
+		it("a Stop pressed while the computer starts saves it and settles its reserved time", async () => {
 			const { accountId: computer } = await account("Early", 1_000);
 			const fake = fakeOf(computer);
 			const provision = fake.provision.bind(fake);
@@ -519,7 +542,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			await alarm(computer);
 			expect(fake.running).toBe(false);
 			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", holds: 0, savedGeneration: 1 });
-			expect((await credits(computer)).reserved).toBe(0);
+			expect(await credits(computer)).toMatchObject({ reserved: 0, spent: unitCost("computer") });
 		});
 
 		it("a setup script that cannot be run does not throw away the filled computer", async () => {
