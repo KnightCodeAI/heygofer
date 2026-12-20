@@ -11,9 +11,9 @@ import {
 	mailHeaders,
 	mailConversationBot,
 	mailText,
-	recordBounce,
 	recordCorrespondent,
 	recordMailRoute,
+	recordReturnedMail,
 } from "./mail.ts";
 import type { ChannelLink, InboundMessage, StoredLink } from "./contract.ts";
 import { consumeLinkCode, linkFor, ROOM_TAKEN, slackInstaller, unlink } from "./linking.ts";
@@ -167,7 +167,7 @@ export async function receiveMail(
 	const from = addressOf(mail.from);
 	const headers = mailHeaders(mail.raw);
 	if (/^(mailer-daemon|postmaster)@/i.test(from) || /multipart\/report/i.test(headers.get("content-type") ?? "")) {
-		await database.account(accountId, (sql) => recordBounce(sql, accountId));
+		await database.account(accountId, (sql) => recordReturnedMail(sql, accountId, mail.raw));
 		return true;
 	}
 	const messageId = headers.get("message-id");
