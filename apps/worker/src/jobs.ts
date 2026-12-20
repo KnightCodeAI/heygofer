@@ -15,6 +15,8 @@ import {
 	rearmBot,
 	runNudges,
 	sendReply,
+	type DeletionConfig,
+	finishDeletion,
 } from "@heygofer/adapters";
 import type { JobHandlers } from "@heygofer/adapters/providers/jobs/graphile";
 import { getAction, isApproved } from "@heygofer/core/actions";
@@ -42,6 +44,7 @@ export function jobHandlers(
 	routines?: BotRoutinesConfig,
 	computers?: BotComputersConfig,
 	nudges?: BotNudgesConfig,
+	deletion?: DeletionConfig,
 ): JobHandlers {
 	return {
 		"no-op": async ({ note }) => {
@@ -101,6 +104,11 @@ export function jobHandlers(
 			if (await nudges.database.system("nudges: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("nudges");
 			await runNudges(nudges, accountId, botId);
 			record.ran("nudges");
+		},
+		"account-delete": async ({ accountId }) => {
+			if (!deletion) throw new Error("account-delete needs the deletion configuration");
+			await finishDeletion(deletion, accountId);
+			record.ran("account-delete");
 		},
 		"computer-alarm": async ({ computer }) => {
 			if (!computers) throw new Error("computer-alarm needs the computers");

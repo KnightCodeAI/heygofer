@@ -1,5 +1,11 @@
 export { markOnboarding, ONBOARDING, onboarding, readAccount, touch, updateAccount } from "./account.ts";
 export { readDoc, updateDoc, writeDoc } from "./docs.ts";
 export { AccountState, type BotFlags, type GroupFlags, type Profile, type Sidebar } from "./state.ts";
-export { ACCOUNT_TABLES, deleteAccountRows, type DeletionReport, markDeleted, revokeIntegrations } from "./deletion.ts";
+export {
+	ACCOUNT_TABLES,
+	closeAccount,
+	deleteAccountRows,
+	type DeletionReport,
+	revokeIntegrations,
+} from "./deletion.ts";
 export { listSecurityEvents, recordSecurityEvent } from "./audit.ts";

@@ -50,6 +50,16 @@ test.describe("the address a sign-in goes on to", () => {
 		await expect(page).toHaveURL(/\/settings\/usage$/);
 	});
 
+	test("says that the account is being deleted, after GitHub and after a passkey", async ({ page }) => {
+		await page.goto("/signin?error=closing");
+		await expect(page.getByRole("alert")).toContainText("This account is being deleted");
+		await page.goto("/signin?next=%2Fsettings%2Fusage");
+		await expect(page.getByRole("alert")).toHaveCount(0);
+		await page.route("**/auth/passkey", (route) => route.fulfill({ status: 409, json: { error: "closing" } }));
+		await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+		await expect(page.getByRole("alert")).toContainText("This account is being deleted");
+	});
+
 	for (const [reason, said] of [
 		["elsewhere", "already opens another HeyGofer account"],
 		["denied", "You cancelled"],

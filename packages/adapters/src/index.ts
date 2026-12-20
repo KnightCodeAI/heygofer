@@ -24,3 +24,4 @@ export {
 	type VoiceConfig,
 	VOICES,
 } from "./voice/index.ts";
+export { deleteAccount, type DeletionConfig, finishDeletion } from "./account/delete-account.ts";

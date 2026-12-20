@@ -1,8 +1,10 @@
+import { finishDeletion } from "@heygofer/adapters";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
 import { ACCOUNT_TABLES } from "@heygofer/core/account";
+import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { SearchHit } from "@heygofer/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, browser, openApiHarness } from "./support/api-harness.ts";
 import { testPasskey } from "./support/passkey.ts";
 
@@ -96,5 +98,54 @@ describe.skipIf(!testServerUrl)("account", () => {
 		expect(machines.get(accountId)?.calls).toContain(`destroy:${accountId}`);
 		expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [accountId])).rows).toEqual([]);
 		expect((await client.get("/api/account")).status).toBe(401);
+		expect(await queued(accountId)).toBe(0);
+	}, 60_000);
+
+	const queued = async (accountId: string) =>
+		(await harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`account-delete:${accountId}`])).rows.length;
+
+	it("finishes a deletion that stopped partway by itself, and lets nobody sign in to the account meanwhile", async () => {
+		const { client, accountId } = await accountWithBot(front, "Halfway");
+		const handle = `half${crypto.randomUUID().slice(0, 8)}`;
+		expect((await json<{ result: string }>(await client.post("/api/account/handle", { handle }))).result).toBe("ok");
+		const passkey = await testPasskey();
+		const { options } = await json<{ options: { challenge: string } }>(await client.post("/api/account/passkeys/options", {}));
+		await json(await client.post("/api/account/passkeys", { name: "Laptop", response: await passkey.register(options.challenge, harness.origin) }));
+		await harness.database.query("INSERT INTO computer_meta (account_id, computer, key, value) VALUES ($1, $1, 'state', 'stopped')", [accountId]);
+		const machine = machines.set(accountId, new FakeComputerProvider()).get(accountId)!;
+		const destroy = machine.destroy.bind(machine);
+		machine.destroy = () => Promise.reject(new Error("the computer service did not answer"));
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const exists = async () => (await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [accountId])).rows.length;
+		try {
+			expect((await client.post("/api/account/delete", { confirm: handle })).status).toBe(200);
+			expect((await client.get("/api/account")).status).toBe(401);
+			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
+			const again = browser(front);
+			const { challenge } = await json<{ challenge: string }>(await again.post("/auth/passkey/options", {}));
+			const refused = await again.post("/auth/passkey", await passkey.assert(challenge, harness.origin));
+			expect([refused.status, await refused.json()]).toEqual([409, { error: "closing" }]);
+
+			const { api, composition } = harness.processes[0]!;
+			const deletion = {
+				pool: composition.database.pool,
+				database: scopedDatabase(composition.database.pool),
+				storage: composition.storage,
+				jobs: composition.jobs,
+				runner: () => api.runner,
+				computer: (computer: string) => machines.get(computer)!,
+				stripe: composition.stripe,
+			};
+			await finishDeletion(deletion, accountId);
+			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
+			machine.destroy = destroy;
+			await finishDeletion(deletion, accountId);
+			expect(await exists()).toBe(0);
+			const { accountId: kept } = await accountWithBot(front, "Kept");
+			await finishDeletion(deletion, kept);
+			expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [kept])).rows).toHaveLength(1);
+		} finally {
+			logged.mockRestore();
+		}
 	}, 60_000);
 });

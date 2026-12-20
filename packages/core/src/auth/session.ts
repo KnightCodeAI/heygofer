@@ -1,6 +1,6 @@
 import type { SignedInDevice } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
-import { accountById } from "./accounts.ts";
+import { accountById, isDeleted } from "./accounts.ts";
 import { cookie, randomToken, sha256 } from "./util.ts";
 
 export const SESSION_COOKIE = "kb_session";
@@ -14,12 +14,20 @@ export type Principal = {
 	sessionId?: string;
 };
 
+export class AccountClosing extends Error {
+	constructor() {
+		super("this account is being deleted");
+		this.name = "AccountClosing";
+	}
+}
+
 export async function issueSession(
 	db: Database,
 	accountId: string,
 	client: Principal["client"] = "web",
 	userAgent?: string,
 ): Promise<string> {
+	if (await db.system("sign in: deleted?", (sql) => isDeleted(sql, accountId))) throw new AccountClosing();
 	return db.account(accountId, async (sql) => {
 		const account = await accountById(sql, accountId);
 		if (!account) throw new Error("no such account");

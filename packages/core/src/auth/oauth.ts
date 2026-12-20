@@ -8,7 +8,7 @@ import {
 	type Signups,
 	SignupsClosed,
 } from "./accounts.ts";
-import { issueSession, sessionCookie } from "./session.ts";
+import { AccountClosing, issueSession, sessionCookie } from "./session.ts";
 import { cookie, randomToken, safeNext } from "./util.ts";
 
 export type OAuthProvider = "github" | "google";
@@ -95,7 +95,7 @@ export async function startOAuth(
 }
 
 export type OAuthFailure =
-	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "signups_closed" | "elsewhere";
+	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "signups_closed" | "elsewhere" | "closing";
 
 function failed(reason: OAuthFailure, next = "/"): Redirect {
 	return {
@@ -260,7 +260,11 @@ export async function completeOAuth(
 	await identified?.(account.accountId, provider, identity.subject).catch((error: unknown) =>
 		console.error("sign-in: what comes with the identity", error),
 	);
-	const session = await issueSession(db, account.accountId, "web", callback.userAgent);
+	const session = await issueSession(db, account.accountId, "web", callback.userAgent).catch((error: unknown) => {
+		if (error instanceof AccountClosing) return undefined;
+		throw error;
+	});
+	if (!session) return refuse("closing");
 	await signedIn?.(account.accountId, provider, false).catch((error: unknown) => console.error("security log", error));
 	const handle = await db.account(account.accountId, (sql) => handleOf(sql, account.accountId));
 	const next = handle ? stored.next : `/handle?next=${encodeURIComponent(stored.next)}`;

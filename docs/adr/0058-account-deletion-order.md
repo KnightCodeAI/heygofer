@@ -1,7 +1,8 @@
 # 0058. Account deletion: tombstone, stop the bots, revoke, destroy, then delete rows
 
 - Status: accepted
-- Code: `apps/api/src/app.ts` (`deleteEverything`, `/hooks/stripe`), `apps/api/src/stop-bots.ts` (`stopAccountBots`), `packages/core/src/account/deletion.ts` (`markDeleted`, `revokeIntegrations`, `deleteAccountRows`),
+- Code: `packages/adapters/src/account/delete-account.ts` (`deleteAccount`, `finishDeletion`), `apps/api/src/app.ts`
+  (`/hooks/stripe`), `packages/core/src/account/deletion.ts` (`closeAccount`, `revokeIntegrations`, `deleteAccountRows`)
 
 ## Context
 
@@ -22,15 +23,20 @@ A failure stops before anything is lost, and running the deletion again finishes
 
 The order is fixed:
 
-1. `markDeleted` writes a tombstone in its own commit. Every job checks `isDeleted` before recreating anything, so the
-   account stays frozen from here on.
+1. `closeAccount` writes a tombstone and signs every device out, in its own commit. Every job checks `isDeleted` before
+   recreating anything, so the account stays frozen from here on.
 2. The account's bots are stopped; rows are deleted only once no bot of the account runs anywhere (the caller holds
    each bot's lease or found it free), so no run writes after its rows are gone.
 3. Integration connections (their registered events first), bank links and Stripe customers are revoked, and computers
    destroyed, while the credentials to do so still exist. A failure stops here, before anything is lost.
 4. Stored file bodies, then every account row.
 
-Running the deletion again after a failure finishes it.
+Running the deletion again after a failure finishes it. The `account-delete` job does that, every ten minutes until it
+is done. It is queued before the tombstone: queued after, a crash between the two would leave a closed account that
+nothing finishes. A job that finds no tombstone does nothing. Confirming the deletion answers that it is done also when
+the job has to finish it, since the person can do nothing more. Until it is done, a sign-in to the account is refused
+and says why (`AccountClosing`). Before, the person stayed signed in to an account whose bots never start, and only
+pressing Delete again finished it.
 
 Rejected: deleting rows first and cleaning outside resources from a log (credentials needed for revocation would be
 gone) and one transaction for everything (outside calls cannot roll back).
