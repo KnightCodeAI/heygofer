@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+const SIGN_OUT_WAIT_MS = 5_000;
+
 export interface Keychain {
 	isEncryptionAvailable(): boolean;
 	encryptString(text: string): Buffer;
@@ -42,6 +44,17 @@ export class BotsSession {
 
 	signOut(): void {
 		rmSync(this.#path, { force: true });
+	}
+
+	async end(): Promise<void> {
+		const token = this.#token();
+		this.signOut();
+		if (!token) return;
+		await this.#fetch(`${this.#origin}/auth/sign-out`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(SIGN_OUT_WAIT_MS),
+		}).catch((error: unknown) => console.error("sign-out: the server was not told", error));
 	}
 
 	async ticket(scope: "socket" | "screen" | "api"): Promise<{ ticket: string; expiresAt: number }> {

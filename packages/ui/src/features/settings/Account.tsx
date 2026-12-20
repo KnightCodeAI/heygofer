@@ -185,8 +185,8 @@ export function Account() {
 									if (file) void importData(file);
 								}}
 							/>
-							{web && (
-								<Button variant="secondary" onClick={() => void signOut()}>
+							{(web || desktop) && (
+								<Button variant="secondary" onClick={() => void (desktop ? desktop.signOut() : signOut())}>
 									Sign out
 								</Button>
 							)}

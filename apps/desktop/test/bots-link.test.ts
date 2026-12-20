@@ -301,8 +301,24 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 		authorization: "Bearer desktop-session",
 		body: JSON.stringify({ scope: "api" }),
 	});
-	bots.signOut();
+	const signingOut = bots.signOut();
 	expect(bots.status().signedIn).toBe(false);
+	await signingOut;
+	expect(calls.at(-1)).toMatchObject({
+		url: expect.stringMatching(/\/auth\/sign-out$/),
+		authorization: "Bearer desktop-session",
+	});
+
+	const deaf = new DesktopBots({
+		dir: root,
+		keychain,
+		openExternal: () => Promise.reject(new Error("no browser")),
+		showCode: () => undefined,
+		fetch: fakeFetch,
+	});
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	await expect(deaf.signIn()).rejects.toThrow("Your browser could not be opened.");
+	logged.mockRestore();
 });
 
 test("the computer link signs in with a socket ticket, asks once per session, then runs commands in the shell", async () => {

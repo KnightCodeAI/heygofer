@@ -344,7 +344,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 		return settled(outcome);
 	});
 	app.post("/auth/sign-out", async (c) => {
-		await revokeSession(routes.database, cookieOf(c, SESSION_COOKIE));
+		const bearer = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
+		await revokeSession(routes.database, bearer ?? cookieOf(c, SESSION_COOKIE));
 		c.header("set-cookie", CLEAR_SESSION_COOKIE);
 		return c.json({ ok: true });
 	});

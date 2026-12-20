@@ -15,7 +15,7 @@ import type { ScreenDeps } from "./screen/screen.ts";
 import { HOSTED_ORIGIN } from "./server.ts";
 import { BotsSession, type Keychain } from "./session.ts";
 
-const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+const SIGN_IN_TIMEOUT_MS = 60 * 60_000;
 
 export interface BotsStatus {
 	signedIn: boolean;
@@ -40,6 +40,7 @@ export class DesktopBots {
 	#pending: { state: string; resolve: (status: BotsStatus) => void; reject: (error: Error) => void } | undefined;
 	readonly #providerSignIns = new Map<string, ProviderSignIn>();
 	readonly #origin: string;
+	#leftFake = false;
 
 	constructor(input: {
 		dir: string;
@@ -64,7 +65,7 @@ export class DesktopBots {
 	}
 
 	status(): BotsStatus {
-		if (process.env.HEYGOFER_FAKE === "1") return { signedIn: true, origin: "fake" };
+		if (process.env.HEYGOFER_FAKE === "1") return { signedIn: !this.#leftFake, origin: "fake" };
 		const accountId =
 			this.#session.signedIn && existsSync(this.#accountFile) ? readFileSync(this.#accountFile, "utf8") : undefined;
 		return { signedIn: accountId !== undefined, ...(accountId ? { accountId } : {}), origin: this.#origin };
@@ -81,7 +82,12 @@ export class DesktopBots {
 				reject(new Error("the sign-in was not finished"));
 			}, SIGN_IN_TIMEOUT_MS).unref?.();
 		});
-		void this.#openExternal(`${this.#origin}/auth/desktop?state=${state}`);
+		this.#openExternal(`${this.#origin}/auth/desktop?state=${state}`).catch((error: unknown) => {
+			console.error("sign-in: the browser did not open", error);
+			if (this.#pending?.state !== state) return;
+			this.#pending.reject(new Error("Your browser could not be opened."));
+			this.#pending = undefined;
+		});
 		return done;
 	}
 
@@ -235,10 +241,12 @@ export class DesktopBots {
 	}
 	#computer: ComputerLink | undefined;
 
-	signOut(): void {
+	async signOut(): Promise<void> {
+		if (process.env.HEYGOFER_FAKE === "1") this.#leftFake = true;
 		if (this.#computer?.enabled) this.#computer.disable();
-		this.#session.signOut();
+		const ended = this.#session.end();
 		rmSync(this.#accountFile, { force: true });
+		await ended;
 	}
 }
 

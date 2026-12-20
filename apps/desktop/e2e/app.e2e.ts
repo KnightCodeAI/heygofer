@@ -59,6 +59,28 @@ test("offers the browser sign-in when signed out, and its sandbox reaches only t
 	expect(sandbox.scope).toContain("Unknown ticket scope");
 });
 
+test("signs out from Settings, back to the sign-in screen, where the browser can be opened again", async () => {
+	const app = await launch({ HEYGOFER_FAKE: "1" });
+	const page = await app.firstWindow();
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+	await app.evaluate(({ shell }) => {
+		const opened: string[] = [];
+		(globalThis as unknown as { opened: string[] }).opened = opened;
+		shell.openExternal = async (url: string) => void opened.push(url);
+	});
+	await page.keyboard.press("Control+k");
+	await page.keyboard.type("Settings: General");
+	await page.keyboard.press("Enter");
+	await page.getByRole("button", { name: "Sign out", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await page.getByRole("button", { name: "Open the browser again" }).click();
+	await expect(page.getByRole("button", { name: "Open the browser again" })).toBeVisible();
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	expect(await app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened.length)).toBe(2);
+	await page.screenshot({ path: join(appDir, "test-results", "signed-out.png") });
+});
+
 test("sends passkey steps to the browser instead of asking the window, whose origin no passkey belongs to", async () => {
 	const app = await launch({ HEYGOFER_FAKE: "1" });
 	const page = await app.firstWindow();
