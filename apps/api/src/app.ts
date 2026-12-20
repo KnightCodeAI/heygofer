@@ -382,7 +382,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 	app.post("/hooks/github", async (c) => {
 		const github = routes.routines.github;
 		const delivery = github
-			? await githubDelivery({ event: c.req.header("x-github-event") ?? "", signature: c.req.header("x-hub-signature-256") ?? "", raw: await c.req.text() }, github)
+			? await githubDelivery({ event: c.req.header("x-github-event") ?? "", signature: c.req.header("x-hub-signature-256") ?? "", delivery: c.req.header("x-github-delivery"), raw: await c.req.text() }, github)
 			: undefined;
 		if (!delivery) return c.json({ error: "unauthorized" }, 401);
 		if (delivery.kind === "installation") await routes.database.system("github: installation", (sql) => recordInstallation(sql, delivery));
@@ -418,7 +418,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 			routeKey: `${owner.accountId}:${owner.appId.toLowerCase()}:${delivery.slug}`,
 			title: await connectors.appEventTitle(owner.appId, delivery.slug),
 			text: asOutsideText(owner.appId, readableEvent(delivery.data)),
-			fields: { event: delivery.slug },
+			fields: { event: delivery.slug, delivery: c.req.header("webhook-id") },
 		};
 		await nudgeAppEvent(routes.nudges, owner.accountId, owner.appId.toLowerCase(), `${event.title}: ${readableEvent(delivery.data)}`.slice(0, 3_900)).catch((error: unknown) =>
 			console.error("app event: preparation", error),

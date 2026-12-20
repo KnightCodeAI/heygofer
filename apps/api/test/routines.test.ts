@@ -646,6 +646,19 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await started()).toBe(2);
 	}, 90_000);
 
+	it("runs a webhook each time it posts, the same body too, and two copies of one delivery once", async () => {
+		const { client, bot } = await owner("Pinged");
+		const routine = await create(client, bot.id, { name: "Ping", prompt: "Say ok.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		const { url } = (await (await client.post(`/api/routines/${routine.id}/webhook`, {})).json()) as { url: string };
+		const post = async (headers: Record<string, string> = {}) =>
+			(await (await fetch(url.replace(/^https?:\/\/[^/]+/, other), { method: "POST", headers, body: "{}" })).json()) as { fired?: number; error?: string };
+		expect([await post(), await post()]).toEqual([{ ok: true, fired: 1 }, { ok: true, fired: 1 }]);
+		expect(await runsOf(client, routine.id)).toHaveLength(2);
+		const copies = await Promise.all(Array.from({ length: 4 }, () => post({ "webhook-id": "msg_once" })));
+		expect(copies.map((copy) => copy.fired).sort()).toEqual([0, 0, 0, 1]);
+		expect(await runsOf(client, routine.id)).toHaveLength(3);
+	}, 60_000);
+
 	it("sends a test event through the saved routine's webhook, matching its type and filters", async () => {
 		const { client, bot } = await owner("Tested");
 		const routine = await create(client, bot.id, { name: "Orders", prompt: "Look at the order.", triggers: [{ kind: "webhook", eventType: "order.paid", filters: [{ path: "/order/region", equals: "eu" }] }], grant: noGrant });

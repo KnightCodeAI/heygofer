@@ -343,6 +343,7 @@ export class RoutineStore {
 	}
 
 	async ranDelivery(routineId: string, delivery: string): Promise<boolean> {
+		await this.#sql.query("SELECT 1 FROM routines WHERE id = $1 FOR UPDATE", [routineId]);
 		const { rows } = await this.#sql.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND delivery = $2", [
 			routineId,
 			delivery,

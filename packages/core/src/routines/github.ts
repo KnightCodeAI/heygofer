@@ -106,7 +106,7 @@ export type GithubDelivery =
 	| { kind: "none" };
 
 export async function githubDelivery(
-	input: { event: string; signature: string; raw: string },
+	input: { event: string; signature: string; raw: string; delivery?: string | undefined },
 	app: { webhookSecret: string | undefined; appId: string | undefined },
 ): Promise<GithubDelivery | undefined> {
 	if (!app.webhookSecret || !input.signature.startsWith("sha256=")) return undefined;
@@ -135,7 +135,13 @@ export async function githubDelivery(
 			routeKey: repo.toLowerCase(),
 			title,
 			text: asOutsideText("GitHub", text),
-			fields: { event: name, branch, user, installation: String(payload.installation?.id ?? "") },
+			fields: {
+				event: name,
+				branch,
+				user,
+				installation: String(payload.installation?.id ?? ""),
+				...(input.delivery ? { delivery: input.delivery } : {}),
+			},
 		},
 	};
 }

@@ -122,7 +122,7 @@ export async function routineInput(
 				args: { delivery: run.event.fields.delivery },
 			})
 		: run.event
-			? await digestOf({ tool: "event", title: run.event.title, target: "", args: { text: run.event.text } })
+			? crypto.randomUUID()
 			: run.test
 				? `test-${run.firedAt}`
 				: String(routine.nextRunAt ?? run.firedAt);
