@@ -20,7 +20,7 @@ interface SendResult {
 export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 	const url = `${config.apiUrl ?? "https://api.cloudflare.com/client/v4"}/accounts/${config.accountId}/email/sending/send`;
 	return {
-		async send(mail: OutgoingMail): Promise<{ messageId?: string }> {
+		async send(mail: OutgoingMail): Promise<{ messageId?: string; undelivered?: "bounced" | "suppressed" }> {
 			// The API gives each mail its own Message-ID and refuses one in `headers` (email.invalid); the threading
 			// headers, In-Reply-To and References, go as given.
 			const headers = Object.fromEntries(
@@ -61,8 +61,8 @@ export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 				throw new MailNotSent(said, later ? { waitMs: askedWait(response) } : {});
 			}
 			const { result } = (await response.json().catch(() => ({}))) as { result?: SendResult };
-			if (result?.permanent_bounces?.length || result?.suppressed_recipients?.length)
-				throw new MailNotSent(`the mail provider does not deliver to ${mail.to}: mail to it has bounced`);
+			if (result?.permanent_bounces?.length) return { undelivered: "bounced" };
+			if (result?.suppressed_recipients?.length) return { undelivered: "suppressed" };
 			const messageId = result?.message_id;
 			return typeof messageId === "string" ? { messageId } : {};
 		},

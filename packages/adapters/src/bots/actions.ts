@@ -143,12 +143,16 @@ function githubCommentAdapter(database: Database, app: GithubAppConfig, accountI
 		send: async (action) => {
 			const args = action.intent.args as { repo: string; number: number; body: string };
 			const owns = (installation: string) =>
-				database.account(
-					accountId,
-					async (sql) =>
-						(await sql.query("SELECT 1 FROM source_control_installations WHERE installation_id = $1", [installation]))
-							.rows.length > 0,
-				);
+				database
+					.account(
+						accountId,
+						async (sql) =>
+							(await sql.query("SELECT 1 FROM source_control_installations WHERE installation_id = $1", [installation]))
+								.rows.length > 0,
+					)
+					.catch((error: unknown) => {
+						throw new GitHubBusy("The repository's installation could not be checked.", { cause: error });
+					});
 			try {
 				await commentAsApp(app, args, owns);
 				return { ok: true, confirmed: true };

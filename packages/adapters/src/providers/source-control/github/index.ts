@@ -108,11 +108,14 @@ export async function commentAsApp(
 		});
 	const first = `${apiOf(app)}/repos/${input.repo}/issues/${input.number}/comments`;
 	let response = await post(first);
-	if (response.status === 307 || response.status === 308) {
+	const moved = () => response.status === 307 || response.status === 308;
+	if (moved()) {
+		await response.body?.cancel();
 		const renamed = new URL(response.headers.get("location") ?? "", first);
 		if (renamed.origin !== new URL(first).origin)
-			throw new GitHubRefused(`GitHub sent the comment to ${renamed.host}.`);
+			throw new GitHubRefused(`GitHub pointed the comment to ${renamed.host}, so nothing was posted.`);
 		response = await post(renamed);
+		if (moved()) throw new GitHubRefused("GitHub redirected the comment twice, so nothing was posted.");
 	}
 	if (response.status === 201) return;
 	if (response.status < 400)

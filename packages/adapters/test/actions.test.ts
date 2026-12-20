@@ -210,6 +210,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		let answer = 201;
 		let token = 201;
 		let elsewhere: string | undefined;
+		let again = false;
 		let said: object = { id: 1 };
 		const posts: string[] = [];
 		const INSTALLED: Record<string, number> = { "mine/app": 1, "work/app": 2, "stranger/app": 3 };
@@ -225,9 +226,9 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			if (request.method === "GET") return response.writeHead(200).end("[]");
 			if (answer === 0) return request.socket.destroy();
 			const here = request.url?.startsWith("/repos/");
-			if (answer === 303 || answer === 307)
+			if (answer === 303 || answer === 307 || answer === 308)
 				response.setHeader("location", `${elsewhere ?? ""}/repositories/7/issues/1/comments`);
-			response.writeHead(answer === 307 && !here ? 201 : answer).end(JSON.stringify(said));
+			response.writeHead(answer === 307 && !here && !again ? 201 : answer).end(JSON.stringify(said));
 		});
 		await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
 		const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -292,6 +293,13 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		elsewhere = "http://localhost:1";
 		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("failed");
 		elsewhere = undefined;
+		again = true;
+		for (answer of [307, 308]) {
+			posts.length = 0;
+			const twice = await recordAndDeliver(adapter, commentOnPr("mine/app"));
+			expect([await actionState(twice), posts.length]).toEqual(["failed", 2]);
+		}
+		again = false;
 		answer = 303;
 		posts.length = 0;
 		expect(await actionState(await recordAndDeliver(adapter, commentOnPr("mine/app")))).toBe("unknown");
@@ -319,6 +327,24 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
 		expect(await deliverAction(withNote, id)).toBe("unknown");
 		expect(told).toEqual(["unknown: GitHub failed while posting the comment (502)"]);
+		expect([await deliverAction(withNote, id), told.length]).toEqual(["unknown", 1]);
+
+		told.length = 0;
+		answers.push(() => Promise.reject(new Error("cut off")));
+		const orphan = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect([await deliverAction(withNote, orphan.id), told]).toEqual(["unknown", ["unknown: cut off"]]);
+
+		told.length = 0;
+		const died = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		await withSql((sql) =>
+			sql.query("UPDATE actions SET state = 'unknown', attempts = 1, sending_until = 1 WHERE id = $1", [died.id]),
+		);
+		expect([await deliverAction(withNote, died.id), told.length]).toEqual(["unknown", 1]);
+
+		told.length = 0;
+		answers.push(() => Promise.reject(new Error("cut off")));
+		const inCall = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect([await deliverAction(withNote, inCall.id, { answersCall: true }), told]).toEqual(["unknown", []]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

@@ -119,8 +119,18 @@ it("tells a mail that never went out from one that may have, and when to try it 
 	expect(await answered(400)).toEqual([true, undefined]);
 	expect(await answered(429, { "retry-after": "20" })).toEqual([true, 20_000]);
 	expect(await answered(409, {}, '{"success":false,"errors":[{"code":10206}]}')).toEqual([true, 5_000]);
-	const bounced = '{"success":true,"result":{"message_id":"<m>","permanent_bounces":["b@example.com"]}}';
-	expect(await answered(200, {}, bounced)).toEqual([true, undefined]);
+	for (const [list, undelivered] of [
+		["permanent_bounces", "bounced"],
+		["suppressed_recipients", "suppressed"],
+	] as const) {
+		const api = await emailApi(200, {}, `{"success":true,"result":{"message_id":"<m>","${list}":["b@example.com"]}}`);
+		const sender = cloudflareMail({ accountId: "cf-account", apiToken: "cf-token", apiUrl: api.url });
+		expect(await sender.send({ from: "a@x.dev", to: "b@example.com", subject: "Hi", text: "Hello" })).toEqual({
+			undelivered,
+		});
+		await new Promise((resolve) => server!.close(resolve));
+		server = undefined;
+	}
 	expect(await answered(502)).toEqual([false, undefined]);
 	const { url: closed } = await emailApi(200);
 	await new Promise((resolve) => server!.close(resolve));

@@ -255,9 +255,10 @@ export async function admitSend(
 }
 
 async function forgetSend(sql: Sql, accountId: string, recipient: string, at: number): Promise<void> {
+	await sql.query("SELECT 1 FROM mail_health WHERE account_id = $1 FOR UPDATE", [accountId]);
 	const { rowCount } = await sql.query(
-		"DELETE FROM mail_sends WHERE ctid = (SELECT ctid FROM mail_sends WHERE account_id = $1 AND recipient = $2 AND at = $3 LIMIT 1)",
-		[accountId, recipient.toLowerCase(), at],
+		"DELETE FROM mail_sends WHERE ctid = (SELECT ctid FROM mail_sends WHERE account_id = $1 AND day = $4 AND recipient = $2 AND at = $3 LIMIT 1)",
+		[accountId, recipient.toLowerCase(), at, day(at)],
 	);
 	if (rowCount) await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
 }
@@ -313,12 +314,20 @@ export async function sendMail(
 				}
 			: {}),
 	};
+	const recount = (change: (sql: Sql) => Promise<void>) =>
+		config.database
+			.account(input.accountId, change)
+			.catch((error: unknown) => console.error("mail: the count of sent mail is one off", error));
+	const forget = () => recount((sql) => forgetSend(sql, input.accountId, input.to, at));
 	try {
 		const sent = await config.sender.send(mail);
-		return { ok: true, messageId: (sent && sent.messageId) || id };
+		if (!sent || !sent.undelivered) return { ok: true, messageId: (sent && sent.messageId) || id };
+		if (sent.undelivered === "bounced") await recount((sql) => recordBounce(sql, input.accountId));
+		else await forget();
+		return { ok: false, error: `Mail to ${input.to} bounces, so it was not delivered.`, retryable: false };
 	} catch (error) {
 		if (!(error instanceof MailNotSent)) throw error;
-		await config.database.account(input.accountId, (sql) => forgetSend(sql, input.accountId, input.to, at));
+		await forget();
 		return {
 			ok: false,
 			error: error.message,
