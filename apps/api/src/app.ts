@@ -698,7 +698,10 @@ async function api(c: Context, routes: Routes, route: Route, handler: Handler<Ro
 	try {
 		return c.json(await handler(routes, principal, input));
 	} catch (error) {
-		if (error instanceof HttpError) return c.json({ error: error.code, message: error.message }, error.status as 400);
+		if (error instanceof HttpError) {
+			if (error.status >= 500) console.error("api", route.name, error.code, error.message);
+			return c.json({ error: error.code, message: error.message }, error.status as 400);
+		}
 		if (error instanceof BotError) return c.json({ error: error.code, message: error.message }, error.status as 400);
 		console.error("api", route.name, error);
 		return c.json({ error: "failed" }, 500);
