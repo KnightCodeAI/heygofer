@@ -128,7 +128,7 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 
 type PendingRoutine = { requestId: string; submission?: string; routineId: string; run: RoutineRunSpec };
 
-export type Fired = { ran: true } | { ran: false; why?: string };
+export type Fired = { ran: true } | { ran: false; why?: string; noted?: boolean };
 
 const RATE_WAIT_MS = 60_000;
 
@@ -150,7 +150,7 @@ async function missedLastTime(sql: Sql, accountId: string, store: RoutineStore, 
 	await addHostEntry(sql, accountId, routine.botId, {
 		kind: "event",
 		id: `event-${crypto.randomUUID()}`,
-		text: `Routine "${routine.name}" was due and did not run: ${why}. It has no later time, so it is over. Give it a new time to run it.`,
+		text: `Routine "${routine.name}" was due and did not run: ${why}. It has no later time, so it is over. To run it, turn it on again with a new time.`,
 		createdAt: Date.now(),
 	});
 	await publish(sql as never, { topic: topics.botCards(routine.botId) });
@@ -164,9 +164,11 @@ export async function fireRoutine(
 	attempt = 0,
 ): Promise<Fired> {
 	const fired = await config.database.account(accountId, (sql) => fireIn(sql, accountId, routine, run, attempt));
+	if (fired.ran || fired.noted) wakeBot(config.pool, config.runner(), accountId, routine.botId);
 	if (!fired.ran) return fired;
-	wakeBot(config.pool, config.runner(), accountId, routine.botId);
-	await rearmBot(config, accountId, routine.botId);
+	await rearmBot(config, accountId, routine.botId).catch((error: unknown) =>
+		console.error(`routine ${routine.id}: alarm after its run was queued`, error),
+	);
 	await routinesChanged(config.pool, accountId, routine.botId);
 	return fired;
 }
@@ -183,12 +185,12 @@ async function fireIn(
 	const store = new RoutineStore(sql, accountId, botId);
 	const due =
 		!run.test && !run.event && !run.after && routine.nextRunAt !== undefined && routine.nextRunAt <= routineNow();
-	const notRun = async (why: string, note?: () => Promise<unknown>): Promise<Fired> => {
-		const next = await store.skipRun(routine);
-		if (due && next === undefined && routine.triggers.every((trigger) => trigger.kind === "schedule"))
-			await missedLastTime(sql, accountId, store, routine, why);
-		else await note?.();
-		return { ran: false, why };
+	const notRun = async (why: string, note?: () => Promise<boolean>): Promise<Fired> => {
+		const over = due && (await store.skipRun(routine)) === undefined;
+		if (!over || routine.triggers.some((trigger) => trigger.kind !== "schedule"))
+			return { ran: false, why, noted: (await note?.()) ?? false };
+		await missedLastTime(sql, accountId, store, routine, why);
+		return { ran: false, why, noted: true };
 	};
 	const off = await offReason(sql, accountId, botId);
 	if (off) return notRun(off.why, off.lapsed ? () => noteLapsed(sql, accountId, botId, routine.name) : undefined);
@@ -380,7 +382,8 @@ export async function dispatchEvent(
 	let fired = 0;
 	let answered = 0;
 	let why: string | undefined;
-	const failures: { accountId: string; routineId: string; error: unknown }[] = [];
+	const failures: unknown[] = [];
+	const lost: EventLost[] = [];
 	for (const route of routes) {
 		try {
 			if (
@@ -396,33 +399,47 @@ export async function dispatchEvent(
 			else why ??= result.why;
 		} catch (error) {
 			console.error(`routine ${route.routineId}: ${event.kind} event`, error);
-			failures.push({ accountId: route.accountId, routineId: route.routineId, error });
+			failures.push(error);
+			if (error instanceof EventLost) lost.push(error);
 		}
 	}
-	if (failures.length && answered === 0) throw failures[0]!.error;
-	for (const { accountId, routineId } of failures)
-		await noteLostEvent(config.database, accountId, routineId, event.title).catch((error: unknown) =>
-			console.error(`routine ${routineId}: lost event note`, error),
-		);
+	const sentAgain = failures.length > 0 && answered === 0;
+	if (!sentAgain || event.kind === "github")
+		for (const { accountId, routine } of lost)
+			await noteLostEvent(config, accountId, routine, event.title).catch((error: unknown) =>
+				console.error(`routine ${routine.id}: lost event note`, error),
+			);
+	if (sentAgain) throw failures[0];
 	return { fired, ...(why ? { why } : {}) };
 }
 
-async function noteLostEvent(database: Database, accountId: string, routineId: string, title: string): Promise<void> {
-	await database.account(accountId, async (sql) => {
-		const { rows } = await sql.query<{ bot_id: string; name: string }>(
-			"SELECT bot_id, name FROM routines WHERE id = $1 AND active",
-			[routineId],
-		);
-		const routine = rows[0];
-		if (!routine) return;
-		await addHostEntry(sql, accountId, routine.bot_id, {
+class EventLost extends Error {
+	readonly accountId: string;
+	readonly routine: Routine;
+
+	constructor(accountId: string, routine: Routine, cause: unknown) {
+		super("the event's run was not recorded", { cause });
+		this.accountId = accountId;
+		this.routine = routine;
+	}
+}
+
+async function noteLostEvent(
+	config: BotRoutinesConfig,
+	accountId: string,
+	routine: Routine,
+	title: string,
+): Promise<void> {
+	await config.database.account(accountId, async (sql) => {
+		await addHostEntry(sql, accountId, routine.botId, {
 			kind: "event",
 			id: `event-${crypto.randomUUID()}`,
 			text: `Routine "${routine.name}" missed an event (${title.slice(0, 120)}): something failed on our side, and it is not sent again.`,
 			createdAt: Date.now(),
 		});
-		await publish(sql as never, { topic: topics.botCards(routine.bot_id) });
+		await publish(sql as never, { topic: topics.botCards(routine.botId) });
 	});
+	wakeBot(config.pool, config.runner(), accountId, routine.botId);
 }
 
 async function holdsInstallation(
@@ -458,6 +475,8 @@ export async function routineEvent(
 		startedBy: startedByOf(taken.event),
 		lateMs: 0,
 		event: taken.event,
+	}).catch((error: unknown) => {
+		throw new EventLost(accountId, taken.routine, error);
 	});
 }
 

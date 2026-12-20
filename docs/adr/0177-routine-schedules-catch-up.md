@@ -22,7 +22,11 @@ minute later. Watched pages are not read while the bot's routines are off.
 
 An event that reaches several routines goes on to the others when one fails. The sender then hears that it arrived and
 does not send it again, so the failed routine's chat says it missed one. When every routine fails, the sender hears the
-failure and sends the event again.
+failure; most then send the event again. GitHub does not, so its event is noted in that case too. Only a routine that
+matched and whose run was not recorded is noted: an account that never should have had the event hears nothing.
+
+A notice wakes its bot. The chat shows only what an open bot has put in its view, and most bots are closed, so a notice
+that is only stored would wait for the next message.
 
 ## Consequences
 

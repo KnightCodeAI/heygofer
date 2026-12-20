@@ -11,7 +11,7 @@ import type { Approval, ConversationView, Routine, Run } from "@heygofer/protoco
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, postMail, rawMail, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 const MAIL_SECRET = "test-inbound-mail-secret";
@@ -514,18 +514,43 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('TSHARED', $1, 'U1')", [accountId]);
 		const watching = await Promise.all(made.map(({ client, bot }) => create(client, bot.id, { name: "Watch", prompt: "Watch.", triggers: [{ kind: "slack", match: "any" }], grant: noGrant })));
 		const event = { kind: "slack" as const, routeKey: "TSHARED", title: "Slack message", text: "hello", fields: { type: "message", channel: "C1", user: "U2", text: "hello" } };
+		let count = 0;
+		const next = () => ({ ...event, fields: { ...event.fields, text: `hello ${++count}` } });
+		const missed = async ({ accountId, bot }: (typeof made)[number]) =>
+			(await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, bot.id))).filter((entry) => entry.kind === "event" && entry.text.startsWith('Routine "Watch" missed an event (Slack message)'));
 		for (const broken of made) {
 			const before = await Promise.all(made.map(({ client }, i) => runsOf(client, watching[i]!.id).then((runs) => runs.length)));
 			const perAccount = async (accountId: string) => {
 				if (accountId === broken.accountId) throw new Error("no such token");
 				return {};
 			};
-			expect(await dispatchEvent(routines, event, perAccount)).toMatchObject({ fired: 1 });
+			expect(await dispatchEvent(routines, next(), perAccount)).toMatchObject({ fired: 1 });
 			const after = await Promise.all(made.map(({ client }, i) => runsOf(client, watching[i]!.id).then((runs) => runs.length)));
 			expect(after.map((count, i) => count - before[i]!)).toEqual(made.map((one) => (one === broken ? 0 : 1)));
-			const told = await scopedDatabase(pool).account(broken.accountId, (sql) => hostEntries(sql, broken.bot.id));
-			expect(told.filter((entry) => entry.kind === "event" && entry.text.startsWith('Routine "Watch" missed an event (Slack message)'))).toHaveLength(1);
+			expect(await missed(broken)).toHaveLength(0);
+
+			let asked = 0;
+			const { database } = routines;
+			const losing = { ...routines, database: { ...database, account: (accountId, work) => (accountId === broken.accountId && ++asked === 2 ? Promise.reject(new Error("connection lost")) : database.account(accountId, work)) } as BotRoutinesConfig["database"] };
+			expect(await dispatchEvent(losing, next())).toMatchObject({ fired: 1 });
+			expect(await missed(broken)).toHaveLength(1);
 		}
+	}, 60_000);
+
+	it("puts a notice from an event in the chat of a bot nobody has open, once", async () => {
+		const { client, bot, accountId } = await owner("Closed");
+		const routine = await create(client, bot.id, { name: "Orders", prompt: "Look.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		await client.post(`/api/routines/${routine.id}/webhook`, {});
+		const route = (await harness.database.query<{ route_key: string }>("SELECT route_key FROM routine_triggers WHERE account_id = $1", [accountId])).rows[0]!.route_key;
+		await scopedDatabase(pool).account(accountId, (sql) => applyBilling(sql, accountId, [{ type: "plan", status: "lapsed", at: 10 }]));
+		const wake = vi.spyOn(routines.runner(), "wake");
+		const event = { kind: "webhook" as const, routeKey: route, title: "Webhook", text: "{}", fields: {} };
+		expect(await dispatchEvent(routines, event)).toMatchObject({ fired: 0, why: "your plan has lapsed, so routines are off" });
+		const shown = async () => (await harness.database.query("SELECT 1 FROM bot_frames WHERE bot_id = $1 AND frame::text LIKE '%Routine _\"Orders_\" did not run%'", [bot.id])).rows.length;
+		await expect.poll(shown, { timeout: 20_000 }).toBeGreaterThan(0);
+		await dispatchEvent(routines, event);
+		expect(wake).toHaveBeenCalledTimes(1);
+		wake.mockRestore();
 	}, 60_000);
 
 	it("lays out the account's scheduled runs for the calendar, across its bots, within six weeks at most", async () => {
