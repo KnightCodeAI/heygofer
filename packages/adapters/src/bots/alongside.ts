@@ -18,7 +18,14 @@ const RECENT = 8;
 
 export type AlongsideInput = Extract<BotInput, { kind: "alongside" }>;
 
-type Running = { requestId: string; routineId: string; name: string; submissionId?: number; conversationId?: string };
+type Running = {
+	requestId: string;
+	routineId: string;
+	name: string;
+	startedAt?: number;
+	submissionId?: number;
+	conversationId?: string;
+};
 
 const runningBeside = async (sql: Sql, botId: string): Promise<Running | undefined> =>
 	(JSON.parse((await meta(sql, botId, ALONGSIDE)) || "null") as Running | null) ?? undefined;
@@ -94,6 +101,7 @@ export async function startAlongside(
 		requestId: input.requestId,
 		routineId: input.routineId,
 		name: input.name,
+		startedAt: (kept && begun?.startedAt) || Date.now(),
 		conversationId: String(conversation.id),
 	};
 	if (!kept)
@@ -113,7 +121,7 @@ export async function startAlongside(
 				botId,
 				String(submission.id),
 				input.grant ? JSON.stringify(input.grant) : null,
-				Date.now(),
+				running.startedAt!,
 			],
 		);
 		await setMeta(
@@ -133,10 +141,10 @@ export async function startAlongside(
 			messages: [],
 		} satisfies RoutineRunEntry);
 	});
-	await cardsChanged(config.pool, botId);
 	void settle(config, bot, { ...running, submissionId: Number(submission.id) }).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat`, error),
 	);
+	await cardsChanged(config.pool, botId);
 }
 
 const STATUS_POLL_MS = 2_000;

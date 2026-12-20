@@ -254,6 +254,13 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			END $$;
 			CREATE TRIGGER fail_first_start BEFORE INSERT ON run_inputs FOR EACH ROW EXECUTE FUNCTION fail_first_start();`);
 		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const ask = pg.Pool.prototype.query as (...args: unknown[]) => Promise<unknown>;
+		let refused = 0;
+		const notify = vi.spyOn(pg.Pool.prototype, "query").mockImplementation(async function (this: pg.Pool, ...args: unknown[]) {
+			if (String(args[1]).includes(`bot-cards:${bot.id}`) && (await harness.database.query("SELECT 1 FROM run_inputs WHERE request_id LIKE $1", [`routine:${routine.id}:%`])).rowCount && refused++ === 0)
+				throw new Error("the notice was not sent");
+			return ask.apply(this, args);
+		} as never);
 		try {
 			const socket = await uiSocket(front, await socketTicket(client));
 			socket.send({ type: "subscribe", botId: bot.id });
@@ -263,10 +270,12 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await fireDue(routines, accountId, bot.id);
 			await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
 			expect(Number((await harness.database.query<{ n: string }>("SELECT last_value AS n FROM beside_tries")).rows[0]!.n)).toBeGreaterThan(1);
+			expect(refused).toBeGreaterThan(0);
 			const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { user: string }[] };
 			expect(requests.filter((request) => request.user.startsWith('Routine "Fare check" is running now'))).toHaveLength(1);
 			socket.ws.close();
 		} finally {
+			notify.mockRestore();
 			logged.mockRestore();
 			await harness.database.query("DROP TRIGGER fail_first_start ON run_inputs; DROP FUNCTION fail_first_start; DROP SEQUENCE beside_tries");
 		}
