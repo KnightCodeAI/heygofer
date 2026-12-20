@@ -1,4 +1,4 @@
-# 0240. The Google and GitHub sign-in cookie holds a secret, and the state is its hash
+# 0241. The Google and GitHub sign-in cookie holds a secret, and the state is its hash
 
 - Status: accepted
 - Code: `packages/core/src/auth/oauth.ts` (`startOAuth`, `completeOAuth`, `stateOf`)
@@ -20,6 +20,10 @@ The secret is not stored: `oauth_states` holds the state, from which it cannot b
 
 The cookie lives an hour and the stored state ten minutes. With the same life, the cookie went first, and the person
 lost where they were going along with it; now a sign-in that took too long still knows.
+
+A callback whose cookie does not match deletes the stored state, and leaves the cookie. Otherwise somebody could start
+a sign-in, have another person approve it, read the code from that person's callback address, and finish it themselves.
+A leaked address can now cancel a sign-in and never finish one. With two tabs, the last one started works.
 
 ## Consequences
 

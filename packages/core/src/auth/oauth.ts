@@ -16,7 +16,7 @@ export type OAuthProvider = "github" | "google";
 const STATE_COOKIE = "kb_oauth";
 const STATE_TTL_MS = 10 * 60 * 1000;
 const COOKIE_SECONDS = 60 * 60;
-const ABANDONED_MS = 24 * 60 * 60 * 1000;
+const ABANDONED_MS = COOKIE_SECONDS * 1000;
 const PROVIDER_WAIT_MS = 15_000;
 
 export interface OAuthConfig {
@@ -129,6 +129,7 @@ interface ProviderIdentity {
 	emailVerified: boolean;
 	emailUnread?: "unreachable" | "email" | undefined;
 	name?: string | undefined;
+	login?: string | undefined;
 }
 
 const NO_TOKEN = new Map<string, "state" | "unverified">([
@@ -210,6 +211,7 @@ async function readIdentity(
 		emailVerified: primary?.verified === true,
 		emailUnread: read ? undefined : !emails || emails.busy ? "unreachable" : "email",
 		name: typeof profile.name === "string" ? profile.name : String(profile.login ?? ""),
+		login: typeof profile.login === "string" ? profile.login : undefined,
 	};
 }
 
@@ -228,12 +230,20 @@ export async function completeOAuth(
 	config: OAuthConfig,
 	callback: OAuthCallback,
 	signedIn?: (accountId: string, provider: OAuthProvider, linked: boolean) => Promise<void>,
-	identified?: (accountId: string, provider: OAuthProvider, subject: string) => Promise<void>,
+	identified?: (
+		accountId: string,
+		who: Pick<ProviderIdentity, "subject" | "login">,
+		provider: OAuthProvider,
+	) => Promise<void>,
 ): Promise<Redirect> {
 	const provider = callback.provider as OAuthProvider;
 	if (provider !== "github" && provider !== "google") return failed("provider");
 	const { state, code, stateCookie: verifier } = callback;
-	if (!state || !verifier || !(await safeEqual(await stateOf(verifier), state))) return failed("state");
+	if (!state) return failed("state");
+	if (!verifier || !(await safeEqual(await stateOf(verifier), state))) {
+		await db.system("cancel sign-in", (sql) => sql.query("DELETE FROM oauth_states WHERE state = $1", [state]));
+		return { ...failed("state"), cookies: [] };
+	}
 	const { rows } = await db.system("finish sign-in", (sql) =>
 		sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
 			"DELETE FROM oauth_states WHERE state = $1 AND provider = $2 RETURNING next, created_at, link_account_id",
@@ -259,7 +269,7 @@ export async function completeOAuth(
 	const identity = await readIdentity(config, provider, code, verifier);
 	if (typeof identity === "string") return refuse(identity);
 	const comesWith = async (accountId: string) =>
-		identified?.(accountId, provider, identity.subject).catch((error: unknown) =>
+		identified?.(accountId, identity, provider).catch((error: unknown) =>
 			console.error("sign-in: what comes with the identity", error),
 		);
 

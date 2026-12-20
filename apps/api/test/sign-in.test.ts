@@ -227,8 +227,16 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		const named = browser(guarded);
 		await started(named);
 		expect((await named.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=state");
+		expect((await victim.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=state");
+		expect((await victim.get("/api/account")).status).toBe(401);
 
-		expect((await victim.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/handle?next=%2F");
+		const first = await started(victim);
+		const lateTab = await consentAtGitHub(first.start);
+		const second = await started(victim);
+		const lastTab = await consentAtGitHub(second.start);
+		challenges.set(lastTab.searchParams.get("code")!, second.challenge);
+		expect((await victim.get(`${lateTab.pathname}${lateTab.search}`)).headers.get("location")).toBe("/signin?error=state");
+		expect((await victim.get(`${lastTab.pathname}${lastTab.search}`)).headers.get("location")).toBe("/handle?next=%2F");
 		expect((await victim.get("/api/account")).status).toBe(200);
 	});
 

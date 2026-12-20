@@ -84,7 +84,7 @@ import { migrationsAtHead } from "@heygofer/db";
 import type pg from "pg";
 import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
-import { claimInstallations } from "./routes/github.ts";
+import { claimInstallation } from "./routes/github.ts";
 import { appToolsChanged, type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
 import { refusal } from "./routes/refusal.ts";
 
@@ -254,7 +254,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 						const name = signedInWith === "github" ? "GitHub" : "Google";
 						return routes.signedIn(accountId, linked ? `Linked ${name} sign-in to your account` : `Signed in on the web with ${name}`);
 					},
-					(accountId, signedInWith, subject) => (signedInWith === "github" ? claimInstallations(routes.database, routes.githubRoutes.app, accountId, subject) : Promise.resolve()),
+					(accountId, { subject, login }, signedInWith) =>
+						signedInWith === "github" && login ? claimInstallation(routes.database, routes.githubRoutes.app, accountId, { id: subject, login }) : Promise.resolve(),
 				),
 			);
 		});

@@ -14,7 +14,7 @@ describe.skipIf(!testServerUrl)("GitHub App installations", () => {
 	const asked: string[] = [];
 	let owner = "";
 	let down = false;
-	let others = false;
+	let renamed = false;
 
 	const githubUserId = async () => {
 		const probe = browser(base);
@@ -32,9 +32,10 @@ describe.skipIf(!testServerUrl)("GitHub App installations", () => {
 		appApi = createServer((request, response) => {
 			const answer = (body: unknown) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
 			asked.push(request.url ?? "");
-			if (down && request.url?.startsWith("/app/installations?")) return response.writeHead(502).end();
-			if (others && request.url?.startsWith("/app/installations?") && request.url.endsWith("&page=1")) return answer(Array.from({ length: 100 }, (_, i) => ({ id: i + 1, account: { id: 1, type: "User" } })));
-			if (request.url?.startsWith("/app/installations?")) return answer([{ id: 9001, account: { id: Number(owner), type: "User", login: "ada-test" } }, { id: 9002, account: { id: 1, type: "User" } }]);
+			if (request.url === "/users/ada-test/installation") {
+				if (down) return response.writeHead(502).end();
+				return answer({ id: renamed ? 9002 : 9001, account: { id: renamed ? 1 : Number(owner), type: "User", login: "ada-test" } });
+			}
 			if (request.url === "/app/installations/9001") return answer({ id: 9001, account: { login: "ada-test", type: "User", avatar_url: "" }, repository_selection: "all", html_url: "https://github.com/settings/installations/9001" });
 			if (request.url === "/app") return answer({ html_url: "https://github.com/apps/knightcode-bots" });
 			answer({});
@@ -62,7 +63,7 @@ describe.skipIf(!testServerUrl)("GitHub App installations", () => {
 		asked.length = 0;
 		const settings = await json<GitHubSettings>(await client.get("/api/settings/github"));
 		expect(settings).toMatchObject({ githubLinked: true, installations: [expect.objectContaining({ id: "9001" })] });
-		expect(asked.filter((url) => url.startsWith("/app/installations?"))).toEqual([]);
+		expect(asked.filter((url) => url.startsWith("/users/"))).toEqual([]);
 		await harness.database.query("DELETE FROM source_control_installations WHERE account_id = $1", [accountId]);
 		await client.get("/api/settings/github");
 		expect(await installed(accountId)).toEqual([]);
@@ -79,16 +80,19 @@ describe.skipIf(!testServerUrl)("GitHub App installations", () => {
 		expect(await signInWithGitHub(browser(base))).toBe("/handle?next=%2F");
 		expect(await installed(id)).toEqual(["9001"]);
 	});
-	it("finds an installation past the first hundred, and claims it when a link whose list failed is made again", async () => {
+	it("claims an installation when a link whose lookup failed is made again, and never one of somebody who has the login now", async () => {
 		await harness.database.query("DELETE FROM identities WHERE provider = 'github'");
 		await harness.database.query("DELETE FROM source_control_installations");
 		const client = browser(base);
 		const { accountId } = await json<{ accountId: string }>(await client.post("/__dev/session", { email: `${crypto.randomUUID()}@example.com` }));
-		others = true;
 		down = true;
 		expect(await linkGitHub(client)).toBe("/settings/account");
 		expect(await installed(accountId)).toEqual([]);
 		down = false;
+		renamed = true;
+		expect(await linkGitHub(client)).toBe("/settings/account");
+		expect(await installed(accountId)).toEqual([]);
+		renamed = false;
 		expect(await linkGitHub(client)).toBe("/settings/account");
 		expect(await installed(accountId)).toEqual(["9001"]);
 	});
