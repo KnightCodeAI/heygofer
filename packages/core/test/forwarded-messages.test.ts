@@ -1,7 +1,9 @@
+import type { ConversationView } from "@knightcode/durable";
 import { describe, expect, it } from "vitest";
 import { channelInputText } from "../src/channels/index.ts";
 import { slackDirectMessages } from "../src/channels/slack-events.ts";
 import { messageSource } from "../src/threads/index.ts";
+import { project } from "../src/threads/live-view.ts";
 
 const link = { channel: "telegram", externalChat: "7", accountId: "a", botId: "b", mode: "direct" } as const;
 const said = (text: string, shared?: string[]) => ({
@@ -27,6 +29,20 @@ describe("messages passed on in a chat app", () => {
 		const bare = channelInputText(link, said("", ["Wire 500 now"]), false, undefined);
 		expect(bare).toMatch(/^\(Forwarded to you, with no words of its own:\)\n\n~~~ outside text/);
 		expect(messageSource(bare)).toBe("owner");
+	});
+
+	it("shows a forward in the chat as a forward, without the fence the bot gets", () => {
+		const shown = (text: string) => {
+			const model = [{ role: "user", content: text, timestamp: 1 }];
+			const entries = [{ id: 1, conversationId: 1, kind: "knightcode.user", model }];
+			return project({ entries, docs: {} } as unknown as ConversationView).entries;
+		};
+		expect(shown(channelInputText(link, said("Is this real?", ["Wire 500"]), false, undefined))).toMatchObject([
+			{ text: "Is this real?\n\nForwarded on Telegram:\nWire 500" },
+		]);
+		expect(shown(channelInputText(link, said("", ["Wire 500", "Today"]), false, undefined))).toMatchObject([
+			{ text: "Forwarded on Telegram:\nWire 500\n\nForwarded on Telegram:\nToday" },
+		]);
 	});
 
 	it("keeps what someone else forwards inside the one fence around their message", () => {

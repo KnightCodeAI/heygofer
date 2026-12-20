@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Code: `packages/core/src/channels/contract.ts` (`InboundMessage.shared`), `packages/core/src/channels/replies.ts`
-  (`channelInputText`), `packages/adapters/src/bots/channels.ts` (`channelToBot`)
+  (`channelInputText`), `packages/core/src/threads/live-view.ts` (`withForwards`), `packages/adapters/src/bots/channels.ts`
+  (`channelToBot`)
 
 ## Context
 
