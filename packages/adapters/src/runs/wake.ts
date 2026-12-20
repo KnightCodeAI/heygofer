@@ -11,7 +11,7 @@ import {
 	UserEntry,
 	type UserInput,
 } from "@knightcode/durable";
-import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
+import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
@@ -147,14 +147,24 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const paused = await inAccount(pool, bot.accountId, (db) => isPaused(db as Sql, bot.accountId, bot.botId));
 	let taken = 0;
 	const held: QueuedWords[] = [];
-	for (const row of rows) {
-		const input = JSON.parse(row.input) as BotInput;
+	const inputs = rows.map((row) => ({ row, input: JSON.parse(row.input) as BotInput }));
+	const dropped = new Map(
+		inputs.flatMap(({ input }) =>
+			input.kind === "stop" ? (input.queued ?? []).filter(isHeld).map((one) => [one.id, one] as const) : [],
+		),
+	);
+	for (const { row, input } of inputs) {
+		const gone = dropped.get(row.id);
+		if (gone) {
+			held.push(gone);
+			continue;
+		}
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
-			const queued = input.queued ?? (await noteQueued(pool, bot, root.id, input.requestId));
+			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0));
 			await root.abort(context);
 			await hooks?.stopped?.(bot);
-			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), held.splice(0));
+			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") await root.reset(undefined, context);
 		else if (input.kind === "retry")
@@ -185,23 +195,30 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 
 type QueuedWords = { id: string; words: string; submission?: SubmissionId };
 
+const isHeld = (one: QueuedWords) => one.submission === undefined;
+
 async function noteQueued(
 	pool: pg.Pool,
 	bot: RunningBot,
 	rootId: ConversationId,
-	stopId: string,
+	stop: Extract<BotInput, { kind: "stop" }>,
+	held: readonly QueuedWords[],
 ): Promise<QueuedWords[]> {
 	const items = (await bot.harness.snapshot(InboxDoc, rootId, context))?.items ?? [];
-	const queued = items.flatMap((item) => {
+	const waiting = items.flatMap((item) => {
 		const sentAs = item.mode === "write" ? undefined : (item.entry?.data as { sentAs?: unknown } | undefined)?.sentAs;
 		if (item.mode === "write" || typeof sentAs !== "string") return [];
 		const words = typedWords(item.content as UserInput);
 		return words === undefined ? [] : [{ id: sentAs, words, submission: item.id }];
 	});
-	const stop: BotInput = { kind: "stop", requestId: stopId, queued };
-	await inAccount(pool, bot.accountId, (db) =>
-		db.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [JSON.stringify(stop), stopId]),
-	);
+	const queued = [
+		...new Map([...(stop.queued ?? []), ...waiting, ...held].map((one) => [one.submission ?? one.id, one])).values(),
+	];
+	await inAccount(pool, bot.accountId, async (db) => {
+		await assertLeaseHeld(db, bot.lease);
+		const noted: BotInput = { ...stop, queued };
+		await db.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [JSON.stringify(noted), stop.requestId]);
+	});
 	return queued;
 }
 
@@ -216,12 +233,13 @@ async function neverPlaced(bot: RunningBot, queued: readonly QueuedWords[]): Pro
 
 async function sayUnread(
 	pool: pg.Pool,
-	{ accountId, botId }: RunningBot,
+	{ accountId, botId, lease }: RunningBot,
 	stopId: string,
 	withdrawn: readonly QueuedWords[],
 	held: readonly QueuedWords[],
 ): Promise<void> {
 	const said = await inAccount(pool, accountId, async (db) => {
+		await assertLeaseHeld(db, lease);
 		const { rows } = await db.query<{ id: string }>(
 			"DELETE FROM bot_inputs WHERE bot_id = $1 AND id = ANY($2) RETURNING id",
 			[botId, [stopId, ...held.map((one) => one.id)]],
