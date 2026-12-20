@@ -147,7 +147,7 @@ export async function capNotice(
 	state: CapState,
 	what: string,
 ): Promise<boolean> {
-	const id = `cap-${state.id}-${state.resetsAt}`.replace(/[^\w:-]/g, "-");
+	const id = `cap-${botId}-${state.id}-${state.resetsAt}`.replace(/[^\w:-]/g, "-");
 	if (await hostEntry(sql, botId, id)) return false;
 	const name = (await new SettingsStore(sql, accountId, botId).read()).name;
 	const stops = (await new AccountState(sql, accountId).profile()).usageCaps?.stops === "everything";

@@ -9,5 +9,5 @@ export interface OutgoingMail {
 }
 
 export interface MailSender {
-	send(mail: OutgoingMail): Promise<{ messageId?: string } | void>;
+	send(mail: OutgoingMail): Promise<{ messageId?: string; undelivered?: "bounced" | "suppressed" } | void>;
 }

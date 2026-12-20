@@ -104,7 +104,7 @@ export interface AppDependencies {
 		signedIn(accountId: string, text: string): Promise<void>;
 		sendMail?: SendMail;
 		routines: {
-			dispatch(event: TriggerEvent, perAccount?: (accountId: string) => Promise<Record<string, string | undefined>>): Promise<number>;
+			dispatch(event: TriggerEvent, perAccount?: (accountId: string) => Promise<Record<string, string | undefined>>): Promise<{ fired: number; why?: string }>;
 			slackNames(event: TriggerEvent): (accountId: string) => Promise<Record<string, string | undefined>>;
 			github?: { webhookSecret: string | undefined; appId: string };
 			appEventsSecret?: string;
@@ -378,7 +378,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 		await slackDirect(channels.routing, slackDirectMessages(body, channels.slackDownload));
 		for (const message of slackChannelMessages(body, channels.slackDownload)) await slackChannelPost(channels.routing, message);
 		const event = slackEvent(body);
-		return c.json({ ok: true, fired: event ? await routes.routines.dispatch(event, routes.routines.slackNames(event)) : 0 });
+		return c.json({ ok: true, fired: event ? (await routes.routines.dispatch(event, routes.routines.slackNames(event))).fired : 0 });
 	});
 	app.post("/hooks/github", async (c) => {
 		const github = routes.routines.github;
@@ -387,7 +387,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 			: undefined;
 		if (!delivery) return c.json({ error: "unauthorized" }, 401);
 		if (delivery.kind === "installation") await routes.database.system("github: installation", (sql) => recordInstallation(sql, delivery));
-		return c.json({ ok: true, fired: delivery.kind === "event" ? await routes.routines.dispatch(delivery.event) : 0 });
+		return c.json({ ok: true, fired: delivery.kind === "event" ? (await routes.routines.dispatch(delivery.event)).fired : 0 });
 	});
 	app.post("/hooks/composio", async (c) => {
 		const delivery = await appDelivery(
@@ -424,7 +424,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 		await nudgeAppEvent(routes.nudges, owner.accountId, owner.appId.toLowerCase(), `${event.title}: ${readableEvent(delivery.data)}`.slice(0, 3_900)).catch((error: unknown) =>
 			console.error("app event: preparation", error),
 		);
-		return c.json({ ok: true, fired: await routes.routines.dispatch(event) });
+		return c.json({ ok: true, fired: (await routes.routines.dispatch(event)).fired });
 	});
 	app.get("/feeds/routines/:file", async (c) => {
 		const token = /^([A-Za-z0-9_-]{16,64})\.ics$/.exec(c.req.param("file"))?.[1];
@@ -451,8 +451,8 @@ function mountHooks(app: Hono, routes: Routes): void {
 			}),
 		);
 		if (!event) return c.json({ error: "unauthorized" }, 401);
-		const fired = await routes.routines.dispatch(event);
-		const ignored = fired === 0 ? await webhookIgnored(routes.database, event) : undefined;
+		const { fired, why } = await routes.routines.dispatch(event);
+		const ignored = fired > 0 ? undefined : why ? "Not run: the routine could not start." : await webhookIgnored(routes.database, event);
 		return c.json({ ok: true, fired, ...(ignored ? { ignored } : {}) });
 	});
 	app.post("/hooks/stripe", async (c) => {
