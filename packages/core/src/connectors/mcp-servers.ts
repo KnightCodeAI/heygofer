@@ -118,8 +118,20 @@ export function describeFailure(error: unknown): string {
 	)
 		return "This server does not register apps by itself. Add a client ID from its developer settings.";
 	if (error instanceof SyntaxError) return "The server's answer was not MCP. Check the address.";
-	if (error instanceof TypeError) return "The server could not be reached, or it cut the connection.";
+	if ((error as { code?: unknown }).code === "ERR_INVALID_URL") return "The server gave an address that is not valid.";
+	if (error instanceof TypeError && /^(fetch failed|terminated)$/.test(message))
+		return "The server could not be reached, or it cut the connection.";
+	if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError) {
+		console.error("app server: the check failed on our side", error);
+		return "Something failed on our side while talking to the server. Try again.";
+	}
 	return message.slice(0, 300);
+}
+
+function fromDatabase(error: unknown): boolean {
+	for (let at: unknown = error; at instanceof Error; at = at.cause)
+		if (at.name === "DatabaseUnavailable" || (at as { severity?: unknown }).severity !== undefined) return true;
+	return false;
 }
 
 function readDocument(text: string, readYaml: (text: string) => unknown): unknown {
@@ -550,6 +562,7 @@ export class McpServers {
 			}
 			health = { status: "ok", checkedAt: Date.now(), toolCount: tools.length };
 		} catch (error) {
+			if (fromDatabase(error)) throw error;
 			const signin =
 				error instanceof SignInNeeded ||
 				error instanceof McpAuthRequiredError ||
@@ -626,6 +639,7 @@ export class McpServers {
 			else if (config.health?.failures) await this.#patch(id, { health: { ...config.health, failures: 0 } });
 			return answered;
 		} catch (error) {
+			if (fromDatabase(error)) throw error;
 			const signin =
 				error instanceof SignInNeeded ||
 				error instanceof McpAuthRequiredError ||

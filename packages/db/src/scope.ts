@@ -2,6 +2,8 @@ import type pg from "pg";
 
 export type ScopedClient = Pick<pg.PoolClient, "query">;
 
+type Ask = (...args: unknown[]) => Promise<unknown>;
+
 export class DatabaseUnavailable extends Error {
 	constructor(cause: unknown) {
 		super(`the database did not answer: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
@@ -13,6 +15,7 @@ export async function answered<T>(asked: Promise<T>): Promise<T> {
 	try {
 		return await asked;
 	} catch (error) {
+		if (error instanceof DatabaseUnavailable) throw error;
 		if (error instanceof Error && (error as { severity?: unknown }).severity !== undefined) throw error;
 		throw new DatabaseUnavailable(error);
 	}
@@ -39,8 +42,11 @@ async function inTransaction<T>(
 	try {
 		await answered(client.query("BEGIN"));
 		// set_config(..., true) is SET LOCAL with a bound value: it ends with the transaction.
-		for (const [name, value] of settings) await client.query("SELECT set_config($1, $2, true)", [name, value]);
-		const result = await work(client);
+		const asked = {
+			query: (...args: unknown[]) => answered((client.query as Ask)(...args)),
+		} as unknown as ScopedClient;
+		for (const [name, value] of settings) await asked.query("SELECT set_config($1, $2, true)", [name, value]);
+		const result = await work(asked);
 		await answered(client.query("COMMIT"));
 		return result;
 	} catch (error) {
