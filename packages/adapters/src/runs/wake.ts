@@ -4,7 +4,8 @@ import {
 	type AgentChange,
 	ConversationBusy,
 	InboxDoc,
-	type InboxItem,
+	type ConversationId,
+	type SubmissionId,
 	type InputEntry,
 	LiveDoc,
 	UserEntry,
@@ -33,8 +34,9 @@ export type BotInput =
 			entry?: InputEntry;
 			routine?: RoutineStart;
 			handover?: string;
+			typed?: true;
 	  }
-	| { kind: "stop"; requestId: string }
+	| { kind: "stop"; requestId: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -149,10 +151,10 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		const input = JSON.parse(row.input) as BotInput;
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
-			const queued = (await bot.harness.snapshot(InboxDoc, root.id, context))?.items ?? [];
+			const queued = input.queued ?? (await noteQueued(pool, bot, root.id, input.requestId));
 			await root.abort(context);
 			await hooks?.stopped?.(bot);
-			await sayUnread(pool, bot, input.requestId, await withdrawn(bot, queued), held.splice(0));
+			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), held.splice(0));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") await root.reset(undefined, context);
 		else if (input.kind === "retry")
@@ -172,8 +174,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
 		else if (!(await submitInput(pool, bot, input, hooks))) {
-			const words = input.whenBusy === "followUp" && !input.entry ? typedWords(input.content) : undefined;
-			if (words !== undefined) held.push({ id: input.requestId, words });
+			if (input.typed) held.push({ id: input.requestId, words: typedWords(input.content) ?? "" });
 			continue;
 		}
 		taken++;
@@ -182,18 +183,35 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	return taken;
 }
 
-type QueuedWords = { id: string; words: string };
+type QueuedWords = { id: string; words: string; submission?: SubmissionId };
 
-async function withdrawn(bot: RunningBot, queued: readonly InboxItem[]): Promise<QueuedWords[]> {
-	const dropped: QueuedWords[] = [];
-	for (const item of queued) {
+async function noteQueued(
+	pool: pg.Pool,
+	bot: RunningBot,
+	rootId: ConversationId,
+	stopId: string,
+): Promise<QueuedWords[]> {
+	const items = (await bot.harness.snapshot(InboxDoc, rootId, context))?.items ?? [];
+	const queued = items.flatMap((item) => {
 		const sentAs = item.mode === "write" ? undefined : (item.entry?.data as { sentAs?: unknown } | undefined)?.sentAs;
-		if (item.mode === "write" || typeof sentAs !== "string") continue;
+		if (item.mode === "write" || typeof sentAs !== "string") return [];
 		const words = typedWords(item.content as UserInput);
-		const status = await (await bot.harness.submission(item.id, context))?.status(context);
-		if (words !== undefined && status?.status === "unanswered") dropped.push({ id: sentAs, words });
-	}
-	return dropped;
+		return words === undefined ? [] : [{ id: sentAs, words, submission: item.id }];
+	});
+	const stop: BotInput = { kind: "stop", requestId: stopId, queued };
+	await inAccount(pool, bot.accountId, (db) =>
+		db.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [JSON.stringify(stop), stopId]),
+	);
+	return queued;
+}
+
+async function neverPlaced(bot: RunningBot, queued: readonly QueuedWords[]): Promise<QueuedWords[]> {
+	const records = await Promise.all(
+		queued.map(async ({ submission }) =>
+			submission === undefined ? undefined : (await bot.harness.submission(submission, context))?.status(context),
+		),
+	);
+	return queued.filter((_, index) => records[index]?.status === "unanswered" && records[index].entry === undefined);
 }
 
 async function sayUnread(
@@ -205,12 +223,12 @@ async function sayUnread(
 ): Promise<void> {
 	const said = await inAccount(pool, accountId, async (db) => {
 		const { rows } = await db.query<{ id: string }>(
-			"DELETE FROM bot_inputs WHERE bot_id = $1 AND id = ANY($2) AND NOT EXISTS (SELECT 1 FROM channel_replies WHERE request_id = bot_inputs.id) RETURNING id",
-			[botId, held.map((one) => one.id)],
+			"DELETE FROM bot_inputs WHERE bot_id = $1 AND id = ANY($2) RETURNING id",
+			[botId, [stopId, ...held.map((one) => one.id)]],
 		);
 		const gone = new Set(rows.map((row) => row.id));
 		const unread = [...withdrawn, ...held.filter((one) => gone.has(one.id))];
-		if (unread.length === 0) return false;
+		if (unread.length === 0 || !gone.has(stopId)) return false;
 		const named = unread.slice(0, UNREAD_NAMED).map((one) => `“${previewLine(one.words, 80) || "a file"}”`);
 		const more = unread.length - named.length;
 		await addHostEntry(db as Sql, accountId, botId, {
