@@ -171,6 +171,11 @@ export const EntrySchema = Type.Union(
 				}),
 			),
 			botId: Opt(Type.With(Id, { description: "The speaking bot, in group chats." })),
+			sentAs: Opt(
+				Type.String({
+					description: "The request id the owner's message was sent with, so the app that sent it knows it arrived.",
+				}),
+			),
 			text: Type.String(),
 			createdAt: Time,
 			streaming: Opt(Type.Boolean()),

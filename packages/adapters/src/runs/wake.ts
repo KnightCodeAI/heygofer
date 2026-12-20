@@ -1,6 +1,13 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { Grant } from "@heygofer/protocol";
-import { type AgentChange, ConversationBusy, type InputEntry, LiveDoc, type UserInput } from "@knightcode/durable";
+import {
+	type AgentChange,
+	ConversationBusy,
+	type InputEntry,
+	LiveDoc,
+	UserEntry,
+	type UserInput,
+} from "@knightcode/durable";
 import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, type RoutineRunShown } from "@heygofer/core/threads";
@@ -54,13 +61,7 @@ export async function wakeRun(
 	input: BotInput,
 ): Promise<void> {
 	await inAccount(pool, accountId, (db) => queueInput(db, accountId, botId, input));
-	try {
-		await wakeBot(pool, runner, accountId, botId);
-	} catch (error) {
-		if (error instanceof AccountDeleted) return;
-		console.error(`bot ${botId}: could not take stored input ${input.requestId}`, error);
-		void wakeLater(pool, runner, accountId, botId);
-	}
+	wakeBot(pool, runner, accountId, botId);
 }
 
 const wakingLater = new WeakMap<BotRunner, Set<string>>();
@@ -98,25 +99,14 @@ export async function queueInput(
 	);
 }
 
-function takeAll(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string, opened?: () => void) {
-	return runner.wake(botId, accountId, (bot) => {
-		opened?.();
-		return takeInputs(pool, bot, runner.inputHooks);
-	});
-}
+const takeAll = (pool: pg.Pool, runner: BotRunner, accountId: string, botId: string) =>
+	runner.wake(botId, accountId, (bot) => takeInputs(pool, bot, runner.inputHooks));
 
-export async function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string): Promise<void> {
-	let isOpen = false;
-	await new Promise<void>((resolve, reject) => {
-		const opened = () => {
-			isOpen = true;
-			resolve();
-		};
-		takeAll(pool, runner, accountId, botId, opened).then(opened, (error: unknown) => {
-			if (!isOpen) return reject(error);
-			console.error(`bot ${botId}: could not take its stored inputs`, error);
-			void wakeLater(pool, runner, accountId, botId);
-		});
+export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, botId: string): void {
+	void takeAll(pool, runner, accountId, botId).catch((error: unknown) => {
+		if (error instanceof AccountDeleted) return;
+		console.error(`bot ${botId}: could not take its stored inputs`, error);
+		void wakeLater(pool, runner, accountId, botId);
 	});
 }
 
@@ -162,6 +152,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		else if (input.kind === "retry")
 			await root.submit({ type: "continue", requestId: input.requestId }, context).catch((error: unknown) => {
 				if (!(error instanceof ConversationBusy)) throw error;
+				return sayRetryDropped(pool, bot, input.requestId);
 			});
 		else if (input.kind === "note")
 			await root.submit(
@@ -179,6 +170,18 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
 	}
 	return taken;
+}
+
+async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {
+	await inAccount(pool, accountId, (db) =>
+		addHostEntry(db as Sql, accountId, botId, {
+			kind: "event",
+			id: `dropped-${requestId}`,
+			text: "Retry did not run, because newer work had already started. If that does not cover your earlier request, send it again.",
+			createdAt: Date.now(),
+		}),
+	);
+	await publish(pool, { topic: topics.botCards(botId) });
 }
 
 async function submitInput(
@@ -199,7 +202,7 @@ async function submitInput(
 				content: input.content,
 				requestId: input.requestId,
 				whenBusy: input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
-				...(input.entry ? { entry: input.entry } : {}),
+				entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
 			},
 			context,
 		)

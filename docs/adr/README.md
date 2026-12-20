@@ -199,6 +199,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0142. A plugin's files are fetched before the transaction that stores them](0142-plugin-files-read-outside-transactions.md)
 - [0143. The plugin index records plugins but never runs their code on the server](0143-plugin-index-never-runs-plugin-code.md)
 - [0144. A server that needs a token is added in Settings, never from chat](0144-secrets-never-through-chat.md)
+- [0240. An app's sign-in counts only for the account that started it](0240-app-sign-in-by-its-own-account.md)
 
 ### core/desktop
 

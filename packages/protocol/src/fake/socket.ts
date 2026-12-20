@@ -127,7 +127,8 @@ export class FakeHub {
 		const key = keyOf(frame);
 		if (frame.type === "subscribe") this.subscribe(socket, key, frame.since);
 		else if (frame.type === "unsubscribe") socket.subscribed.delete(key);
-		else if (frame.type === "submit") this.submit(key, frame.text, frame.replyTo, frame.quote, frame.routineId);
+		else if (frame.type === "submit")
+			this.submit(key, frame.text, frame.requestId, frame.replyTo, frame.quote, frame.routineId);
 		else if (frame.type === "stop") this.thread(key).run?.stop();
 		else if (frame.type === "answer") this.answer(key, frame.entryId, frame.value);
 		if (frame.type === "submit" || frame.type === "answer") socket.deliver({ type: "ack", requestId: frame.requestId });
@@ -144,12 +145,20 @@ export class FakeHub {
 		else socket.deliver({ type: "view", ...thread.target, version: thread.version, view: thread.view });
 	}
 
-	private submit(key: ThreadKey, text: string, replyTo?: string, quote?: string, routineId?: string): void {
+	private submit(
+		key: ThreadKey,
+		text: string,
+		sentAs: string,
+		replyTo?: string,
+		quote?: string,
+		routineId?: string,
+	): void {
 		const thread = this.thread(key);
 		this.append(key, {
 			kind: "message",
 			id: this.entryId(),
 			role: "user",
+			sentAs,
 			text,
 			createdAt: this.ctx.clock.now(),
 			...(replyTo ? { replyTo } : {}),

@@ -80,7 +80,7 @@ export async function sendBotMessage(
 		};
 	});
 	if (capped) {
-		if (capped.noted) await wakeBot(config.pool, config.runner(), accountId, message.toBot);
+		if (capped.noted) wakeBot(config.pool, config.runner(), accountId, message.toBot);
 		return { ok: false, reason: capped.reason };
 	}
 	const files: NonNullable<BotMessage["files"]> = [];

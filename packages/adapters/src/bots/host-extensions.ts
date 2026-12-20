@@ -1,3 +1,4 @@
+import { storedText } from "@heygofer/protocol";
 import { desktopExec, desktopScreen } from "../desktop/desktop.ts";
 import { sideRoutine } from "./alongside.ts";
 import { countedModels, countUsage } from "./counted-models.ts";
@@ -417,7 +418,7 @@ export function hostExtensions(ctx: HostContext) {
 			],
 			onReply: (text) => {
 				const entry = hosted.get(botId);
-				if (entry && !isQuiet(text) && !isKept(text) && !entry.quiet) entry.lastReply = text;
+				if (entry && !isQuiet(text) && !isKept(text) && !entry.quiet) entry.lastReply = storedText(text);
 			},
 			onToolCalls: (names) => {
 				const bot = config.runner().held(botId);

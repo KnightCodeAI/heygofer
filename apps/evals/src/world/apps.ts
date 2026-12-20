@@ -1709,11 +1709,14 @@ export function createApps(
         };
       });
     },
-    async connect(toolkit, userId) {
+    async connect(toolkit, userId, callbackUrl) {
       if (!byService.has(toolkit)) throw new Error(`${toolkit} is not in this world.`);
       const connectionId = `conn_${randomBytes(6).toString('hex')}`;
       connections.set(connectionId, { service: toolkit, userId, active: true });
-      return { connectionId, redirectUrl: `https://accounts.example.net/connect/${connectionId}` };
+      return {
+        connectionId,
+        redirectUrl: `https://accounts.example.net/connect/${connectionId}?next=${encodeURIComponent(callbackUrl)}`,
+      };
     },
     async keyFields() {
       return [];
