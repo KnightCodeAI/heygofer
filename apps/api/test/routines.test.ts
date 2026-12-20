@@ -444,7 +444,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const raw = [
 			"Subject: =?UTF-8?Q?R=C3=A9union_?= =?UTF-8?B?8J+OiQA=?=",
 			"Message-ID: <nul@example.com>",
-			"Authentication-Results: mx.example; spf=pass smtp.mailfrom=example.com",
+			"Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass",
 			"Content-Type: text/html; charset=utf-8",
 			"Content-Transfer-Encoding: quoted-printable",
 			"",

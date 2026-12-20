@@ -290,7 +290,7 @@ export function rawMail(mail: { subject: string; body: string; messageId?: strin
 		`Subject: ${mail.subject}`,
 		...(mail.messageId ? [`Message-ID: ${mail.messageId}`] : []),
 		...(mail.references ? [`References: ${mail.references}`] : []),
-		...(mail.authenticated ? ["Authentication-Results: mx.example; spf=pass smtp.mailfrom=example.com"] : []),
+		...(mail.authenticated ? ["Authentication-Results: mx.cloudflare.net; spf=pass smtp.mailfrom=dana@example.com"] : []),
 		"",
 		mail.body,
 	].join("\r\n");

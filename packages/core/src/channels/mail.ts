@@ -33,9 +33,11 @@ function entity(raw: string): { headers: Map<string, string>; body: string } {
 	const cut = /\r?\n\r?\n/.exec(raw);
 	const head = cut ? raw.slice(0, cut.index) : raw;
 	const headers = new Map<string, string>();
-	for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) {
+	for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r\n|\r|\n/)) {
 		const colon = line.indexOf(":");
-		if (colon > 0) headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+		const name = line.slice(0, colon).trim().toLowerCase();
+		if (colon > 0 && !(name === "authentication-results" && headers.has(name)))
+			headers.set(name, line.slice(colon + 1).trim());
 	}
 	return { headers, body: cut ? raw.slice(cut.index + cut[0].length) : "" };
 }
@@ -166,13 +168,7 @@ export function mailHeaders(raw: string): Map<string, string> {
 	return new Map(
 		[...headers].map(([name, value]) => [
 			name,
-			storedText(
-				name === "subject"
-					? decodeWords(value)
-							.replace(/\p{Cc}+/gu, " ")
-							.trim()
-					: value,
-			),
+			storedText((name === "subject" ? decodeWords(value) : value).replace(/\p{Cc}+/gu, " ").trim()),
 		]),
 	);
 }
