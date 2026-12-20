@@ -1,4 +1,4 @@
-import type { RoutineWatch } from "@heygofer/protocol";
+import { type RoutineWatch, storedText } from "@heygofer/protocol";
 
 export const WATCH_STUCK_AFTER = 3;
 const EXCERPT = 4_000;
@@ -86,9 +86,9 @@ export function feedItems(xml: string): NonNullable<WatchReading["items"]> {
 		const id = tag(block, "guid") || tag(block, "id") || link || tag(block, "title");
 		if (id)
 			items.push({
-				id: id.slice(0, 500),
-				title: (tag(block, "title") ?? "").slice(0, 300),
-				...(link ? { link: link.slice(0, 1_000) } : {}),
+				id: storedText(id.slice(0, 500)),
+				title: storedText((tag(block, "title") ?? "").slice(0, 300)),
+				...(link ? { link: storedText(link.slice(0, 1_000)) } : {}),
 			});
 		if (items.length >= FEED_ITEMS) break;
 	}

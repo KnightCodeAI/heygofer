@@ -4,7 +4,7 @@ import { FRAME_WINDOW, publish, scopedDatabase, topics } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import { type Bot, type Card, type ConversationView, type Group, type InboxItem, type PinnedMessage, PINS_MAX } from "@heygofer/protocol";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 describe.skipIf(!testServerUrl)("threads", () => {
@@ -85,6 +85,30 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		expect(history.entries).toEqual(first.view(bot.id)!.entries);
 		for (const socket of [first, second]) socket.ws.close();
 	}, 120_000);
+
+	it("shows every tab the whole chat again after the database refused to store a change", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Loser");
+		await harness.models.script({ forBot: { Loser: ["Here I am."] } });
+		const first = await run(client, bot.id, "Are you there?", "r-lost");
+		const note = async (text: string) => {
+			await db().account(accountId, (sql) => addHostEntry(sql, accountId, bot.id, { kind: "event", id: `event-${text}`, text, createdAt: Date.now() }));
+			await publish(pool, { topic: topics.botCards(bot.id) });
+		};
+		const notes = (view: ConversationView | undefined) => view?.entries.flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+		await harness.database.query("CREATE FUNCTION refuse_frame() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused for this test'; END $$");
+		await harness.database.query("CREATE TRIGGER refuse_frame BEFORE INSERT ON bot_frames FOR EACH ROW WHEN (NEW.frame LIKE '%Refused change%' AND NEW.kind = 'ops') EXECUTE FUNCTION refuse_frame()");
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await note("Refused change");
+			await expect.poll(() => logged.mock.calls.some(([line]) => String(line).includes("a frame was not stored")), { timeout: 10_000 }).toBe(true);
+		} finally {
+			logged.mockRestore();
+			await harness.database.query("DROP TRIGGER refuse_frame ON bot_frames; DROP FUNCTION refuse_frame()");
+		}
+		await note("Next change");
+		await expect.poll(() => notes(first.view(bot.id)), { timeout: 10_000 }).toEqual(["Refused change", "Next change"]);
+		first.ws.close();
+	}, 60_000);
 
 	it("pins messages newest first, once each, up to the limit, and a fresh start clears them", async () => {
 		const { client, bot } = await accountWithBot(front, "Pinner");

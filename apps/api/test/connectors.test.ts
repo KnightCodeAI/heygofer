@@ -266,7 +266,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await allowApp(client, await start());
 		const [older] = (await held(accountId)).rows.map((row) => row.id);
 		const next = await start();
-		await composioFails(1);
+		await composioFails(2);
 		await allowApp(client, next);
 		const queued = () => harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`connector-revoke:${accountId}`]);
 		await expect.poll(async () => (await queued()).rowCount, { timeout: 10_000 }).toBe(1);

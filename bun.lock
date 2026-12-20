@@ -214,6 +214,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@heygofer/ports": "workspace:*",
+        "@heygofer/protocol": "workspace:*",
         "@knightcode/durable": "workspace:*",
         "@prisma/adapter-pg": "7.10.1",
         "@prisma/client": "7.10.1",

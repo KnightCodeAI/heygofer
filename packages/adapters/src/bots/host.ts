@@ -272,16 +272,19 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				recentAcks: [],
 			};
 			hosted.set(botId, entry);
+			let wholeAt = 0;
 			const write = (frame: ServerFrame & { version: number }, kind: "view" | "ops") => {
 				entry.writing = entry.writing
 					.then(() => appendFrame(pool, accountId, botId, { version: frame.version, kind, frame: encodeFrame(frame) }))
-					.catch((error: unknown) => console.error(`bot ${botId}: a frame was not stored`, error));
+					.catch((error: unknown) => {
+						wholeAt = 0;
+						console.error(`bot ${botId}: a frame was not stored`, error);
+					});
 				return entry.writing;
 			};
 			live.update(watch.value);
 			await live.startAtInput(context);
 			live.refresh();
-			let wholeAt = 0;
 			const writeWhole = () => {
 				wholeAt = live.version;
 				return write({ type: "view", botId, version: live.version, view: live.view }, "view");

@@ -1,4 +1,11 @@
-import { isReminder, type Routine, type RoutineChain, type RoutineWatch, type Trigger } from "@heygofer/protocol";
+import {
+	isReminder,
+	jsonbText,
+	type Routine,
+	type RoutineChain,
+	type RoutineWatch,
+	type Trigger,
+} from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { arr, bool, lit, obj, opt, str, union } from "@knightcode/schema";
@@ -211,7 +218,8 @@ export function myRoutinesTool(context: RoutineToolContext): ToolRegistration {
 			words: opt(arr(str(), { description: "With app_event: start only when the event mentions one of these" })),
 			watch_part: opt(str({ description: "One part of the page to watch: #id, .class or a tag" })),
 		}),
-		execute: async (args, api) => {
+		execute: async (given, api) => {
+			const args = JSON.parse(jsonbText(given)) as typeof given;
 			if (args.action === "seen" || args.action === "mark") {
 				const run = await context.routineRun?.(String(api.conversationId));
 				if (!run) return say(`${args.action} is only for a routine run, and none is running here.`, true);

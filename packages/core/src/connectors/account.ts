@@ -71,6 +71,8 @@ const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: re
 	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
 
+const notRevoked = (error: unknown) => console.error("revoke superseded", error);
+
 export class AccountConnectors {
 	readonly #config: ConnectorsConfig;
 	readonly #accountId: string;
@@ -169,9 +171,7 @@ export class AccountConnectors {
 				});
 				if (!promoted) continue;
 				void this.syncAppTriggers();
-				void this.#revokeSuperseded(row.app_id, row.connected_account_id).catch((error: unknown) =>
-					console.error("revoke superseded", error),
-				);
+				void this.#revokeSuperseded(row.app_id, row.connected_account_id).catch(notRevoked);
 				this.#config.onConnected?.(this.#accountId, row.app_id);
 			}
 			connections = await this.connections();
@@ -501,7 +501,7 @@ export class AccountConnectors {
 		const older = await this.#scope((sql) =>
 			sql.query<{ id: string }>(
 				`UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL WHERE app_id = $1 AND NOT extra AND connected_account_id <> $2
-				   AND (seq < (SELECT seq FROM integration_accounts WHERE connected_account_id = $2) OR (NOT approved AND COALESCE(state_until < now(), true)))
+				   AND (seq < (SELECT seq FROM integration_accounts WHERE connected_account_id = $2 AND approved) OR (NOT approved AND COALESCE(state_until < now(), true)))
 				 RETURNING connected_account_id AS id`,
 				[appId, keep],
 			),
@@ -545,7 +545,7 @@ export class AccountConnectors {
 				[signIn.appId],
 			),
 		);
-		await this.#revokeSuperseded(signIn.appId, signIn.connectionId);
+		void this.#revokeSuperseded(signIn.appId, signIn.connectionId).catch(notRevoked);
 		await this.catalog({ ids: [signIn.appId] });
 		return { changed: false };
 	}
