@@ -41,7 +41,7 @@ import {
 } from "@heygofer/core/routines";
 import { Inbox } from "@heygofer/core/inbox";
 import { addHostEntry, routineRunShown } from "@heygofer/core/threads";
-import type { Grant, Routine, RoutineWatch } from "@heygofer/protocol";
+import { type Grant, jsonbText, type Routine, type RoutineWatch, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { type Harness, LiveDoc, type Wake } from "@knightcode/durable";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
@@ -398,6 +398,20 @@ export async function routineEvent(
 	});
 }
 
+async function handOver(sql: Sql, botId: string, requestId: string, handover: string): Promise<boolean> {
+	const { rows } = await sql.query<{ input: string }>(
+		"SELECT input FROM bot_inputs WHERE id = $1 AND bot_id = $2 FOR UPDATE",
+		[requestId, botId],
+	);
+	const input = rows[0] && (JSON.parse(rows[0].input) as BotInput);
+	if (!input || !("whenBusy" in input) || input.whenBusy !== "idle") return false;
+	await sql.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [
+		JSON.stringify({ ...input, whenBusy: "steer", handover }),
+		requestId,
+	]);
+	return true;
+}
+
 export async function fireDue(config: BotRoutinesConfig, accountId: string, botId: string): Promise<void> {
 	const now = routineNow();
 	const readings = new Map<string, { watch: string; reading: WatchReading | { error: string } }>();
@@ -439,17 +453,14 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 			await setMeta(sql, accountId, botId, HANDOVER_AT, "");
 			await setMeta(sql, accountId, botId, HANDOVER, "");
 			const handed = waiting
-				? await sql.query(
-						`UPDATE bot_inputs SET input = (input::jsonb || jsonb_build_object('whenBusy', 'steer', 'handover', $2::text))::text
-						 WHERE id = $1 AND bot_id = $3 AND input::jsonb->>'whenBusy' = 'idle'`,
-						[
-							waiting.requestId,
-							`Routine "${waiting.name}" waited ${HANDOVER_MS / 60_000} minutes behind the work under way, so it was handed to it.`,
-							botId,
-						],
+				? await handOver(
+						sql,
+						botId,
+						waiting.requestId,
+						`Routine "${waiting.name}" waited ${HANDOVER_MS / 60_000} minutes behind the work under way, so it was handed to it.`,
 					)
-				: undefined;
-			if (handed?.rowCount) count++;
+				: false;
+			if (handed) count++;
 		}
 		const { rows: due } = await sql.query<{ id: string }>(
 			"SELECT id FROM routines WHERE bot_id = $1 AND active AND next_at IS NOT NULL AND next_at <= $2 ORDER BY next_at FOR UPDATE SKIP LOCKED",
@@ -668,7 +679,7 @@ export async function routineOutcome(
 			await say(
 				`Routine "${routine.name}" failed ${failures} times in a row${why} and is paused. Turn it on again in its settings once the cause is fixed.`,
 			);
-			paused = { name: routine.name, failures, detail: failure!.detail?.slice(0, 300) ?? failure!.reason };
+			paused = { name: routine.name, failures, detail: storedText(failure!.detail?.slice(0, 300) ?? failure!.reason) };
 			await new Inbox(sql, accountId).add({
 				kind: "question",
 				botId,
@@ -680,7 +691,7 @@ export async function routineOutcome(
 		const wait = ROUTINE_RETRY_MS[failures - 1]!;
 		await sql.query(
 			"INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (routine_id) DO UPDATE SET failures = excluded.failures, due_at = excluded.due_at, run = excluded.run",
-			[routine.id, accountId, botId, failures, routineNow() + wait, JSON.stringify(pending.run)],
+			[routine.id, accountId, botId, failures, routineNow() + wait, jsonbText(pending.run)],
 		);
 		await say(
 			`Routine "${routine.name}" failed${why}. Trying again in ${Math.round(wait / 60_000)} ${wait === 60_000 ? "minute" : "minutes"}.`,

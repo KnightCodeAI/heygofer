@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { publish, topics } from "./fanout.ts";
 import { inAccount } from "./scope.ts";
+import { jsonbText } from "@heygofer/protocol";
 
 const KEEP_MS = 5 * 60_000;
 
@@ -8,7 +9,7 @@ export async function appendAccountEvent(pool: pg.Pool, accountId: string, event
 	await inAccount(pool, accountId, async (db) => {
 		const { rows } = await db.query<{ seq: string }>(
 			"INSERT INTO account_events (account_id, event, at) VALUES ($1, $2::jsonb, $3) RETURNING seq",
-			[accountId, JSON.stringify(event), Date.now()],
+			[accountId, jsonbText(event), Date.now()],
 		);
 		await db.query("DELETE FROM account_events WHERE account_id = $1 AND at < $2", [accountId, Date.now() - KEEP_MS]);
 		await publish(db, { topic: topics.account(accountId), detail: rows[0]!.seq });
