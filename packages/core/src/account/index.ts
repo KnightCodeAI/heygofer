@@ -4,6 +4,7 @@ export { AccountState, type BotFlags, type GroupFlags, type Profile, type Sideba
 export {
 	ACCOUNT_TABLES,
 	closeAccount,
+	unfinishedDeletions,
 	deleteAccountRows,
 	type DeletionReport,
 	revokeIntegrations,

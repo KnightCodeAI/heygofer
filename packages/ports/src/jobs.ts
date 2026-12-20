@@ -10,6 +10,7 @@ export interface JobPayloads {
 	nudges: { botId: string; accountId: string };
 	"chat-reply": { botId: string; accountId: string; reply: Record<string, unknown> };
 	"account-delete": { accountId: string };
+	"deletion-sweep": Record<string, unknown>;
 }
 
 export type JobName = keyof JobPayloads;
@@ -26,6 +27,7 @@ export const JOB_NAMES = Object.keys({
 	nudges: true,
 	"chat-reply": true,
 	"account-delete": true,
+	"deletion-sweep": true,
 } satisfies Record<JobName, true>) as JobName[];
 
 export const jobKeys = {

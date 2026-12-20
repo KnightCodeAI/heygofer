@@ -1,4 +1,10 @@
-import { closeAccount, deleteAccountRows, type DeletionReport, revokeIntegrations } from "@heygofer/core/account";
+import {
+	closeAccount,
+	deleteAccountRows,
+	type DeletionReport,
+	revokeIntegrations,
+	unfinishedDeletions,
+} from "@heygofer/core/account";
 import { isDeleted } from "@heygofer/core/auth";
 import type { ComputerProvider } from "@heygofer/core/computers";
 import { deleteAccountObjects } from "@heygofer/core/files";
@@ -29,32 +35,48 @@ export async function deleteAccount(config: DeletionConfig, accountId: string): 
 	await queueDeletion(config, accountId);
 	await config.database.system("delete: close", (sql) => closeAccount(sql, accountId));
 	const report = await tryDeletion(config, accountId);
-	if (report) await config.jobs.remove(jobKeys.accountDelete(accountId));
+	if (report)
+		await config.jobs
+			.remove(jobKeys.accountDelete(accountId))
+			.catch((error: unknown) =>
+				console.error(`account ${accountId}: its deletion job was left, and finds nothing`, error),
+			);
 	return report;
 }
 
 export async function finishDeletion(config: DeletionConfig, accountId: string): Promise<void> {
 	if (!(await config.database.system("delete: confirmed?", (sql) => isDeleted(sql, accountId)))) return;
-	if (!(await tryDeletion(config, accountId))) await queueDeletion(config, accountId);
+	await config.database.system("delete: close", (sql) => closeAccount(sql, accountId));
+	if (!(await tryDeletion(config, accountId))) throw new Error(`account ${accountId}: its deletion stopped`);
 }
 
-const queueDeletion = (config: DeletionConfig, accountId: string) =>
+export async function sweepDeletions(config: Pick<DeletionConfig, "database" | "jobs">): Promise<number> {
+	const unfinished = await config.database.system("delete: unfinished", unfinishedDeletions);
+	for (const accountId of unfinished) await queueDeletion(config, accountId, 0);
+	return unfinished.length;
+}
+
+const queueDeletion = (config: Pick<DeletionConfig, "jobs">, accountId: string, waitMs = DELETION_RETRY_MS) =>
 	config.jobs.add(
 		"account-delete",
 		{ accountId },
-		{ jobKey: jobKeys.accountDelete(accountId), runAt: new Date(Date.now() + DELETION_RETRY_MS) },
+		{ jobKey: jobKeys.accountDelete(accountId), runAt: new Date(Date.now() + waitMs) },
 	);
 
 async function tryDeletion(config: DeletionConfig, accountId: string): Promise<DeletionReport | undefined> {
 	const { database } = config;
+	const failures: unknown[] = [];
+	const step = <T>(work: Promise<T>): Promise<T | undefined> =>
+		work.catch((error: unknown) => {
+			failures.push(error);
+			return undefined;
+		});
 	try {
-		await stopAccountBots(config, accountId);
-		const composio = await revokeIntegrations(database, config.integration, accountId);
-		const billing = await revokeBilling(database, config.stripe, accountId);
-		const { rows } = await database.account(accountId, (sql) =>
-			sql.query<{ computer: string }>("SELECT DISTINCT computer FROM computer_meta"),
-		);
-		for (const { computer } of rows) await config.computer(computer).destroy(computer);
+		const billing = await step(revokeBilling(database, config.stripe, accountId));
+		await step(stopAccountBots(config, accountId));
+		const composio = await step(revokeIntegrations(database, config.integration, accountId));
+		await step(destroyComputers(config, accountId));
+		if (failures.length || composio === undefined) throw new AggregateError(failures, "not everything was revoked");
 		const r2Objects = await deleteAccountObjects(config.storage, accountId);
 		const report = await database.system("delete: rows", (sql) => deleteAccountRows(sql, accountId));
 		return { ...report, r2Objects, revoked: { ...report.revoked, composio, ...billing } };
@@ -62,6 +84,13 @@ async function tryDeletion(config: DeletionConfig, accountId: string): Promise<D
 		console.error(`account ${accountId}: its deletion stopped and is tried again`, error);
 		return undefined;
 	}
+}
+
+async function destroyComputers({ database, computer: provider }: DeletionConfig, accountId: string): Promise<void> {
+	const { rows } = await database.account(accountId, (sql) =>
+		sql.query<{ computer: string }>("SELECT DISTINCT computer FROM computer_meta WHERE account_id = $1", [accountId]),
+	);
+	for (const { computer } of rows) await provider(computer).destroy(computer);
 }
 
 async function stopAccountBots({ pool, runner }: DeletionConfig, accountId: string): Promise<void> {

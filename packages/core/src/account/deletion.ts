@@ -134,6 +134,15 @@ export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
 		accountId,
 		Date.now(),
 	]);
+	for (const table of ["shared_pages", "shared_teams", "routine_feeds", "link_codes", "desktop_codes"])
+		await sql.query(`DELETE FROM ${table} WHERE account_id = $1`, [accountId]);
+}
+
+export async function unfinishedDeletions(sql: Sql): Promise<string[]> {
+	const { rows } = await sql.query<{ account_id: string }>(
+		"SELECT d.account_id FROM deleted_accounts d JOIN accounts a ON a.id = d.account_id",
+	);
+	return rows.map((row) => row.account_id);
 }
 
 export async function deleteAccountRows(sql: Sql, accountId: string): Promise<DeletionReport> {

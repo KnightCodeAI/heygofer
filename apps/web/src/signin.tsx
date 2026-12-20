@@ -12,7 +12,7 @@ const ERRORS = new Map([
 	["email", "GitHub did not share your email address. Try again, or sign in with a code sent to your email."],
 	["profile", "We could not read your profile. Try again."],
 	["signups_closed", "Registration is closed."],
-	["closing", "This account is being deleted. Once that is done, you can start a new one."],
+	["closing", "This account is being deleted, so you can no longer sign in to it."],
 ]);
 
 const UNAVAILABLE = "Sign-in is unavailable right now. Your details are kept; try again in a moment.";

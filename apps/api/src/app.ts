@@ -308,8 +308,10 @@ function mountAuth(app: Hono, routes: Routes): void {
 			).rows[0],
 		);
 		if (!row || row.state !== state || Number(row.expires_at) <= Date.now()) return c.json({ error: "invalid_code" }, 401);
+		const token = await sessionFor(routes, c, row.account_id, "desktop");
+		if (!token) return c.json({ error: "closing" }, 409);
 		await routes.signedIn(row.account_id, "Signed in on the desktop app");
-		return c.json({ token: await issueSession(routes.database, row.account_id, "desktop", c.req.header("user-agent")), accountId: row.account_id });
+		return c.json({ token, accountId: row.account_id });
 	});
 	app.post("/auth/passkey/options", async (c) => {
 		const principal = await readSession(routes.database, credentials(c));
@@ -532,7 +534,8 @@ ${error.stack ?? ""}` : String(error) }, 500);
 		const { accountId } = (await c.req.json().catch(() => ({}))) as { accountId?: string };
 		if (!accountId) return c.json({ error: "bad_request" }, 400);
 		try {
-			return c.json(await routes.deleteAccount(accountId));
+			const report = await routes.deleteAccount(accountId);
+			return report ? c.json(report) : c.json({ error: "delete_stopped" }, 500);
 		} catch (error) {
 			return c.json({ error: "delete_failed", message: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error) }, 500);
 		}
@@ -565,8 +568,8 @@ async function siteIcon(c: Context, routes: Routes, host: string): Promise<Respo
 	}
 }
 
-const sessionFor = (routes: Routes, c: Context, accountId: string) =>
-	issueSession(routes.database, accountId, "web", c.req.header("user-agent")).catch((error: unknown) => {
+const sessionFor = (routes: Routes, c: Context, accountId: string, client: "web" | "desktop" = "web") =>
+	issueSession(routes.database, accountId, client, c.req.header("user-agent")).catch((error: unknown) => {
 		if (error instanceof AccountClosing) return undefined;
 		throw error;
 	});

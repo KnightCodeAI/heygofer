@@ -67,7 +67,7 @@ export async function readSession(db: Database, credentials: SessionCredentials)
 	const sessionId = await sha256(token);
 	const { rows } = await db.system("read session", (sql) =>
 		sql.query<{ account_id: string; workspace_id: string; client: Principal["client"]; last_seen_at: string | null }>(
-			"SELECT account_id, workspace_id, client, last_seen_at FROM sessions WHERE id = $1 AND expires_at > $2 AND revoked_at IS NULL",
+			"SELECT account_id, workspace_id, client, last_seen_at FROM sessions s WHERE id = $1 AND expires_at > $2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)",
 			[sessionId, Date.now()],
 		),
 	);
@@ -83,11 +83,11 @@ export async function readSession(db: Database, credentials: SessionCredentials)
 }
 
 export async function sessionLive(db: Database, accountId: string, sessionId: string): Promise<boolean> {
-	const { rows } = await db.account(accountId, (sql) =>
-		sql.query("SELECT 1 FROM sessions WHERE id = $1 AND expires_at > $2 AND revoked_at IS NULL", [
-			sessionId,
-			Date.now(),
-		]),
+	const { rows } = await db.system("session live", (sql) =>
+		sql.query(
+			"SELECT 1 FROM sessions s WHERE id = $1 AND account_id = $3 AND expires_at > $2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)",
+			[sessionId, Date.now(), accountId],
+		),
 	);
 	return rows.length > 0;
 }
