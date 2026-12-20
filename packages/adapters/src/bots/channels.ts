@@ -556,7 +556,7 @@ export function emailWriteAdapter(
 			});
 			return result.ok
 				? { ok: true }
-				: { ok: false, error: result.error, ...(result.retryable === false ? { retryable: false } : {}) };
+				: { ok: false, error: result.error, retryable: result.retryable && result.posted === undefined };
 		},
 	};
 }

@@ -151,6 +151,7 @@ export {
 	type MailAttachment,
 	mailAttachments,
 	mailHeaders,
+	MailNotSent,
 	mailText,
 	messageId,
 	NEW_RECIPIENTS_PER_DAY,

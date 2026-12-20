@@ -381,12 +381,15 @@ export class RoutineStore {
 		]);
 	}
 
-	async skipRun(routine: Routine): Promise<void> {
+	async skipRun(routine: Routine, notLaterThan = Infinity): Promise<number | undefined> {
+		const later = nextRunBefore(routine.triggers, routineNow(), routine.endsAt) ?? Infinity;
+		const next = Math.min(later, notLaterThan);
 		await this.#sql.query("UPDATE routines SET next_at = $1 WHERE id = $2 AND bot_id = $3", [
-			nextRunBefore(routine.triggers, routineNow(), routine.endsAt) ?? null,
+			Number.isFinite(next) ? next : null,
 			routine.id,
 			this.#botId,
 		]);
+		return Number.isFinite(next) ? next : undefined;
 	}
 
 	async recordReport(routineId: string, requestId: string, report: string): Promise<RoutineRun | undefined> {
