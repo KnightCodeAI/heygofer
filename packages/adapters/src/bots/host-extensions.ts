@@ -6,7 +6,7 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { ALONGSIDE } from "./lane.ts";
+import { ALONGSIDE, inItsConversation } from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -462,8 +462,9 @@ export function hostExtensions(ctx: HostContext) {
 			botId,
 			choosableTools(agent).map((tool) => ({ name: tool.name, description: tool.description })),
 		);
-		const { core, toolSearch } = botExtensions(agent);
-		ownTools = core.tools ?? [];
+		const { core: own, toolSearch } = botExtensions(agent);
+		const core = { ...own, tools: (own.tools ?? []).map(inItsConversation) };
+		ownTools = core.tools;
 		observers.set(
 			botId,
 			observerExtension(nudges, accountId, botId, {

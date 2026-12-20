@@ -53,7 +53,7 @@ import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
 import { queueAlongside } from "./alongside.ts";
-import { alongsideRunning, laneBusy } from "./lane.ts";
+import { alongsideRunning, conversationOfCall, laneBusy, runningBeside } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -644,11 +644,26 @@ export async function runGrant(
 	accountId: string,
 	botId: string,
 ): Promise<{ grant: Grant; since: number; tellOnly?: boolean } | undefined> {
-	const placed = await placedRunInputs(database, harness, accountId, botId);
+	const beside = await database.account(accountId, (sql) => runningBeside(sql, botId));
+	const calling = conversationOfCall();
+	if (
+		beside?.conversationId !== undefined &&
+		(calling === beside.conversationId ||
+			(beside.grant?.tellOnly && calling !== String((await harness.root(context)).id)))
+	)
+		return beside.grant && grantOf(beside.grant, beside.startedAt ?? Date.now());
+	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
+		(row) => row.request_id !== beside?.requestId,
+	);
 	if (placed.length === 0 || placed.some((row) => row.grant_json === null)) return undefined;
-	const { tellOnly, ...grant } = placed[0]!.grant_json! as Grant & { tellOnly?: boolean };
-	return { grant, since: Number(placed[0]!.at), ...(tellOnly ? { tellOnly: true } : {}) };
+	return grantOf(placed[0]!.grant_json!, Number(placed[0]!.at));
 }
+
+const grantOf = ({ tellOnly, ...grant }: Grant & { tellOnly?: boolean }, since: number) => ({
+	grant,
+	since,
+	...(tellOnly ? { tellOnly: true } : {}),
+});
 
 export interface RunInputSettled {
 	entry?: string;
