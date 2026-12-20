@@ -6,6 +6,7 @@ import { appendAccountEvent } from "@heygofer/db";
 import type { Sql } from "@heygofer/ports";
 import type { Handlers, RouteDependencies } from "./index.ts";
 import { HttpError } from "./index.ts";
+import { refusal } from "./refusal.ts";
 
 const notFound = (what: string) => new HttpError(404, "not_found", `no ${what}`);
 
@@ -61,7 +62,7 @@ export const INBOX_HANDLERS: Handlers = {
 		try {
 			await deps.database.account(principal.accountId, (sql) => addSubscription(sql, principal.accountId, subscription as PushSubscription));
 		} catch (error) {
-			throw new HttpError(400, "bad_subscription", error instanceof Error ? error.message : "not a push subscription");
+			throw refusal(error, "bad_subscription");
 		}
 		return { ok: true };
 	},

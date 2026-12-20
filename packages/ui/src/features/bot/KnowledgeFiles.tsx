@@ -6,6 +6,17 @@ import { useResource, useStore } from "../../client/store.ts";
 import { useToast } from "../../primitives/Toast.tsx";
 import { uploadPicked } from "../../client/upload.ts";
 
+const ABOUT_THE_FILE = new Set([400, 413, 415, 422]);
+
+const aboutThisFile = (error: unknown) => error instanceof ApiError && ABOUT_THE_FILE.has(error.status);
+
+const whyMissed = (error: unknown) =>
+	error instanceof ApiError && error.code === "unreadable_file"
+		? "It could not be read. It may have moved since you picked it."
+		: error instanceof Error
+			? error.message
+			: String(error);
+
 export function KnowledgeFiles({ bot }: { bot: Bot }) {
 	const store = useStore();
 	const key = `files:${bot.id}:knowledge`;
@@ -17,29 +28,38 @@ export function KnowledgeFiles({ bot }: { bot: Bot }) {
 		if (!files?.length) return;
 		setBusy(true);
 		const picked = Array.from(files);
-		const missed: { name: string; why: string }[] = [];
-		try {
-			for (const file of picked)
-				try {
-					await uploadPicked(store.api, file, { kind: "knowledge", botId: bot.id });
-				} catch (error) {
-					if (error instanceof ApiError && error.status === 401) throw error;
-					missed.push({ name: file.name, why: error instanceof Error ? error.message : String(error) });
+		const missed = new Map<string, string[]>();
+		let stopped: ApiError | undefined;
+		for (const [index, file] of picked.entries())
+			try {
+				await uploadPicked(store.api, file, { kind: "knowledge", botId: bot.id });
+			} catch (error) {
+				const why = whyMissed(error);
+				const names = missed.get(why) ?? [];
+				missed.set(why, names);
+				if (aboutThisFile(error)) {
+					names.push(file.name);
+					continue;
 				}
-		} finally {
-			store.reload(key);
-			setBusy(false);
-		}
-		if (missed.length)
+				names.push(...picked.slice(index).map((one) => one.name));
+				if (error instanceof ApiError && error.status === 401) stopped = error;
+				break;
+			}
+		store.reload(key);
+		setBusy(false);
+		const names = [...missed.values()].flat();
+		if (names.length)
 			toast({
 				text:
-					missed.length === 1
-						? `${missed[0]!.name} was not added`
-						: `${missed.length} of ${picked.length} files were not added`,
-				detail:
-					missed.length === 1 ? missed[0]!.why : `${missed.map((file) => file.name).join(", ")}. ${missed[0]!.why}`,
+					names.length === 1
+						? `${names[0]} was not added`
+						: names.length === picked.length
+							? `None of the ${picked.length} files were added`
+							: `${names.length} of ${picked.length} files were not added`,
+				detail: [...missed].map(([why, files]) => (names.length === 1 ? why : `${files.join(", ")}: ${why}`)).join(" "),
 				tone: "error",
 			});
+		if (stopped) throw stopped;
 	};
 	const files = data?.files ?? [];
 	return (

@@ -370,7 +370,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 						await channels.slack.notice(accountId, externalChat, text);
 					},
 					slackChannelName: (accountId, externalChat) => channels.slack.channelName(accountId, externalChat),
-					mailRoutines: (botId, mail) => dispatchEvent(routines, mailEvent(mail, botId)),
+					mailRoutines: async (botId, mail) => (await dispatchEvent(routines, mailEvent(mail, botId))).fired,
 					mailArrived: (botId) => publish(pool, { topic: topics.botMail(botId) }),
 					files: { database, storage: composition.storage, kek: composition.kek },
 				},
