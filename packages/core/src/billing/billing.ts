@@ -16,6 +16,7 @@ import type { BillingChange } from "./webhooks.ts";
 export interface BillingState {
 	plan?: PlanStatus;
 	planAt?: number;
+	lapsedAt?: number;
 	trialEndsAt?: number;
 	renewsAt?: number;
 	cancelAtPeriodEnd?: boolean;
@@ -65,6 +66,8 @@ export async function applyBilling(sql: Sql, accountId: string, changes: readonl
 				(current) => {
 					if (change.at < (current.planAt ?? -1)) return;
 					const next: BillingState = { ...current, plan: change.status, planAt: change.at };
+					if (change.status !== "lapsed") delete next.lapsedAt;
+					else if (current.plan !== "lapsed") next.lapsedAt = change.at;
 					if (change.dates) {
 						const { trialEndsAt, renewsAt, cancelAtPeriodEnd } = change.dates;
 						delete next.trialEndsAt;
