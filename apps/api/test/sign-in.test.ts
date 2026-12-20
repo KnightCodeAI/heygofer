@@ -235,18 +235,46 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		expect((await thief.get("/api/account")).status).toBe(401);
 		const named = browser(guarded);
 		await started(named);
-		expect((await named.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=state");
+		expect((await named.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=other_browser");
 		expect((await victim.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=state");
 		expect((await victim.get("/api/account")).status).toBe(401);
+
+		const starter = browser(guarded);
+		const handedOver = {
+			"without its state": (code: string) => `/auth/github/callback?code=${code}`,
+			"with another state": (code: string) => `/auth/github/callback?state=made-up&code=${code}`,
+			"to an address under the callback": (code: string, state: string) => `/auth/github/callback/x?state=${state}&code=${code}`,
+		};
+		for (const [how, address] of Object.entries(handedOver)) {
+			const planned = await started(starter);
+			const approved = await consentAtGitHub(planned.start);
+			const code = approved.searchParams.get("code")!;
+			challenges.set(code, planned.challenge);
+			const person = browser(guarded);
+			const { state } = await started(person);
+			const cookie = person.cookie();
+			await person.get(address(code, planned.state));
+			expect(person.cookie(), how).toBe(cookie);
+			expect((await starter.get(`${approved.pathname}${approved.search}`)).headers.get("location"), how).toBe("/signin?error=state");
+			expect((await starter.get("/api/account")).status, how).toBe(401);
+			expect((await harness.database.query("SELECT 1 FROM oauth_states WHERE state = $1", [state])).rows, how).toHaveLength(1);
+		}
+		await harness.database.query("UPDATE oauth_codes SET seen_at = 0");
 
 		const first = await started(victim);
 		const lateTab = await consentAtGitHub(first.start);
 		const second = await started(victim);
 		const lastTab = await consentAtGitHub(second.start);
 		challenges.set(lastTab.searchParams.get("code")!, second.challenge);
-		expect((await victim.get(`${lateTab.pathname}${lateTab.search}`)).headers.get("location")).toBe("/signin?error=state");
+		expect((await victim.get(`${lateTab.pathname}${lateTab.search}`)).headers.get("location")).toBe("/signin?error=other_browser");
+		expect((await harness.database.query("SELECT 1 FROM oauth_codes WHERE seen_at = 0")).rows).toEqual([]);
 		expect((await victim.get(`${lastTab.pathname}${lastTab.search}`)).headers.get("location")).toBe("/handle?next=%2F");
 		expect((await victim.get("/api/account")).status).toBe(200);
+
+		const link = await victim.submit("/auth/github/link");
+		await victim.get("/auth/github");
+		const linked = await consentAtGitHub(link);
+		expect((await victim.get(`${linked.pathname}${linked.search}`)).headers.get("location")).toBe("/settings/account?link_error=other_browser&link=github");
 	});
 
 	it("links a GitHub sign-in to the signed-in account from settings, whatever its email, and never moves one", async () => {

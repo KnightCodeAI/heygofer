@@ -103,8 +103,30 @@ export async function startOAuth(
 	};
 }
 
+export async function claimCode(db: Database, code: string): Promise<boolean> {
+	const hash = await sha256(`sign-in code:${code}`);
+	const now = Date.now();
+	return db.system("claim sign-in code", async (sql) => {
+		await sql.query("DELETE FROM oauth_codes WHERE seen_at < $1", [now - ABANDONED_MS]);
+		const { rowCount } = await sql.query(
+			"INSERT INTO oauth_codes (code_hash, seen_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+			[hash, now],
+		);
+		return rowCount === 1;
+	});
+}
+
 export type OAuthFailure =
-	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "unverified" | "signups_closed" | "elsewhere";
+	| "provider"
+	| "state"
+	| "other_browser"
+	| "denied"
+	| "unreachable"
+	| "profile"
+	| "email"
+	| "unverified"
+	| "signups_closed"
+	| "elsewhere";
 
 function failed(reason: OAuthFailure, next = "/"): Redirect {
 	return {
@@ -239,10 +261,20 @@ export async function completeOAuth(
 	const provider = callback.provider as OAuthProvider;
 	if (provider !== "github" && provider !== "google") return failed("provider");
 	const { state, code, stateCookie: verifier } = callback;
-	if (!state) return failed("state");
+	const firstUse = !code || (await claimCode(db, code));
 	if (!verifier || !(await safeEqual(await stateOf(verifier), state))) {
-		await db.system("cancel sign-in", (sql) => sql.query("DELETE FROM oauth_states WHERE state = $1", [state]));
-		return { ...failed("state"), cookies: [] };
+		const { rows } = await db.system("cancel sign-in", (sql) =>
+			sql.query<{ link_account_id: string | null }>(
+				"DELETE FROM oauth_states WHERE state = $1 RETURNING link_account_id",
+				[state],
+			),
+		);
+		const link = rows[0]?.link_account_id;
+		const back =
+			link && link === callback.sessionAccountId
+				? linkFailed("/settings/account", provider, "other_browser")
+				: failed("other_browser");
+		return { ...back, cookies: [] };
 	}
 	const { rows } = await db.system("finish sign-in", (sql) =>
 		sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
@@ -265,6 +297,7 @@ export async function completeOAuth(
 		);
 		return refuse("unreachable");
 	}
+	if (!firstUse) return refuse("state");
 
 	const identity = await readIdentity(config, provider, code, verifier);
 	if (typeof identity === "string") return refuse(identity);

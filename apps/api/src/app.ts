@@ -26,6 +26,7 @@ import {
 	CLEAR_SESSION_COOKIE,
 	sha256,
 	randomToken,
+	claimCode,
 	completeOAuth,
 	createAccount,
 	handleOf,
@@ -349,7 +350,11 @@ function mountAuth(app: Hono, routes: Routes): void {
 		c.header("set-cookie", CLEAR_SESSION_COOKIE);
 		return c.json({ ok: true });
 	});
-	app.all("/auth/*", (c) => c.json({ error: "not_found" }, 404));
+	app.all("/auth/*", async (c) => {
+		const code = c.req.query("code");
+		if (code) await claimCode(routes.database, code);
+		return c.json({ error: "not_found" }, 404);
+	});
 }
 
 function mountHooks(app: Hono, routes: Routes): void {

@@ -51,9 +51,9 @@ docker compose -f infra/compose/docker-compose.yml logs api | grep "sign-in code
 
 Once in, add a passkey under Settings, General to skip the code next time. Other ways in, set in the `.env`:
 
-- GitHub: an OAuth app with the callback `<APP_ORIGIN>/auth/github/callback`, as `GITHUB_CLIENT_ID` and
-  `GITHUB_CLIENT_SECRET`. Google likewise (`GOOGLE_*`, callback `/auth/google/callback`). The sign-in page shows only
-  the ones that are set.
+- GitHub: an OAuth app with the callback `<APP_ORIGIN>/auth/github/callback` and wildcard matching off, as
+  `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Google likewise (`GOOGLE_*`, callback `/auth/google/callback`). The
+  sign-in page shows only the ones that are set.
 - Email codes by mail: `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_EMAIL_API_TOKEN` (an account token scoped to Email
   Sending), with `MAIL_DOMAIN` a domain on that account.
 

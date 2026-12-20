@@ -57,6 +57,7 @@ test.describe("the address a sign-in goes on to", () => {
 	for (const [reason, said] of [
 		["elsewhere", "already opens another HeyGofer account"],
 		["denied", "You cancelled"],
+		["other_browser", "started in another tab or browser"],
 		["unreachable", "GitHub did not finish the sign-in"],
 	] as const)
 		test(`says once why a sign-in was not linked: ${reason}`, async ({ page }) => {
