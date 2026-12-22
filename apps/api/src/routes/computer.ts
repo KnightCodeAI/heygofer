@@ -41,7 +41,7 @@ export const COMPUTER_HANDLERS: Handlers = {
 	getComputer: async (deps, principal, { botId }) =>
 		computerClientState(deps.computerRoutes.config, await computerFor(deps, principal, botId)),
 	getScreen: async (deps, principal, { botId, mode }) =>
-		deps.computerRoutes.screens.issue(await computerFor(deps, principal, botId), botId, mode),
+		deps.computerRoutes.screens.issue(await computerFor(deps, principal, botId), botId, mode, principal.sessionId),
 	runMaintenance: async (deps, principal, { action, botId }) =>
 		startMaintenance(deps.computerRoutes.config, await computerFor(deps, principal, botId), action),
 	setControl: async (deps, principal, { botId, take }) => {

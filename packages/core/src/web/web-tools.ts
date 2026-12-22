@@ -39,7 +39,7 @@ export function clip(text: string, max: number): string {
 	return `${text.slice(0, end)}\n…(truncated)`;
 }
 
-async function readBytes(response: Response, max: number): Promise<Uint8Array> {
+export async function readBytes(response: Response, max: number): Promise<Uint8Array> {
 	const reader = response.body?.getReader();
 	if (!reader) return new Uint8Array();
 	const chunks: Uint8Array[] = [];

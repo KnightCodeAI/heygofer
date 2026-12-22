@@ -33,6 +33,7 @@ export {
 	SESSION_COOKIE,
 	type SessionCredentials,
 	sessionCookie,
+	liveSessions,
 	sessionLive,
 	signOutDevices,
 } from "./session.ts";

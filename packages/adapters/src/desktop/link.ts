@@ -12,7 +12,7 @@ const LEASE_RETRY_MS = 2_000;
 export interface DesktopLinkDeps {
 	pool: pg.Pool;
 	relay: DesktopRelay;
-	verifyTicket(ticket: string): Promise<{ accountId: string; sessionId?: string } | undefined>;
+	verifyTicket(ticket: string): Promise<{ accountId: string; sessionId: string } | undefined>;
 	sessionLive(accountId: string, sessionId: string): Promise<boolean>;
 	sessionRecheckMs?: number;
 }
@@ -26,8 +26,8 @@ export function desktopLink(
 	deps: DesktopLinkDeps,
 	accountId: string,
 	socket: DesktopSocket,
-): { message(text: string): Promise<void>; closed(): void } {
-	let linked: { sessionId?: string; checkedAt: number; tls: boolean } | undefined;
+): { message(text: string): Promise<void>; sessionId(): string | undefined; closed(): void } {
+	let linked: { sessionId: string; checkedAt: number; tls: boolean } | undefined;
 	let open = true;
 	type Answer = Extract<DesktopFrame, { kind: "exec-result" | "screen-result" }>;
 	const pending = new Map<string, (answer: Answer | undefined) => void>();
@@ -51,7 +51,7 @@ export function desktopLink(
 	const stillSignedIn = async () => {
 		if (!linked) return false;
 		if (Date.now() - linked.checkedAt < (deps.sessionRecheckMs ?? SESSION_RECHECK_MS)) return true;
-		if (linked.sessionId && (await deps.sessionLive(accountId, linked.sessionId))) {
+		if (await deps.sessionLive(accountId, linked.sessionId)) {
 			linked.checkedAt = Date.now();
 			return true;
 		}
@@ -201,7 +201,7 @@ export function desktopLink(
 				const principal = frame.kind === "auth" ? await deps.verifyTicket(frame.ticket) : undefined;
 				if (!principal || principal.accountId !== accountId) return close(4401, "unauthorized");
 				linked = {
-					...(principal.sessionId ? { sessionId: principal.sessionId } : {}),
+					sessionId: principal.sessionId,
 					checkedAt: Date.now(),
 					tls: frame.kind === "auth" && frame.tls === true,
 				};
@@ -221,6 +221,7 @@ export function desktopLink(
 			pending.delete(frame.id);
 			settle(frame);
 		},
+		sessionId: () => linked?.sessionId,
 		closed: ended,
 	};
 }

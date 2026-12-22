@@ -35,6 +35,7 @@ shared variables. So `api` holds every value and `worker` only references `api`.
 | `OWNER_EMAIL` | asked when deploying |
 | `SESSION_SECRET` | `${{secret(64, "abcdef0123456789")}}` |
 | `ENCRYPTION_KEY` | `${{secret(43, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/")}}=` (32 bytes, base64) |
+| `PREVIOUS_ENCRYPTION_KEY` | not in the template; only while the key is changed (`infra/README.md`, "Change the encryption key") |
 | `BOTS_DB_RUNTIME_PASSWORD` | `${{secret(48, "abcdef0123456789")}}` |
 | `DATABASE_URL` | `postgresql://bots_runtime:${{BOTS_DB_RUNTIME_PASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}` |
 | `DATABASE_MIGRATION_URL` | `${{Postgres.DATABASE_URL}}` |
@@ -75,4 +76,5 @@ other setting is optional and described in `infra/compose/.env.example`.
 
 Railway backs up the PostgreSQL volume from the database's Backups tab. Bucket contents are not covered by it; copy them
 with any S3 tool (`rclone sync`, `aws s3 sync`) against the bucket's credentials. Keep `ENCRYPTION_KEY` somewhere other
-than Railway: without it no file or secret in a restored database can be read.
+than Railway: without it no file or secret in a restored database can be read. To change it, see "Change the encryption
+key" in `infra/README.md`.

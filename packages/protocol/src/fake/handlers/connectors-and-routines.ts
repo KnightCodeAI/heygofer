@@ -84,8 +84,10 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 			return { entry };
 		},
 		disconnectApp: ({ appId }) => {
-			find(state.catalog, appId, "app").connection = undefined;
-			return { ok: true };
+			const entry = find(state.catalog, appId, "app");
+			const signedIn = entry.connection !== undefined && entry.signIn !== undefined;
+			entry.connection = undefined;
+			return { ok: true, ...(signedIn ? { stillAllowed: true } : {}) };
 		},
 		updateConnection: ({ appId, ...patch }) => Object.assign(find(state.catalog, appId, "app"), defined(patch)),
 		addCustomServer: ({ name, url, auth }) => {
@@ -152,7 +154,7 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 			if (!entry.custom) throw new FakeHttpError(400, "invalid", "only your own servers can be removed");
 			state.catalog.splice(state.catalog.indexOf(entry), 1);
 			for (const bot of state.bots) bot.appIds = bot.appIds.filter((id) => id !== appId);
-			return { ok: true };
+			return { ok: true, ...(entry.connection && entry.signIn ? { stillAllowed: true } : {}) };
 		},
 
 		listHelperPresets: () => ({ presets: [] }),

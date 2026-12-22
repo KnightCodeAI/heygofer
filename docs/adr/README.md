@@ -269,6 +269,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0176. What a routine run is told, and why](0176-routine-run-prompt.md)
 - [0177. Missed schedule firings become one catch-up run, and schedules step minute by minute in the zone](0177-routine-schedules-catch-up.md)
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
+- [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
 
 ### core/runs
 
@@ -289,7 +290,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/vault
 
 - [0186. Authenticator keys are stored as login fields and their codes typed server-side](0186-authenticator-codes-filled-server-side.md)
-- [0187. Secrets are sealed with per-record data keys wrapped by one key-encryption key](0187-envelope-encryption.md)
+- [0187. Secrets are sealed with each account's data key, wrapped by one key-encryption key](0187-envelope-encryption.md)
 - [0188. Model provider credentials refresh under a cross-process advisory lock](0188-provider-credential-refresh-lock.md)
 - [0189. Provider sign-ins hand over tokens server-side, never through a browser](0189-provider-sign-ins-never-through-a-browser.md)
 - [0190. A saved secret is forgotten only when a service proves it wrong or the owner asks](0190-saved-secrets-forgotten-only-on-proof.md)
