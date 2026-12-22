@@ -23,7 +23,9 @@ function useStillAllowed(name: string | undefined) {
 			toast({
 				tone: "warning",
 				text: `${done} here only`,
-				detail: `Bots can no longer use ${name}, but it did not confirm that the sign-in ended. To be sure, remove HeyGofer in ${name}'s settings.`,
+				detail: `Bots can no longer use ${name}, but it did not confirm that the sign-in ended. To be sure, remove its access in ${name}'s settings.`,
+				lasting: true,
+				action: { label: "Got it", onAction: () => {} },
 			});
 	};
 }
@@ -33,6 +35,7 @@ export function ConnectorPage({ appId }: { appId: string }) {
 	const key = `catalog:${appId}`;
 	const { data: entry } = useResource(key, (api) => api.getCatalogEntry({ appId }));
 	const [connecting, setConnecting] = useState(useViewParam("connect") !== null);
+	const [leaving, setLeaving] = useState(false);
 	const warn = useStillAllowed(entry?.name);
 	const refresh = () => {
 		store.reload(key);
@@ -43,6 +46,16 @@ export function ConnectorPage({ appId }: { appId: string }) {
 	useEventListener(waiting ? pageWindow : null, "focus", () => refresh());
 	if (!entry) return <div className="kb-browser__scroll" />;
 	const connected = entry.connection?.status === "connected";
+	const disconnect = async () => {
+		setLeaving(true);
+		try {
+			const ended = await store.api.disconnectApp({ appId });
+			refresh();
+			warn(ended, "Disconnected");
+		} finally {
+			setLeaving(false);
+		}
+	};
 	return (
 		<div className="kb-browser__scroll kb-connector">
 			<button type="button" className="kb-browser__back" onClick={() => navigate(catalogHref())}>
@@ -60,17 +73,9 @@ export function ConnectorPage({ appId }: { appId: string }) {
 						{entry.connection?.status === "reconnect" ? "Reconnect" : "Connect"}
 					</Button>
 				)}
-				{connected && (
-					<Button
-						variant="secondary"
-						onClick={() =>
-							void store.api.disconnectApp({ appId }).then((ended) => {
-								refresh();
-								warn(ended, "Disconnected");
-							})
-						}
-					>
-						Disconnect
+				{entry.connection && !connecting && (
+					<Button variant="secondary" disabled={leaving} onClick={() => void disconnect()}>
+						{leaving ? "Disconnecting…" : "Disconnect"}
 					</Button>
 				)}
 			</div>

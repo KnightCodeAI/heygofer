@@ -17,10 +17,16 @@ address and client in a process, so concurrent calls wait for one refresh. When 
 refresh token changed since this provider read it, another caller's renewal succeeded and the sign-in is kept. The
 OAuth `state` is single use, read and removed under the document's row lock, so two tabs cannot both spend it.
 
-Disconnecting deletes the stored tokens first, then revokes them at the address the authorization server published
-(RFC 7009): the refresh token, then the access token. A server that publishes none, does not answer in 8 seconds, or
-answers with anything but success may still list HeyGofer as allowed, so the reply carries `stillAllowed` and the
-screen says where to end it. It is not retried: that would keep tokens the owner asked to be rid of.
+Disconnecting takes the stored sign-in and deletes it in one step, also when it cannot be read, and does everything else
+of the disconnect. Only then are the tokens revoked at the address the authorization server published (RFC 7009): the
+refresh token, then the access token, with the client signed in as at the token endpoint. A server that publishes no
+address, does not answer in 8 seconds, or answers with anything but success may still list HeyGofer as allowed, so the
+reply carries `stillAllowed` and the screen says where to end it. An OAuth error counts whatever the status, except that
+the token is not valid any more. It is not retried: that would keep tokens the owner asked to be rid of.
+
+A renewal that was under way when the owner disconnected finds the sign-in gone. It stores nothing, and revokes the
+tokens it was just given. Replacing a client ID revokes the old sign-in the same way, but does not wait for the answer or
+report it.
 
 ## Consequences
 

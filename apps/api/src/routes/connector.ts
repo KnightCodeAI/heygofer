@@ -74,9 +74,9 @@ export const CONNECTOR_HANDLERS: Handlers = {
 		return { ok: true };
 	},
 	disconnectApp: async (deps, principal, { appId }) => {
-		const { stillAllowed } = await connectorsOf(deps, principal).disconnectApp(appId);
+		const { endSignIn } = await connectorsOf(deps, principal).disconnectApp(appId);
 		await forgetAppNudges(deps.nudges, principal.accountId, appId);
-		return { ok: true, ...(stillAllowed ? { stillAllowed } : {}) };
+		return { ok: true, ...((await endSignIn()) === "kept" ? { stillAllowed: true } : {}) };
 	},
 	updateConnection: async (deps, principal, { appId, usageNote, permissions, name }) =>
 		said(
@@ -91,7 +91,7 @@ export const CONNECTOR_HANDLERS: Handlers = {
 	testServer: async (deps, principal, { url, auth, kind }) => connectorsOf(deps, principal).testServer(url, auth ?? { kind: "none" }, kind),
 	checkConnection: async (deps, principal, { appId }) => said(connectorsOf(deps, principal).checkConnection(appId)),
 	removeCustomServer: async (deps, principal, { appId }) => {
-		const { stillAllowed } = await said(connectorsOf(deps, principal).removeCustomServer(appId));
+		const { endSignIn } = await said(connectorsOf(deps, principal).removeCustomServer(appId));
 		const bots = await deps.database.account(principal.accountId, async (sql) => {
 			const changed: Bot[] = [];
 			for (const botId of await accountBotIds(sql)) {
@@ -105,7 +105,7 @@ export const CONNECTOR_HANDLERS: Handlers = {
 			await deps.connectorRoutes.toolsChanged(bot.id);
 			await appendAccountEvent(deps.pool, principal.accountId, { kind: "bot", bot });
 		}
-		return { ok: true, ...(stillAllowed ? { stillAllowed } : {}) };
+		return { ok: true, ...((await endSignIn()) === "kept" ? { stillAllowed: true } : {}) };
 	},
 	listHelperPresets: async (deps, principal) => ({
 		presets: (await connectorsOf(deps, principal).helperPresets()).map(({ name, description, appId }) => ({ name, description, appId })),

@@ -7,6 +7,7 @@ import {
 	discoverOAuthServerInfo,
 	McpOAuthAuthorizationRequiredError,
 	McpOAuthProvider,
+	type McpOAuthProviderOptions,
 	type McpOAuthState,
 	OAuthRegistrationError,
 } from "@knightcode/mcp/oauth";
@@ -64,6 +65,16 @@ export interface ServerConfig {
 	clientId?: string;
 	tools?: ServerTool[];
 	health?: ServerHealth;
+}
+
+function secretOf(credential: Credential | undefined): ServerSecret {
+	const key = (credential as { key?: string } | undefined)?.key;
+	if (!key) return {};
+	try {
+		const parsed = JSON.parse(key) as ServerSecret;
+		if (parsed && typeof parsed === "object") return parsed;
+	} catch {}
+	return { token: key };
 }
 
 interface ServerSecret {
@@ -318,27 +329,13 @@ export class McpServers {
 	}
 
 	async #secret(id: string): Promise<ServerSecret> {
-		const credential = (await this.#deps.credentials().read(`app:${id}`)) as { key?: string } | undefined;
-		if (!credential?.key) return {};
-		try {
-			const parsed = JSON.parse(credential.key) as ServerSecret;
-			if (parsed && typeof parsed === "object") return parsed;
-		} catch {}
-		return { token: credential.key };
+		return secretOf(await this.#deps.credentials().read(`app:${id}`));
 	}
 
-	async #saveSecret(id: string, change: (secret: ServerSecret) => ServerSecret): Promise<void> {
+	async #saveSecret(id: string, change: (secret: ServerSecret) => ServerSecret | undefined): Promise<void> {
 		await this.#deps.credentials().modify(`app:${id}`, async (current) => {
-			let before: ServerSecret = {};
-			const key = (current as { key?: string } | undefined)?.key;
-			if (key) {
-				try {
-					before = JSON.parse(key) as ServerSecret;
-				} catch {
-					before = { token: key };
-				}
-			}
-			return { type: "api_key", key: JSON.stringify(change(before)) } as Credential;
+			const next = change(secretOf(current));
+			return next && ({ type: "api_key", key: JSON.stringify(next) } as Credential);
 		});
 	}
 
@@ -385,7 +382,7 @@ export class McpServers {
 		await this.#deps.credentials().delete(`app:${id}`);
 	}
 
-	async signOut(id: string): Promise<SignInEnd> {
+	async signOut(id: string): Promise<() => Promise<SignInEnd>> {
 		const config = await this.config(id);
 		await this.#doc((sql) =>
 			updateDoc(
@@ -398,11 +395,21 @@ export class McpServers {
 				},
 			),
 		);
-		const { clientSecret, oauth } = await this.#secret(id);
-		if (config && clientSecret) await this.#saveSecret(id, () => ({ clientSecret }));
-		else await this.#deps.credentials().delete(`app:${id}`);
+		const taken = await this.#takeSecret(id, ({ clientSecret }) => (config && clientSecret ? { clientSecret } : {}));
+		if (!config || !taken?.clientSecret) await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
-		return this.#endSignIn(oauth, config, clientSecret);
+		if (!taken) return async () => (config?.auth === "oauth" ? "kept" : "none");
+		return () => this.#endSignIn(taken.oauth, config, taken.clientSecret);
+	}
+
+	async #takeSecret(id: string, leave: (secret: ServerSecret) => ServerSecret): Promise<ServerSecret | undefined> {
+		let taken: ServerSecret | undefined;
+		await this.#saveSecret(id, (current) => {
+			taken = current;
+			const left = leave(current);
+			return Object.keys({ ...current, ...left }).length ? left : undefined;
+		}).catch((error: unknown) => console.error(`app ${id}: its stored sign-in could not be read`, error));
+		return taken;
 	}
 
 	#endSignIn(
@@ -424,17 +431,16 @@ export class McpServers {
 		const clientId = client.id.trim();
 		const clientSecret = clientId && client.secret?.trim();
 		const config = await this.config(id);
-		const before = await this.#secret(id);
-		await this.#saveSecret(id, () => (clientSecret ? { clientSecret } : {}));
+		const taken = await this.#takeSecret(id, () => (clientSecret ? { clientSecret } : {}));
 		await this.#patch(id, { clientId: clientId || undefined });
-		await this.#endSignIn(before.oauth, config, before.clientSecret);
+		void this.#endSignIn(taken?.oauth, config, taken?.clientSecret);
 	}
 
 	#oauth(
 		id: string,
 		config: ServerConfig,
 		secret: ServerSecret,
-		onRedirect: (url: URL) => void = () => {},
+		options: Partial<Pick<McpOAuthProviderOptions, "store" | "onRedirect">> = {},
 	): McpOAuthProvider {
 		return new RotationSafeProvider({
 			serverUrl: config.url,
@@ -447,7 +453,25 @@ export class McpServers {
 				load: async () => (await this.#secret(id)).oauth,
 				save: (state) => this.#saveSecret(id, (current) => ({ ...current, oauth: state })),
 			},
-			onRedirect,
+			onRedirect: () => {},
+			...options,
+		});
+	}
+
+	#renewing(id: string, config: ServerConfig, secret: ServerSecret): McpOAuthProvider {
+		return this.#oauth(id, config, secret, {
+			store: {
+				load: async () => (await this.#secret(id)).oauth,
+				save: async (state) => {
+					let signedOut = false;
+					await this.#saveSecret(id, (current) => {
+						signedOut = !current.oauth?.tokens;
+						return signedOut ? undefined : { ...current, oauth: state };
+					});
+					if (signedOut && state.tokens)
+						await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
+				},
+			},
 		});
 	}
 
@@ -467,7 +491,7 @@ export class McpServers {
 			const key = [this.#deps.accountId, id, config.url, config.clientId ?? "", secret.clientSecret ?? ""].join("\n");
 			let shared = renewals.get(key);
 			if (!shared) {
-				shared = adaptOAuthProvider(this.#oauth(id, config, secret));
+				shared = adaptOAuthProvider(this.#renewing(id, config, secret));
 				renewals.set(key, shared);
 				if (renewals.size > RENEWALS_MAX) renewals.delete(renewals.keys().next().value!);
 			}
@@ -480,8 +504,10 @@ export class McpServers {
 		const config = await this.config(id);
 		if (!config) throw new Error(`no server ${id}`);
 		let redirect: URL | undefined;
-		const provider = this.#oauth(id, config, await this.#secret(id), (url) => {
-			redirect = url;
+		const provider = this.#oauth(id, config, await this.#secret(id), {
+			onRedirect: (url) => {
+				redirect = url;
+			},
 		});
 		const result = await authorizeMcp(provider, {
 			serverUrl: config.url,

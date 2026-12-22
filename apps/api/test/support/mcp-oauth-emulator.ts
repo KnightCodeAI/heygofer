@@ -7,7 +7,9 @@ export interface OAuthSeen {
 }
 
 export async function startOAuthMcpServer({ registers = true }: { registers?: boolean } = {}): Promise<{
-	answerRevocation(status: number | "not offered"): void;
+	answerRevocation(status: number | "not offered", error?: string): void;
+	expireUntil(renewed: Promise<void> | undefined): void;
+	paths: string[];
 	answerRegistration(status: number): void;
 	sentSecret(): string | undefined;
 	origin: string;
@@ -16,6 +18,9 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 }> {
 	const seen: OAuthSeen = { revoked: [] };
 	let revocation: number | undefined = 200;
+	let refusedWith: string | undefined;
+	let held: Promise<void> | undefined;
+	const paths: string[] = [];
 	let origin = "";
 	let refusal = 0;
 	let basic: string | undefined;
@@ -23,6 +28,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 		response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 	const server: Server = createServer(async (request, response) => {
 		const { pathname } = new URL(request.url ?? "/", origin);
+		paths.push(pathname);
 		if (pathname.startsWith("/.well-known/oauth-protected-resource"))
 			return json(response, 200, { resource: `${origin}/mcp`, authorization_servers: [origin] });
 		if (pathname.startsWith("/.well-known/oauth-authorization-server"))
@@ -43,16 +49,17 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 		if (pathname === "/token") {
 			basic = request.headers.authorization;
 			seen.token = new URLSearchParams(await read(request));
-			return json(response, 200, { access_token: "access-1", token_type: "Bearer", expires_in: 3600, refresh_token: "refresh-1" });
+			await held;
+			return json(response, 200, { access_token: "access-1", token_type: "Bearer", expires_in: 3600, refresh_token: seen.token.get("grant_type") === "refresh_token" ? "refresh-2" : "refresh-1" });
 		}
 		if (pathname === "/revoke") {
 			const sent = new URLSearchParams(await read(request));
 			const { authorization } = request.headers;
 			seen.revoked.push({ token: sent.get("token"), hint: sent.get("token_type_hint"), client: sent.get("client_id"), ...(authorization ? { authorization } : {}) });
-			return response.writeHead(revocation ?? 404, { location: `${origin}/elsewhere` }).end();
+			return response.writeHead(revocation ?? 404, { location: `${origin}/elsewhere` }).end(refusedWith && JSON.stringify({ error: refusedWith }));
 		}
 		if (pathname === "/mcp") {
-			if (request.headers.authorization !== "Bearer access-1")
+			if (held || request.headers.authorization !== "Bearer access-1")
 				return response
 					.writeHead(401, {
 						"www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
@@ -73,7 +80,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 	const sentSecret = () => seen.token?.get("client_secret") ?? (basic ? Buffer.from(basic.slice(6), "base64").toString().split(":")[1] : undefined);
-	return { origin, seen, sentSecret, answerRegistration: (status) => void (refusal = status), answerRevocation: (status) => void (revocation = status === "not offered" ? undefined : status), close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { origin, seen, sentSecret, answerRegistration: (status) => void (refusal = status), answerRevocation: (status, error) => void ([revocation, refusedWith] = [status === "not offered" ? undefined : status, error]), expireUntil: (renewed) => void (held = renewed), paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 function read(request: IncomingMessage): Promise<string> {

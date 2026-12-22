@@ -579,12 +579,17 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(oauth.seen.revoked).toHaveLength(2);
 
 		try {
-			for (const status of [503, 302, "not offered"] as const) {
-				oauth.answerRevocation(status);
+			for (const [status, error] of [[503], [307], ["not offered"], [200, "invalid_client"]] as const) {
+				oauth.answerRevocation(status, error);
 				await signIn(hub);
 				expect(await disconnect(hub)).toEqual({ ok: true, stillAllowed: true });
 				expect((await entryOf(client, hub))!.connection).toBeUndefined();
 			}
+			expect(oauth.paths).not.toContain("/elsewhere");
+			oauth.answerRevocation(400, "invalid_token");
+			await signIn(hub);
+			expect(await disconnect(hub)).toEqual({ ok: true });
+			oauth.answerRevocation(503);
 			await signIn(hub);
 			expect(await (await client.delete(`/api/servers/${hub}`)).json()).toEqual({ ok: true, stillAllowed: true });
 			expect(await entryOf(client, hub)).toBeUndefined();
@@ -597,7 +602,38 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		closedOauth.seen.revoked.length = 0;
 		await signIn(closed, { client: { id: "issued-2" } });
 		const basic = `Basic ${btoa("issued-1:s3cret")}`;
-		expect(closedOauth.seen.revoked.map(({ token, authorization }) => [token, authorization])).toEqual([["refresh-1", basic], ["access-1", basic]]);
+		await expect.poll(() => closedOauth.seen.revoked.map(({ token, authorization }) => [token, authorization])).toEqual([["refresh-1", basic], ["access-1", basic]]);
+	}, 60_000);
+
+	it("disconnects while the sign-in is being renewed, or cannot be read, and leaves nothing of it", async () => {
+		const { client, accountId } = await accountWithBot(front, "Midway owner");
+		const kept = async (id: string) => (await harness.database.query("SELECT 1 FROM provider_credentials WHERE account_id = $1 AND provider = $2", [accountId, `app:${id}`])).rowCount;
+		const hub = ((await (await client.post("/api/connections", { name: "Midway hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry).id;
+		const { authorizeUrl } = (await (await client.post(`/api/connections/${hub}`, { skills: false })).json()) as { authorizeUrl: string };
+		await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-r`);
+		oauth.seen.revoked.length = 0;
+		oauth.seen.token = undefined;
+		const renewed = Promise.withResolvers<void>();
+		oauth.expireUntil(renewed.promise);
+		const checking = client.post(`/api/connections/${hub}/check`, {});
+		await expect.poll(() => oauth.seen.token?.get("refresh_token"), { timeout: 10_000 }).toBe("refresh-1");
+		expect(await (await client.delete(`/api/connections/${hub}`)).json()).toEqual({ ok: true });
+		oauth.expireUntil(undefined);
+		renewed.resolve();
+		await checking;
+		await expect.poll(() => oauth.seen.revoked.map(({ token }) => token)).toEqual(["refresh-1", "access-1", "refresh-2", "access-1"]);
+		expect(await kept(hub)).toBe(0);
+
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			const sealed = ((await (await client.post("/api/connections", { name: "Midway key", url: mcp.url, auth: { kind: "token", token: MCP_TEST_TOKEN } })).json()) as CatalogEntry).id;
+			expect(await kept(sealed)).toBe(1);
+			await harness.database.query("UPDATE provider_credentials SET sealed = 'damaged' WHERE account_id = $1", [accountId]);
+			expect(await (await client.delete(`/api/connections/${sealed}`)).json()).toEqual({ ok: true });
+			expect(await kept(sealed)).toBe(0);
+		} finally {
+			logged.mockRestore();
+		}
 	}, 60_000);
 
 	it("advises a client ID only when the server refuses to register apps, not when it is busy", async () => {

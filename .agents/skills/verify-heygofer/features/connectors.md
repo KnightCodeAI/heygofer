@@ -38,7 +38,7 @@ Preconditions:
   An `alert` says to add a client ID, above the callback address and `textbox "Client ID"`. Fill it and connect again:
   `button "Disconnect"` shows.
 - **Still allowed.** Click `button "Disconnect"` on that server. A `status` says "Disconnected here only" and to
-  remove HeyGofer in that service's settings (the fake backend's OAuth servers never confirm).
+  remove its access in that service's settings, and stays until you click `text "Got it"` (the fake backend's OAuth servers never confirm).
 - **Proof.** `node .agents/skills/verify-heygofer/scripts/drive.ts snapshot --out .verify/evidence/connectors/connected.aria.txt` and
   `node .agents/skills/verify-heygofer/scripts/drive.ts screenshot .verify/evidence/connectors/connected.png`.
 

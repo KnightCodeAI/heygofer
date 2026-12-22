@@ -420,11 +420,11 @@ export class AccountConnectors {
 		return (await this.#entry(appId))!;
 	}
 
-	async removeCustomServer(appId: string): Promise<{ stillAllowed: boolean }> {
+	async removeCustomServer(appId: string) {
 		const custom = await this.#scope((sql) => readDoc(sql, this.#accountId, CUSTOM, () => [] as CatalogEntry[]));
 		if (!custom.some((entry) => entry.id === appId)) throw new Error("Only your own servers can be removed.");
 		await this.#log("app", `Removed your server ${await this.#appName(appId)}`);
-		const ended = await this.disconnectApp(appId);
+		const signedOut = await this.disconnectApp(appId);
 		await this.servers().remove(appId);
 		await this.#scope((sql) =>
 			updateDoc(
@@ -435,10 +435,10 @@ export class AccountConnectors {
 				(list) => list.filter((entry) => entry.id !== appId),
 			),
 		);
-		return ended;
+		return signedOut;
 	}
 
-	async disconnectApp(appId: string): Promise<{ stillAllowed: boolean }> {
+	async disconnectApp(appId: string) {
 		if ((await this.connections())[appId]) await this.#log("app", `Disconnected ${await this.#appName(appId)}`);
 		await this.#scope(async (sql) => {
 			await updateDoc(
@@ -458,7 +458,7 @@ export class AccountConnectors {
 		await this.syncAppTriggers();
 		const revoked = await this.revokeLeftovers();
 		if (!revoked) await this.#config.retryRevokes?.(this.#accountId);
-		const stillAllowed = (await this.servers().signOut(appId)) === "kept";
+		const endSignIn = await this.servers().signOut(appId);
 		await this.#scope(async (sql) => {
 			const plugin = await pluginParts(sql, appId);
 			const library = new SkillLibrary(sql, this.#accountId);
@@ -473,7 +473,7 @@ export class AccountConnectors {
 				(presets) => presets.filter((preset) => preset.appId !== appId),
 			);
 		});
-		return { stillAllowed };
+		return { endSignIn };
 	}
 
 	async revokeLeftovers(): Promise<boolean> {
