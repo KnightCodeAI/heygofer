@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { bubbles, previewLine } from "../src/index.ts";
+import { bubbles, previewLine, storedText } from "../src/index.ts";
 
 it("reads a chart block as its title, and the rest as plain words", () => {
 	const reply =
@@ -37,4 +37,13 @@ it("texts a reply of a few short paragraphs as one bubble each, and keeps struct
 	expect(bubbles(essay)).toEqual([essay]);
 	const long = `${"word ".repeat(80).trim()}\n\nShort one.`;
 	expect(bubbles(long)).toEqual([long]);
+});
+
+it("takes a NUL and half an emoji out of text, and leaves whole ones", () => {
+	const halves = "a\ud83d b\udc4d";
+	expect(storedText(`${halves} \0👍🏽 é`)).toBe("a\ufffd b\ufffd 👍🏽 é");
+	const pieces = ["a", "\ud83d", "\udc4d", "\udffd", "👍🏽", "💚", "é"];
+	for (const one of pieces)
+		for (const two of pieces)
+			for (const three of pieces) expect(storedText(one + two + three)).toBe((one + two + three).toWellFormed());
 });
