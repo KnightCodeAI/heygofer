@@ -1,8 +1,14 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { deleteAccount, finishDeletion, sweepDeletions } from "@heygofer/adapters";
+import { applyBilling } from "@heygofer/core/billing";
+import { mintFeed } from "@heygofer/core/routines";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
 import { ACCOUNT_TABLES } from "@heygofer/core/account";
+import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { SearchHit } from "@heygofer/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, browser, openApiHarness } from "./support/api-harness.ts";
 import { testPasskey } from "./support/passkey.ts";
 
@@ -96,5 +102,97 @@ describe.skipIf(!testServerUrl)("account", () => {
 		expect(machines.get(accountId)?.calls).toContain(`destroy:${accountId}`);
 		expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [accountId])).rows).toEqual([]);
 		expect((await client.get("/api/account")).status).toBe(401);
+		expect(await queued(accountId)).toBe(0);
+	}, 60_000);
+
+	const queued = async (accountId: string) =>
+		(await harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`account-delete:${accountId}`])).rows.length;
+
+	it("finishes a deletion that stopped partway by itself, and lets nobody sign in to the account meanwhile", async () => {
+		const { client, accountId } = await accountWithBot(front, "Halfway");
+		const handle = `half${crypto.randomUUID().slice(0, 8)}`;
+		expect((await json<{ result: string }>(await client.post("/api/account/handle", { handle }))).result).toBe("ok");
+		const passkey = await testPasskey();
+		const { options } = await json<{ options: { challenge: string } }>(await client.post("/api/account/passkeys/options", {}));
+		await json(await client.post("/api/account/passkeys", { name: "Laptop", response: await passkey.register(options.challenge, harness.origin) }));
+		await harness.database.query("INSERT INTO computer_meta (account_id, computer, key, value) VALUES ($1, $1, 'state', 'stopped')", [accountId]);
+		const inAccount = scopedDatabase(harness.processes[0]!.composition.database.pool);
+		await inAccount.account(accountId, (sql) => applyBilling(sql, accountId, [{ type: "customer", id: "cus_half" }]));
+		await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'gmail', $2, true)", [accountId, `ca_${accountId}`]);
+		const feed = (await inAccount.account(accountId, (sql) => mintFeed(sql, accountId, front))).url;
+		expect((await fetch(feed)).status).toBe(200);
+		const removed: string[] = [];
+		const stripe = createServer((request, response) => {
+			removed.push(`${request.method} ${request.url}`);
+			response.writeHead(200, { "content-type": "application/json" }).end("{}");
+		});
+		await new Promise<void>((resolve) => stripe.listen(0, "127.0.0.1", resolve));
+		const machine = machines.set(accountId, new FakeComputerProvider()).get(accountId)!;
+		const destroy = machine.destroy.bind(machine);
+		machine.destroy = () => Promise.reject(new Error("the computer service did not answer"));
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const exists = async () => (await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [accountId])).rows.length;
+		try {
+			expect((await client.post("/api/account/delete", { confirm: handle })).status).toBe(200);
+			expect((await client.get("/api/account")).status).toBe(401);
+			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
+			expect((await fetch(feed)).status).toBe(404);
+			const again = browser(front);
+			const { challenge } = await json<{ challenge: string }>(await again.post("/auth/passkey/options", {}));
+			const refused = await again.post("/auth/passkey", await passkey.assert(challenge, harness.origin));
+			expect([refused.status, await refused.json()]).toEqual([409, { error: "closing" }]);
+
+			const { api, composition } = harness.processes[0]!;
+			const deletion = {
+				pool: composition.database.pool,
+				database: scopedDatabase(composition.database.pool),
+				storage: composition.storage,
+				jobs: composition.jobs,
+				runner: () => api.runner,
+				computer: (computer: string) => machines.get(computer)!,
+				stripe: { secretKey: "sk_test_deletion", apiUrl: `http://127.0.0.1:${(stripe.address() as AddressInfo).port}` },
+			};
+			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("cannot be revoked without its key; the computer service did not answer");
+			expect(removed).toEqual(["DELETE /v1/customers/cus_half"]);
+			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
+			machine.destroy = destroy;
+			await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'slack', $2, true)", [accountId, `ca_refused_${accountId}`]);
+			const asked: string[] = [];
+			const refusing = { triggerInstances: async () => [{ id: "ti_1", connectedAccountId: `ca_${accountId}` }], deleteTrigger: async () => false, deleteConnection: async (id: string) => asked.push(id) < 0 } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
+			await expect(finishDeletion({ ...deletion, integration: refusing }, accountId)).rejects.toThrow(`did not remove the event ti_1; Composio did not revoke ca_refused_${accountId}`);
+			expect(asked).toEqual([`ca_refused_${accountId}`]);
+			const silent = { triggerInstances: () => new Promise(() => undefined) } as unknown as typeof refusing;
+			expect(await deleteAccount({ ...deletion, integration: silent, answerWithinMs: 100 }, accountId)).toBeUndefined();
+			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
+			const events = ["ti_1"];
+			expect(machine.calls).toContain(`destroy:${accountId}`);
+			const integration = { triggerInstances: async () => events.map((id) => ({ id, connectedAccountId: `ca_${accountId}` })), deleteTrigger: async () => events.pop() !== undefined, deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
+			await finishDeletion({ ...deletion, integration }, accountId);
+			expect(events).toEqual([]);
+			expect(await exists()).toBe(0);
+
+			const old = await accountWithBot(front, "Abandoned");
+			await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [old.accountId]);
+			expect((await old.client.get("/api/account")).status).toBe(401);
+			expect(await queued(old.accountId)).toBe(0);
+			await harness.database.query("UPDATE deleted_accounts SET deleted_at = $2 WHERE account_id = $1", [old.accountId, Date.now()]);
+			expect(await sweepDeletions(deletion)).toBe(0);
+			await harness.database.query("UPDATE deleted_accounts SET deleted_at = 1 WHERE account_id = $1", [old.accountId]);
+			expect(await sweepDeletions(deletion)).toBe(1);
+			expect(await queued(old.accountId)).toBe(1);
+			const waits = async (set = "") =>
+				(await harness.database.query(`${set ? `UPDATE graphile_worker._private_jobs SET ${set}` : "SELECT attempts, last_error, run_at > now() + interval '1 hour' AS later FROM graphile_worker._private_jobs"} WHERE key = $1${set ? " RETURNING 1" : ""}`, [`account-delete:${old.accountId}`])).rows;
+			await waits("attempts = 9, last_error = 'Stripe did not answer', run_at = now() + interval '2 hours'");
+			expect(await sweepDeletions(deletion)).toBe(1);
+			expect(await waits()).toEqual([{ attempts: 9, last_error: "Stripe did not answer", later: true }]);
+			await finishDeletion(deletion, old.accountId);
+			expect(await sweepDeletions(deletion)).toBe(0);
+			const { accountId: kept } = await accountWithBot(front, "Kept");
+			await finishDeletion(deletion, kept);
+			expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [kept])).rows).toHaveLength(1);
+		} finally {
+			logged.mockRestore();
+			await new Promise((resolve) => stripe.close(resolve));
+		}
 	}, 60_000);
 });

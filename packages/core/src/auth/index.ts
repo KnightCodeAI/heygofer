@@ -13,6 +13,7 @@ export { type SendMail, sendEmailCode, TooManyCodes, verifyEmailCode } from "./e
 export { claimHandle } from "./handle.ts";
 export {
 	completeOAuth,
+	spendCodes,
 	type OAuthCallback,
 	type OAuthConfig,
 	type OAuthProvider,
@@ -23,6 +24,7 @@ export {
 export {
 	CLEAR_SESSION_COOKIE,
 	deviceName,
+	AccountClosing,
 	issueSession,
 	listDevices,
 	type Principal,
@@ -31,6 +33,7 @@ export {
 	SESSION_COOKIE,
 	type SessionCredentials,
 	sessionCookie,
+	liveSessions,
 	sessionLive,
 	signOutDevices,
 } from "./session.ts";

@@ -16,6 +16,7 @@ export {
 	LiveCallBusy,
 	LiveCalls,
 	type LiveCallsDeps,
+	type OpenedBySignIn,
 	LiveSessionError,
 	NoVoiceKey,
 	SPEAK_MAX_CHARS,
@@ -24,3 +25,4 @@ export {
 	type VoiceConfig,
 	VOICES,
 } from "./voice/index.ts";
+export { deleteAccount, type DeletionConfig, finishDeletion, sweepDeletions } from "./account/delete-account.ts";

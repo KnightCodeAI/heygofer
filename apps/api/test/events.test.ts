@@ -116,7 +116,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		const body = JSON.stringify(payload);
 		return fetch(`${other}/hooks/github`, {
 			method: "POST",
-			headers: { "x-github-event": event, "x-hub-signature-256": `sha256=${await hmacHex(secret, body)}`, "content-type": "application/json" },
+			headers: { "x-github-event": event, "x-github-delivery": crypto.randomUUID(), "x-hub-signature-256": `sha256=${await hmacHex(secret, body)}`, "content-type": "application/json" },
 			body,
 		});
 	};
@@ -133,11 +133,13 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect((await postGitHub("pull_request", pullRequestOpened("owner/repo"), "wrong-secret")).status).toBe(401);
 		expect(await (await postGitHub("pull_request", pullRequestOpened("owner/repo"))).json()).toMatchObject({ fired: 1 });
 		expect((await runsOf(client, routine.id)).map((run) => run.title)).toEqual(["pr.opened #7 in owner/repo"]);
+		for (const [updated, fired] of [["10:00", 1], ["10:00", 0], ["10:05", 1]] as const)
+			expect(await (await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), updated_at: updated })).json(), `${updated} ${fired}`).toMatchObject({ fired });
 		await postGitHub("pull_request", pullRequestOpened("someone/else"));
 		await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), action: "closed" });
-		expect(await runsOf(client, routine.id)).toHaveLength(1);
+		expect(await runsOf(client, routine.id)).toHaveLength(3);
 		await postGitHub("installation", { action: "deleted", installation: { id: 42 }, sender: { id: 1001 } });
-		expect(await (await postGitHub("pull_request", pullRequestOpened("owner/repo"))).json()).toMatchObject({ fired: 0 });
+		expect(await (await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), updated_at: "10:10" })).json()).toMatchObject({ fired: 0 });
 	}, 60_000);
 
 	it("does not fire a PR comment routine on the app's own comment", async () => {
@@ -167,12 +169,14 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Deployer");
 		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('T1', $1, 'U1')", [accountId]);
 		const routine = await create(client, bot.id, { name: "Deploy", prompt: "Run the deploy checklist.", triggers: [{ kind: "slack", match: "keyword", keyword: "deploy" }] });
-		const message = (text: string) => ({ type: "event_callback", team_id: "T1", event: { type: "message", text, channel: "C1", user: "U2" } });
+		const message = (text: string, id?: string) => ({ type: "event_callback", team_id: "T1", ...(id ? { event_id: id } : {}), event: { type: "message", text, channel: "C1", user: "U2" } });
 		expect((await postSlack(message("deploy"), false)).status).toBe(401);
 		expect(await (await postSlack(message("please deploy"))).json()).toMatchObject({ fired: 1 });
 		await postSlack(message("please deploy"), true, { "x-slack-retry-num": "1", "x-slack-retry-reason": "http_timeout" });
 		await postSlack(message("hello there"));
 		expect(await runsOf(client, routine.id)).toHaveLength(1);
+		for (const [id, fired] of [["Ev1", 1], ["Ev1", 0], ["Ev2", 1]] as const) expect(await (await postSlack(message("please deploy", id))).json(), `${id} ${fired}`).toMatchObject({ fired });
+		expect(await runsOf(client, routine.id)).toHaveLength(3);
 		expect(await (await postSlack({ type: "url_verification", challenge: "abc" })).json()).toEqual({ challenge: "abc" });
 	}, 60_000);
 

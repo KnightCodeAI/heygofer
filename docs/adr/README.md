@@ -82,7 +82,7 @@ The `/delete-comment` skill moves decision comments here.
 
 ### api
 
-- [0058. Account deletion: tombstone, stop the bots, revoke, destroy, then delete rows](0058-account-deletion-order.md)
+- [0058. Account deletion: tombstone, stop billing, stop the bots, revoke, destroy, then delete rows](0058-account-deletion-order.md)
 - [0059. An account export needs a passkey when the account has one, and leaves out earlier exports](0059-account-export-confirmed-and-not-nested.md)
 - [0060. The API test suite runs at most four files at once](0060-api-tests-four-workers.md)
 - [0061. Cancelling a plan calls Stripe before it marks the plan as ending](0061-cancel-plan-in-stripe-first.md)
@@ -131,6 +131,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/auth
 
 - [0093. A new sign-in joins an existing account only by a verified email](0093-only-verified-emails-join-accounts.md)
+- [0241. The Google and GitHub sign-in cookie holds a secret, and the state is its hash](0241-sign-in-cookie-holds-the-secret.md)
 
 ### core/billing
 
@@ -269,6 +270,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0176. What a routine run is told, and why](0176-routine-run-prompt.md)
 - [0177. Missed schedule firings become one catch-up run, and schedules step minute by minute in the zone](0177-routine-schedules-catch-up.md)
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
+- [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
 
 ### core/runs
 
