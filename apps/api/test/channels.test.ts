@@ -791,7 +791,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect((await returned("Message-ID: <nul\0@example.com>")).status).toBe(200);
 		await returned(`Action: delayed\r\n\r\nMessage-ID: ${ids[0]}`);
 		expect(await bounces()).toBe(0);
-		await returned(`Action: failed\r\n\r\nMessage-ID: ${ids[0]}`);
+		await returned(`Action: failed\r\n\r\nContent-Type: message/rfc822\r\n\r\nMessage-ID: ${ids[0]}\r\nIn-Reply-To: ${ids[1]}\r\n\r\nDisposition: ask Kim`);
 		await returned(`Action: failed\r\n\r\nMessage-ID: ${ids[0]}`);
 		expect(await bounces()).toBe(1);
 		for (const id of ids.slice(1)) await returned(`Message-ID:\r\n ${id}`);

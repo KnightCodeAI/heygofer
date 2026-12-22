@@ -261,7 +261,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/routines
 
 - [0170. Routines a bot schedules carry no grant, and outside text cannot plant one](0170-bot-routines-carry-no-grant.md)
-- [0171. An email routine fires only on mail that passes SPF or DKIM, by default](0171-email-routines-require-spf-or-dkim.md)
+- [0171. An email routine fires only on mail that is proven to be from its sender, by default](0171-email-routines-require-spf-or-dkim.md)
 - [0172. A GitHub App installation is bound to the account that installed it](0172-github-app-installations-bound.md)
 - [0173. A report carried between routines and bots is fenced as outside text](0173-routine-chains-fence-reports.md)
 - [0174. A routine firing's request id makes firing the same deadline or event twice one input](0174-routine-firing-idempotent.md)

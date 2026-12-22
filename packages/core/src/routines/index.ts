@@ -1,4 +1,4 @@
-export { addressOf, authenticated, emailMatches, mailEvent } from "./email-trigger.ts";
+export { addressOf, emailMatches, mailEvent } from "./email-trigger.ts";
 export {
 	clientRuns,
 	HELD_BOT_POSTS,

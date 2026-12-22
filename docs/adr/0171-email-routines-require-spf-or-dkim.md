@@ -1,29 +1,37 @@
-# 0171. An email routine fires only on mail that passes SPF or DKIM, by default
+# 0171. An email routine fires only on mail that is proven to be from its sender, by default
 
 - Status: accepted
-- Code: `packages/core/src/routines/email-trigger.ts` (`authenticated`, `mailEvent`), `packages/core/src/channels/mail.ts`
-  (`mailHeaders`)
+- Code: `packages/core/src/channels/mail-sender.ts` (`provenSender`, `writtenSender`),
+  `packages/core/src/routines/email-trigger.ts` (`mailEvent`), `packages/core/src/channels/mail.ts` (`mailHeaders`)
 
 ## Context
 
-Routines can fire on mail to a bot's address, optionally filtered by sender, and a From header is trivial to forge.
+Routines can fire on mail to a bot's address, optionally filtered by sender. Both addresses a mail names are trivial to
+forge: the one in From, and the one the sending server gives (the envelope sender).
 
 ## Decision
 
-By default only mail whose receiving server's Authentication-Results header shows SPF or DKIM passing for the sender's
-domain fires a routine; an event that cannot be authenticated is marked so. The raw mail comes from the email-ingress
-forwarder, so headers are read here.
+The sender is the address in From, which is also what a person reads. By default a mail fires a routine only when the
+server that receives our mail, Cloudflare, says in its Authentication-Results field that this address is genuine:
 
-Cloudflare Email Routing puts its own Authentication-Results field on top of whatever the sender wrote, so only the
-first one is read, and only when it is named `mx.cloudflare.net`. A pass counts when it is for the domain of the
-address the trigger's sender filter compares: SPF of that address, a DKIM signature of its domain or a parent of it,
-or DMARC of exactly its domain. A pass that names no domain counts for SPF only, which is always about that address. A
-field that does not parse counts as no pass.
+- DMARC passed for exactly the domain of that address, or
+- SPF passed and the envelope sender is that same address, all of it.
+
+A DKIM signature alone does not count: it says that a server of the domain signed something, not who wrote it. Example:
+anyone with a Gmail account has mail signed by gmail.com, and can send a copy of it again as if from `boss@gmail.com`.
+
+The raw mail comes from the email-ingress forwarder, so the field is read here. Cloudflare puts its own on top of
+whatever the sender wrote, so only the first one is read, and only when it is named `mx.cloudflare.net`. Cloudflare
+also copies words of the sender into it, such as the name their server gave itself. So a field with a second DMARC
+result, a second SPF result for the envelope sender, a DMARC result after an SPF one, or a word that does not parse
+proves nothing. A mail with two From fields, or two addresses in one, has no sender.
 
 ## Consequences
 
-A sender filter cannot be bypassed by forging From, by writing an Authentication-Results field into the mail, or by
-signing it with another domain's key. Trusting From alone would let anyone start the owner's routines.
+A sender filter cannot be passed by forging either address, by writing an Authentication-Results field into the mail,
+or by having the domain sign another mail. What is left: a real mail of that person, sent again word for word, and a
+domain whose own servers let one user write as another. A domain without DMARC whose mail goes out through a service
+with its own envelope sender is not proven; the owner can let such a routine take unproven mail.
 
-This rests on Cloudflare adding its field to every mail. Another receiving server in front of the hook needs its own
-name here, or every mail counts as not authenticated.
+This rests on Cloudflare adding its field to every mail, as its documentation says. Without it, the sender's own field
+would be the first one. Another receiving server in front of the hook needs its own name here, or no mail is proven.

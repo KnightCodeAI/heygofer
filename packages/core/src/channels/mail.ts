@@ -36,8 +36,9 @@ function entity(raw: string): { headers: Map<string, string>; body: string } {
 	for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r\n|\r|\n/)) {
 		const colon = line.indexOf(":");
 		const name = line.slice(0, colon).trim().toLowerCase();
-		if (colon > 0 && !(name === "authentication-results" && headers.has(name)))
-			headers.set(name, line.slice(colon + 1).trim());
+		if (colon <= 0 || (name === "authentication-results" && headers.has(name))) continue;
+		const value = line.slice(colon + 1).trim();
+		headers.set(name, name === "from" && headers.has(name) ? `${headers.get(name)}, ${value}` : value);
 	}
 	return { headers, body: cut ? raw.slice(cut.index + cut[0].length) : "" };
 }
@@ -199,13 +200,15 @@ export async function recordBounce(sql: Sql, accountId: string, now = Date.now()
 
 export async function recordReturnedMail(sql: Sql, accountId: string, raw: string): Promise<void> {
 	const report = raw.slice(0, 2_000_000);
-	const named = [...report.matchAll(/^(?:message-id|in-reply-to):\s*(<[^<>\s\p{Cc}\p{Cs}]+>)/gimu)]
+	const copy = report.search(/^content-type:\s*(?:message\/rfc822|text\/rfc822-headers)\b/im);
+	const status = copy < 0 ? report : report.slice(0, copy);
+	const named = [...report.matchAll(/^(?:x-)?(?:original-)?message-id:\s*(<[^<>\s\p{Cc}\p{Cs}]+>)/gimu)]
 		.slice(0, 20)
 		.map(([, id]) => id);
 	if (
 		!named.length ||
-		/^disposition:/im.test(report) ||
-		(/^action:/im.test(report) && !/^action:\s*failed/im.test(report))
+		/^disposition:/im.test(status) ||
+		(/^action:/im.test(status) && !/^action:\s*failed/im.test(status))
 	)
 		return;
 	const { rowCount } = await sql.query(
