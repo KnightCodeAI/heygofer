@@ -88,6 +88,21 @@ describe("Slack channel and user names", () => {
 	});
 });
 
+describe("a Slack lookup that fails", () => {
+	it("tells its caller, is not kept, and leaves no unhandled rejection", async () => {
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		onTestFinished(() => void process.off("unhandledRejection", unhandled));
+		const token = vi.fn(() => Promise.reject(new Error("the database did not answer")));
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token });
+		for (let time = 0; time < 2; time++)
+			await expect(app.isPublic("a", "T1:C1")).rejects.toThrow("the database did not answer");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(token).toHaveBeenCalledTimes(2);
+		expect(unhandled).not.toHaveBeenCalled();
+	});
+});
+
 describe("files people send on Slack", () => {
 	it("keeps a file, and never the sign-in page Slack sends in its place, saying how to fix it", async () => {
 		const signIn = createServer((_request, response) =>

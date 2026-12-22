@@ -466,8 +466,11 @@ export async function routineEvent(
 ): Promise<Fired> {
 	const taken = await config.database.account(accountId, async (sql) => {
 		const { rows } = await sql.query<{ bot_id: string }>("SELECT bot_id FROM routines WHERE id = $1", [routineId]);
-		const routine = rows[0] ? await new RoutineStore(sql, accountId, rows[0].bot_id).get(routineId) : undefined;
+		if (!rows[0]) return undefined;
+		const store = new RoutineStore(sql, accountId, rows[0].bot_id);
+		const routine = await store.get(routineId);
 		if (!routine?.active || !routineMatches(routine, event)) return undefined;
+		if (event.fields.delivery && (await store.ranDelivery(routineId, event.fields.delivery))) return undefined;
 		const next = await takeEvent(sql, accountId, routine, withoutBodyValues(event));
 		return { routine, event: next };
 	});

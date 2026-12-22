@@ -40,7 +40,8 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 				return answer({ ok: true, access_token: SLACK_TOKEN, team: { id: "T-INSTALL", name: install.name }, authed_user: { id: install.user } });
 			}
 			if (request.headers.authorization !== `Bearer ${SLACK_TOKEN}`) return answer({ ok: false, error: "invalid_auth" });
-			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "C7") return answer({ ok: true, channel: { name: "deploys" } });
+			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "C7") return answer({ ok: true, channel: { name: "deploys", is_private: false } });
+			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "CPLANS") return answer({ ok: true, channel: { name: "plans", is_private: false } });
 			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "CHR") return answer({ ok: true, channel: { name: "hr-cases", is_private: true } });
 			if (url.pathname === "/conversations.members" && url.searchParams.get("channel") === "CHR")
 				return answer(url.searchParams.get("cursor") ? { ok: true, members: ["U-IN"] } : { ok: true, members: ["U-ELSE"], response_metadata: { next_cursor: "more" } });
@@ -202,12 +203,13 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 			await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('T8', $1, $2)", [made.accountId, owner]);
 			await accountCredentials(scopedDatabase(composition.database.pool), composition.kek, made.accountId).modify("slack:T8", async () => ({ type: "api_key", key: SLACK_TOKEN }));
 			const routine = await create(made.client, made.bot.id, { name: "Watch all", prompt: "Watch Slack.", triggers: [{ kind: "slack", match: "any" }] });
+			await create(made.client, made.bot.id, { name: "Watch eyes", prompt: "Watch reactions.", triggers: [{ kind: "slack", match: "reaction", emoji: "eyes" }] });
 			return { ...made, titles: async () => (await runsOf(made.client, routine.id)).map((run) => run.title) };
 		};
 		const outsider = await watcher("Outsider", "U-OUT");
 		const member = await watcher("Member", "U-IN");
 		const linker = await watcher("Linker", "U-LINK");
-		await harness.database.query("INSERT INTO channel_links (channel, external_chat, account_id, bot_id, mode, created_at) VALUES ('slack', 'T8:CHR', $1, $2, 'mention', 0)", [linker.accountId, linker.bot.id]);
+		await harness.database.query("INSERT INTO channel_links (channel, external_chat, account_id, bot_id, mode, created_at) VALUES ('slack', 'T8:CHR', $1, $2, 'mentions', 0)", [linker.accountId, linker.bot.id]);
 		const post = async (event: Record<string, unknown>) =>
 			((await (await postSlack({ type: "event_callback", team_id: "T8", event_id: crypto.randomUUID(), event })).json()) as { fired: number }).fired;
 		const inPrivate = { channel: "CHR", user: "U-ELSE", text: "<@UAPP> a complaint", ts: "17.1" };
@@ -220,7 +222,11 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await post({ type: "message", channel_type: "im", channel: "D1", user: "U-OUT", text: "hello", ts: "18.1" })).toBe(1);
 		expect(await outsider.titles()).toEqual(["Slack message in D1"]);
 		expect(await post({ type: "message", channel_type: "channel", channel: "C7", user: "U7", text: "to all", ts: "19.1" })).toBe(3);
-		expect(await post({ type: "reaction_added", user: "U7", reaction: "eyes", item: { channel: "CHR" } })).toBe(0);
+		const eyes = (user: string, channel?: string) => post({ type: "reaction_added", user, reaction: "eyes", item: { channel } });
+		expect([await eyes("U7", "CHR"), await eyes("U7", "C7"), await eyes("U-OUT", "CHR"), await eyes("U-OUT", "CUNREADABLE"), await eyes("U-OUT")]).toEqual([2, 3, 3, 1, 1]);
+		const plans = { type: "message", channel: "CPLANS", user: "U7" };
+		expect(await post({ ...plans, channel_type: "channel", text: "public", ts: "20.1" })).toBe(3);
+		expect(await post({ ...plans, channel_type: "group", text: "now private", ts: "20.2" })).toBe(0);
 	}, 60_000);
 
 	it("never fires on the app's own Slack posts, and treats other bots' posts as the routine says", async () => {

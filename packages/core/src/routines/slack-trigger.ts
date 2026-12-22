@@ -60,7 +60,7 @@ export function slackEvent(raw: string): TriggerEvent | undefined {
 	const fields = {
 		type: kind,
 		channel,
-		...(event.channel_type === "channel" ? { public: "1" } : {}),
+		...(event.channel_type ? { channelType: event.channel_type } : {}),
 		user: event.user,
 		text: event.text,
 		reaction: event.reaction,

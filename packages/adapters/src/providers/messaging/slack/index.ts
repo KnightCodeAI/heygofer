@@ -80,9 +80,8 @@ export function slack(config: SlackConfig) {
 		if (answers.size >= SLACK_NAMES_HELD) answers.clear();
 		const answer = look();
 		answers.set(key, { until: now + SLACK_NAME_TTL_MS, answer });
-		void answer.then((found) => {
-			if (found === undefined && answers.get(key)?.answer === answer) answers.delete(key);
-		});
+		const forget = () => void (answers.get(key)?.answer === answer && answers.delete(key));
+		answer.then((found) => found === undefined && forget(), forget);
 		return answer;
 	};
 	const conversation = async (accountId: string, externalChat: string) => {
@@ -90,7 +89,7 @@ export function slack(config: SlackConfig) {
 		if (!team || !channel) return undefined;
 		return kept(`${accountId}:${team}:channel:${channel}`, async () => {
 			const body = (await read(accountId, team, `conversations.info?channel=${encodeURIComponent(channel)}`)) as
-				{ channel?: { name?: string; is_private?: boolean; is_mpim?: boolean; is_im?: boolean } } | undefined;
+				{ channel?: { name?: string; is_private?: boolean } } | undefined;
 			return body?.channel;
 		});
 	};
@@ -213,12 +212,11 @@ export function slack(config: SlackConfig) {
 			return (await conversation(accountId, externalChat))?.name;
 		},
 		async isPublic(accountId: string, externalChat: string): Promise<boolean> {
-			const found = await conversation(accountId, externalChat);
-			return found !== undefined && !found.is_private && !found.is_mpim && !found.is_im;
+			return (await conversation(accountId, externalChat))?.is_private === false;
 		},
 		async isMember(accountId: string, externalChat: string, user: string): Promise<boolean> {
 			const [team, channel = ""] = externalChat.split(":");
-			const member = await kept(`${accountId}:${externalChat}:member:${user}`, async () => {
+			const member = await kept<true>(`${accountId}:${externalChat}:member:${user}`, async () => {
 				let cursor = "";
 				for (let page = 0; page < MEMBER_PAGES_MAX; page++) {
 					const query = new URLSearchParams({ channel, limit: "1000", ...(cursor ? { cursor } : {}) });
@@ -227,9 +225,9 @@ export function slack(config: SlackConfig) {
 					if (!body) return undefined;
 					if (body.members?.includes(user)) return true;
 					cursor = body.response_metadata?.next_cursor ?? "";
-					if (!cursor) return false;
+					if (!cursor) break;
 				}
-				return false;
+				return undefined;
 			});
 			return member ?? false;
 		},

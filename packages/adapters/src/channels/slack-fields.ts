@@ -8,21 +8,18 @@ export async function slackFields(
 	{ routeKey: team, fields }: Pick<TriggerEvent, "routeKey" | "fields">,
 	accountId: string,
 ): Promise<Record<string, string | undefined>> {
-	const { channel, user } = fields;
+	const { channel, channelType, user } = fields;
 	const chat = channel ? `${team}:${channel}` : undefined;
 	const direct = channel?.startsWith("D") ?? false;
 	const { owner, linked } = await database.system("slack: who hears this chat", async (sql) => ({
 		owner: (await slackInstaller(sql, team, accountId))?.ownerUserId,
 		linked: (await linkFor(sql, "slack", direct ? `${team}:${user}` : `${team}:${channel}`))?.accountId === accountId,
 	}));
+	const isPublic = async () => (channelType ? channelType === "channel" : !!chat && slack.isPublic(accountId, chat));
 	const heard =
 		linked ||
-		fields.public === "1" ||
-		(direct
-			? owner !== undefined && owner === user
-			: chat !== undefined &&
-				((await slack.isPublic(accountId, chat)) ||
-					(owner !== undefined && (await slack.isMember(accountId, chat, owner)))));
+		(owner !== undefined && owner === user && !fields.fromBot) ||
+		(!direct && ((await isPublic()) || (!!owner && !!chat && (await slack.isMember(accountId, chat, owner)))));
 	if (!heard) return { hidden: "1" };
 	return {
 		owner,
