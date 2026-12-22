@@ -472,8 +472,12 @@ function mountHooks(app: Hono, routes: Routes): void {
 			fee: (intent) => (billing ? billing.fee(intent) : Promise.reject(new Error("billing is not set up"))),
 			charge: (id) => (billing ? billing.charge(id) : Promise.reject(new Error("billing is not set up"))),
 		});
-		if (result && !(await routes.database.system("stripe: deleted?", (sql) => isDeleted(sql, result.accountId))))
-			await routes.database.account(result.accountId, (sql) => applyBilling(sql, result.accountId, result.changes));
+		if (!result) return c.json({ ok: true });
+		if (await routes.database.system("stripe: deleted?", (sql) => isDeleted(sql, result.accountId))) {
+			for (const change of result.changes)
+				if (change.type === "customer" && !(await billing?.deleteCustomer(change.id)))
+					throw new Error(`Stripe did not remove ${change.id}, a customer of the deleted account ${result.accountId}`);
+		} else await routes.database.account(result.accountId, (sql) => applyBilling(sql, result.accountId, result.changes));
 		return c.json({ ok: true });
 	});
 	const chatApps = channels.chatApps;
@@ -582,7 +586,8 @@ const sessionFor = (routes: Routes, c: Context, accountId: string, client: "web"
 async function servePanel(c: Context, routes: Routes): Promise<Response> {
 	const match = /^\/panel\/([A-Za-z0-9_.-]{20,600})$/.exec(new URL(c.req.url).pathname);
 	const claim = match && c.req.method === "GET" ? await readPanelToken(routes.sessionSecret, match[1]!) : undefined;
-	const body = claim ? await routes.panels.storage.get(panelKey(claim.accountId, claim.resource)) : undefined;
+	const closed = claim && (await routes.database.system("panel: account closed?", (sql) => isDeleted(sql, claim.accountId)));
+	const body = claim && !closed ? await routes.panels.storage.get(panelKey(claim.accountId, claim.resource)) : undefined;
 	if (!body) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain", "cache-control": "no-store" } });
 	const chunks: Uint8Array[] = [];
 	for await (const chunk of body) chunks.push(chunk);
