@@ -944,7 +944,9 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(3);
 		const { runId: _, ...before } = after.after;
+		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
 		for (const failed of [after, after, { ...after, after: before }, { ...after, after: before }]) {
+			await expect.poll(running, { timeout: 20_000 }).toBeLessThan(2);
 			await scopedDatabase(pool).account(accountId, (sql) =>
 				sql.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 1, $4, $5) ON CONFLICT (routine_id) DO UPDATE SET due_at = excluded.due_at, run = excluded.run", [routine.id, accountId, bot.id, now, JSON.stringify(failed)]),
 			);

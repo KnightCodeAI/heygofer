@@ -53,6 +53,7 @@ export function jobHandlers(
 			record.ran("no-op");
 		},
 		"bot-alarm": async ({ botId, accountId }) => {
+			if (routines && (await routines.database.system("bot alarm: deleted?", (sql) => isDeleted(sql, accountId)))) return record.ran("bot-alarm");
 			if (routines) await fireDue(routines, accountId, botId);
 			if (actions) await checkStuck(actions, accountId, botId).catch((error: unknown) => console.error(`bot ${botId}: stuck check`, error));
 			await runner.wake(botId, accountId, async (bot) => bot.harness.resume());

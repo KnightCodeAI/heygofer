@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Code: `packages/core/src/routines/fire.ts` (`routineInput`), `packages/core/src/routines/store.ts` (`ranDelivery`,
-  `lockDelivery`), `packages/core/src/routines/github.ts` (`githubDelivery`)
+  `lockDelivery`), `packages/core/src/routines/github.ts` (`githubDelivery`), `packages/adapters/src/bots/routines.ts`
+  (`fireDue`), `packages/adapters/src/runs/alarm.ts` (`armBotAlarm`)
 
 ## Context
 
@@ -16,8 +17,8 @@ always posts `{}`, or the same words in Slack a day later.
   after another once took its own next deadline as its name, and every later alarm failed on it; the `at-` keeps a
   scheduled run clear of the rows that still hold such a name.
 - A retry adds how many failures came before it, and its own time: the count starts again whenever another run of the
-  routine ends well, so the count alone can repeat. A retry runs once because the pass that starts it takes the stored
-  retry in the same transaction.
+  routine ends well or is stopped, so the count alone can repeat. A retry runs once because the pass that starts it
+  takes the stored retry in the same transaction.
 - An event is named by the id its sender gives it: Slack's `event_id`, an app event's `webhook-id`, an email's
   `Message-ID`, a webhook's delivery header. The same id again admits nothing.
 - A GitHub event is named by a digest of its signed body. GitHub's delivery id is a header it does not sign, so whoever
@@ -36,5 +37,6 @@ A run and its record are stored in one transaction, so a crash leaves both or ne
 sender that gives no id and sends again runs the routine twice, also after a time-out that hid a stored run; so does a
 mail without a `Message-ID` whose keeping failed after its routines ran.
 
-A name that repeats fails the whole pass of the bot's alarm, so its other routines wait too. The alarm's job is tried
-again for as long as it fails, up to six hours apart, and never gives up.
+A name that repeats fails the whole pass of the bot's alarm, so its other routines, its resume after a crash and its
+next alarm wait too. The alarm's job is tried again for as long as it fails, up to six hours apart, and does not give
+up: it may fail 32,767 times, the most the queue can store. The alarm of a deleted account ends at once.
