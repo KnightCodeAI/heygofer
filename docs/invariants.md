@@ -122,9 +122,14 @@ The token patterns ended on `\b`. `AKIA…xyz`, `4111 1111 1111 1111password` an
 were left in place. `ghp_…_old` was worse: the greedy match backtracked to nothing, because `_` is a word character
 outside the token's alphabet.
 
-Fix: the trailing boundary is gone (cards use `(?!\d)`, so a longer digit run is still not a card). The leading `\b`
-stays, so `task-management-…` is not read as an `sk-` key. Check: random mixes in which text runs straight on from a
-secret (`_old`, `password: `) have every secret removed, and redaction is idempotent.
+Fix: the trailing boundary is gone. The leading `\b` stays, so `task-management-…` is not read as an `sk-` key. Check:
+random mixes in which text runs straight on from a secret (`_old`, `password: `) have every secret removed, and
+redacting such a mix again changes nothing.
+
+Cards have two more rules, so that ids keep their digits. Hex digits up to the end of the word mean the number is part
+of an id, so `4242 4242 4242 4242Dec` is kept, because `Dec` is all hex. An unbroken number right after a digit and a
+dot reads like a decimal, so of two cards joined by a dot the second is only removed the next time the text is
+redacted.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
