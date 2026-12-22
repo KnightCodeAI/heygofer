@@ -69,7 +69,7 @@ Each service sends its webhooks to the app's origin (`APP_ORIGIN`):
 | Telegram `setWebhook` (with the secret token) | `/hooks/telegram` |
 | Stripe webhook | `/hooks/stripe` |
 | Composio webhook | `/hooks/composio` |
-| GitHub and Google OAuth callbacks | `/auth/github/callback`, `/auth/google/callback` |
+| GitHub and Google OAuth callbacks (only these; on GitHub with wildcard matching off) | `/auth/github/callback`, `/auth/google/callback` |
 
 Turn the Telegram bot's privacy mode off (BotFather, `/setprivacy`, Disable). With it on, Telegram passes a group
 only commands and replies to the bot: a link code sent in a group never arrives, and neither do mentions or a

@@ -79,3 +79,31 @@ it("takes the last settled entry as seen", () => {
 	});
 	expect(lastSeen(undefined)).toEqual({});
 });
+
+it("puts back exactly what a Stop dropped, in its own chat, with its files, above what is there", () => {
+	const desks = new ChatDesks();
+	const [chat, weekly] = [deskKey({ botId: "ana" }), deskKey({ botId: "ana" }, "weekly")];
+	const file = new File(["notes"], "notes.txt");
+	desks.draft(chat, () => ({ text: "half a thought" }));
+	desks.pending(chat, () => [row("a"), row("b"), row("c")]);
+	desks.sent("a", chat, { text: "first", files: [] });
+	desks.sent("b", chat, { text: "second", files: [file], quote: "the plan" });
+	desks.sent("c", chat, { text: "answered", files: [] });
+	desks.sent("w", weekly, { text: "for the report", files: [] });
+	const told: Entry[] = [
+		mine("m1", "c"),
+		{ kind: "event", id: "e1", text: "Stopped", createdAt: 0, unread: ["a", "b", "w", "from-the-phone"] },
+	];
+	expect(desks.hears([mine("m0")])).toBe(false);
+	expect(desks.hears(told)).toBe(true);
+	desks.hear(told);
+	expect(desks.hears(told)).toBe(false);
+	expect(desks.read(chat)).toMatchObject({
+		draft: { text: "first\nsecond\nhalf a thought", files: [file], quote: "the plan" },
+		pending: [],
+	});
+	expect(desks.read(weekly).draft.text).toBe("for the report");
+	desks.sent("d", weekly, { text: "gone with the clear", files: [] });
+	desks.forgetPending(chat);
+	expect(desks.hears([{ kind: "event", id: "e2", text: "Stopped", createdAt: 0, unread: ["d"] }])).toBe(false);
+});

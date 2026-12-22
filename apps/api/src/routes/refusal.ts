@@ -1,3 +1,5 @@
+import { neverConnected } from "@heygofer/core/web";
+import { DatabaseUnavailable } from "@heygofer/db";
 import { HttpError } from "./index.ts";
 
 const chainOf = (error: unknown): { code?: unknown; severity?: unknown; name?: unknown }[] => {
@@ -8,16 +10,25 @@ const chainOf = (error: unknown): { code?: unknown; severity?: unknown; name?: u
 
 const NETWORK = /^(E(CONN\w*|HOSTUNREACH|NETUNREACH|AI_AGAIN|NOTFOUND|PIPE|TIMEDOUT)|UND_ERR_\w+)$/;
 
+const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOMException];
+
 export function refusal(error: unknown, code: string, status = 400): unknown {
 	if (error instanceof HttpError) return error;
 	const chain = chainOf(error);
-	if (chain.some((one) => one.severity !== undefined)) return error;
-	if (chain.some((one) => one.code === "ERR_INVALID_URL")) return new HttpError(400, code, "That is not a web address.");
+	if (chain.some((one) => one.severity !== undefined || one instanceof DatabaseUnavailable)) return error;
+	if (chain[0]?.code === "ERR_INVALID_URL") return new HttpError(400, code, "That is not a web address.");
 	if (chain.some((one) => one.name === "TimeoutError" || NETWORK.test(String(one.code)))) {
 		console.error(`${code}: not reached`, error);
-		return new HttpError(502, code, "The other service did not answer. Try again in a moment.");
+		return new HttpError(
+			502,
+			code,
+			neverConnected(error)
+				? "The other service could not be reached. Try again in a moment."
+				: "The other service stopped answering. Check whether it worked before you try again.",
+		);
 	}
-	if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RangeError || error instanceof ReferenceError) return error;
+	if (PROGRAM_ERRORS.some((kind) => error instanceof kind)) return error;
+	if (chain.length > 1) console.error(`${code}: refused`, error);
 	return new HttpError(status, code, (error instanceof Error ? error.message : String(error)).slice(0, 300));
 }
 

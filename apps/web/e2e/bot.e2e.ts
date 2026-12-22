@@ -97,4 +97,18 @@ test("adds the other knowledge files when one cannot be read, and names the one 
 	await expect(listed.getByText("terms.txt")).toBeVisible();
 	await expect(listed.getByText("moved.txt")).toHaveCount(0);
 	await expect(page.locator("[data-sileo-toast]")).toContainText("moved.txt was not added");
+	await expect(page.locator("[data-sileo-toast]")).toContainText("It may have moved since you picked it");
+});
+
+test("stops adding knowledge files when the server does not take any, and names every one left out", async ({ page }) => {
+	test.skip(REAL, "the refusal is made here");
+	await page.goto("/bots/analyst?pane=details&refuse=uploadFile");
+	const pane = page.getByRole("complementary", { name: "Conversation details" });
+	await pane.getByRole("tab", { name: "Advanced" }).click();
+	await pane.getByRole("button", { name: /^Knowledge files/ }).click();
+	const files = ["prices.txt", "terms.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) }));
+	await page.locator(".kb-knowledge input[type=file]").setInputFiles(files);
+	const toast = page.locator("[data-sileo-toast]");
+	await expect(toast).toContainText("None of the 2 files were added");
+	await expect(toast).toContainText("prices.txt, terms.txt:");
 });

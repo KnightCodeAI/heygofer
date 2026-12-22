@@ -1,4 +1,5 @@
 import type { Sql } from "@heygofer/ports";
+import { jsonbText } from "@heygofer/protocol";
 import { meta, setMeta } from "../bots/bots.ts";
 import { redactSecrets } from "../memory/redact.ts";
 
@@ -21,7 +22,7 @@ async function stagedItems(sql: Sql, botId: string, requestId: string): Promise<
 	try {
 		const parsed: unknown = JSON.parse((await meta(sql, botId, stagedKey(requestId))) || "[]");
 		return Array.isArray(parsed)
-			? parsed.filter(
+			? (JSON.parse(jsonbText(parsed)) as RoutineItem[]).filter(
 					(item): item is RoutineItem =>
 						typeof item?.key === "string" &&
 						item.key.length > 0 &&

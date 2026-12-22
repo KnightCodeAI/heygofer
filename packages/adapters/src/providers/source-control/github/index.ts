@@ -173,17 +173,18 @@ export async function installationDetails(app: GithubAppConfig | undefined, id: 
 	};
 }
 
-export async function userInstallations(app: GithubAppConfig | undefined, githubUserId: string): Promise<string[]> {
-	if (!app) return [];
-	const response = await fetch(`${apiOf(app)}/app/installations?per_page=100`, {
+export async function userInstallation(
+	app: GithubAppConfig,
+	user: { id: string; login: string },
+): Promise<string | undefined> {
+	const response = await fetch(`${apiOf(app)}/users/${encodeURIComponent(user.login)}/installation`, {
 		headers: await asApp(app),
 		signal: AbortSignal.timeout(10_000),
 	});
-	if (!response.ok) throw new Error(`GitHub did not list the installations (${response.status})`);
-	const list = (await response.json()) as { id: number; account?: { id?: number; type?: string } }[];
-	return list
-		.filter((item) => item.account?.type === "User" && String(item.account.id) === githubUserId)
-		.map((item) => String(item.id));
+	if (response.status === 404) return undefined;
+	if (!response.ok) throw new Error(`GitHub did not say what ${user.login} installed (${response.status})`);
+	const found = (await response.json()) as { id: number; account?: { id?: number } };
+	return String(found.account?.id) === user.id ? String(found.id) : undefined;
 }
 
 export async function installationFor(
