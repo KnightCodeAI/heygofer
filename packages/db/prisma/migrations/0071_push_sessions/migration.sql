@@ -1,5 +1,6 @@
--- The sign-in a browser turned notifications on with. Ending that sign-in ends its notifications. Rows from before this
--- have none until the app is opened there again.
+-- The sign-in a browser turned notifications on with. Ending that sign-in ends its notifications. Nothing says which
+-- sign-in the rows from before this belong to, so they go, and those browsers turn notifications on again.
+DELETE FROM push_subscriptions;
 ALTER TABLE push_subscriptions ADD COLUMN session_id text;
 CREATE INDEX push_subscriptions_by_session ON push_subscriptions (session_id);
 CREATE INDEX push_subscriptions_by_endpoint ON push_subscriptions (endpoint);

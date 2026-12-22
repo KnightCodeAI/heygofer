@@ -7,7 +7,7 @@ import type { PushPayload, PushSubscription } from "./web-push.ts";
 
 export const ACTIVE_MS = 60_000;
 const PREVIEW_CHARS = 80;
-const OWED_MS = 4 * 60 * 60_000;
+const OWED_MS = 5 * 60 * 60_000;
 
 export type NotifyLevel = "finish" | "input" | "never";
 
@@ -122,17 +122,18 @@ export async function owe(
 	for (const { botId, kind, topic } of reasons)
 		await sql.query(
 			`INSERT INTO owed_pushes (account_id, endpoint, bot_id, kind, topic, at) VALUES ($1, $2, $3, $4, $5, $6)
-			 ON CONFLICT (account_id, endpoint, bot_id) DO UPDATE SET kind = excluded.kind, topic = excluded.topic, at = excluded.at`,
+			 ON CONFLICT (account_id, endpoint, bot_id) DO UPDATE SET kind = excluded.kind, topic = excluded.topic, at = excluded.at
+			 WHERE owed_pushes.at <= excluded.at`,
 			[accountId, endpoint, botId, kind, topic ?? null, at],
 		);
 }
 
-export async function owedTo(
-	sql: Sql,
-	accountId: string,
-	endpoint: string,
-	now: number,
-): Promise<{ reason: PushReason; at: number }[]> {
+export interface Owed {
+	reason: PushReason;
+	at: number;
+}
+
+export async function owedTo(sql: Sql, accountId: string, endpoint: string, now: number): Promise<Owed[]> {
 	const lastSeen = (await activeUntil(sql, accountId)) - ACTIVE_MS;
 	await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at < $2", [
 		endpoint,
@@ -145,8 +146,14 @@ export async function owedTo(
 	return rows.map(({ bot_id, at, ...row }) => ({ reason: reasonOf(bot_id, row), at: Number(at) }));
 }
 
-export const settleOwed = async (sql: Sql, endpoint: string, upTo: number) =>
-	void (await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at <= $2", [endpoint, upTo]));
+export async function settleOwed(sql: Sql, endpoint: string, told: Owed[]): Promise<void> {
+	for (const { reason, at } of told)
+		await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND bot_id = $2 AND at = $3", [
+			endpoint,
+			reason.botId,
+			at,
+		]);
+}
 
 function byteLength(base64: unknown): number {
 	try {
@@ -199,7 +206,7 @@ export const subscriptionAt = async (sql: Sql, endpoint: string): Promise<PushSu
 export const subscriptions = async (sql: Sql): Promise<PushSubscription[]> =>
 	(
 		await sql.query<{ endpoint: string; p256dh: string; auth: string }>(
-			"SELECT endpoint, p256dh, auth FROM push_subscriptions",
+			"SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY endpoint FOR KEY SHARE",
 		)
 	).rows.map((row) => ({
 		endpoint: row.endpoint,

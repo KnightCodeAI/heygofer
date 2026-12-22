@@ -68,6 +68,7 @@ test("a browser with notifications on registers again when the app opens, and gi
 	expect(await page.evaluate(() => localStorage.getItem("kb.push-account"))).toBe(turnedOnBy);
 
 	await page.goto("/settings/account");
+	await page.evaluate(() => localStorage.removeItem("kb.push-account"));
 	await page.getByRole("button", { name: "Sign out", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeVisible();
 	expect(await held()).toBeNull();

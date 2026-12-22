@@ -58,7 +58,7 @@ export async function renewDevicePush(api: ApiClient, accountId: string): Promis
 }
 
 export async function leaveDevicePush(): Promise<void> {
-	if (!turnedOnBy()) return;
+	if (!("serviceWorker" in navigator && "PushManager" in window)) return;
 	const leave = async () => {
 		const registration = await navigator.serviceWorker.getRegistration();
 		if (registration) await unsubscribeDevice(registration);

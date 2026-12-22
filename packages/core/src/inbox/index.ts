@@ -20,6 +20,7 @@ export {
 	setNotificationChoices,
 	removeSubscription,
 	setPreviewsAllowed,
+	type Owed,
 	settleOwed,
 	subscriptionAt,
 	subscriptions,

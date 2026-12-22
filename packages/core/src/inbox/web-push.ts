@@ -118,7 +118,7 @@ export async function sendPush(
 			authorization,
 			"content-encoding": "aes128gcm",
 			"content-type": "application/octet-stream",
-			ttl: "86400",
+			ttl: "14400",
 			urgency: "high",
 		},
 		body,

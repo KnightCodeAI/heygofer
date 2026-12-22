@@ -207,6 +207,7 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 
 	const outage = async (previews = false) => {
 		const account = await pushAccount(previews);
+		await account.client.patch(`/api/bots/${account.bot.id}`, { needsYou: true });
 		const puts: { payload: { endpoint: string; attempt: number }; jobKey?: string; wait: number }[] = [];
 		const config: BotInboxConfig = {
 			...account.config,
@@ -282,7 +283,8 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 			},
 			({ client, bot }) => client.post(`/api/bots/${bot.id}/archive`, {}),
 			({ client }) => client.patch("/api/settings/notifications", { needsYou: false }),
-			async () => 5 * 60 * 60_000,
+			({ client, bot }) => client.patch(`/api/bots/${bot.id}`, { needsYou: false }),
+			async () => 6 * 60 * 60_000,
 		];
 		for (const happens of cases) {
 			const missed = await outage();
@@ -292,6 +294,18 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 			await missed.retry(2, Date.now() + (typeof later === "number" ? later : 2 * ACTIVE_MS));
 			expect(missed.bodies(), String(happens)).toEqual([]);
 		}
+	}, 60_000);
+
+	it("clears only what a sent notification told, not what another process owes meanwhile", async () => {
+		const { client, bot, accountId, config, endpoint, owed } = await outage();
+		const other = (await (await client.post("/api/bots", { name: "Ranger" })).json()) as Bot;
+		setPushTransport((async (input: RequestInfo | URL, init?: RequestInit) => {
+			await harness.database.query("INSERT INTO owed_pushes (account_id, endpoint, bot_id, kind, at) VALUES ($1, $2, $3, 'finish', $4)", [accountId, endpoint, other.id, Date.now() - 1_000]);
+			return record(input, init);
+		}) as typeof fetch);
+		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
+		expect(sent).toHaveLength(1);
+		expect(await owed()).toBe(1);
 	}, 60_000);
 
 	it("keeps no words of a notification for later, and sends it again without them", async () => {

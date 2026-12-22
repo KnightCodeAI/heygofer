@@ -16,27 +16,29 @@ the owner never heard that a bot waits for an approval.
 ## Decision
 
 - A subscription keeps the id of the session that added it, and is only added while that session is live. Signing out
-  deletes it, here or from another device, and so does closing the account. A subscription from before this has no
-  session; signing out any other device removes it too, because nothing says whose it is.
+  deletes it, here or from another device, and so does closing the account. The subscriptions from before this said
+  nothing of their session, so the migration removed them, and their owners turn notifications on again.
 - Turning notifications on in a browser takes that browser from any other account. The other account's row must hold the
   same secret, so knowing an address is not enough to silence someone.
 - The browser remembers which account turned notifications on. When the app opens for that account it registers the
   browser again, with a new subscription when the server's key changed. When it opens for another account the browser
-  gives the subscription up: that person did not ask for notifications here. Signing out in the app gives it up too, if
-  the browser does so within 2 seconds.
+  gives the subscription up: that person did not ask for notifications here. Signing out in the app gives up whatever
+  subscription the browser holds, if the browser does so within 2 seconds.
 - What a browser still has to be told is kept in `owed_pushes`: for each bot its newest notification, as the bot, the
-  kind and the time, without the words. A notification the browser's push service took clears its rows. After 429, 5xx
-  or no answer they stay, and the browser's one `push-retry` job tries again after half a minute, 2, 10 and 30 minutes,
-  or later if the service asks, up to an hour. Any other answer is logged and the rows go.
-- Each try is built from the rows and today's settings. A row is dropped once the owner was in the app after it, or
-  after four hours. It is left out while its bot is archived or its kind is turned off. Several rows make one
-  notification, and a new notification takes the waiting rows with it. So an older one never replaces a newer one.
+  kind and the time, without the words. A notification the browser's push service took clears the rows it told, and no
+  others. After 429, 5xx or no answer they stay, and the browser's one `push-retry` job tries again after half a minute,
+  2, 10 and 30 minutes, or later if the service asks, up to an hour. Any other answer is logged and the rows go.
+- Each try after the first is built from the rows and today's settings. A row is dropped once the owner was in the app
+  after it, or after five hours. It is left out while its bot is archived, its kind is turned off, or it says that a bot
+  needs the owner and the bot no longer does. Several rows make one notification, and a new notification takes the
+  waiting rows with it, so a later one does not follow with older news.
 
 ## Consequences
 
 A notification that is sent again never shows its first words, also when previews are on. It can arrive twice when the
-push service took it and its answer was lost. An approval answered in a chat app or by API is not "in the app", so its
-notification may still be sent again.
+push service took it and its answer was lost, and two sent at the same moment can arrive in either order. A notification
+held while the owner was in the app goes out with the words it was held with. The push service keeps one for a phone
+that is off for at most four hours, so a phone can still show what was answered meanwhile.
 
 A session that runs out by itself keeps its notifications, so someone who only reads them does not lose them after 30
 days. That browser is no longer in the list of devices, so only "Sign out other devices" reaches it.
