@@ -100,10 +100,18 @@ export async function learnWritingStyle(input: {
 	try {
 		const existing = await input.current();
 		if (existing && existing.description !== WRITING_STYLE_LABEL) return undefined;
-		const emails = styleInput(await input.read());
-		if (emails.length === 0) return undefined;
-		const style = parseStyle(await input.helper(WRITING_STYLE_INSTRUCTIONS, JSON.stringify({ emails })));
-		if (!style) return undefined;
+		const sent = await input.read();
+		const emails = styleInput(sent);
+		if (emails.length === 0) {
+			console.info(`writing style: none of ${sent.length} sent mails could be used`);
+			return undefined;
+		}
+		const answer = await input.helper(WRITING_STYLE_INSTRUCTIONS, JSON.stringify({ emails }));
+		const style = parseStyle(answer);
+		if (!style) {
+			if (!/"style"\s*:\s*null/.test(answer)) console.error("writing style: the model's answer could not be used");
+			return undefined;
+		}
 		const note: StyleNote = {
 			name: WRITING_STYLE_NOTE,
 			description: WRITING_STYLE_LABEL,
