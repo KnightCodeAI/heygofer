@@ -133,7 +133,7 @@ export async function signOutDevices(sql: Sql, current: string | undefined, id?:
 	);
 	await sql.query(
 		id
-			? "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1 AND left(session_id, 16) = $2"
+			? "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1 AND (session_id IS NULL OR left(session_id, 16) = $2)"
 			: "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1",
 		id ? [current ?? null, id] : [current ?? null],
 	);

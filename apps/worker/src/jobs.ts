@@ -25,7 +25,6 @@ import { getAction, isApproved } from "@heygofer/core/actions";
 import { deliverAction } from "@heygofer/core/approvals";
 import { type AccountConnectors, indexPlugins, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { isDeleted } from "@heygofer/core/auth";
-import type { PushPayload } from "@heygofer/core/inbox";
 import { jobKeys } from "@heygofer/ports";
 
 export const CRONTAB = "17 4 * * * plugin-index\n41 * * * * deletion-sweep";
@@ -104,9 +103,9 @@ export function jobHandlers(
 			await flushPushes(actions, accountId);
 			record.ran("push-flush");
 		},
-		"push-retry": async ({ accountId, endpoint, push, attempt }) => {
+		"push-retry": async ({ accountId, endpoint, attempt }) => {
 			if (!actions) throw new Error("push-retry needs the actions configuration");
-			await retryPush(actions, accountId, endpoint, push as unknown as PushPayload, attempt);
+			await retryPush(actions, accountId, endpoint, attempt);
 			record.ran("push-retry");
 		},
 		nudges: async ({ botId, accountId }) => {

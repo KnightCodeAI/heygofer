@@ -1,9 +1,9 @@
 # 0245. A browser's notifications belong to the sign-in that turned them on, and a failed one is sent again
 
 - Status: accepted
-- Code: `packages/core/src/inbox/presence.ts` (`addSubscription`, `takeFromOtherAccounts`),
+- Code: `packages/core/src/inbox/presence.ts` (`addSubscription`, `takeFromOtherAccounts`, `owe`, `owedTo`),
   `packages/core/src/auth/session.ts` (`revokeSession`, `signOutDevices`), `packages/adapters/src/bots/inbox.ts`
-  (`pushTo`, `retryPush`), `packages/ui/src/client/device-push.ts`
+  (`flushPushes`, `retryPush`), `packages/ui/src/client/device-push.ts`
 
 ## Context
 
@@ -15,19 +15,28 @@ the owner never heard that a bot waits for an approval.
 
 ## Decision
 
-- A subscription keeps the id of the session that added it. Ending a session deletes it. "Sign out other devices" keeps
-  only the subscription of the session that asks.
+- A subscription keeps the id of the session that added it, and is only added while that session is live. Signing out
+  deletes it, here or from another device, and so does closing the account. A subscription from before this has no
+  session; signing out any other device removes it too, because nothing says whose it is.
 - Turning notifications on in a browser takes that browser from any other account. The other account's row must hold the
   same secret, so knowing an address is not enough to silence someone.
-- The app registers the browser again each time it opens, when it has a subscription, and makes a new one when the
-  server's key changed. Signing out gives the subscription up in the browser too.
-- Devices are sent to side by side, with 15 seconds each. An answer of 429 or 5xx, or none, puts that one device's
-  notification off to a `push-retry` job: after half a minute, 2, 10 and 30 minutes, or later if the service asks, up to
-  an hour. It is dropped when the owner is back in the app. Any other refusal is logged and not tried again.
+- The browser remembers which account turned notifications on. When the app opens for that account it registers the
+  browser again, with a new subscription when the server's key changed. When it opens for another account the browser
+  gives the subscription up: that person did not ask for notifications here. Signing out in the app gives it up too, if
+  the browser does so within 2 seconds.
+- What a browser still has to be told is kept in `owed_pushes`: for each bot its newest notification, as the bot, the
+  kind and the time, without the words. A notification the browser's push service took clears its rows. After 429, 5xx
+  or no answer they stay, and the browser's one `push-retry` job tries again after half a minute, 2, 10 and 30 minutes,
+  or later if the service asks, up to an hour. Any other answer is logged and the rows go.
+- Each try is built from the rows and today's settings. A row is dropped once the owner was in the app after it, or
+  after four hours. It is left out while its bot is archived or its kind is turned off. Several rows make one
+  notification, and a new notification takes the waiting rows with it. So an older one never replaces a newer one.
 
 ## Consequences
 
-A notification can arrive twice when the push service took it and its answer was lost. It has the bot's tag, so the
-second replaces the first. A session that runs out by itself keeps its notifications, so someone who only reads them
-does not lose them after 30 days. Subscriptions made before this have no session until the app is opened there again;
-"Sign out other devices" removes them.
+A notification that is sent again never shows its first words, also when previews are on. It can arrive twice when the
+push service took it and its answer was lost. An approval answered in a chat app or by API is not "in the app", so its
+notification may still be sent again.
+
+A session that runs out by itself keeps its notifications, so someone who only reads them does not lose them after 30
+days. That browser is no longer in the list of devices, so only "Sign out other devices" reaches it.

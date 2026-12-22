@@ -11,7 +11,7 @@ test("a browser with notifications on registers again when the app opens, and gi
 		const shown = (held: Held) => ({
 			endpoint: held.endpoint,
 			options: { applicationServerKey: Uint8Array.from(held.key).buffer },
-			toJSON: () => ({ endpoint: held.endpoint, keys: { p256dh: "p", auth: "a" } }),
+			toJSON: () => ({ endpoint: held.endpoint, keys: { p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22) } }),
 			unsubscribe: async () => {
 				localStorage.removeItem("held-push");
 				return true;
@@ -52,6 +52,20 @@ test("a browser with notifications on registers again when the app opens, and gi
 	const moved = registered();
 	await page.reload();
 	expect(await moved).not.toBe(endpoint);
+
+	const [turnedOnBy] = await page.evaluate(() => [localStorage.getItem("kb.push-account"), localStorage.setItem("kb.push-account", "someone-else")]);
+	let asked = 0;
+	page.on("request", (request) => void (request.url().endsWith("/api/push") && request.method() === "POST" && asked++));
+	await page.reload();
+	await expect.poll(held).toBeNull();
+	await expect(device).not.toBeChecked();
+	expect(asked).toBe(0);
+
+	const back = registered();
+	await device.click();
+	await back;
+	await expect(device).toBeChecked();
+	expect(await page.evaluate(() => localStorage.getItem("kb.push-account"))).toBe(turnedOnBy);
 
 	await page.goto("/settings/account");
 	await page.getByRole("button", { name: "Sign out", exact: true }).click();

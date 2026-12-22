@@ -62,7 +62,7 @@ export const INBOX_HANDLERS: Handlers = {
 		const device = subscription as PushSubscription;
 		try {
 			await deps.database.account(principal.accountId, (sql) => addSubscription(sql, principal.accountId, device, principal.sessionId));
-			await deps.database.system("push: moved to another account", (sql) => takeFromOtherAccounts(sql, principal.accountId, device));
+			await deps.database.system("push: drop this browser from other accounts", (sql) => takeFromOtherAccounts(sql, principal.accountId, device));
 		} catch (error) {
 			throw refusal(error, "bad_subscription");
 		}

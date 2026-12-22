@@ -9,13 +9,15 @@ export interface PushSubscription {
 
 export interface PushPayload {
 	title: string;
-	body?: string;
-	path?: string;
-	tag?: string;
+	body: string;
+	path: string;
+	tag: string;
 }
 
 export type PushResult =
-	{ outcome: "sent" } | { outcome: "gone" } | { outcome: "later" | "refused"; status: number; waitMs?: number };
+	| { outcome: "sent" }
+	| { outcome: "gone" }
+	| { outcome: "later" | "refused"; status: number; waitMs?: number; error?: unknown };
 
 const SEND_TIMEOUT_MS = 15_000;
 
@@ -92,29 +94,41 @@ export async function vapidHeader(
 	return `vapid t=${unsigned}.${base64url(signature)}, k=${keys.publicKey}`;
 }
 
-let transport: typeof fetch = (input, init) => fetch(input, init);
+type PushFetch = (url: URL, init: RequestInit) => Promise<Response>;
+
+let transport: typeof fetch | undefined;
 export function setPushTransport(next: typeof fetch | undefined): void {
-	transport = next ?? ((input, init) => fetch(input, init));
+	transport = next;
 }
 
 export async function sendPush(
 	subscription: PushSubscription,
 	payload: PushPayload,
 	keys: { publicKey: string; privateKey: string; subject: string },
+	fetchPublic: PushFetch,
 ): Promise<PushResult> {
-	if (new URL(subscription.endpoint).protocol !== "https:") return { outcome: "gone" };
-	const response = await transport(subscription.endpoint, {
+	const url = new URL(subscription.endpoint);
+	if (url.protocol !== "https:") return { outcome: "gone" };
+	const authorization = await vapidHeader(subscription.endpoint, keys);
+	const body = await encryptPayload(subscription, encoder.encode(JSON.stringify(payload)));
+	const request = {
 		method: "POST",
 		signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
 		headers: {
-			authorization: await vapidHeader(subscription.endpoint, keys),
+			authorization,
 			"content-encoding": "aes128gcm",
 			"content-type": "application/octet-stream",
 			ttl: "86400",
 			urgency: "high",
 		},
-		body: await encryptPayload(subscription, encoder.encode(JSON.stringify(payload))),
-	});
+		body,
+	};
+	let response: Response;
+	try {
+		response = await (transport ?? fetchPublic)(url, request);
+	} catch (error) {
+		return { outcome: "later", status: 0, error };
+	}
 	if (response.status === 404 || response.status === 410) return { outcome: "gone" };
 	if (response.ok) return { outcome: "sent" };
 	const asked = Number(response.headers.get("retry-after") ?? Number.NaN) * 1_000;

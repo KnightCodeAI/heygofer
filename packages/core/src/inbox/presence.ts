@@ -1,10 +1,13 @@
 import type { NotificationChoices } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { readDoc, writeDoc } from "../account/docs.ts";
+import { fromBase64url } from "../auth/util.ts";
+import { isPublicHost } from "../web/guarded-fetch.ts";
 import type { PushPayload, PushSubscription } from "./web-push.ts";
 
 export const ACTIVE_MS = 60_000;
 const PREVIEW_CHARS = 80;
+const OWED_MS = 4 * 60 * 60_000;
 
 export type NotifyLevel = "finish" | "input" | "never";
 
@@ -33,11 +36,14 @@ export async function setNotificationChoices(
 	return notificationChoices(sql, accountId);
 }
 
-export interface Notice {
+export interface PushReason {
 	botId: string;
-	botName: string;
 	kind: "finish" | "input";
 	topic?: NotifyTopic;
+}
+
+export interface Notice extends PushReason {
+	botName: string;
 	level: NotifyLevel;
 	text?: string;
 }
@@ -46,7 +52,7 @@ export const activeUntil = (sql: Sql, accountId: string) => readDoc<number>(sql,
 export const isActive = async (sql: Sql, accountId: string, now: number) => (await activeUntil(sql, accountId)) > now;
 
 export async function markPresence(sql: Sql, accountId: string, active: boolean, now: number): Promise<number> {
-	return writeDoc(sql, accountId, "active_until", active ? now + ACTIVE_MS : 0);
+	return writeDoc(sql, accountId, "active_until", active ? now + ACTIVE_MS : now);
 }
 
 export const previewsAllowed = async (sql: Sql, accountId: string) =>
@@ -68,42 +74,86 @@ export function pushFor(
 	return { title: notice.botName, body, path: `/bots/${encodeURIComponent(notice.botId)}`, tag: notice.botId };
 }
 
-export async function hold(sql: Sql, accountId: string, push: PushPayload): Promise<void> {
-	await sql.query("INSERT INTO held_pushes (account_id, title, body, path, tag) VALUES ($1, $2, $3, $4, $5)", [
-		accountId,
-		push.title,
-		push.body ?? null,
-		push.path ?? null,
-		push.tag ?? null,
-	]);
+export async function hold(sql: Sql, accountId: string, push: PushPayload, reason: PushReason): Promise<void> {
+	await sql.query(
+		"INSERT INTO held_pushes (account_id, title, body, path, tag, kind, topic) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+		[accountId, push.title, push.body, push.path, reason.botId, reason.kind, reason.topic ?? null],
+	);
 }
 
-export async function takeHeld(sql: Sql): Promise<PushPayload | undefined> {
-	const { rows: taken } = await sql.query<{
-		seq: string;
-		title: string;
-		body: string | null;
-		path: string | null;
-		tag: string | null;
-	}>("DELETE FROM held_pushes RETURNING seq, title, body, path, tag");
-	const rows = taken.sort((a, b) => Number(a.seq) - Number(b.seq));
-	if (rows.length === 0) return undefined;
-	if (rows.length === 1) {
-		const [row] = rows;
-		return {
-			title: row!.title,
-			...(row!.body ? { body: row!.body } : {}),
-			...(row!.path ? { path: row!.path } : {}),
-			...(row!.tag ? { tag: row!.tag } : {}),
-		};
-	}
-	const bots = new Set(rows.map((row) => row.title));
+interface ReasonRow {
+	kind: PushReason["kind"];
+	topic: NotifyTopic | null;
+}
+
+const reasonOf = (botId: string, { kind, topic }: ReasonRow): PushReason => ({
+	botId,
+	kind,
+	...(topic ? { topic } : {}),
+});
+
+export async function takeHeld(sql: Sql): Promise<{ push: PushPayload; reason: PushReason }[]> {
+	const { rows } = await sql.query<ReasonRow & { seq: string; title: string; body: string; path: string; tag: string }>(
+		"DELETE FROM held_pushes RETURNING seq, title, body, path, tag, kind, topic",
+	);
+	return rows
+		.sort((a, b) => Number(a.seq) - Number(b.seq))
+		.map(({ title, body, path, tag, ...row }) => ({ push: { title, body, path, tag }, reason: reasonOf(tag, row) }));
+}
+
+export function asOnePush(pushes: PushPayload[]): PushPayload | undefined {
+	if (pushes.length < 2) return pushes[0];
+	const bots = new Set(pushes.map((push) => push.tag));
 	return {
 		title: "HeyGofer",
-		body: `${rows.length} updates from ${bots.size === 1 ? [...bots][0] : `${bots.size} bots`}`,
+		body: `${pushes.length} updates from ${bots.size === 1 ? pushes[0]!.title : `${bots.size} bots`}`,
 		path: "/inbox",
 		tag: "held",
 	};
+}
+
+export async function owe(
+	sql: Sql,
+	accountId: string,
+	endpoint: string,
+	reasons: PushReason[],
+	at: number,
+): Promise<void> {
+	for (const { botId, kind, topic } of reasons)
+		await sql.query(
+			`INSERT INTO owed_pushes (account_id, endpoint, bot_id, kind, topic, at) VALUES ($1, $2, $3, $4, $5, $6)
+			 ON CONFLICT (account_id, endpoint, bot_id) DO UPDATE SET kind = excluded.kind, topic = excluded.topic, at = excluded.at`,
+			[accountId, endpoint, botId, kind, topic ?? null, at],
+		);
+}
+
+export async function owedTo(
+	sql: Sql,
+	accountId: string,
+	endpoint: string,
+	now: number,
+): Promise<{ reason: PushReason; at: number }[]> {
+	const lastSeen = (await activeUntil(sql, accountId)) - ACTIVE_MS;
+	await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at < $2", [
+		endpoint,
+		Math.max(lastSeen, now - OWED_MS),
+	]);
+	const { rows } = await sql.query<ReasonRow & { bot_id: string; at: string }>(
+		"SELECT bot_id, kind, topic, at FROM owed_pushes WHERE endpoint = $1 ORDER BY at",
+		[endpoint],
+	);
+	return rows.map(({ bot_id, at, ...row }) => ({ reason: reasonOf(bot_id, row), at: Number(at) }));
+}
+
+export const settleOwed = async (sql: Sql, endpoint: string, upTo: number) =>
+	void (await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at <= $2", [endpoint, upTo]));
+
+function byteLength(base64: unknown): number {
+	try {
+		return fromBase64url(String(base64)).length;
+	} catch {
+		return 0;
+	}
 }
 
 export async function addSubscription(
@@ -114,12 +164,22 @@ export async function addSubscription(
 	now = Date.now(),
 ): Promise<void> {
 	const url = new URL(subscription.endpoint);
-	if (url.protocol !== "https:") throw new Error("a push endpoint is https");
-	if (!subscription.keys?.p256dh || !subscription.keys?.auth) throw new Error("a push subscription has keys");
+	if (url.protocol !== "https:" || !isPublicHost(url.hostname))
+		throw new Error("a push endpoint is a public https address");
+	const { p256dh, auth } = subscription.keys ?? { p256dh: "", auth: "" };
+	if (byteLength(p256dh) !== 65 || byteLength(auth) !== 16)
+		throw new Error("a push subscription has its browser's keys");
+	if (sessionId) {
+		const { rowCount } = await sql.query(
+			"SELECT 1 FROM sessions WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2 FOR SHARE",
+			[sessionId, now],
+		);
+		if (!rowCount) throw new Error("this sign-in has ended");
+	}
 	await sql.query(
 		`INSERT INTO push_subscriptions (account_id, endpoint, p256dh, auth, created_at, session_id) VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT (account_id, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at, session_id = excluded.session_id`,
-		[accountId, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth, now, sessionId ?? null],
+		[accountId, subscription.endpoint, p256dh, auth, now, sessionId ?? null],
 	);
 }
 

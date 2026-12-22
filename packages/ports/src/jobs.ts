@@ -6,7 +6,7 @@ export interface JobPayloads {
 	"connector-revoke": { accountId: string };
 	"app-triggers": { accountId: string };
 	"push-flush": { accountId: string };
-	"push-retry": { accountId: string; endpoint: string; push: Record<string, unknown>; attempt: number };
+	"push-retry": { accountId: string; endpoint: string; attempt: number };
 	"computer-alarm": { computer: string };
 	nudges: { botId: string; accountId: string };
 	"chat-reply": { botId: string; accountId: string; reply: Record<string, unknown> };
@@ -38,6 +38,7 @@ export const jobKeys = {
 	connectorRevoke: (accountId: string) => `connector-revoke:${accountId}`,
 	appTriggers: (accountId: string) => `app-triggers:${accountId}`,
 	pushFlush: (accountId: string) => `push-flush:${accountId}`,
+	pushRetry: (accountId: string, device: string) => `push-retry:${accountId}:${device}`,
 	computerAlarm: (computer: string) => `computer-alarm:${computer}`,
 	nudges: (botId: string) => `nudges:${botId}`,
 	accountDelete: (accountId: string) => `account-delete:${accountId}`,

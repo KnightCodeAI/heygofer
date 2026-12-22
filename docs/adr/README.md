@@ -94,7 +94,6 @@ The `/delete-comment` skill moves decision comments here.
 - [0067. A bot that is waiting on the owner always hears the answer, including a no](0067-owner-answer-always-reaches-waiting-bot.md)
 - [0068. App panels and page buttons act only through the approval gate and only within their own bot](0068-panel-and-page-actions-need-owner-approval.md)
 - [0069. Presence counts only frames the owner caused](0069-presence-counts-only-owner-actions.md)
-- [0245. A browser's notifications belong to the sign-in that turned them on, and a failed one is sent again](0245-notifications-belong-to-a-sign-in.md)
 - [0070. A public API key acts like a chat sender, never like the owner](0070-public-api-keys-act-as-a-chat-sender.md)
 - [0071. Recipes, team files and templates carry how a bot works, not what it holds or can spend](0071-recipes-carry-how-a-bot-works-not-what-it-holds.md)
 - [0072. Removing an MCP server also removes it from every bot that used it](0072-removing-mcp-server-removes-it-from-bots.md)
@@ -102,6 +101,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0074. Shared test fakes keep each test's scripted answers out of other requests' reach](0074-shared-test-fakes-isolate-scripts.md)
 - [0075. Sockets read what changed from Postgres, one read at a time, and ack once the frame is held](0075-socket-frames-read-from-postgres-in-order.md)
 - [0076. Untrusted HTML is served from the sandbox origin or as a sandboxed response, never as the app](0076-untrusted-html-served-off-app-origin.md)
+- [0245. A browser's notifications belong to the sign-in that turned them on, and a failed one is sent again](0245-notifications-belong-to-a-sign-in.md)
 
 ### computer
 
