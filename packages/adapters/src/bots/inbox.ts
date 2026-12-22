@@ -8,6 +8,7 @@ import {
 	Inbox,
 	type InboxInput,
 	isActive,
+	lockPushes,
 	markPresence,
 	notificationChoices,
 	type NotifyLevel,
@@ -22,7 +23,6 @@ import {
 	removeSubscription,
 	sendPush,
 	settleOwed,
-	subscriptionAt,
 	subscriptions,
 	takeHeld,
 } from "@heygofer/core/inbox";
@@ -138,20 +138,21 @@ export async function ownerPresence(
 export async function flushPushes(config: BotInboxConfig, accountId: string, now = Date.now()): Promise<void> {
 	const { push: keys } = config;
 	const taken = await config.database.account(accountId, async (sql) => {
+		await lockPushes(sql, accountId);
 		if (await isActive(sql, accountId, now)) return { until: await activeUntil(sql, accountId) };
 		const held = await takeHeld(sql);
 		const sends: Send[] = [];
 		if (held.length && keys)
 			for (const subscription of await subscriptions(sql)) {
-				const news = new Set(held.map(({ reason }) => reason.botId));
-				const { pushes, told } = await owedPushes(sql, accountId, subscription.endpoint, now);
-				const owed = pushes.filter(({ tag }) => !news.has(tag));
 				const reasons = held.map(({ reason }) => reason);
+				const owed = (await owedPushes(sql, accountId, subscription.endpoint, now)).filter(
+					({ reason: old }) => !reasons.some(({ botId, kind }) => botId === old.botId && kind === old.kind),
+				);
 				await owe(sql, accountId, subscription.endpoint, reasons, now);
 				sends.push({
 					subscription,
-					push: asOnePush([...owed, ...held.map(({ push }) => push)])!,
-					told: [...told, ...reasons.map((reason) => ({ reason, at: now }))],
+					push: asOnePush([...owed, ...held].map(({ push }) => push))!,
+					told: [...owed, ...reasons.map((reason) => ({ reason, at: now }))],
 				});
 			}
 		return { sends };
@@ -181,22 +182,23 @@ async function owedPushes(
 	accountId: string,
 	endpoint: string,
 	now: number,
-): Promise<{ pushes: PushPayload[]; told: Owed[] }> {
-	const told = await owedTo(sql, accountId, endpoint, now);
+): Promise<(Owed & { push: PushPayload })[]> {
 	const waits = await waitingBots(sql, accountId);
-	const pushes: PushPayload[] = [];
-	for (const { reason } of told) {
+	const owed: (Owed & { push: PushPayload })[] = [];
+	for (const { reason, at } of await owedTo(sql, accountId, endpoint, now)) {
 		if (reason.kind === "input" && !reason.topic && !waits(reason.botId)) continue;
 		const push = await allowedPush(sql, accountId, reason);
-		if (push) pushes.push(push);
+		if (push) owed.push({ reason, at, push });
 	}
-	return { pushes, told };
+	return owed;
 }
 
 async function pushTo(config: BotInboxConfig, accountId: string, send: Send, attempt: number): Promise<void> {
 	const { endpoint } = send.subscription;
 	const { host } = new URL(endpoint);
-	const result = await sendPush(send.subscription, send.push, config.push!, fetchPublic).catch((error: unknown) => ({
+	const waiting = send.told.some(({ reason }) => reason.kind === "input");
+	const sending = sendPush(send.subscription, send.push, config.push!, fetchPublic, waiting);
+	const result = await sending.catch((error: unknown) => ({
 		outcome: "refused" as const,
 		status: 0,
 		error,
@@ -210,7 +212,10 @@ async function pushTo(config: BotInboxConfig, accountId: string, send: Send, att
 			result.error ?? "",
 		);
 	if (result.outcome === "sent" || wait === undefined)
-		return config.database.account(accountId, (sql) => settleOwed(sql, endpoint, send.told));
+		return config.database.account(accountId, async (sql) => {
+			await lockPushes(sql, accountId);
+			await settleOwed(sql, endpoint, send.told);
+		});
 	const runAt = new Date(Date.now() + Math.min(Math.max(wait, result.waitMs ?? 0), RETRY_WAIT_MAX_MS));
 	const jobKey = jobKeys.pushRetry(accountId, createHash("sha256").update(endpoint).digest("hex"));
 	await config.jobs
@@ -227,10 +232,11 @@ export async function retryPush(
 ): Promise<void> {
 	if (!config.push) throw new Error("push-retry needs the push keys");
 	const send = await config.database.account(accountId, async (sql) => {
-		const subscription = await subscriptionAt(sql, endpoint);
+		await lockPushes(sql, accountId);
+		const [subscription] = await subscriptions(sql, endpoint);
 		if (!subscription) return undefined;
-		const { pushes, told } = await owedPushes(sql, accountId, endpoint, now);
-		const push = asOnePush(pushes);
+		const told = await owedPushes(sql, accountId, endpoint, now);
+		const push = asOnePush(told.map((owed) => owed.push));
 		return push && { subscription, push, told };
 	});
 	if (send) await pushTo(config, accountId, send, attempt);

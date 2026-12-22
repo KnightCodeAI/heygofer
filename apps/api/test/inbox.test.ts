@@ -1,14 +1,14 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
 import { type BotInboxConfig, flushPushes, notifyOwner, ownerPresence, retryPush } from "@heygofer/adapters";
 import { base64url, fromBase64url, issueSession, readSession } from "@heygofer/core/auth";
-import { ACTIVE_MS, addSubscription, Inbox, setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
+import { ACTIVE_MS, addSubscription, Inbox, owe, setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
 import { NotesStore } from "@heygofer/core/memory";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Bot, CatchUp, InboxItem, Task } from "@heygofer/protocol";
 import pg from "pg";
 import { preparationState, updatePreparationSettings } from "@heygofer/core/nudges";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import { type PushSubscriber, pushSubscriber } from "./support/push-subscriber.ts";
 
@@ -18,7 +18,7 @@ const VAPID = {
 	subject: "mailto:support@knightcode.dev",
 };
 
-type Sent = { endpoint: string; authorization: string; payload: { title: string; body?: string; path?: string } };
+type Sent = { endpoint: string; authorization: string; ttl?: string | null; payload: { title: string; body?: string; path?: string } };
 
 describe.skipIf(!testServerUrl)("inbox", () => {
 	let harness: ApiHarness;
@@ -32,7 +32,7 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 	const record = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const headers = new Headers(init?.headers);
 		expect(headers.get("content-encoding")).toBe("aes128gcm");
-		sent.push({ endpoint: String(input), authorization: headers.get("authorization") ?? "", payload: (await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))) as Sent["payload"] });
+		sent.push({ endpoint: String(input), authorization: headers.get("authorization") ?? "", ttl: headers.get("ttl"), payload: (await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))) as Sent["payload"] });
 		return new Response(null, { status: 201 });
 	}) as typeof fetch;
 
@@ -258,9 +258,19 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
 		state.answer = () => undefined;
 		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
-		expect(bodies()).toEqual(["Finished"]);
+		expect(bodies()).toEqual(["2 updates from Scout"]);
 		await retry();
+		expect(bodies()).toHaveLength(1);
+		await client.patch(`/api/bots/${bot.id}`, { needsYou: false });
+		state.answer = () => new Response(null, { status: 503 });
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		state.answer = () => undefined;
+		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
+		expect(bodies().slice(1)).toEqual(["Finished"]);
+		await retry();
+		sent = sent.slice(1);
 		expect(bodies()).toEqual(["Finished"]);
+		await client.patch(`/api/bots/${bot.id}`, { needsYou: true });
 
 		state.answer = () => new Response(null, { status: 503 });
 		const other = (await (await client.post("/api/bots", { name: "Ranger" })).json()) as Bot;
@@ -294,6 +304,44 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 			await missed.retry(2, Date.now() + (typeof later === "number" ? later : 2 * ACTIVE_MS));
 			expect(missed.bodies(), String(happens)).toEqual([]);
 		}
+	}, 60_000);
+
+	it("still says a bot waits when its later news did not arrive either, and keeps that a day for a phone that is off", async () => {
+		const { bot, accountId, config, state, bodies, retry } = await outage();
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
+		state.answer = () => undefined;
+		await retry();
+		expect(bodies()).toEqual(["2 updates from Scout"]);
+		await notifyOwner(config, accountId, bot.id, "finish", "Something else.");
+		expect(bodies()).toEqual(["2 updates from Scout", "Finished"]);
+		expect(sent.map((push) => push.ttl)).toEqual(["86400", "14400"]);
+	}, 60_000);
+
+	it("keeps what a sent notification left out, takes the last one owed whatever the clock says, and logs what waited too long", async () => {
+		const { client, bot, accountId, config, state, endpoint, bodies, owed, retry } = await outage();
+		const other = (await (await client.post("/api/bots", { name: "Ranger" })).json()) as Bot;
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		await client.patch("/api/settings/notifications", { needsYou: false });
+		await client.patch(`/api/bots/${other.id}`, { notify: "finish" });
+		state.answer = () => undefined;
+		await notifyOwner(config, accountId, other.id, "finish", "All done.");
+		expect(bodies()).toEqual(["Finished"]);
+		expect(await owed()).toBe(1);
+		const owes = (kind: "finish" | "input", ago: number) => db().account(accountId, (sql) => owe(sql, accountId, endpoint, [{ botId: bot.id, kind, ...(kind === "input" ? { topic: "prepared" as const } : {}) }], Date.now() - ago));
+		await owes("input", 60_000);
+		await retry();
+		expect(bodies()).toEqual(["Finished", "Needs your input"]);
+		expect(await owed()).toBe(0);
+		await db().account(accountId, (sql) => owe(sql, accountId, endpoint, [{ botId: bot.id, kind: "finish" }], Date.now()));
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await retry(2, Date.now() + 6 * 60 * 60_000);
+			expect(logged.mock.calls.flat().join(" ")).toContain("notifications push.example did not take in five hours are dropped: 1");
+		} finally {
+			logged.mockRestore();
+		}
+		expect(await owed()).toBe(0);
 	}, 60_000);
 
 	it("clears only what a sent notification told, not what another process owes meanwhile", async () => {

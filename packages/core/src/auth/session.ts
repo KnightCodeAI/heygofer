@@ -132,9 +132,9 @@ export async function signOutDevices(sql: Sql, current: string | undefined, id?:
 		id ? [Date.now(), current ?? null, id] : [Date.now(), current ?? null],
 	);
 	await sql.query(
-		id
-			? "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1 AND (session_id IS NULL OR left(session_id, 16) = $2)"
-			: "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1",
+		`DELETE FROM push_subscriptions WHERE endpoint IN (
+		   SELECT endpoint FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1
+		   ${id ? "AND (session_id IS NULL OR left(session_id, 16) = $2)" : ""} ORDER BY endpoint FOR UPDATE)`,
 		id ? [current ?? null, id] : [current ?? null],
 	);
 	return rowCount ?? 0;

@@ -157,8 +157,8 @@ export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
 		"routine_feeds",
 		"link_codes",
 		"desktop_codes",
-		"push_subscriptions",
 		"held_pushes",
+		"push_subscriptions",
 	])
 		await sql.query(`DELETE FROM ${table} WHERE account_id = $1`, [accountId]);
 }
