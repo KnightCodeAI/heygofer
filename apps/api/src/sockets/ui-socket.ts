@@ -194,7 +194,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 				});
 			}
 		},
-		principal: () => principal,
+		sessionId: () => principal?.sessionId,
 		closed(): void {
 			for (const botId of watched.keys()) unwatch(botId);
 			for (const groupId of groups.keys()) unwatchGroup(groupId);

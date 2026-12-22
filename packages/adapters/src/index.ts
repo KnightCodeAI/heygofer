@@ -16,6 +16,7 @@ export {
 	LiveCallBusy,
 	LiveCalls,
 	type LiveCallsDeps,
+	type OpenedBySignIn,
 	LiveSessionError,
 	NoVoiceKey,
 	SPEAK_MAX_CHARS,

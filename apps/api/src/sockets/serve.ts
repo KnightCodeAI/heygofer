@@ -1,8 +1,8 @@
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { type DesktopLinkDeps, desktopLink, type Screens } from "@heygofer/adapters";
+import { type DesktopLinkDeps, desktopLink, type OpenedBySignIn, type Screens } from "@heygofer/adapters";
 import { WebSocketServer, type WebSocket } from "ws";
-import { type BotSocketDependencies, botSocket, type ServerSocket, type SocketPrincipal } from "./bot-socket.ts";
+import { type BotSocketDependencies, botSocket, type ServerSocket } from "./bot-socket.ts";
 import { type UiSocketDependencies, uiSocket } from "./ui-socket.ts";
 
 const MAX_FRAME_BYTES = 1024 * 1024;
@@ -13,54 +13,41 @@ export interface SocketDependencies {
 	ui: UiSocketDependencies;
 	screens: Screens;
 	desktop: DesktopLinkDeps;
+	calls(): OpenedBySignIn[];
+	liveSessions(sessionIds: string[]): Promise<ReadonlySet<string>>;
 	sessionRecheckMs?: number;
 }
 
-type Served = { message(text: string): Promise<void>; principal(): SocketPrincipal | undefined; closed(): void };
+type Served = { message(text: string): Promise<void>; sessionId(): string | undefined; closed(): void };
 
 export function serveSockets(server: Server, dependencies: SocketDependencies): () => void {
 	const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
-	const open = new Map<Served, () => void>();
-	let checking = false;
+	const open = new Set<OpenedBySignIn>();
 	const endSignedOut = async () => {
-		const live = new Map<string | undefined, boolean>([[undefined, false]]);
-		for (const [served, end] of open) {
-			const principal = served.principal();
-			if (!principal) continue;
-			const { accountId, sessionId } = principal;
-			if (sessionId && !live.has(sessionId)) live.set(sessionId, await dependencies.desktop.sessionLive(accountId, sessionId));
-			if (!live.get(sessionId)) end();
-		}
+		const signedIn = [...open, ...dependencies.calls()].flatMap((opened) => {
+			const sessionId = opened.sessionId();
+			return sessionId ? [{ sessionId, opened }] : [];
+		});
+		if (signedIn.length === 0) return;
+		const live = await dependencies.liveSessions([...new Set(signedIn.map(({ sessionId }) => sessionId))]);
+		for (const { sessionId, opened } of signedIn) if (!live.has(sessionId)) opened.end();
 	};
-	const recheck = setInterval(() => {
-		if (checking) return;
-		checking = true;
-		void endSignedOut()
-			.catch((error: unknown) => console.error("sockets: sessions could not be checked", error))
-			.finally(() => (checking = false));
-	}, dependencies.sessionRecheckMs ?? SESSION_RECHECK_MS);
+	const recheck = setInterval(
+		() => void endSignedOut().catch((error: unknown) => console.error("sockets: sessions could not be checked", error)),
+		dependencies.sessionRecheckMs ?? SESSION_RECHECK_MS,
+	);
 	server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
 		const path = (request.url ?? "").split("?")[0]!;
 		const screen = /^\/api\/computer\/screen\/([^/]+)$/.exec(path);
-		if (screen) return void serveScreen(wss, dependencies.screens, screen[1]!, request, socket, head);
+		if (screen) return void serveScreen(wss, open, dependencies.screens, screen[1]!, request, socket, head);
 		const desktop = /^\/api\/desktop\/([^/]+)\/link$/.exec(path);
-		if (desktop) {
-			const accountId = decodeURIComponent(desktop[1]!);
-			wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
-				const link = desktopLink(dependencies.desktop, accountId, { send: (text) => ws.send(text), close: (code, reason) => ws.close(code, reason) });
-				let queue = Promise.resolve();
-				ws.on("message", (data) => {
-					queue = queue.then(() => link.message(data.toString())).catch((error: unknown) => console.error("desktop frame failed", error));
-				});
-				ws.on("close", () => link.closed());
-				ws.on("error", () => link.closed());
-			});
-			return;
-		}
 		const bot = /^\/api\/bots\/([^/]+)\/socket$/.exec(path);
 		let serve: ((socket: ServerSocket) => Served) | undefined;
 		if (path === "/api/socket") serve = (client) => uiSocket(client, dependencies.ui);
-		else if (bot) {
+		else if (desktop) {
+			const accountId = decodeURIComponent(desktop[1]!);
+			serve = (client) => desktopLink(dependencies.desktop, accountId, client);
+		} else if (bot) {
 			const botId = decodeURIComponent(bot[1]!);
 			serve = (client) => botSocket(client, botId, dependencies.bot);
 		}
@@ -72,19 +59,26 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 		wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
 			const served = start({ send: (text) => ws.send(text), close: (code, reason) => ws.close(code, reason) });
 			let queue = Promise.resolve();
-			const closed = () => {
-				open.delete(served);
-				served.closed();
+			let ended = false;
+			const opened: OpenedBySignIn = {
+				sessionId: () => served.sessionId(),
+				end: () => {
+					ended = true;
+					ws.close(4401, "session ended");
+					closed();
+				},
 			};
-			open.set(served, () => {
-				closed();
-				ws.close(4401, "session ended");
-			});
+			const closed = () => {
+				open.delete(opened);
+				served.closed();
+				queue = queue.then(() => served.closed());
+			};
+			open.add(opened);
 			ws.on("message", (data, isBinary) => {
 				if (isBinary) return;
 				const text = data.toString();
 				queue = queue
-					.then(async () => (open.has(served) ? await served.message(text) : undefined))
+					.then(async () => (ended ? undefined : await served.message(text)))
 					.catch((error: unknown) => console.error("socket frame failed", error));
 			});
 			ws.on("close", closed);
@@ -100,6 +94,7 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 
 function serveScreen(
 	wss: WebSocketServer,
+	open: Set<OpenedBySignIn>,
 	screens: Screens,
 	token: string,
 	request: IncomingMessage,
@@ -121,8 +116,20 @@ function serveScreen(
 				ws.on("message", (data, isBinary) =>
 					session.message(isBinary ? new Uint8Array(data as Buffer) : data.toString()),
 				);
-				ws.on("close", () => session.closed());
-				ws.on("error", () => session.closed());
+				const opened: OpenedBySignIn = {
+					sessionId: () => opening.sessionId,
+					end: () => {
+						ws.close(4401, "session ended");
+						closed();
+					},
+				};
+				const closed = () => {
+					open.delete(opened);
+					session.closed();
+				};
+				open.add(opened);
+				ws.on("close", closed);
+				ws.on("error", closed);
 			});
 		})
 		.catch((error: unknown) => {

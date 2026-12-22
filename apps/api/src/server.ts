@@ -42,7 +42,7 @@ import { COMPUTER_DENIED_NOTE, hostNote, viewOfFrames } from "@heygofer/core/thr
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
-import { sessionLive, verifyTicket } from "@heygofer/core/auth";
+import { liveSessions, sessionLive, verifyTicket } from "@heygofer/core/auth";
 import type { FakeSeed } from "@heygofer/protocol";
 import { importSeed } from "./dev-seed.ts";
 import { accountBotIds, accountModels, BotError, SettingsStore } from "@heygofer/core/bots";
@@ -75,6 +75,7 @@ export interface ApiServer {
 export interface ApiServerOptions {
 	idleMs?: number;
 	leaseTtlMs?: number;
+	sessionRecheckMs?: number;
 	observations?: BotNudgesConfig["observations"];
 }
 
@@ -454,6 +455,9 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	};
 	const closeSockets = serveSockets(server, {
 		screens,
+		calls: () => liveCalls.opened(),
+		...(options.sessionRecheckMs ? { sessionRecheckMs: options.sessionRecheckMs } : {}),
+		liveSessions: async (sessionIds) => new Set((await database.system("open sign-ins", (sql) => liveSessions(sql, sessionIds))).keys()),
 		desktop: {
 			pool,
 			relay: desktop,

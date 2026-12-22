@@ -10,7 +10,7 @@ export interface ServerSocket {
 
 export interface SocketPrincipal {
 	accountId: string;
-	sessionId?: string;
+	sessionId: string;
 }
 
 export interface BotSocketDependencies {
@@ -96,7 +96,7 @@ export function botSocket(socket: ServerSocket, botId: string, dependencies: Bot
 				});
 			}
 		},
-		principal: () => principal,
+		sessionId: () => principal?.sessionId,
 		closed(): void {
 			dependencies.hub.drop(member);
 		},

@@ -14,8 +14,9 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
 
 1. `closeAccount` writes a tombstone, signs every device out, and takes back what can be opened without signing in
    (shared pages and teams, calendar feeds, link codes), in its own commit. Every job checks `isDeleted` before
-   recreating anything, so the account stays frozen from here on, and no session of a closed account is accepted. A late
-   Stripe event for it is ignored.
+   recreating anything, so the account stays frozen from here on, and no session of a closed account is accepted. What a
+   session had open (chat connections, bot screens, a call, the desktop app's link) is closed by the next check, which
+   the API makes every 30 seconds (`apps/api/src/sockets/serve.ts`). A late Stripe event for it is ignored.
 2. The Stripe customers are removed first, since the person can no longer sign in to cancel. Then every bot is stopped,
    all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A bot that
    no process holds is not woken just to be told to stop. Then the integration connections are revoked (their

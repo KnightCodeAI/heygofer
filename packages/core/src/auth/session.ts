@@ -82,14 +82,17 @@ export async function readSession(db: Database, credentials: SessionCredentials)
 	return { accountId: row.account_id, workspaceId: row.workspace_id, client: row.client, sessionId };
 }
 
-export async function sessionLive(db: Database, accountId: string, sessionId: string): Promise<boolean> {
-	const { rows } = await db.system("session live", (sql) =>
-		sql.query(
-			"SELECT 1 FROM sessions s WHERE id = $1 AND account_id = $3 AND expires_at > $2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)",
-			[sessionId, Date.now(), accountId],
-		),
+export async function liveSessions(sql: Sql, sessionIds: string[]): Promise<Map<string, string>> {
+	const { rows } = await sql.query<{ id: string; account_id: string }>(
+		"SELECT id, account_id FROM sessions s WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)) AND expires_at > $2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)",
+		[JSON.stringify(sessionIds), Date.now()],
 	);
-	return rows.length > 0;
+	return new Map(rows.map((row) => [row.id, row.account_id]));
+}
+
+export async function sessionLive(db: Database, accountId: string, sessionId: string): Promise<boolean> {
+	const live = await db.system("session live", (sql) => liveSessions(sql, [sessionId]));
+	return live.get(sessionId) === accountId;
 }
 
 export async function revokeSession(db: Database, cookieToken: string | undefined): Promise<void> {
