@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { AuthInteraction } from "@knightcode/ai";
 import { defaultModelPerProvider } from "@knightcode/ai/default-models";
 import { scopedDatabase } from "@heygofer/db";
@@ -44,6 +47,46 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 	};
 	const events = async (client: ReturnType<typeof browser>) =>
 		((await (await client.get("/api/security-events")).json()) as { events: SecurityEvent[] }).events.map((event) => `${event.kind}: ${event.text}`);
+
+	it("moves every account to a new encryption key, all or none, and can be run again", async () => {
+		const NEXT = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+		const own = await openApiHarness();
+		try {
+			const started = await own.start();
+			const db = scopedDatabase(started.composition.database.pool);
+			const add = async (value: string, key: CryptoKey) => {
+				const client = browser(started.base);
+				const { accountId } = (await (await client.post("/__dev/session", {})).json()) as { accountId: string };
+				const item = await db.account(accountId, (sql) => vaultPut(sql, key, accountId, { kind: "api", name: "x", origin: "https://api.example", value }));
+				return { accountId, id: item.id, value };
+			};
+			const held = [await add("first", kek), await add("second", kek)];
+			const changeKey = (env: Record<string, string>) =>
+				promisify(execFile)(process.execPath, [fileURLToPath(new URL("../../../infra/src/change-key/main.ts", import.meta.url))], {
+					env: { ...process.env, DATABASE_URL: own.database.runtimeUrl, ...env },
+				}).then(
+					({ stdout }) => stdout,
+					(error: { stderr: string }) => error.stderr,
+				);
+			const read = (key: CryptoKey) =>
+				Promise.all(held.map(({ accountId, id }) => db.account(accountId, (sql) => vaultReveal(sql, key, accountId, id, "inject")).catch(() => "unreadable")));
+
+			expect(await changeKey({ ENCRYPTION_KEY: KEK, NEW_ENCRYPTION_KEY: KEK })).toContain("already in use");
+			expect(await changeKey({ ENCRYPTION_KEY: NEXT, NEW_ENCRYPTION_KEY: btoa("w".repeat(32)) })).toContain("2 of 2 account keys open with neither");
+			expect(await read(kek)).toEqual(["first", "second"]);
+
+			expect(await changeKey({ ENCRYPTION_KEY: KEK, NEW_ENCRYPTION_KEY: NEXT })).toContain("moved to NEW_ENCRYPTION_KEY: 2.");
+			const next = await importKek(NEXT);
+			expect(await read(next)).toEqual(["first", "second"]);
+			expect(await read(kek)).toEqual(["unreadable", "unreadable"]);
+
+			held.push(await add("made with the old key meanwhile", kek));
+			expect(await changeKey({ ENCRYPTION_KEY: KEK, NEW_ENCRYPTION_KEY: NEXT })).toContain("moved to NEW_ENCRYPTION_KEY: 1 (2 already were).");
+			expect(await read(next)).toEqual(held.map(({ value }) => value));
+		} finally {
+			await own.close();
+		}
+	}, 180_000);
 
 	it("never returns a vault value through the API, and another account sees none of it", async () => {
 		const { client } = await signedIn();

@@ -6,6 +6,10 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ## [Unreleased]
 
+### Added
+
+- `ENCRYPTION_KEY` can be changed: `infra/README.md`, "Change the encryption key".
+
 ### Security
 
 - An app connected through Composio counts only when the sign-in is finished in a browser signed in to the account that

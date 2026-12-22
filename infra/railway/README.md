@@ -75,4 +75,5 @@ other setting is optional and described in `infra/compose/.env.example`.
 
 Railway backs up the PostgreSQL volume from the database's Backups tab. Bucket contents are not covered by it; copy them
 with any S3 tool (`rclone sync`, `aws s3 sync`) against the bucket's credentials. Keep `ENCRYPTION_KEY` somewhere other
-than Railway: without it no file or secret in a restored database can be read.
+than Railway: without it no file or secret in a restored database can be read. To change it, see "Change the encryption
+key" in `infra/README.md`.

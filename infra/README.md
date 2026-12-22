@@ -88,9 +88,9 @@ these in the panel:
 - Any other setting from `compose/.env.example`, the same names as in a `.env`.
 
 A value set in the panel wins over the generated one, so set a secret before the first start or never: a changed
-database password or `ENCRYPTION_KEY` breaks an existing install. Back up the `secrets` volume with the database and
-the bucket; without its `ENCRYPTION_KEY` nothing stored can be read. The sign-in code without a mail service is in
-the `api` service's log, as in Install.
+database password or `ENCRYPTION_KEY` breaks an existing install (to change the key, see "Change the encryption key").
+Back up the `secrets` volume with the database and the bucket; without its `ENCRYPTION_KEY` nothing stored can be read.
+The sign-in code without a mail service is in the `api` service's log, as in Install.
 
 ## Kubernetes
 
@@ -255,6 +255,29 @@ $compose start storage
 
 The database dump is consistent while HeyGofer runs. The bucket copy stops `storage` for a moment, so file reads and
 computer saves fail meanwhile: run it at a quiet time.
+
+## Change the encryption key
+
+When someone else may have read `ENCRYPTION_KEY`, or your policy asks for a new one. Back up first. From the repository
+root, with `$compose` as above:
+
+```sh
+export NEW_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+$compose stop api worker
+$compose run --rm --no-deps -e NEW_ENCRYPTION_KEY api node infra/dist/change-key.js
+sed -i "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=$NEW_ENCRYPTION_KEY|" infra/compose/.env
+$compose up -d
+```
+
+It wraps every account's own key again with the new one, all of them or none; files and secrets are not touched, so it
+takes seconds. If the command fails, nothing changed: start the services again with the old key. Running it twice is
+safe. Keep the old key as long as you keep backups made with it.
+
+It does not undo a leak: someone who has the old key and an old copy of the database can still read that copy. Replace
+the passwords and API keys stored in it too.
+
+Without the installer (a server panel, Kubernetes, Railway), stop the worker, run `node infra/dist/change-key.js` in the
+`api` container with both variables set, then set `ENCRYPTION_KEY` to the new value and restart both services at once.
 
 ## Restore
 
