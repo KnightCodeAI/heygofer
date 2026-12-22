@@ -17,6 +17,8 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		"order 306-9984033-4532282",
 		"+49 157 31742750",
 		"0.4532015112830366",
+		"serial 53074185296309",
+		"serial 520990017614812",
 	])
 		expect(redactSecrets(id)).toBe(id);
 	for (const [written, kept] of [
@@ -38,6 +40,8 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["3056 930009 020004", "[redacted]"],
 		["2131307418529639", "[redacted]"],
 		["49369830741852968", "[redacted]"],
+		["4936 9830 7418 58", "[redacted]"],
+		["4936 983074 18520", "[redacted]"],
 		["\uff14\uff12\uff14\uff12\u3000\uff14\uff12\uff14\uff12\uff0d4242\u22124242", "[redacted]"],
 		["5060 6666 6666 6666 666", "[redacted]"],
 		["3782 8224 6310 005", "[redacted]"],
