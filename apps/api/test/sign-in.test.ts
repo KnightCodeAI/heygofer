@@ -208,7 +208,9 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 
 	it("lets a sign-in's code be used only by the browser that started it", async () => {
 		const challenges = new Map<string, string>();
+		const fetched: string[] = [];
 		const oauthFetch: typeof fetch = async (url, init) => {
+			fetched.push(String(url));
 			if (String(url).endsWith("/access_token")) {
 				const sent = new URLSearchParams(String(init?.body));
 				const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sent.get("code_verifier") ?? ""));
@@ -244,7 +246,10 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 			"without its state": (code: string) => `/auth/github/callback?code=${code}`,
 			"with another state": (code: string) => `/auth/github/callback?state=made-up&code=${code}`,
 			"with an empty code before it": (code: string) => `/auth/github/callback?code=&code=${code}`,
-			"with another code before it": (code: string, state: string) => `/auth/github/callback?state=${state}&${"code=junk&".repeat(40)}code=${code}`,
+			"after many other codes": (code: string) => `/auth/github/callback?${Array.from({ length: 40 }, (_, i) => `code=junk${i}&`).join("")}code=${code}`,
+			"before many other codes": (code: string) => `/auth/github/callback?code=${code}${Array.from({ length: 40 }, (_, i) => `&code=junk${i}`).join("")}`,
+			"with an encoded name before it": (code: string) => `/auth/github/callback?c%6Fde=junk&code=${code}`,
+			"under the callback, after a junk code": (code: string) => `/auth/github/callback/x?code=junk&code=${code}`,
 			"under the callback, after another code": (code: string) => `/auth/github/callback/x?code=&code=${code}`,
 			"to an address under the callback": (code: string, state: string) => `/auth/github/callback/x?state=${state}&code=${code}`,
 		};
@@ -262,6 +267,26 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 			expect((await starter.get("/api/account")).status, how).toBe(401);
 			expect((await harness.database.query("SELECT 1 FROM oauth_states WHERE state = $1", [state])).rows, how).toHaveLength(1);
 		}
+		for (const [how, change] of [
+			["with a space after the code", (code: string) => `${code}%20`],
+			["in capitals", (code: string) => code.toUpperCase()],
+			["with a mark in it", (code: string) => `${code}.`],
+		] as const) {
+			const planned = await started(starter);
+			const approved = await consentAtGitHub(planned.start);
+			const code = approved.searchParams.get("code")!;
+			challenges.set(code, planned.challenge);
+			await browser(guarded).get(`/auth/github/callback?code=${code}`);
+			const asked = fetched.length;
+			const answer = await starter.get(`/auth/github/callback?state=${planned.state}&code=${change(code)}`);
+			expect(answer.headers.get("location"), how).toMatch(/error=(state|other_browser)$/);
+			expect(fetched.length, how).toBe(asked);
+		}
+		await harness.database.query("DELETE FROM oauth_codes");
+		const many = Array.from({ length: 1_300 }, (_, i) => `code=c${i}`);
+		const floods = await Promise.all([many, [...many].reverse(), many, [...many].reverse()].map((codes) => starter.get(`/auth/x?${codes.join("&")}`)));
+		expect(floods.map((answer) => answer.status)).toEqual([404, 404, 404, 404]);
+		expect((await harness.database.query("SELECT 1 FROM oauth_codes")).rows).toHaveLength(16);
 		await harness.database.query("UPDATE oauth_codes SET seen_at = 0");
 
 		const first = await started(victim);

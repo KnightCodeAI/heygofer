@@ -103,9 +103,23 @@ export async function startOAuth(
 	};
 }
 
+const CODES_KEPT_AT_EACH_END = 8;
+
+const sameCodeText = (code: string) => code.replace(/[^a-z0-9]/gi, "").toLowerCase();
+
+async function codeHashes(codes: readonly string[]): Promise<string[]> {
+	const named = codes.filter(Boolean);
+	const ends =
+		named.length > 2 * CODES_KEPT_AT_EACH_END
+			? [...named.slice(0, CODES_KEPT_AT_EACH_END), ...named.slice(-CODES_KEPT_AT_EACH_END)]
+			: named;
+	const hashes = await Promise.all(ends.map((code) => sha256(`sign-in code:${sameCodeText(code)}`)));
+	return [...new Set(hashes)].sort();
+}
+
 async function claimCodes(sql: Sql, codes: readonly string[]): Promise<number> {
 	const now = Date.now();
-	const hashes = await Promise.all(codes.filter(Boolean).map((code) => sha256(`sign-in code:${code}`)));
+	const hashes = await codeHashes(codes);
 	await sql.query("DELETE FROM oauth_codes WHERE seen_at < $1", [now - ABANDONED_MS]);
 	const { rowCount } = await sql.query(
 		"INSERT INTO oauth_codes (code_hash, seen_at) SELECT hash, $2 FROM jsonb_array_elements_text($1::jsonb) AS hash ON CONFLICT DO NOTHING",
@@ -264,8 +278,8 @@ export async function completeOAuth(
 	if (provider !== "github" && provider !== "google") return failed("provider");
 	const { states, codes, stateCookie: verifier } = callback;
 	const [state = "", code = ""] = [states[0], codes[0]];
-	const repeated = states.length > 1 || codes.length > 1;
-	if (repeated || !verifier || !(await safeEqual(await stateOf(verifier), state))) {
+	const notFromProvider = states.length > 1 || codes.length > 1 || !/^[!-~]*$/.test(code);
+	if (notFromProvider || !verifier || !(await safeEqual(await stateOf(verifier), state))) {
 		await spendCodes(db, codes);
 		const { rows } = await db.system("cancel sign-in", (sql) =>
 			sql.query<{ link_account_id: string | null }>(

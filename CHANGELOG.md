@@ -16,7 +16,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 - A Google or GitHub sign-in can be finished only by the browser that started it, and its code is taken once, from the
   first browser that brings it. Before, whoever read an unused callback address, in a proxy's log for example, could be
   signed in as that person. Sign-ins that are open during the upgrade have to be started again. In your GitHub OAuth
-  app's settings, turn wildcard matching of the callback address off if it is on.
+  app's settings, turn wildcard matching of the callback address off if it is on, and at GitHub and Google remove any
+  callback address other than your server's.
 
 ## [0.1.1] - 2026-12-18
 
