@@ -101,6 +101,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0074. Shared test fakes keep each test's scripted answers out of other requests' reach](0074-shared-test-fakes-isolate-scripts.md)
 - [0075. Sockets read what changed from Postgres, one read at a time, and ack once the frame is held](0075-socket-frames-read-from-postgres-in-order.md)
 - [0076. Untrusted HTML is served from the sandbox origin or as a sandboxed response, never as the app](0076-untrusted-html-served-off-app-origin.md)
+- [0245. A browser's notifications belong to the sign-in that turned them on, and a failed one is sent again](0245-notifications-belong-to-a-sign-in.md)
 
 ### computer
 

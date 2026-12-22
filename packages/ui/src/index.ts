@@ -1,4 +1,5 @@
 export { BotsApp, type BotsAppProps } from "./app.tsx";
+export { renewDevicePush } from "./client/device-push.ts";
 export type { DesktopHost } from "./framework/platform.ts";
 export {
 	AVATAR_STATES,

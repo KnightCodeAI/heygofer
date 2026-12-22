@@ -1,6 +1,6 @@
 import type { Principal } from "@heygofer/core/auth";
 import { touch } from "@heygofer/core/account";
-import { addSubscription, AWAY_MS, Inbox, type PushSubscription, removeSubscription } from "@heygofer/core/inbox";
+import { addSubscription, AWAY_MS, Inbox, type PushSubscription, removeSubscription, takeFromOtherAccounts } from "@heygofer/core/inbox";
 import { needsYouChanged } from "@heygofer/adapters";
 import { appendAccountEvent } from "@heygofer/db";
 import type { Sql } from "@heygofer/ports";
@@ -59,8 +59,10 @@ export const INBOX_HANDLERS: Handlers = {
 	},
 	getPushKey: async (deps) => ({ publicKey: deps.inbox.push?.publicKey ?? "" }),
 	subscribePush: async (deps, principal, { subscription }) => {
+		const device = subscription as PushSubscription;
 		try {
-			await deps.database.account(principal.accountId, (sql) => addSubscription(sql, principal.accountId, subscription as PushSubscription));
+			await deps.database.account(principal.accountId, (sql) => addSubscription(sql, principal.accountId, device, principal.sessionId));
+			await deps.database.system("push: drop this browser from other accounts", (sql) => takeFromOtherAccounts(sql, principal.accountId, device));
 		} catch (error) {
 			throw refusal(error, "bad_subscription");
 		}

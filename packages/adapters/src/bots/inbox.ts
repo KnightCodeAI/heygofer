@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { AccountState } from "@heygofer/core/account";
 import { isArchived, SettingsStore } from "@heygofer/core/bots";
 import {
 	activeUntil,
+	asOnePush,
 	hold,
 	Inbox,
 	type InboxInput,
@@ -10,17 +12,26 @@ import {
 	notificationChoices,
 	type NotifyLevel,
 	type NotifyTopic,
+	type Owed,
+	owe,
+	owedTo,
 	pushFor,
+	type PushPayload,
+	type PushReason,
+	type PushSubscription,
 	removeSubscription,
 	sendPush,
+	settleOwed,
+	subscriptionAt,
 	subscriptions,
 	takeHeld,
 } from "@heygofer/core/inbox";
 import { isQuietTime, preparationState } from "@heygofer/core/nudges";
 import { appendAccountEvent } from "@heygofer/db";
 import type { InboxItem } from "@heygofer/protocol";
-import { type Database, jobKeys } from "@heygofer/ports";
+import { type Database, jobKeys, type Sql } from "@heygofer/ports";
 import type pg from "pg";
+import { publicOnlyFetch } from "../network/public-fetch.ts";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 
 export interface PushKeys {
@@ -61,16 +72,34 @@ export async function needsYouChanged(
 ): Promise<void> {
 	const unique = [...new Set(botIds)];
 	if (unique.length === 0) return;
-	const { waiting, flags } = await config.database.account(accountId, async (sql) => ({
-		waiting: await new Inbox(sql, accountId).waiting(),
-		flags: (await new AccountState(sql, accountId).sidebar()).bots,
-	}));
+	const needsYou = await config.database.account(accountId, (sql) => waitingBots(sql, accountId));
 	for (const botId of unique)
 		await appendAccountEvent(config.pool, accountId, {
 			kind: "bot-status",
 			botId,
-			needsYou: waiting.has(botId) || (flags[botId]?.needsYou ?? false),
+			needsYou: needsYou(botId),
 		});
+}
+
+async function waitingBots(sql: Sql, accountId: string): Promise<(botId: string) => boolean> {
+	const waiting = await new Inbox(sql, accountId).waiting();
+	const { bots } = await new AccountState(sql, accountId).sidebar();
+	return (botId) => waiting.has(botId) || (bots[botId]?.needsYou ?? false);
+}
+
+async function allowedPush(
+	sql: Sql,
+	accountId: string,
+	reason: PushReason,
+	text?: string,
+): Promise<PushPayload | undefined> {
+	if (await isArchived(sql, accountId, reason.botId)) return undefined;
+	if (reason.kind === "finish" && reason.topic === "routines" && isQuietTime(await preparationState(sql, accountId)))
+		return undefined;
+	const settings = await new SettingsStore(sql, accountId, reason.botId).read();
+	const level: NotifyLevel = settings.notify ?? "input";
+	const choices = await notificationChoices(sql, accountId);
+	return pushFor({ ...reason, botName: settings.name, level, ...(text ? { text } : {}) }, choices.previews, choices);
 }
 
 export async function notifyOwner(
@@ -81,18 +110,10 @@ export async function notifyOwner(
 	text?: string,
 	topic?: NotifyTopic,
 ): Promise<void> {
+	const reason: PushReason = { botId, kind, ...(topic ? { topic } : {}) };
 	const held = await config.database.account(accountId, async (sql) => {
-		if (await isArchived(sql, accountId, botId)) return false;
-		if (kind === "finish" && topic === "routines" && isQuietTime(await preparationState(sql, accountId))) return false;
-		const settings = await new SettingsStore(sql, accountId, botId).read();
-		const level: NotifyLevel = settings.notify ?? "input";
-		const choices = await notificationChoices(sql, accountId);
-		const push = pushFor(
-			{ botId, botName: settings.name, kind, level, ...(text ? { text } : {}), ...(topic ? { topic } : {}) },
-			choices.previews,
-			choices,
-		);
-		if (push) await hold(sql, accountId, push);
+		const push = await allowedPush(sql, accountId, reason, text);
+		if (push) await hold(sql, accountId, push, reason);
 		return push !== undefined;
 	});
 	if (held) await flushPushes(config, accountId);
@@ -115,26 +136,104 @@ export async function ownerPresence(
 }
 
 export async function flushPushes(config: BotInboxConfig, accountId: string, now = Date.now()): Promise<void> {
+	const { push: keys } = config;
 	const taken = await config.database.account(accountId, async (sql) => {
-		if (await isActive(sql, accountId, now))
-			return { kind: "active" as const, until: await activeUntil(sql, accountId) };
-		const push = await takeHeld(sql);
-		return { kind: "send" as const, push, subscriptions: push && config.push ? await subscriptions(sql) : [] };
+		if (await isActive(sql, accountId, now)) return { until: await activeUntil(sql, accountId) };
+		const held = await takeHeld(sql);
+		const sends: Send[] = [];
+		if (held.length && keys)
+			for (const subscription of await subscriptions(sql)) {
+				const news = new Set(held.map(({ reason }) => reason.botId));
+				const { pushes, told } = await owedPushes(sql, accountId, subscription.endpoint, now);
+				const owed = pushes.filter(({ tag }) => !news.has(tag));
+				const reasons = held.map(({ reason }) => reason);
+				await owe(sql, accountId, subscription.endpoint, reasons, now);
+				sends.push({
+					subscription,
+					push: asOnePush([...owed, ...held.map(({ push }) => push)])!,
+					told: [...told, ...reasons.map((reason) => ({ reason, at: now }))],
+				});
+			}
+		return { sends };
 	});
-	if (taken.kind === "active") {
+	if (taken.sends) await Promise.all(taken.sends.map((send) => pushTo(config, accountId, send, 1)));
+	else
 		await config.jobs.add(
 			"push-flush",
 			{ accountId },
 			{ jobKey: jobKeys.pushFlush(accountId), runAt: new Date(taken.until) },
 		);
-		return;
+}
+
+const RETRY_AFTER_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
+const RETRY_WAIT_MAX_MS = 60 * 60_000;
+
+const fetchPublic = publicOnlyFetch();
+
+interface Send {
+	subscription: PushSubscription;
+	push: PushPayload;
+	told: Owed[];
+}
+
+async function owedPushes(
+	sql: Sql,
+	accountId: string,
+	endpoint: string,
+	now: number,
+): Promise<{ pushes: PushPayload[]; told: Owed[] }> {
+	const told = await owedTo(sql, accountId, endpoint, now);
+	const waits = await waitingBots(sql, accountId);
+	const pushes: PushPayload[] = [];
+	for (const { reason } of told) {
+		if (reason.kind === "input" && !reason.topic && !waits(reason.botId)) continue;
+		const push = await allowedPush(sql, accountId, reason);
+		if (push) pushes.push(push);
 	}
-	if (!taken.push || !config.push) return;
-	for (const subscription of taken.subscriptions) {
-		const result = await sendPush(subscription, taken.push, config.push).catch(() => "failed" as const);
-		if (result === "gone")
-			await config.database.account(accountId, (sql) => removeSubscription(sql, subscription.endpoint));
-	}
+	return { pushes, told };
+}
+
+async function pushTo(config: BotInboxConfig, accountId: string, send: Send, attempt: number): Promise<void> {
+	const { endpoint } = send.subscription;
+	const { host } = new URL(endpoint);
+	const result = await sendPush(send.subscription, send.push, config.push!, fetchPublic).catch((error: unknown) => ({
+		outcome: "refused" as const,
+		status: 0,
+		error,
+		waitMs: 0,
+	}));
+	if (result.outcome === "gone") return config.database.account(accountId, (sql) => removeSubscription(sql, endpoint));
+	const wait = result.outcome === "later" ? RETRY_AFTER_MS[attempt - 1] : undefined;
+	if (result.outcome !== "sent")
+		console.error(
+			`account ${accountId}: a notification did not reach ${host} (${result.status || "no answer"}), ${wait ? "it is tried again" : "it is dropped"}`,
+			result.error ?? "",
+		);
+	if (result.outcome === "sent" || wait === undefined)
+		return config.database.account(accountId, (sql) => settleOwed(sql, endpoint, send.told));
+	const runAt = new Date(Date.now() + Math.min(Math.max(wait, result.waitMs ?? 0), RETRY_WAIT_MAX_MS));
+	const jobKey = jobKeys.pushRetry(accountId, createHash("sha256").update(endpoint).digest("hex"));
+	await config.jobs
+		.add("push-retry", { accountId, endpoint, attempt: attempt + 1 }, { jobKey, runAt })
+		.catch((error: unknown) => console.error(`account ${accountId}: a notification was not put off`, error));
+}
+
+export async function retryPush(
+	config: BotInboxConfig,
+	accountId: string,
+	endpoint: string,
+	attempt: number,
+	now = Date.now(),
+): Promise<void> {
+	if (!config.push) throw new Error("push-retry needs the push keys");
+	const send = await config.database.account(accountId, async (sql) => {
+		const subscription = await subscriptionAt(sql, endpoint);
+		if (!subscription) return undefined;
+		const { pushes, told } = await owedPushes(sql, accountId, endpoint, now);
+		const push = asOnePush(pushes);
+		return push && { subscription, push, told };
+	});
+	if (send) await pushTo(config, accountId, send, attempt);
 }
 
 export function pushKeysFrom(env: Record<string, string | undefined>): PushKeys | undefined {
