@@ -10,11 +10,27 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 	);
 	expect(redactSecrets("at 1731772800000, order 4242424242424241")).toBe("at 1731772800000, order 4242424242424241");
 	for (const id of [
-		"639095a1-6ca4-4242-8424-242424242424",
 		"https://app.example/doc/06228056-4242-4242-8424-24242bf2dd46",
+		"file_06228056-4242-4242-8424-24242bf2dd46",
+		"06228056-4242-4242-8424-24242bf2dd46_v2.pdf",
+		"mcp:42444316252230251ef1d35b",
+		"order 306-9984033-4532282",
+		"+49 157 31742750",
+		"0.4532015112830366",
 	])
 		expect(redactSecrets(id)).toBe(id);
-	expect(redactSecrets("card-4242424242424242")).toBe("card-[redacted]");
+	for (const [written, kept] of [
+		["card-4242424242424242", "card-[redacted]"],
+		["card_4242424242424242", "card_[redacted]"],
+		["4242 4242 4242 4242 12/27", "[redacted] 12/27"],
+		["4242 4242 4242 4242 123", "[redacted]"],
+		["4242424242424242 123", "[redacted] 123"],
+		["4242.4242.4242.4242", "[redacted]"],
+		["4242\u00a04242\u20134242\t4242", "[redacted]"],
+		["06228056-4242-4242-8424-24242bf2dd46 4242424242424242", "06228056-4242-4242-8424-24242bf2dd46 [redacted]"],
+		["4242424242424242-06228056-4242-4242-8424-24242bf2dd46", "[redacted]-06228056-4242-4242-8424-24242bf2dd46"],
+	] as const)
+		expect(redactSecrets(written)).toBe(kept);
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
 		"Authorization: [redacted] [redacted]",
 	);

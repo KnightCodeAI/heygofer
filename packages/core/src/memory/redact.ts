@@ -17,8 +17,10 @@ const LABELLED =
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
 const QUERY =
 	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>]+/gi;
-const URL_LOGIN = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
-const UUID_OR_CARD = /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|\b[2-6]\d(?:[ -]?\d){11,17}(?!\d)/gi;
+const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
+const CARD =
+	/(?<![0-9a-z+]|\d\.)(?:\d{14,19}|\d{4}(?:[ \t\u00a0\u2013.-]\d{4}){3}(?:[ \t\u00a0\u2013.-]\d{3})?|\d{4}[ \t\u00a0\u2013.-]\d{6}[ \t\u00a0\u2013.-]\d{4,5}|\d{8}[ \t\u00a0\u2013.-]\d{8})(?![0-9a-z])/gi;
+const ISSUED = /^(?:4\d{15}(?:\d{3})?|5\d{15}|2[2-7]\d{14}|3[47]\d{13}|35\d{14}|3[0689]\d{12}|6\d{15}(?:\d{3})?)$/;
 
 export const REDACTED = "[redacted]";
 
@@ -41,9 +43,10 @@ export function redactSecrets(text: string): string {
 	out = out
 		.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
 		.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`);
-	out = out.replace(UUID_OR_CARD, (match) => {
-		const digits = match.replace(/[ -]/g, "");
-		return /^\d{13,19}$/.test(digits) && luhn(digits) ? REDACTED : match;
+	out = out.replace(CARD, (match) => {
+		const digits = match.replace(/\D/g, "");
+		const withoutCode = digits === match ? [] : [digits.slice(0, 16)];
+		return [digits, ...withoutCode].some((number) => ISSUED.test(number) && luhn(number)) ? REDACTED : match;
 	});
 	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
 }
