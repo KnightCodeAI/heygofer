@@ -18,10 +18,10 @@ interface SendResult {
 	suppressed_recipients?: unknown[];
 }
 
-function errorCodes(body: string): unknown[] {
+function errorCodes(body: string): number[] {
 	try {
 		const { errors } = JSON.parse(body) as { errors?: { code?: unknown }[] };
-		return Array.isArray(errors) ? errors.map((error) => error?.code) : [];
+		return Array.isArray(errors) ? errors.map((error) => error?.code).filter((code) => typeof code === "number") : [];
 	} catch {
 		return [];
 	}
@@ -66,9 +66,10 @@ export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 			});
 			if (!response.ok) {
 				const body = await response.text().catch(() => "");
-				const said = `mail provider answered ${response.status}: ${body.slice(0, 300)}`;
-				if (response.status >= 500 || response.status === 408) throw new Error(said);
 				const codes = errorCodes(body);
+				const code = codes.length ? ` (code ${codes.join(", ")})` : "";
+				const said = `mail provider answered ${response.status}${code}: ${body.slice(0, 300)}`;
+				if (response.status >= 500 || response.status === 408) throw new Error(said);
 				if (codes.includes(SUPPRESSED)) return { undelivered: "suppressed" };
 				const later = response.status === 429 || codes.includes(NOT_SENT_RETRY_LATER);
 				throw new MailNotSent(said, later ? { waitMs: askedWait(response) } : {});

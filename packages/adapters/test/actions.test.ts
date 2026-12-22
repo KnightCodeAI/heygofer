@@ -3,6 +3,7 @@ import {
 	getAction,
 	isApproved,
 	recordAction,
+	type DeliveryResult,
 	type WriteAdapter,
 	deliverWithRetries,
 } from "@heygofer/core/actions";
@@ -314,7 +315,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 
 	it("tells the bot when a later try of an action nobody had to approve may have gone through", async () => {
 		const told: string[] = [];
-		const answers: (() => Promise<{ ok: false; error: string; retryable: true }>)[] = [
+		const answers: (() => Promise<DeliveryResult>)[] = [
 			async () => ({ ok: false, error: "busy", retryable: true }),
 			() => Promise.reject(new Error("GitHub failed while posting the comment (502)")),
 		];
@@ -322,6 +323,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		const withNote: GateContext = {
 			...context(adapter),
 			failed: async (_intent, error, outcome) => void told.push(`${outcome}: ${error}`),
+			done: async () => void told.push("done"),
 		};
 		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
 		expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
@@ -371,6 +373,10 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect(await whileTheJobReads("unknown", 1)).toEqual(["unknown", "unknown: the send was cut off"]);
 		answers.push(() => Promise.reject(new Error("reset")));
 		expect(await whileTheJobReads("pending", null)).toEqual(["unknown", "unknown: reset"]);
+		expect(await whileTheJobReads("confirmed", null)).toEqual(["confirmed"]);
+		expect(await whileTheJobReads("failed", null)).toEqual(["failed"]);
+		answers.push(async () => ({ ok: true }));
+		expect(await whileTheJobReads("pending", null)).toEqual(["sent", "done"]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

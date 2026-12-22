@@ -258,6 +258,14 @@ async function forgetSend(sql: Sql, accountId: string, recipient: string, at: nu
 	if (rowCount) await uncountSend(sql, accountId);
 }
 
+async function refuseSend(sql: Sql, accountId: string, recipient: string, at: number): Promise<void> {
+	await uncountSend(sql, accountId);
+	await sql.query(
+		"UPDATE mail_sends SET refused = true WHERE account_id = $1 AND day = $4 AND recipient = $2 AND at = $3",
+		[accountId, recipient.toLowerCase(), at, day(at)],
+	);
+}
+
 async function uncountSend(sql: Sql, accountId: string): Promise<void> {
 	await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
 }
@@ -322,7 +330,7 @@ export async function sendMail(
 		const sent = await config.sender.send(mail);
 		if (!sent || !sent.undelivered) return { ok: true, messageId: (sent && sent.messageId) || id };
 		if (sent.undelivered === "bounced") await recount((sql) => recordBounce(sql, input.accountId));
-		else await recount((sql) => uncountSend(sql, input.accountId));
+		else await recount((sql) => refuseSend(sql, input.accountId, input.to, at));
 		return {
 			ok: false,
 			error:

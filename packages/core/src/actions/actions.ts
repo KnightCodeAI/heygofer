@@ -120,7 +120,7 @@ export async function dispatch(
 			const found = adapter.check ? await adapter.check(current).catch(() => "unknown" as const) : "unknown";
 			if (found === "done") {
 				await inAccount((sql) => setState(sql, current.id, "confirmed"));
-				return old("confirmed");
+				return { state: "confirmed", news: true };
 			}
 			if (found === "unknown") return old("unknown");
 		}

@@ -41,14 +41,17 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 	});
 
 	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists, and tells the log", async () => {
-		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-		const answers = await Promise.all(["", "gone-", "listed-"].map(async (prefix) => {
-			const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
-			return [response.status, await response.json()];
-		}));
-		expect(answers).toEqual(Array(3).fill([200, { ok: true }]));
-		const lines = logged.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("sign-in mail"));
-		logged.mockRestore();
+		const lines: string[] = [];
+		const logged = vi.spyOn(console, "error").mockImplementation((line: unknown) => void (String(line).startsWith("sign-in mail") && lines.push(String(line))));
+		try {
+			const answers = await Promise.all(["", "gone-", "listed-"].map(async (prefix) => {
+				const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
+				return [response.status, await response.json()];
+			}));
+			expect(answers).toEqual(Array(3).fill([200, { ok: true }]));
+		} finally {
+			logged.mockRestore();
+		}
 		expect(lines.map((line) => line.replace(/to \S+:/, "to x:")).sort()).toEqual(["sign-in mail to x: it bounced", "sign-in mail to x: the mail service blocks the address or the sender"]);
 		expect(lines.join()).not.toContain("example.com");
 	});
