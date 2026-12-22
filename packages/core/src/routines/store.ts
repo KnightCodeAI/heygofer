@@ -1,3 +1,4 @@
+import { sha256 } from "../auth/util.ts";
 import {
 	freeRoutineColor,
 	isReminder,
@@ -159,6 +160,10 @@ export class RoutineConflict extends Error {
 	}
 }
 
+const DELIVERY_MAX = 256;
+
+const deliveryName = async (delivery: string) => (delivery.length > DELIVERY_MAX ? await sha256(delivery) : delivery);
+
 export class RoutineStore {
 	readonly #sql: Sql;
 	readonly #accountId: string;
@@ -205,7 +210,7 @@ export class RoutineStore {
 				this.#botId,
 				input.name.trim().slice(0, 120) || "Routine",
 				input.prompt.slice(0, 20_000),
-				JSON.stringify(input.triggers),
+				jsonbText(input.triggers),
 				JSON.stringify(input.grant),
 				input.active !== false,
 				input.model ? JSON.stringify(input.model) : null,
@@ -218,7 +223,7 @@ export class RoutineStore {
 				input.whenBusy === "wait" ? "wait" : null,
 				color,
 				input.chain ? JSON.stringify(input.chain) : null,
-				input.watch ? JSON.stringify(input.watch) : null,
+				input.watch ? jsonbText(input.watch) : null,
 			],
 		);
 		return (await this.get(id))!;
@@ -244,7 +249,7 @@ export class RoutineStore {
 			[
 				next.name,
 				next.prompt,
-				JSON.stringify(next.triggers),
+				jsonbText(next.triggers),
 				JSON.stringify(next.grant),
 				next.active,
 				next.model ? JSON.stringify(next.model) : null,
@@ -266,10 +271,10 @@ export class RoutineStore {
 						: null,
 				"watch" in patch
 					? patch.watch
-						? JSON.stringify(patch.watch)
+						? jsonbText(patch.watch)
 						: null
 					: current.watch
-						? JSON.stringify(current.watch)
+						? jsonbText(current.watch)
 						: null,
 			],
 		);
@@ -321,7 +326,7 @@ export class RoutineStore {
 				storedText(run.title).slice(0, 200),
 				run.startedBy,
 				run.lateMs,
-				run.delivery ?? null,
+				run.delivery ? await deliveryName(run.delivery) : null,
 				run.chainHops ?? 0,
 				requestId,
 			],
@@ -345,15 +350,21 @@ export class RoutineStore {
 	async ranDelivery(routineId: string, delivery: string): Promise<boolean> {
 		const { rows } = await this.#sql.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND delivery = $2", [
 			routineId,
-			delivery,
+			await deliveryName(delivery),
 		]);
 		return rows.length > 0;
+	}
+
+	async lockDelivery(routineId: string, delivery: string): Promise<void> {
+		await this.#sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+			`routine delivery:${routineId}:${delivery}`,
+		]);
 	}
 
 	async markFailed(requestId: string, reason?: string): Promise<void> {
 		await this.#sql.query(
 			"UPDATE routine_runs SET failed = true, fail_reason = COALESCE($2, fail_reason) WHERE request_id = $1 AND bot_id = $3",
-			[requestId, reason ?? null, this.#botId],
+			[requestId, reason === undefined ? null : storedText(reason), this.#botId],
 		);
 	}
 

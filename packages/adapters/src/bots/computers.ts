@@ -37,6 +37,7 @@ import {
 	type SleepReason,
 	openWorkspace,
 } from "@heygofer/core/computers";
+import { isDeleted } from "@heygofer/core/auth";
 import { billingView, reserveFor, settle } from "@heygofer/core/billing";
 import { authenticatorCode, authenticatorKey, loginField, vaultList, vaultReveal } from "@heygofer/core/vault";
 import { recordingSessions } from "@heygofer/core/skills";
@@ -118,7 +119,8 @@ export async function acquireComputer(
 	if (privateBot && botId !== privateBot) throw new Error("This computer belongs to another bot.");
 	if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "maintenance")
 		return { refused: "maintenance" };
-	if (!(await locked(config, computer, () => ensureRunning(config, computer)))) return { refused: "spending_limit" };
+	if (!(await withComputer(config, computer, () => ensureRunning(config, computer))))
+		return { refused: "spending_limit" };
 	const holdId = await inAccount(config, accountId, (sql) =>
 		addHold(sql, accountId, computer, botId, kind, clock(config), ttlMs),
 	);
@@ -139,7 +141,7 @@ export async function releaseHold(config: BotComputersConfig, computer: string, 
 
 export async function budgetChanged(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
-	await locked(config, computer, async () => {
+	await withComputer(config, computer, async () => {
 		if (!config.metered) return;
 		if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) !== "running") return;
 		const probe = await inAccount(config, accountId, (sql) => reserveFor(sql, accountId, "computer", 1));
@@ -152,9 +154,10 @@ export async function budgetChanged(config: BotComputersConfig, computer: string
 export async function computerAlarm(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
 	const idleMs = config.idleMs ?? IDLE_MS;
-	await locked(config, computer, async () => {
+	const closed = await withComputer(config, computer, async () => {
+		if (await accountClosed(config, accountId)) return true;
 		const job = await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "maintenance_job"));
-		if (job) return runJob(config, computer, JSON.parse(job) as MaintenanceJob);
+		if (job) return void (await runJob(config, computer, JSON.parse(job) as MaintenanceJob));
 		const now = clock(config);
 		const decision = await inAccount(config, accountId, async (sql) => {
 			await sql.query("DELETE FROM computer_holds WHERE computer = $1 AND expires_at <= $2", [computer, now]);
@@ -176,7 +179,7 @@ export async function computerAlarm(config: BotComputersConfig, computer: string
 		if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "running")
 			await keepAlive(config, computer);
 	});
-	await armComputer(config, computer);
+	if (!closed) await armComputer(config, computer);
 }
 
 export async function armComputer(config: BotComputersConfig, computer: string): Promise<void> {
@@ -560,12 +563,19 @@ const inAccount = <T>(
 	work: (sql: Sql) => Promise<T>,
 ) => config.database.account(accountId, work);
 
+const accountClosed = (config: Pick<BotComputersConfig, "database">, accountId: string) =>
+	config.database.system("computer: account closed?", (sql) => isDeleted(sql, accountId));
+
 const holds = (config: BotComputersConfig, computer: string, botId: string) =>
 	inAccount(config, parseComputerName(computer).accountId, (sql) => holdsComputer(sql, computer, botId));
 
 const chains = new Map<string, Promise<unknown>>();
 
-async function locked<T>(config: BotComputersConfig, computer: string, work: () => Promise<T>): Promise<T> {
+export async function withComputer<T>(
+	config: Pick<BotComputersConfig, "pool" | "now">,
+	computer: string,
+	work: () => Promise<T>,
+): Promise<T> {
 	const previous = chains.get(computer) ?? Promise.resolve();
 	const run = previous
 		.catch(() => undefined)
@@ -599,6 +609,8 @@ async function ensureRunning(config: BotComputersConfig, computer: string): Prom
 			await setComputerMeta(sql, accountId, computer, "state", "stopped");
 		});
 	}
+	if (await accountClosed(config, accountId))
+		throw new Error("This account is being deleted, so its computer stays off.");
 	if (!(await reserveBlock(config, computer))) {
 		await inAccount(config, accountId, (sql) =>
 			setComputerMeta(sql, accountId, computer, "stopped_reason", "spending_limit"),

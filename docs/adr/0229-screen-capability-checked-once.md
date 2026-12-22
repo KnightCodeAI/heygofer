@@ -16,5 +16,6 @@ through retry.
 
 ## Consequences
 
-An open screen stays connected for as long as it is watched. Renewing the URL on a timer would reconnect the viewer
-every time the token turns over.
+An open screen stays connected for as long as it is watched and the sign-in that opened it lasts: the URL holds the
+sign-in's id, and the API closes the screen within about 30 seconds of a sign-out. Renewing the URL on a timer would
+reconnect the viewer every time the token turns over.

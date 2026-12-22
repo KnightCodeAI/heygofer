@@ -43,7 +43,7 @@ describe.skipIf(!testServerUrl)("bot socket", () => {
 			{
 				pool: readerPool,
 				hub,
-				verifyTicket: async (ticket) => (ticket === "good" ? { accountId: ACCOUNT } : undefined),
+				verifyTicket: async (ticket) => (ticket === "good" ? { accountId: ACCOUNT, sessionId: "s1" } : undefined),
 				handle: async () => true,
 			},
 		);

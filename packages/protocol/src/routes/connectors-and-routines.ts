@@ -20,6 +20,15 @@ import {
 import { Id, None, Obj, Ok, Opt, RoutineFields, SkillFields, route } from "./define.ts";
 import { Type } from "typebox";
 
+const Disconnected = Obj({
+	ok: Type.Literal(true),
+	stillAllowed: Opt(
+		Type.Literal(true, {
+			description: "The service did not confirm that it ended the sign-in, so it may still list HeyGofer as allowed.",
+		}),
+	),
+});
+
 const KeyValues = Type.Record(Type.String({ maxLength: 100 }), Type.String({ maxLength: 4000 }), {
 	description: "The values an app's key fields ask for, by field name.",
 });
@@ -77,7 +86,7 @@ export const CONNECTOR_ROUTES = [
 		}),
 		Obj({ entry: CatalogEntrySchema, authorizeUrl: Opt(Type.String()) }),
 	),
-	route("disconnectApp", "DELETE", "/api/connections/:appId", Obj({ appId: Id }), Ok),
+	route("disconnectApp", "DELETE", "/api/connections/:appId", Obj({ appId: Id }), Disconnected),
 	route(
 		"listAppAccounts",
 		"GET",
@@ -190,7 +199,7 @@ export const CONNECTOR_ROUTES = [
 		CatalogEntrySchema,
 		"Checks a connected server now: refreshes its tool list and health.",
 	),
-	route("removeCustomServer", "DELETE", "/api/servers/:appId", Obj({ appId: Id }), Ok),
+	route("removeCustomServer", "DELETE", "/api/servers/:appId", Obj({ appId: Id }), Disconnected),
 
 	route(
 		"listHelperPresets",

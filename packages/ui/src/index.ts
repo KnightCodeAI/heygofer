@@ -56,6 +56,7 @@ export {
 	routeInMemory,
 	type Route,
 	useRoute,
+	useTakenParam,
 	viewParam,
 } from "./framework/routes.ts";
 export { passkeyCreationOptions, passkeyCredentialJson, passkeyRequestOptions } from "./client/passkey.ts";

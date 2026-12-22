@@ -6,7 +6,7 @@ import { type BotMessage, MESSAGE_MAX, type SendResult } from "@heygofer/core/gr
 import { type FileStore, getFile, putFile } from "@heygofer/core/files";
 import { addHostEntry, botMessageInput, isQuiet } from "@heygofer/core/threads";
 import { appendAccountEvent } from "@heygofer/db";
-import { previewLine } from "@heygofer/protocol";
+import { previewLine, storedText } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
@@ -110,7 +110,7 @@ export async function sendBotMessage(
 		fromBot,
 		fromName,
 		toBot: message.toBot,
-		text: message.text.slice(0, MESSAGE_MAX),
+		text: storedText(message.text.slice(0, MESSAGE_MAX)),
 		intent: message.intent,
 		hop,
 		...(message.replyTo ? { replyTo: message.replyTo } : {}),
@@ -288,7 +288,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			fromBot: botId,
 			fromName,
 			toBot: row.from_bot,
-			text: text.slice(0, MESSAGE_MAX),
+			text: storedText(text.slice(0, MESSAGE_MAX)),
 			intent: "result",
 			hop: row.hop,
 			replyTo: row.message_id,

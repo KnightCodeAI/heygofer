@@ -7,6 +7,7 @@ import {
 	discoverOAuthServerInfo,
 	McpOAuthAuthorizationRequiredError,
 	McpOAuthProvider,
+	type McpOAuthProviderOptions,
 	type McpOAuthState,
 	OAuthRegistrationError,
 } from "@knightcode/mcp/oauth";
@@ -15,6 +16,8 @@ import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
 import { importGraphql, introspection } from "./graphql.ts";
+import { Unreadable } from "../vault/envelope.ts";
+import { endSignIn, type SignInEnd } from "./mcp-revoke.ts";
 import { importOpenApi, type OpenApiOperation, openApiRequest } from "./openapi.ts";
 import { mcpAppOf, PANEL_HTML_MAX, type ToolApp } from "./mcp-apps.ts";
 import type { CallToolResult } from "@knightcode/mcp";
@@ -65,10 +68,21 @@ export interface ServerConfig {
 	health?: ServerHealth;
 }
 
+function secretOf(credential: Credential | undefined): ServerSecret {
+	const key = (credential as { key?: string } | undefined)?.key;
+	if (!key) return {};
+	try {
+		const parsed = JSON.parse(key) as ServerSecret;
+		if (parsed && typeof parsed === "object") return parsed;
+	} catch {}
+	return { token: key };
+}
+
 interface ServerSecret {
 	token?: string;
 	clientSecret?: string;
 	oauth?: McpOAuthState;
+	signIn?: string;
 }
 
 export interface McpServersDeps {
@@ -329,27 +343,13 @@ export class McpServers {
 	}
 
 	async #secret(id: string): Promise<ServerSecret> {
-		const credential = (await this.#deps.credentials().read(`app:${id}`)) as { key?: string } | undefined;
-		if (!credential?.key) return {};
-		try {
-			const parsed = JSON.parse(credential.key) as ServerSecret;
-			if (parsed && typeof parsed === "object") return parsed;
-		} catch {}
-		return { token: credential.key };
+		return secretOf(await this.#deps.credentials().read(`app:${id}`));
 	}
 
-	async #saveSecret(id: string, change: (secret: ServerSecret) => ServerSecret): Promise<void> {
+	async #saveSecret(id: string, change: (secret: ServerSecret) => ServerSecret | undefined): Promise<void> {
 		await this.#deps.credentials().modify(`app:${id}`, async (current) => {
-			let before: ServerSecret = {};
-			const key = (current as { key?: string } | undefined)?.key;
-			if (key) {
-				try {
-					before = JSON.parse(key) as ServerSecret;
-				} catch {
-					before = { token: key };
-				}
-			}
-			return { type: "api_key", key: JSON.stringify(change(before)) } as Credential;
+			const next = change(secretOf(current));
+			return next && ({ type: "api_key", key: JSON.stringify(next) } as Credential);
 		});
 	}
 
@@ -396,7 +396,8 @@ export class McpServers {
 		await this.#deps.credentials().delete(`app:${id}`);
 	}
 
-	async signOut(id: string): Promise<void> {
+	async signOut(id: string): Promise<{ ended: Promise<SignInEnd> }> {
+		const config = await this.config(id);
 		await this.#doc((sql) =>
 			updateDoc(
 				sql,
@@ -408,10 +409,43 @@ export class McpServers {
 				},
 			),
 		);
-		const { clientSecret } = await this.#secret(id);
-		if (clientSecret) await this.#saveSecret(id, () => ({ clientSecret }));
-		else await this.#deps.credentials().delete(`app:${id}`);
+		const taken = await this.#takeSecret(id, ({ clientSecret }) => (config && clientSecret ? { clientSecret } : {}));
+		const ended = taken
+			? this.#endSignIn(taken.oauth, config, taken.clientSecret)
+			: Promise.resolve<SignInEnd>(config?.auth === "oauth" ? "kept" : "none");
+		if (!config || !taken?.clientSecret) await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
+		return { ended };
+	}
+
+	async #takeSecret(id: string, leave: (secret: ServerSecret) => ServerSecret): Promise<ServerSecret | undefined> {
+		let taken: ServerSecret = {};
+		try {
+			await this.#saveSecret(id, (current) => {
+				taken = current;
+				const left = leave(current);
+				return Object.keys({ ...current, ...left }).length ? left : undefined;
+			});
+			return taken;
+		} catch (error) {
+			if (!(error instanceof Unreadable)) throw error;
+			console.error(`app ${id}: its stored sign-in could not be read`, error);
+			await this.#deps.credentials().delete(`app:${id}`);
+			const left = leave({});
+			if (Object.keys(left).length) await this.#saveSecret(id, () => left);
+			return undefined;
+		}
+	}
+
+	#endSignIn(
+		oauth: McpOAuthState | undefined,
+		config: ServerConfig | undefined,
+		clientSecret: string | undefined,
+	): Promise<SignInEnd> {
+		const own = config?.clientId
+			? { id: config.clientId, ...(clientSecret ? { secret: clientSecret } : {}) }
+			: undefined;
+		return endSignIn(oauth, own, this.policy());
 	}
 
 	async setToken(id: string, token: string): Promise<void> {
@@ -421,15 +455,19 @@ export class McpServers {
 	async setClient(id: string, client: { id: string; secret?: string }): Promise<void> {
 		const clientId = client.id.trim();
 		const clientSecret = clientId && client.secret?.trim();
-		await this.#saveSecret(id, () => (clientSecret ? { clientSecret } : {}));
+		const config = await this.config(id);
+		const taken = await this.#takeSecret(id, () => (clientSecret ? { clientSecret } : {}));
 		await this.#patch(id, { clientId: clientId || undefined });
+		const ended = this.#endSignIn(taken?.oauth, config, taken?.clientSecret);
+		if (clientId === config?.clientId) await ended;
 	}
 
 	#oauth(
 		id: string,
 		config: ServerConfig,
 		secret: ServerSecret,
-		onRedirect: (url: URL) => void = () => {},
+		signIn: string | undefined,
+		options: Partial<Pick<McpOAuthProviderOptions, "store" | "onRedirect">> = {},
 	): McpOAuthProvider {
 		return new RotationSafeProvider({
 			serverUrl: config.url,
@@ -440,9 +478,32 @@ export class McpServers {
 				: {}),
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
-				save: (state) => this.#saveSecret(id, (current) => ({ ...current, oauth: state })),
+				save: (state) => this.#saveSecret(id, (current) => ({ ...current, oauth: state, signIn })),
 			},
-			onRedirect,
+			onRedirect: () => {},
+			...options,
+		});
+	}
+
+	#renewing(id: string, config: ServerConfig, secret: ServerSecret): McpOAuthProvider {
+		const lasts = (stored: ServerSecret) => stored.oauth !== undefined && stored.signIn === secret.signIn;
+		return this.#oauth(id, config, secret, undefined, {
+			store: {
+				load: async () => {
+					const stored = await this.#secret(id);
+					return lasts(stored) ? stored.oauth : undefined;
+				},
+				save: async (state) => {
+					let over = false;
+					await this.#saveSecret(id, (current) => {
+						over = !lasts(current);
+						return over ? undefined : { ...current, oauth: state };
+					});
+					if (!over || !state.tokens) return;
+					const end = await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
+					if (end === "kept") console.warn(`app ${id}: a sign-in ended while it was renewed, and may still be allowed`);
+				},
+			},
 		});
 	}
 
@@ -459,10 +520,17 @@ export class McpServers {
 		}
 		if (config.auth === "oauth") {
 			if (!secret.oauth?.tokens) throw new SignInNeeded();
-			const key = [this.#deps.accountId, id, config.url, config.clientId ?? "", secret.clientSecret ?? ""].join("\n");
+			const key = [
+				this.#deps.accountId,
+				id,
+				config.url,
+				config.clientId ?? "",
+				secret.clientSecret ?? "",
+				secret.signIn ?? "",
+			].join("\n");
 			let shared = renewals.get(key);
 			if (!shared) {
-				shared = adaptOAuthProvider(this.#oauth(id, config, secret));
+				shared = adaptOAuthProvider(this.#renewing(id, config, secret));
 				renewals.set(key, shared);
 				if (renewals.size > RENEWALS_MAX) renewals.delete(renewals.keys().next().value!);
 			}
@@ -475,8 +543,11 @@ export class McpServers {
 		const config = await this.config(id);
 		if (!config) throw new Error(`no server ${id}`);
 		let redirect: URL | undefined;
-		const provider = this.#oauth(id, config, await this.#secret(id), (url) => {
-			redirect = url;
+		const secret = await this.#secret(id);
+		const provider = this.#oauth(id, config, secret, secret.signIn ?? crypto.randomUUID(), {
+			onRedirect: (url) => {
+				redirect = url;
+			},
 		});
 		const result = await authorizeMcp(provider, {
 			serverUrl: config.url,
@@ -521,7 +592,7 @@ export class McpServers {
 			throw new Error("This sign-in has expired. Start it again.");
 		const config = await this.config(pending.id);
 		if (!config) throw new Error("The server was removed.");
-		const provider = this.#oauth(pending.id, config, await this.#secret(pending.id));
+		const provider = this.#oauth(pending.id, config, await this.#secret(pending.id), crypto.randomUUID());
 		await authorizeMcp(provider, {
 			serverUrl: config.url,
 			authorizationCode: code,
