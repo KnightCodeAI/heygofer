@@ -53,6 +53,7 @@ export function jobHandlers(
 			record.ran("no-op");
 		},
 		"bot-alarm": async ({ botId, accountId }) => {
+			if (routines && (await routines.database.system("bot alarm: deleted?", (sql) => isDeleted(sql, accountId)))) return record.ran("bot-alarm");
 			if (routines) await fireDue(routines, accountId, botId);
 			if (actions) await checkStuck(actions, accountId, botId).catch((error: unknown) => console.error(`bot ${botId}: stuck check`, error));
 			await runner.wake(botId, accountId, async (bot) => bot.harness.resume());
@@ -115,7 +116,7 @@ export function jobHandlers(
 		"deletion-sweep": async () => {
 			if (!deletion) throw new Error("deletion-sweep needs the deletion configuration");
 			const unfinished = await sweepDeletions(deletion);
-			if (unfinished) console.error(`deletion sweep: ${unfinished} accounts are not deleted yet`);
+			if (unfinished) console.error(`deletion sweep: ${unfinished} accounts closed over an hour ago are not deleted yet`);
 			record.ran("deletion-sweep");
 		},
 		"computer-alarm": async ({ computer }) => {

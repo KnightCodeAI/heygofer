@@ -25,5 +25,10 @@ export async function armBotAlarm(
 	const at = nextAlarm(wake, deadlines, now);
 	const jobKey = jobKeys.botAlarm(bot.botId);
 	if (at === undefined) await jobs.remove(jobKey);
-	else await jobs.add("bot-alarm", { botId: bot.botId, accountId: bot.accountId }, { jobKey, runAt: new Date(at) });
+	else
+		await jobs.add(
+			"bot-alarm",
+			{ botId: bot.botId, accountId: bot.accountId },
+			{ jobKey, runAt: new Date(at), maxAttempts: 32_767 },
+		);
 }
