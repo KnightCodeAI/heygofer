@@ -14,6 +14,7 @@ export interface DesktopHost {
 	): Promise<void>;
 	computerAccess: { enabled(): Promise<boolean>; set(enabled: boolean): Promise<boolean> };
 	openOnWeb(path: string): void;
+	signOut(): Promise<void>;
 }
 
 export const DesktopHostContext = createContext<DesktopHost | undefined>(undefined);

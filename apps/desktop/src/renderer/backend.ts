@@ -67,8 +67,12 @@ const listeners = new Set<(state: BotsState) => void>();
 
 async function load(): Promise<BotsState> {
 	const status = await host().call("bots/status", {});
+	if (!status.signedIn) {
+		void navigator.clearAppBadge?.().catch(() => undefined);
+		return { kind: "signed-out" };
+	}
 	if (status.origin === "fake") return { kind: "ready", backend: fakeBackend() };
-	if (!status.signedIn || !status.accountId) return { kind: "signed-out" };
+	if (!status.accountId) return { kind: "signed-out" };
 	return { kind: "ready", backend: realBackend(status.origin, status.accountId) };
 }
 
@@ -95,6 +99,11 @@ export function useBotsState(): BotsState {
 		};
 	}, []);
 	return state;
+}
+
+export async function signOutOfBots(): Promise<void> {
+	await host().call("bots/signOut", {});
+	location.reload();
 }
 
 export async function signInToBots(): Promise<void> {

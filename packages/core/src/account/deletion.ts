@@ -49,6 +49,7 @@ export const ACCOUNT_TABLES = [
 	"nudge_evidence",
 	"nudge_checks",
 	"nudge_spend",
+	"owed_pushes",
 	"push_subscriptions",
 	"held_pushes",
 	"coding_runs",
@@ -150,7 +151,15 @@ export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
 		accountId,
 		Date.now(),
 	]);
-	for (const table of ["shared_pages", "shared_teams", "routine_feeds", "link_codes", "desktop_codes"])
+	for (const table of [
+		"shared_pages",
+		"shared_teams",
+		"routine_feeds",
+		"link_codes",
+		"desktop_codes",
+		"push_subscriptions",
+		"held_pushes",
+	])
 		await sql.query(`DELETE FROM ${table} WHERE account_id = $1`, [accountId]);
 }
 

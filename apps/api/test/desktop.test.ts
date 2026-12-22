@@ -121,6 +121,10 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		const elsewhere = await fetch(`${front}/api/account`, { headers: { origin: "https://evil.example", authorization: `Ticket ${apiTicket}` } });
 		expect(elsewhere.headers.get("access-control-allow-origin")).toBeNull();
 		expect((await browser(front).get(`/auth/desktop?state=${state}`)).headers.get("location")).toMatch(/\/signin\?next=/);
+
+		expect((await fetch(`${front}/auth/sign-out`, { method: "POST", headers: { authorization: bearer.authorization } })).status).toBe(200);
+		expect((await fetch(`${front}/api/account`, { headers: { authorization: bearer.authorization } })).status).toBe(401);
+		expect((await client.get("/api/account")).status).toBe(200);
 	});
 
 	it("runs a command through the linked desktop from another process, and says the computer is offline when the app is closed", async () => {

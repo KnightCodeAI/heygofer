@@ -1,6 +1,7 @@
 import type { NotificationChoices } from "@heygofer/protocol";
 import { useState } from "react";
 import { Toggle } from "../../primitives/Toggle.tsx";
+import { devicePushOn, subscribeDevice, unsubscribeDevice } from "../../client/device-push.ts";
 import { useResource, useStore } from "../../client/store.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { usePromise } from "../../framework/hooks.ts";
@@ -42,20 +43,17 @@ function NotificationKinds() {
 
 type State = "unsupported" | "install" | "blocked" | "off" | "on";
 
-const keyBytes = (key: string) =>
-	Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-
 async function registration(): Promise<ServiceWorkerRegistration | undefined> {
 	return "serviceWorker" in navigator ? navigator.serviceWorker.ready : undefined;
 }
 
-async function currentState(): Promise<State> {
+async function currentState(accountId: string): Promise<State> {
 	const reg = await registration();
 	if (!reg) return "unsupported";
 	// Safari exposes push only to apps added to the home screen.
 	if (!("PushManager" in window)) return "install";
 	if (Notification.permission === "denied") return "blocked";
-	return (await reg.pushManager.getSubscription()) ? "on" : "off";
+	return (await devicePushOn(reg, accountId)) ? "on" : "off";
 }
 
 const HINTS: Record<Exclude<State, "unsupported">, string> = {
@@ -68,7 +66,9 @@ const HINTS: Record<Exclude<State, "unsupported">, string> = {
 export function DevicePush() {
 	const store = useStore();
 	const [chosen, setState] = useState<State>();
-	const initial = usePromise(currentState, []).data;
+	const { data: account } = useResource("account", (api) => api.getAccount({}));
+	const accountId = account?.id;
+	const initial = usePromise(() => currentState(accountId!), accountId ? [accountId] : null).data;
 	const state = chosen ?? initial;
 	const [failed, setFailed] = useState(false);
 	const device = state !== undefined && state !== "unsupported";
@@ -76,24 +76,17 @@ export function DevicePush() {
 		setFailed(false);
 		try {
 			const reg = await registration();
-			if (!reg) return;
+			if (!reg || !accountId) return;
 			if (on) {
 				const permission = await Notification.requestPermission();
 				if (permission !== "granted") return setState(permission === "denied" ? "blocked" : "off");
-				const { publicKey } = await store.api.getPushKey({});
-				const subscription = await reg.pushManager.subscribe({
-					userVisibleOnly: true,
-					applicationServerKey: keyBytes(publicKey),
-				});
-				await store.api.subscribePush({ subscription: subscription.toJSON() });
+				await subscribeDevice(store.api, reg, accountId);
 			} else {
 				const subscription = await reg.pushManager.getSubscription();
-				if (subscription) {
-					await store.api.unsubscribePush({ endpoint: subscription.endpoint });
-					await subscription.unsubscribe();
-				}
+				if (subscription) await store.api.unsubscribePush({ endpoint: subscription.endpoint });
+				await unsubscribeDevice(reg);
 			}
-			setState(await currentState());
+			setState(await currentState(accountId));
 		} catch {
 			setFailed(true);
 		}

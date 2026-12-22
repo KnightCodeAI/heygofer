@@ -42,10 +42,11 @@ export async function handleExec(
 		ask(input: { botId: string; command: string }): Promise<ExecAnswer>;
 		run(command: string): Promise<{ output: string; exitCode: number }>;
 	},
+	signal?: AbortSignal,
 ): Promise<LinkFrame> {
 	if (policy.decide(frame) === "ask") {
 		const answer = await deps.ask(frame);
-		if (answer === "deny") return { kind: "exec-result", id: frame.id, refused: true };
+		if (answer === "deny" || signal?.aborted) return { kind: "exec-result", id: frame.id, refused: true };
 		policy.allow({ ...frame, onThisComputer: answer === "allow-on-this-computer" });
 	}
 	try {
@@ -81,6 +82,7 @@ export interface LinkDeps {
 export class ComputerLink {
 	readonly #deps: LinkDeps;
 	#socket: { close(): void } | undefined;
+	#turn = 0;
 
 	constructor(deps: LinkDeps) {
 		this.#deps = deps;
@@ -91,28 +93,32 @@ export class ComputerLink {
 	}
 
 	async enable(): Promise<boolean> {
-		if (!(await this.#deps.confirm(ACCESS_WARNING))) return false;
+		const turn = this.#turn;
+		if (!(await this.#deps.confirm(ACCESS_WARNING)) || turn !== this.#turn) return false;
 		this.#deps.settings.write({ enabled: true });
 		await this.#open();
 		return true;
 	}
 
 	async #open(): Promise<void> {
+		const turn = this.#turn;
 		const socket = await this.#deps.open(() => {
 			if (this.#socket !== socket) return;
 			this.#socket = undefined;
 			this.#again();
 		});
+		if (turn !== this.#turn) return socket.close();
 		this.#socket = socket;
 	}
 
-	#again(): void {
+	#again(turn = this.#turn): void {
 		setTimeout(() => {
-			if (this.enabled && !this.#socket) this.#open().catch(() => this.#again());
+			if (turn === this.#turn && this.enabled && !this.#socket) this.#open().catch(() => this.#again(turn));
 		}, this.#deps.retryMs ?? 10_000).unref?.();
 	}
 
 	disable(): void {
+		this.#turn++;
 		this.#deps.settings.write({ enabled: false });
 		this.#socket?.close();
 		this.#socket = undefined;
@@ -147,6 +153,7 @@ export async function connectComputerLink(input: {
 	const socket = (input.socket ?? ((target) => new WebSocket(target) as unknown as LinkSocket))(url);
 	socket.addEventListener("open", () => socket.send(JSON.stringify({ kind: "auth", ticket, tls: true } satisfies LinkFrame)));
 	socket.addEventListener("message", (event) => {
+		if (ended.signal.aborted) return;
 		let frame: LinkFrame;
 		try {
 			frame = JSON.parse(String(event.data)) as LinkFrame;
@@ -173,13 +180,14 @@ export async function connectComputerLink(input: {
 		if (frame.kind === "screen") {
 			const { id } = frame;
 			const answered = input.screen
-				? handleScreen(frame, input.screen.policy, input.screen.deps)
+				? handleScreen(frame, input.screen.policy, input.screen.deps, ended.signal)
 				: Promise.resolve<ScreenResult>({ ok: false, error: "This desktop app cannot use the screen." });
 			return void answered.then((result) => send({ kind: "screen-result", id, result }));
 		}
 		if (frame.kind !== "exec") return;
-		void handleExec(frame, input.policy, input).then((result) => socket.send(JSON.stringify(result)));
+		void handleExec(frame, input.policy, input, ended.signal).then((result) => socket.send(JSON.stringify(result)));
 	});
+	const ended = new AbortController();
 	const tunnels = new Map<string, Socket>();
 	const opening = new Map<string, Buffer[]>();
 	const send = (frame: LinkFrame) => socket.send(JSON.stringify(frame));
@@ -231,8 +239,10 @@ export async function connectComputerLink(input: {
 	}
 	let closing = false;
 	const end = () => {
+		ended.abort();
 		for (const connection of tunnels.values()) connection.destroy();
 		tunnels.clear();
+		opening.clear();
 	};
 	socket.addEventListener("close", () => {
 		if (closing) return;

@@ -121,6 +121,7 @@ describe.skipIf(!testServerUrl)("account", () => {
 		await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'gmail', $2, true)", [accountId, `ca_${accountId}`]);
 		const feed = (await inAccount.account(accountId, (sql) => mintFeed(sql, accountId, front))).url;
 		expect((await fetch(feed)).status).toBe(200);
+		await harness.database.query("INSERT INTO push_subscriptions (account_id, endpoint, p256dh, auth, created_at) VALUES ($1, 'https://push.example/phone', 'p', 'a', 0)", [accountId]);
 		const removed: string[] = [];
 		const stripe = createServer((request, response) => {
 			removed.push(`${request.method} ${request.url}`);
@@ -137,6 +138,7 @@ describe.skipIf(!testServerUrl)("account", () => {
 			expect((await client.get("/api/account")).status).toBe(401);
 			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
 			expect((await fetch(feed)).status).toBe(404);
+			expect((await harness.database.query("SELECT 1 FROM push_subscriptions WHERE account_id = $1", [accountId])).rowCount).toBe(0);
 			const again = browser(front);
 			const { challenge } = await json<{ challenge: string }>(await again.post("/auth/passkey/options", {}));
 			const refused = await again.post("/auth/passkey", await passkey.assert(challenge, harness.origin));

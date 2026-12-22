@@ -1,6 +1,6 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { type BotInboxConfig, flushPushes, notifyOwner, ownerPresence } from "@heygofer/adapters";
-import { base64url, fromBase64url } from "@heygofer/core/auth";
+import { type BotInboxConfig, flushPushes, notifyOwner, ownerPresence, retryPush } from "@heygofer/adapters";
+import { base64url, fromBase64url, issueSession, readSession } from "@heygofer/core/auth";
 import { ACTIVE_MS, addSubscription, Inbox, setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
 import { NotesStore } from "@heygofer/core/memory";
 import { scopedDatabase } from "@heygofer/db";
@@ -29,17 +29,19 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 	let subscriber: PushSubscriber;
 	const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (_action: ActionRecord) => ({ ok: true }) };
 
+	const record = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const headers = new Headers(init?.headers);
+		expect(headers.get("content-encoding")).toBe("aes128gcm");
+		sent.push({ endpoint: String(input), authorization: headers.get("authorization") ?? "", payload: (await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))) as Sent["payload"] });
+		return new Response(null, { status: 201 });
+	}) as typeof fetch;
+
 	beforeAll(async () => {
 		harness = await openApiHarness();
 		front = (await harness.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		subscriber = await pushSubscriber();
-		setPushTransport((async (input: RequestInfo | URL, init?: RequestInit) => {
-			const headers = new Headers(init?.headers);
-			expect(headers.get("content-encoding")).toBe("aes128gcm");
-			sent.push({ endpoint: String(input), authorization: headers.get("authorization") ?? "", payload: (await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))) as Sent["payload"] });
-			return new Response(null, { status: 201 });
-		}) as typeof fetch);
+		setPushTransport(record);
 	}, 180_000);
 
 	afterEach(() => {
@@ -203,6 +205,160 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		expect(sent.map((push) => push.payload.body)).toEqual(["Needs your input"]);
 	}, 60_000);
 
+	const outage = async (previews = false) => {
+		const account = await pushAccount(previews);
+		await account.client.patch(`/api/bots/${account.bot.id}`, { needsYou: true });
+		const puts: { payload: { endpoint: string; attempt: number }; jobKey?: string; wait: number }[] = [];
+		const config: BotInboxConfig = {
+			...account.config,
+			jobs: { add: async (name, payload, options) => void (name === "push-retry" && puts.push({ payload: payload as never, ...(options?.jobKey ? { jobKey: options.jobKey } : {}), wait: options!.runAt!.getTime() - Date.now() })) },
+		};
+		const state = { answer: (): Response | undefined => new Response(null, { status: 503 }), asked: 0 };
+		setPushTransport((async (input: RequestInfo | URL, init?: RequestInit) => {
+			state.asked++;
+			const answer = new URL(String(input)).host === "push.example" ? state.answer() : undefined;
+			return answer ?? record(input, init);
+		}) as typeof fetch);
+		const endpoint = `https://push.example/send/${account.accountId}`;
+		const bodies = () => sent.map((push) => push.payload.body);
+		const owed = async () => (await harness.database.query("SELECT 1 FROM owed_pushes WHERE account_id = $1", [account.accountId])).rowCount;
+		return { ...account, config, puts, state, endpoint, bodies, owed, retry: (attempt = 2, now?: number) => retryPush(config, account.accountId, endpoint, attempt, now) };
+	};
+	afterEach(() => setPushTransport(record));
+
+	it("sends a notification again to the one browser its push service did not take it for, five times at most", async () => {
+		const { client, bot, accountId, config, puts, state, endpoint, bodies, owed, retry } = await outage();
+		const second = { endpoint: `https://slow.example/send/${accountId}`, keys: { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) } };
+		expect((await client.post("/api/push", { subscription: second })).status).toBe(200);
+		state.answer = () => new Response(null, { status: 503, headers: { "retry-after": "300" } });
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		expect(sent.map((push) => new URL(push.endpoint).host)).toEqual(["slow.example"]);
+		expect(puts.map(({ payload }) => payload)).toEqual([{ accountId, endpoint, attempt: 2 }]);
+		expect(puts[0]!.wait).toBeGreaterThan(290_000);
+		state.answer = () => {
+			throw new TypeError("fetch failed");
+		};
+		await retry(4);
+		expect(puts.at(-1)!.payload.attempt).toBe(5);
+		expect(await owed()).toBe(1);
+		await retry(5);
+		expect(puts).toHaveLength(2);
+		expect(await owed()).toBe(0);
+		state.answer = () => new Response(null, { status: 403 });
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		expect([puts.length, await owed()]).toEqual([2, 0]);
+		state.answer = () => undefined;
+		sent = [];
+		await retry();
+		expect(bodies()).toEqual([]);
+	}, 60_000);
+
+	it("sends one notification for what a browser missed, never an older one over a newer one", async () => {
+		const { client, bot, accountId, config, puts, state, bodies, retry } = await outage();
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		state.answer = () => undefined;
+		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
+		expect(bodies()).toEqual(["Finished"]);
+		await retry();
+		expect(bodies()).toEqual(["Finished"]);
+
+		state.answer = () => new Response(null, { status: 503 });
+		const other = (await (await client.post("/api/bots", { name: "Ranger" })).json()) as Bot;
+		await client.patch(`/api/bots/${other.id}`, { notify: "finish" });
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		await notifyOwner(config, accountId, other.id, "finish", "All done.");
+		expect(new Set(puts.map(({ jobKey }) => jobKey)).size).toBe(1);
+		state.answer = () => undefined;
+		await retry();
+		expect(bodies()).toEqual(["Finished", "2 updates from 2 bots"]);
+		await retry();
+		expect(bodies()).toHaveLength(2);
+	}, 60_000);
+
+	it("drops what was missed once the owner has been in the app, the bot is archived, the kind is off, or hours went by", async () => {
+		const cases: ((missed: Awaited<ReturnType<typeof outage>>) => Promise<unknown>)[] = [
+			async ({ config, accountId }) => {
+				await ownerPresence(config, accountId, true, Date.now() + 1);
+				await ownerPresence(config, accountId, false, Date.now() + ACTIVE_MS);
+			},
+			({ client, bot }) => client.post(`/api/bots/${bot.id}/archive`, {}),
+			({ client }) => client.patch("/api/settings/notifications", { needsYou: false }),
+			({ client, bot }) => client.patch(`/api/bots/${bot.id}`, { needsYou: false }),
+			async () => 6 * 60 * 60_000,
+		];
+		for (const happens of cases) {
+			const missed = await outage();
+			await notifyOwner(missed.config, missed.accountId, missed.bot.id, "input", "Approve it?");
+			const later = await happens(missed);
+			missed.state.answer = () => undefined;
+			await missed.retry(2, Date.now() + (typeof later === "number" ? later : 2 * ACTIVE_MS));
+			expect(missed.bodies(), String(happens)).toEqual([]);
+		}
+	}, 60_000);
+
+	it("clears only what a sent notification told, not what another process owes meanwhile", async () => {
+		const { client, bot, accountId, config, endpoint, owed } = await outage();
+		const other = (await (await client.post("/api/bots", { name: "Ranger" })).json()) as Bot;
+		setPushTransport((async (input: RequestInfo | URL, init?: RequestInit) => {
+			await harness.database.query("INSERT INTO owed_pushes (account_id, endpoint, bot_id, kind, at) VALUES ($1, $2, $3, 'finish', $4)", [accountId, endpoint, other.id, Date.now() - 1_000]);
+			return record(input, init);
+		}) as typeof fetch);
+		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
+		expect(sent).toHaveLength(1);
+		expect(await owed()).toBe(1);
+	}, 60_000);
+
+	it("keeps no words of a notification for later, and sends it again without them", async () => {
+		const { bot, accountId, config, puts, state, bodies, retry } = await outage(true);
+		await notifyOwner(config, accountId, bot.id, "finish", "the account number is 12345678");
+		const { rows } = await harness.database.query("SELECT * FROM owed_pushes WHERE account_id = $1", [accountId]);
+		expect(rows).toHaveLength(1);
+		expect(JSON.stringify([rows, puts])).not.toContain("12345678");
+		state.answer = () => undefined;
+		await retry();
+		expect(bodies()).toEqual(["Finished"]);
+	}, 60_000);
+
+	it("stops a browser's notifications when its sign-in ends, there or from another device, and when another account takes the browser", async () => {
+		const { client, accountId } = await accountWithBot(front, "Leaver");
+		const device = (name: string) => ({ endpoint: `https://push.example/send/${accountId}/${name}`, keys: { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) } });
+		const held = async () => (await harness.database.query<{ endpoint: string }>("SELECT endpoint FROM push_subscriptions WHERE endpoint LIKE $1 ORDER BY endpoint", [`%${accountId}%`])).rows.map((row) => row.endpoint.split("/").at(-1));
+		const turnOn = async (name: string) => {
+			const token = await issueSession(db(), accountId, "web", `${name} Chrome/1`);
+			const cookie = { cookie: `kb_session=${token}`, "content-type": "application/json" };
+			const on = await fetch(`${front}/api/push`, { method: "POST", headers: { ...cookie, origin: front }, body: JSON.stringify({ subscription: device(name) }) });
+			expect(on.status).toBe(200);
+			return cookie;
+		};
+		await turnOn("before");
+		await harness.database.query("UPDATE push_subscriptions SET session_id = NULL WHERE account_id = $1", [accountId]);
+		const phone = await turnOn("phone");
+		await turnOn("tablet");
+		await turnOn("work");
+		expect((await client.post("/api/push", { subscription: device("here") })).status).toBe(200);
+		expect(await held()).toEqual(["before", "here", "phone", "tablet", "work"]);
+		expect((await fetch(`${front}/auth/sign-out`, { method: "POST", headers: { ...phone, origin: front } })).status).toBe(200);
+		expect(await held()).toEqual(["before", "here", "tablet", "work"]);
+
+		const devices = ((await (await client.get("/api/account/devices")).json()) as { devices: { id: string; current: boolean; lastSeenAt: number }[] }).devices;
+		const [latest] = devices.filter((one) => !one.current);
+		expect((await client.delete(`/api/account/devices/${latest!.id}`)).status).toBe(200);
+		expect(await held()).toHaveLength(2);
+		expect((await client.post("/api/account/devices/sign-out-others", {})).status).toBe(200);
+		expect(await held()).toEqual(["here"]);
+
+		const ended = await issueSession(db(), accountId, "web", "gone Chrome/1").then((token) => readSession(db(), { cookie: token }));
+		await harness.database.query("UPDATE sessions SET revoked_at = $1 WHERE id = $2", [Date.now(), ended!.sessionId]);
+		await expect(db().account(accountId, (sql) => addSubscription(sql, accountId, device("late"), ended!.sessionId))).rejects.toThrow("this sign-in has ended");
+
+		const other = await accountWithBot(front, "Taker");
+		const guessed = { ...device("here"), keys: { ...device("here").keys, auth: base64url(new Uint8Array(16)) } };
+		expect((await other.client.post("/api/push", { subscription: guessed })).status).toBe(200);
+		expect(await held()).toEqual(["here", "here"]);
+		expect((await other.client.post("/api/push", { subscription: device("here") })).status).toBe(200);
+		expect((await harness.database.query("SELECT account_id FROM push_subscriptions WHERE endpoint = $1", [device("here").endpoint])).rows).toEqual([{ account_id: other.accountId }]);
+	}, 60_000);
+
 	it("carries no message content beyond the preview the owner allowed, and drops a subscription the service says is gone", async () => {
 		const secret = "the account number is 12345678";
 		const reply = `Done. I compared the three quotes and picked the cheapest one, which also arrives first; ${secret}`;
@@ -229,7 +385,10 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		}
 		expect((await harness.database.query("SELECT 1 FROM push_subscriptions WHERE account_id = $1", [shown.accountId])).rowCount).toBe(0);
 		expect((await shown.client.post("/api/push", { subscription: { endpoint: "http://push.example/x", keys: { p256dh: "a", auth: "b" } } })).status).toBe(400);
-		await db().account(shown.accountId, (sql) => addSubscription(sql, shown.accountId, { endpoint: "https://push.example/y", keys: { p256dh: "a", auth: "b" } }));
+		const keys = { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) };
+		for (const wrong of [{ endpoint: "https://push.example/x", keys: { p256dh: "a", auth: "b" } }, { endpoint: "https://10.0.0.1/x", keys }])
+			expect((await shown.client.post("/api/push", { subscription: wrong })).status).toBe(400);
+		await db().account(shown.accountId, (sql) => addSubscription(sql, shown.accountId, { endpoint: "https://push.example/y", keys }));
 		expect((await shown.client.delete("/api/push", { endpoint: "https://push.example/y" })).status).toBe(200);
 		expect((await harness.database.query("SELECT 1 FROM push_subscriptions WHERE account_id = $1", [shown.accountId])).rowCount).toBe(0);
 	}, 60_000);
