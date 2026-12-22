@@ -4,7 +4,7 @@ import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/rou
 import { addHostEntry, hostEntry, isQuiet, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
-import type { RoutineRunEntry } from "@heygofer/protocol";
+import { type RoutineRunEntry, storedText } from "@heygofer/protocol";
 import type { Extension, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
@@ -79,6 +79,12 @@ export async function startAlongside(
 		return botModel(sql, botId);
 	});
 	const begun = await config.database.account(accountId, (sql) => runningBeside(sql, botId));
+	if (begun?.requestId === input.requestId && begun.submissionId !== undefined) {
+		await config.database.account(accountId, (sql) =>
+			sql.query("DELETE FROM bot_inputs WHERE id = $1", [input.requestId]),
+		);
+		return;
+	}
 	const kept =
 		begun?.requestId === input.requestId && begun.conversationId !== undefined
 			? await harness.conversation(Number(begun.conversationId) as never, context)
@@ -105,7 +111,7 @@ export async function startAlongside(
 		{ type: "input", content, requestId: input.requestId, whenBusy: "followUp" },
 		context,
 	);
-	await config.database.account(accountId, async (sql) => {
+	const started = config.database.account(accountId, async (sql) => {
 		await sql.query(
 			"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (request_id) DO UPDATE SET submission_id = excluded.submission_id",
 			[
@@ -134,10 +140,16 @@ export async function startAlongside(
 			messages: [],
 		} satisfies RoutineRunEntry);
 	});
+	await started.catch(async (error: unknown) => {
+		const recorded = await config.database.account(accountId, (sql) => runningBeside(sql, botId));
+		if (recorded?.requestId !== input.requestId || recorded.submissionId !== Number(submission.id)) throw error;
+	});
 	void settle(config, bot, { ...running, submissionId: Number(submission.id) }).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat`, error),
 	);
-	await cardsChanged(config.pool, botId);
+	await cardsChanged(config.pool, botId).catch((error: unknown) =>
+		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
+	);
 }
 
 const STATUS_POLL_MS = 2_000;
@@ -206,11 +218,12 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 					.items[0]
 			: undefined;
 		const message = answer?.model?.[0] as { content?: { type: string; text?: string }[] } | undefined;
-		text = (message?.content ?? [])
-			.filter((block) => block.type === "text")
-			.map((block) => block.text)
-			.join("")
-			.trim();
+		text = storedText(
+			(message?.content ?? [])
+				.filter((block) => block.type === "text")
+				.map((block) => block.text)
+				.join(""),
+		).trim();
 	}
 	const ok = settled?.status === "done";
 	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";

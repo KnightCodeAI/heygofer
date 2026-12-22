@@ -196,6 +196,28 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 90_000);
 
+	it("drops a message that waits for a routine's run to end when the owner stops it, and says so", async () => {
+		const { client, bot } = await owner("Holder");
+		const routine = await create(client, bot.id, { name: "Sweep", prompt: "Sweep the inbox.", triggers: [], grant: noGrant });
+		await harness.models.script({ forBot: { Holder: [{ text: "Swept.", delayMs: 15_000 }, "An answer nobody should get."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		expect((await client.post(`/api/routines/${routine.id}/test`, {})).status).toBe(200);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		socket.send({ type: "submit", botId: bot.id, text: "Also check the invoices", requestId: "r-held", later: true });
+		const held = async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1 AND id = 'r-held'", [bot.id])).rowCount;
+		await expect.poll(held, { timeout: 10_000 }).toBe(1);
+		socket.send({ type: "stop", botId: bot.id });
+		await expect
+			.poll(() => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "event"), { timeout: 10_000 })
+			.toMatchObject([{ text: "Stopped before reading “Also check the invoices”.", unread: ["r-held"] }]);
+		expect(await held()).toBe(0);
+		await new Promise((resolve) => setTimeout(resolve, 3_000));
+		expect(socket.messages(bot.id)).toEqual([]);
+		socket.ws.close();
+	}, 60_000);
+
 	it("runs a routine due during a long turn beside the chat, on time, and posts what it found there", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);
 		setRoutineClock(() => now);
@@ -206,7 +228,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
 			"Finished the long job.",
 		]);
-		await harness.models.script({ forText: { 'Routine "Price check" is running now': "The flight is now $412, down from $455." } });
+		await harness.models.script({ forText: { 'Routine "Price check" is running now': "The flight is \u0000now $412, down from $455." } });
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
@@ -261,6 +283,17 @@ describe.skipIf(!testServerUrl)("routines", () => {
 				throw new Error("the notice was not sent");
 			return ask.apply(this, args);
 		} as never);
+		const send = pg.Client.prototype.query as (...args: unknown[]) => Promise<unknown>;
+		const starting = new WeakSet<object>();
+		let unanswered = 0;
+		const replies = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+			const text = String(args[0]);
+			if (text.startsWith("INSERT INTO run_inputs") && String((args[1] as unknown[])[0]).startsWith(`routine:${routine.id}:`)) starting.add(this);
+			const reply = send.apply(this, args);
+			const ended = (text === "COMMIT" || text === "ROLLBACK") && starting.delete(this);
+			if (!ended || text === "ROLLBACK" || unanswered++ > 0) return reply;
+			return reply.then(() => Promise.reject(new Error("the answer to COMMIT was lost")));
+		} as never);
 		try {
 			const socket = await uiSocket(front, await socketTicket(client));
 			socket.send({ type: "subscribe", botId: bot.id });
@@ -271,11 +304,13 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
 			expect(Number((await harness.database.query<{ n: string }>("SELECT last_value AS n FROM beside_tries")).rows[0]!.n)).toBeGreaterThan(1);
 			expect(refused).toBeGreaterThan(0);
+			expect(unanswered).toBe(1);
 			const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { user: string }[] };
 			expect(requests.filter((request) => request.user.startsWith('Routine "Fare check" is running now'))).toHaveLength(1);
 			socket.ws.close();
 		} finally {
 			notify.mockRestore();
+			replies.mockRestore();
 			logged.mockRestore();
 			await harness.database.query("DROP TRIGGER fail_first_start ON run_inputs; DROP FUNCTION fail_first_start; DROP SEQUENCE beside_tries");
 		}
@@ -641,6 +676,23 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await client.patch(`/api/routines/${routine.id}`, { triggers: [{ kind: "email", allowUnauthenticated: true }] });
 		await mailTo(address, "hi again", false);
 		expect(await runsOf(client, routine.id)).toHaveLength(2);
+	}, 60_000);
+
+	it("keeps an email with a NUL in it, reads its encoded subject, and starts its routine once however often it is sent", async () => {
+		const { client, accountId, bot, address } = await owner("Postbox");
+		const routine = await create(client, bot.id, { name: "Inbox", prompt: "Read it.", triggers: [{ kind: "email", words: ["réunion"] }], grant: reviewGrant });
+		const raw = [
+			"Subject: =?UTF-8?Q?R=C3=A9union_?= =?UTF-8?B?8J+OiQA=?=",
+			"Message-ID: <nul@example.com>",
+			"Authentication-Results: mx.example; spf=pass smtp.mailfrom=example.com",
+			"Content-Type: text/html; charset=utf-8",
+			"Content-Transfer-Encoding: quoted-printable",
+			"",
+			"<p>At nine=00 sharp &#99999999;</p>",
+		].join("\r\n");
+		for (const base of [front, other]) expect((await postMail(base, MAIL_SECRET, { from: "jo@example.com", to: address, raw })).status).toBe(200);
+		expect((await harness.database.query("SELECT subject, text FROM bot_mail WHERE account_id = $1", [accountId])).rows).toEqual([{ subject: "Réunion 🎉", text: "At nine sharp &#99999999;" }]);
+		expect((await runsOf(client, routine.id)).map((run) => run.title)).toEqual(["Email from jo@example.com: Réunion 🎉"]);
 	}, 60_000);
 
 	it("fires an email routine with words only on mail that mentions one of them, any case", async () => {
@@ -1300,7 +1352,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 
 		await scopedDatabase(pool).account(accountId, (sql) => setMeta(sql, accountId, bot.id, "routine_items:routine:x:2", "{not json"));
 		expect(await scopedDatabase(pool).account(accountId, (sql) => settleRunItems(sql, accountId, bot.id, routine.id, "routine:x:2", true))).toBe(0);
-		await scopedDatabase(pool).account(accountId, (sql) => setMeta(sql, accountId, bot.id, "routine_items:routine:x:3", JSON.stringify([{ key: "https://flats.example/5", decision: "maybe" }, { key: "https://flats.example/6", decision: "skipped" }])));
+		await scopedDatabase(pool).account(accountId, (sql) => setMeta(sql, accountId, bot.id, "routine_items:routine:x:3", JSON.stringify([{ key: "https://flats.example/5", decision: "maybe" }, { key: "https://flats.example/6\u0000", decision: "skipped" }])));
 		expect(await scopedDatabase(pool).account(accountId, (sql) => settleRunItems(sql, accountId, bot.id, routine.id, "routine:x:3", true))).toBe(1);
 	}, 120_000);
 
