@@ -9,19 +9,20 @@ import {
 	heartbeatHold,
 	releaseHold,
 	revokeScreens,
+	saveComputer,
 	type Screens,
 	setComputerControl,
 	startMaintenance,
 } from "@heygofer/adapters";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
 import { balance, grantCredits, unitCost } from "@heygofer/core/billing";
-import { setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
+import { computerMeta, setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
 import { Teaching } from "@heygofer/core/skills";
 import { type Fanout, openFanout, scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Sql } from "@heygofer/ports";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { accountWithBot, type ApiHarness, openApiHarness } from "./support/api-harness.ts";
 
@@ -342,6 +343,237 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			await alarm(computer);
 			expect(fakeOf(computer).running).toBe(false);
 			expect((await computerStatus(config, computer)).state).toBe("stopped");
+		});
+
+		it("never uses a rebuilt computer whose files were not put back: the next use fills it from the last save, and the owner is told", async () => {
+			const { accountId: computer } = await account("Halfway", 1_000);
+			await acquire(computer, "b1");
+			const fake = fakeOf(computer);
+			const report = { owner: "bot", mode: 0o644, data: "a week of work" };
+			fake.files.set("/home/shared/report.md", report);
+			const fill = fake.importWorkspace.bind(fake);
+			fake.importWorkspace = () => Promise.reject(new Error("import failed (502)"));
+			await startMaintenance(config, computer, "update");
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			await alarm(computer).catch(() => undefined);
+			logged.mockRestore();
+			const saved = (await computerStatus(config, computer)).savedGeneration;
+			expect((await computerStatus(config, computer)).state).toBe("stopped");
+			expect(await computerClientState(config, computer)).toMatchObject({ status: "sleeping", failed: { action: "update", emptied: true } });
+			expect((await credits(computer)).reserved).toBe(0);
+
+			fake.importWorkspace = fill;
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			expect(fake.files.get("/home/shared/report.md")).toEqual(report);
+			expect((await computerClientState(config, computer)).failed).toBeUndefined();
+			expect(await inAccount(computer, (sql) => computerMeta(sql, computer, "unfilled"))).toBeUndefined();
+			now += 10 * MINUTE;
+			await alarm(computer);
+			expect((await computerStatus(config, computer)).savedGeneration).toBe(saved! + 1);
+			await acquire(computer, "b1");
+			expect(fake.files.get("/home/shared/report.md")).toEqual(report);
+		});
+
+		const pausing = (computer: string) => {
+			const fake = fakeOf(computer);
+			const nothing = () => Promise.reject(new Error("no snapshots"));
+			return Object.assign(fake, {
+				keepsMemory: true,
+				snapshot: nothing,
+				restoreSnapshot: nothing,
+				resume: async () => fake.provisioned && (fake.running = true),
+				stop: async () => void (fake.running = false),
+			});
+		};
+
+		const runFailing = async (computer: string) => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			await alarm(computer);
+			logged.mockRestore();
+		};
+
+		it.each(["use", "update"] as const)("never wakes a computer that keeps its memory but was not filled: next %s", async (next) => {
+			const { accountId: computer } = await account("Paused", 1_000);
+			const fake = pausing(computer);
+			await acquire(computer, "b1");
+			const report = { owner: "bot", mode: 0o644, data: "a week of work" };
+			fake.files.set("/home/shared/report.md", report);
+			await saveComputer(config, computer, "test");
+			fake.files.clear();
+			Object.assign(fake, { running: false, provisioned: false });
+			const fill = fake.importWorkspace.bind(fake);
+			fake.importWorkspace = () => Promise.reject(new Error("import failed (502)"));
+			await expect(acquireComputer(config, computer, "b1", "run")).rejects.toThrow("import failed");
+			fake.importWorkspace = fill;
+			const saved = (await computerStatus(config, computer)).savedGeneration;
+			if (next === "update") {
+				await startMaintenance(config, computer, "update");
+				await alarm(computer);
+				expect((await computerStatus(config, computer)).savedGeneration).toBe(saved);
+			}
+			await acquire(computer, "b1");
+			expect(fake.files.get("/home/shared/report.md")).toEqual(report);
+		});
+
+		it("an Update that could not save a sleeping computer says its files are still there", async () => {
+			const { accountId: computer } = await account("Asleep", 1_000);
+			const fake = pausing(computer);
+			const hold = await acquire(computer, "b1");
+			const report = { owner: "bot", mode: 0o644, data: "never saved" };
+			fake.files.set("/home/shared/report.md", report);
+			await releaseHold(config, computer, hold);
+			now += 10 * MINUTE;
+			await alarm(computer);
+			fake.exportWorkspace = () => {
+				throw new Error("export failed (500)");
+			};
+			await startMaintenance(config, computer, "update");
+			await runFailing(computer);
+			expect(await computerClientState(config, computer)).toMatchObject({
+				status: "sleeping",
+				failed: { action: "update", emptied: false },
+			});
+			await acquire(computer, "b1");
+			expect(fake.files.get("/home/shared/report.md")).toEqual(report);
+		});
+
+		it("a Stop whose save failed leaves the computer running, held and paid for, and a second Stop ends it", async () => {
+			const { accountId: computer } = await account("Unstopped", 1_000);
+			await acquire(computer, "b1");
+			const fake = fakeOf(computer);
+			const save = fake.exportWorkspace.bind(fake);
+			fake.exportWorkspace = () => {
+				throw new Error("export failed (500)");
+			};
+			const { reserved } = await credits(computer);
+			await startMaintenance(config, computer, "stop");
+			await runFailing(computer);
+			expect(fake.running).toBe(true);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "running", holds: 1 });
+			expect(await computerClientState(config, computer)).toMatchObject({
+				status: "awake",
+				failed: { action: "stop", emptied: false },
+			});
+			expect((await credits(computer)).reserved).toBe(reserved);
+
+			await releaseHold(config, computer, (await inAccount(computer, (sql) => sql.query<{ id: string }>("SELECT id FROM computer_holds"))).rows[0]!.id);
+			now += 10 * MINUTE;
+			await runFailing(computer);
+			expect(fake.running).toBe(true);
+			expect((await computerClientState(config, computer)).failed).toMatchObject({ action: "sleep", emptied: false });
+
+			fake.exportWorkspace = save;
+			await startMaintenance(config, computer, "stop");
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await computerClientState(config, computer)).toMatchObject({ status: "off" });
+			expect((await computerClientState(config, computer)).failed).toBeUndefined();
+			expect((await credits(computer)).reserved).toBe(0);
+		});
+
+		it("stops a computer that keeps its files while it sleeps, also when its save fails", async () => {
+			const { accountId: computer } = await account("Pausable", 1_000);
+			const fake = pausing(computer);
+			await acquire(computer, "b1");
+			fake.files.set("/home/shared/report.md", { owner: "bot", mode: 0o644, data: "never saved" });
+			fake.exportWorkspace = () => {
+				throw new Error("export failed (500)");
+			};
+			await startMaintenance(config, computer, "stop");
+			await runFailing(computer);
+			expect(fake.running).toBe(false);
+			expect(await computerClientState(config, computer)).toMatchObject({ status: "off" });
+			expect((await computerClientState(config, computer)).failed).toBeUndefined();
+			await acquire(computer, "b1");
+			expect(fake.files.has("/home/shared/report.md")).toBe(true);
+		});
+
+		it("stays awake while its save before sleep fails, and after an hour sleeps and says what was lost", async () => {
+			const { accountId: computer } = await account("Unsavable", 1_000);
+			const fake = fakeOf(computer);
+			const save = fake.exportWorkspace.bind(fake);
+			const broken = () => {
+				throw new Error("export failed (500)");
+			};
+			const failed = async () => (await computerClientState(config, computer)).failed;
+			const idle = async () => {
+				now += 10 * MINUTE;
+				await runFailing(computer);
+			};
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			fake.files.set("/home/shared/report.md", { owner: "bot", mode: 0o644, data: "a day of work" });
+			fake.exportWorkspace = broken;
+			await idle();
+			expect(fake.running).toBe(true);
+			expect(await failed()).toMatchObject({ action: "sleep", emptied: false });
+			fake.exportWorkspace = save;
+			await idle();
+			expect(fake.running).toBe(false);
+			expect(await failed()).toBeUndefined();
+
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			expect(fake.files.has("/home/shared/report.md")).toBe(true);
+			fake.exportWorkspace = broken;
+			for (let tries = 0; tries < 4; tries++) await idle();
+			now += MINUTE;
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			for (let tries = 0; tries < 6; tries++) await idle();
+			expect(fake.running).toBe(true);
+			await idle();
+			expect(fake.running).toBe(false);
+			expect(await failed()).toMatchObject({ action: "sleep", emptied: true });
+			expect((await credits(computer)).reserved).toBe(0);
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			expect(await failed()).toMatchObject({ action: "sleep", emptied: true });
+			fake.exportWorkspace = save;
+			await idle();
+			expect(await failed()).toBeUndefined();
+		}, 60_000);
+
+		it("a Stop pressed while the computer starts saves it and settles its reserved time", async () => {
+			const { accountId: computer } = await account("Early", 1_000);
+			const fake = fakeOf(computer);
+			const provision = fake.provision.bind(fake);
+			fake.provision = async (id) => {
+				await provision(id);
+				await startMaintenance(config, computer, "stop");
+			};
+			await acquire(computer, "b1");
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", holds: 0, savedGeneration: 1 });
+			expect(await credits(computer)).toMatchObject({ reserved: 0, spent: unitCost("computer") });
+		});
+
+		it("a setup script that cannot be run does not throw away the filled computer", async () => {
+			const { accountId: computer, client } = await account("Scripted", 1_000);
+			const fake = fakeOf(computer);
+			await inAccount(computer, (sql) => setComputerMeta(sql, computer, computer, "setup_script", "apt install jq"));
+			fake.runSetup = () => Promise.reject(new Error("setup failed (502)"));
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			await acquire(computer, "b1");
+			logged.mockRestore();
+			expect(fake.running).toBe(true);
+			expect(await inAccount(computer, (sql) => computerMeta(sql, computer, "setup_result"))).toContain("setup failed (502)");
+			expect(await (await client.post("/api/computer/setup", {})).json()).toMatchObject({ script: "apt install jq", failed: { output: "setup failed (502)" } });
+		});
+
+		it("says when a job could not start, and leaves the running computer as it was", async () => {
+			const { accountId: computer } = await account("Unsaved", 1_000);
+			await acquire(computer, "b1");
+			const fake = fakeOf(computer);
+			fake.files.set("/home/shared/report.md", { owner: "bot", mode: 0o644, data: "draft" });
+			fake.exportWorkspace = () => {
+				throw new Error("export failed (500)");
+			};
+			fake.calls.length = 0;
+			await startMaintenance(config, computer, "update");
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			await alarm(computer).catch(() => undefined);
+			logged.mockRestore();
+			expect(fake.calls).not.toContain(`destroy:${computer}`);
+			expect(await computerClientState(config, computer)).toMatchObject({ status: "awake", failed: { action: "update", emptied: false } });
+			expect(fake.files.has("/home/shared/report.md")).toBe(true);
 		});
 
 		it("runs from the route: one job at a time, shown as the computer's state", async () => {

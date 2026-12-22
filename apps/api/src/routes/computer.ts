@@ -55,7 +55,11 @@ export const COMPUTER_HANDLERS: Handlers = {
 	},
 	getSetupScript: async (deps, principal, { botId }) => {
 		const computer = await computerFor(deps, principal, botId);
-		return { script: (await deps.database.account(principal.accountId, (sql) => computerMeta(sql, computer, "setup_script"))) ?? "" };
+		return deps.database.account(principal.accountId, async (sql) => {
+			const script = (await computerMeta(sql, computer, "setup_script")) ?? "";
+			const last = JSON.parse((await computerMeta(sql, computer, "setup_result")) ?? "null") as { code: number; output: string; at: number } | null;
+			return { script, ...(script && last && last.code !== 0 ? { failed: { at: last.at, output: last.output } } : {}) };
+		});
 	},
 	putSetupScript: async (deps, principal, { script, botId }) => {
 		const computer = await computerFor(deps, principal, botId);

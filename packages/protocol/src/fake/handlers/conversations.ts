@@ -330,6 +330,7 @@ export function conversationHandlers(ctx: FakeContext) {
 				state.computer.status === "starting"
 			) {
 				state.computer.status = "starting";
+				state.computer.failed = undefined;
 				hub.emit({ kind: "computer", state: state.computer });
 				clock.setTimeout(() => {
 					if (state.computer.status !== "starting") return;
@@ -348,6 +349,7 @@ export function conversationHandlers(ctx: FakeContext) {
 		runMaintenance: ({ action }) => {
 			state.computer.status = "maintenance";
 			state.computer.job = { action };
+			state.computer.failed = undefined;
 			hub.emit({ kind: "computer", state: state.computer });
 			const steps =
 				action === "stop"
@@ -376,9 +378,13 @@ export function conversationHandlers(ctx: FakeContext) {
 			}, 2_000);
 			return state.computer;
 		},
-		getSetupScript: () => ({ script: state.setupScript }),
-		putSetupScript: ({ script }) => {
-			state.setupScript = script;
+		getSetupScript: ({ botId }) => ({
+			script: botId ? (state.ownSetupScripts?.[botId] ?? "") : state.setupScript,
+			...(state.setupFailed ? { failed: state.setupFailed } : {}),
+		}),
+		putSetupScript: ({ script, botId }) => {
+			if (botId) state.ownSetupScripts = { ...state.ownSetupScripts, [botId]: script };
+			else state.setupScript = script;
 			return { script };
 		},
 		protectedInput: () => ({ ok: true }),

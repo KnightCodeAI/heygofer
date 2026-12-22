@@ -82,6 +82,8 @@ export interface FakeSeed {
 	onboarding: Onboarding;
 	computer: ComputerState;
 	setupScript: string;
+	ownSetupScripts?: Record<string, string>;
+	setupFailed?: { at: number; output: string };
 	signIns: Record<string, SignIn[]>;
 	vault: VaultItem[];
 	homeRouting: HomeRouting;

@@ -375,7 +375,13 @@ export const CONVERSATION_ROUTES = [
 		Obj({ action: MaintenanceActionSchema, botId: Opt(Id) }),
 		ComputerStateSchema,
 	),
-	route("getSetupScript", "POST", "/api/computer/setup", Obj({ botId: Opt(Id) }), Obj({ script: Type.String() })),
+	route(
+		"getSetupScript",
+		"POST",
+		"/api/computer/setup",
+		Obj({ botId: Opt(Id) }),
+		Obj({ script: Type.String(), failed: Opt(Obj({ at: Type.Number(), output: Type.String() })) }),
+	),
 	route(
 		"putSetupScript",
 		"PUT",

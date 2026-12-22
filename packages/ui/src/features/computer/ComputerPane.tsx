@@ -11,6 +11,7 @@ import {
 } from "../../primitives/icons/index.ts";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Alert } from "../../primitives/Feedback.tsx";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { useResolvedTheme } from "../../framework/theme.ts";
 import { colors } from "../../framework/tokens/tokens.ts";
@@ -30,7 +31,7 @@ import { RecordingBar, TeachBanner, useElapsed } from "./TeachBar.tsx";
 import { type Recording, recordingOf, setControl, stopRecording } from "./teach.ts";
 import { TerminalDock } from "./TerminalDock.tsx";
 import { usePromise, useFollowBox, useLayoutMeasure, useEventListener, pageWindow } from "../../framework/hooks.ts";
-import { delay } from "../../framework/time.ts";
+import { delay, formatStamp } from "../../framework/time.ts";
 
 export type Stage =
 	| { kind: "asleep" }
@@ -44,6 +45,40 @@ const JOB_LABELS: Record<NonNullable<ComputerState["job"]>["action"], string> = 
 	recover: "Recovering",
 	reset: "Resetting",
 };
+
+const FAILED_JOBS: Record<NonNullable<ComputerState["failed"]>["action"], string> = {
+	stop: "Stopping the computer did not finish",
+	update: "The update did not finish",
+	recover: "The computer was not recovered",
+	reset: "The reset did not finish",
+	sleep: "The computer could not be saved",
+};
+
+function whatIsLeft({ failed, status, lastSavedAt }: ComputerState): string {
+	if (failed?.action === "sleep") {
+		if (!failed.emptied)
+			return "It stays awake and tries again for an hour. After that it goes to sleep, and anything changed since its last save is lost.";
+		return lastSavedAt
+			? `It went to sleep, and what changed after its last save (${formatStamp(lastSavedAt)}) is lost.`
+			: "It went to sleep without ever being saved, so its files are lost.";
+	}
+	if (!failed?.emptied)
+		return status === "awake"
+			? "The computer is still running with its files. You can try again."
+			: "Nothing on the computer was changed. Its files are still there, and you can try again.";
+	return lastSavedAt
+		? `Your files are kept as they were at the last save (${formatStamp(lastSavedAt)}). The computer gets them back when it next starts.`
+		: "The computer had no save yet, so it starts empty next time.";
+}
+
+function FailedJob({ computer }: { computer: ComputerState }) {
+	if (!computer.failed) return null;
+	return (
+		<Alert tone="danger" title={FAILED_JOBS[computer.failed.action]}>
+			{whatIsLeft(computer)}
+		</Alert>
+	);
+}
 
 export function failureTitle(failure: ScreenFailure | undefined): string {
 	switch (failure?.reason) {
@@ -266,6 +301,7 @@ export function ComputerPane({ bot }: { bot: Bot }) {
 				</button>
 				<Maintenance computer={computer} bot={bot} />
 			</div>
+			{computer && <FailedJob computer={computer} />}
 			{dock === "terminal" && (
 				<TerminalDock
 					botId={bot.id}

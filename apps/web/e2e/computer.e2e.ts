@@ -137,6 +137,91 @@ test("an asleep computer waits for a press, then requests its viewer instead of 
 	await expect(page.getByText("Going to sleep…", { exact: true })).toHaveCount(0);
 });
 
+const FAILED_JOBS = [
+	{
+		name: "a Stop that could not save",
+		status: "awake",
+		failed: { action: "stop", emptied: false },
+		title: "Stopping the computer did not finish",
+		says: "The computer is still running with its files. You can try again.",
+	},
+	{
+		name: "an Update that changed nothing on a sleeping computer",
+		status: "sleeping",
+		failed: { action: "update", emptied: false },
+		title: "The update did not finish",
+		says: "Nothing on the computer was changed. Its files are still there, and you can try again.",
+	},
+	{
+		name: "a Reset of a computer that was never saved",
+		status: "sleeping",
+		failed: { action: "reset", emptied: true },
+		title: "The reset did not finish",
+		says: "The computer had no save yet, so it starts empty next time.",
+	},
+	{
+		name: "a save before sleep that fails",
+		status: "awake",
+		failed: { action: "sleep", emptied: false },
+		title: "The computer could not be saved",
+		says: "It stays awake and tries again for an hour.",
+	},
+	{
+		name: "a sleep without its save",
+		status: "sleeping",
+		failed: { action: "sleep", emptied: true },
+		title: "The computer could not be saved",
+		says: "It went to sleep without ever being saved, so its files are lost.",
+	},
+] as const;
+
+for (const { name, status, failed, title, says } of FAILED_JOBS)
+	test(`says what is true of the files after ${name}`, async ({ page }) => {
+		test.skip(REAL, "the failed job is seeded");
+		const seed = defaultSeed();
+		seed.computer.status = status;
+		delete seed.computer.lastSavedAt;
+		seed.computer.failed = { ...failed, at: Date.now() };
+		await page.route("**/__seed/sandbox.json", (route) => route.fulfill({ json: seed }));
+		await page.goto("/bots/reviewer/computer?seed=sandbox");
+		await expect(page.getByRole("alert").filter({ hasText: title })).toContainText(says);
+	});
+
+test("a job that failed says what it left behind, until the computer starts again", async ({ page }) => {
+	test.skip(REAL, "the failed job is seeded");
+	const seed = defaultSeed();
+	seed.computer.status = "sleeping";
+	seed.computer.lastSavedAt = new Date(2026, 0, 5, 9, 30).getTime();
+	seed.computer.failed = { action: "update", at: Date.now(), emptied: true };
+	await page.route("**/__seed/sandbox.json", (route) => route.fulfill({ json: seed }));
+	await page.goto("/bots/reviewer/computer?seed=sandbox");
+	const notice = page.getByRole("alert").filter({ hasText: "The update did not finish" });
+	await expect(notice).toContainText("as they were at the last save (Mon, Jan 5 9:30 AM)");
+	await page.getByRole("button", { name: "Wake computer" }).click();
+	await expect(notice).toHaveCount(0);
+});
+
+test("the setup script dialog says how the script last failed, and saves a private computer's own script", async ({ page }) => {
+	test.skip(REAL, "the failed script is seeded");
+	const seed = defaultSeed();
+	seed.bots.find((bot) => bot.id === "reviewer")!.privateComputer = true;
+	seed.setupFailed = { at: new Date(2026, 0, 5, 9, 30).getTime(), output: "E: Unable to locate package ripgrap" };
+	await page.route("**/__seed/sandbox.json", (route) => route.fulfill({ json: seed }));
+	await page.goto("/bots/reviewer/computer?seed=sandbox");
+	const open = async () => {
+		await page.getByRole("button", { name: "More computer actions" }).click();
+		await page.getByRole("menuitem", { name: "Setup script" }).click();
+		return page.getByRole("dialog", { name: "Setup script" });
+	};
+	const dialog = await open();
+	await expect(dialog.getByRole("alert")).toContainText("It failed when it last ran (Mon, Jan 5 9:30 AM)");
+	await expect(dialog.getByRole("alert")).toContainText("Unable to locate package ripgrap");
+	await dialog.getByRole("textbox", { name: "Setup script" }).fill("apt-get install -y ripgrep");
+	await dialog.getByRole("button", { name: "Save" }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect((await open()).getByRole("textbox", { name: "Setup script" })).toHaveValue("apt-get install -y ripgrep");
+});
+
 test("a view-only screen failure can be retried without giving the iframe pointer input", async ({ page }) => {
 	test.skip(REAL, "uses an iframe response at the fake viewer boundary");
 	let opens = 0;
