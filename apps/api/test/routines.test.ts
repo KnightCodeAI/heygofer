@@ -943,6 +943,15 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		now = Date.UTC(2026, 0, 5, 9, 0, 10);
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(3);
+		const { runId: _, ...before } = after.after;
+		for (const failed of [after, after, { ...after, after: before }, { ...after, after: before }]) {
+			await scopedDatabase(pool).account(accountId, (sql) =>
+				sql.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 1, $4, $5) ON CONFLICT (routine_id) DO UPDATE SET due_at = excluded.due_at, run = excluded.run", [routine.id, accountId, bot.id, now, JSON.stringify(failed)]),
+			);
+			now += 60_000;
+			await fireDue(routines, accountId, bot.id);
+		}
+		expect(await runsOf(client, routine.id)).toHaveLength(7);
 	}, 60_000);
 
 	it("sends a test event through the saved routine's webhook, matching its type and filters", async () => {

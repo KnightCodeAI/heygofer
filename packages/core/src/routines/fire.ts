@@ -26,7 +26,7 @@ export interface RoutineRunSpec {
 	lateMs: number;
 	event?: TriggerEvent;
 	test?: boolean;
-	after?: { name: string; hops: number; runId: string };
+	after?: { name: string; hops: number; runId?: string };
 	watched?: { title: string; change: string; url: string };
 }
 
@@ -121,13 +121,11 @@ export async function routineInput(
 				target: "delivery",
 				args: { delivery: run.event.fields.delivery },
 			})
-		: run.event
+		: run.event || run.test
 			? crypto.randomUUID()
-			: run.test
-				? `test-${run.firedAt}`
-				: run.after
-					? `after-${run.after.runId}`
-					: `at-${routine.nextRunAt ?? run.firedAt}`;
+			: run.after
+				? `after-${run.after.runId ?? run.firedAt}`
+				: `at-${routine.nextRunAt ?? run.firedAt}`;
 	const late =
 		run.lateMs > LATE_MS
 			? `\n(This scheduled run is ${Math.round(run.lateMs / 60_000)} minutes late; earlier firings were missed and are covered by this one run.)`
@@ -167,7 +165,7 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 	const watched = run.watched
 		? `\n\nThis run's watch saw a change:\n${asOutsideText(run.watched.url, run.watched.change)}\nIf the change does not matter for these instructions, say so in one short line.`
 		: "";
-	const requestId = `routine:${routine.id}:${digest}${attempt ? `:retry${attempt}` : ""}`;
+	const requestId = `routine:${routine.id}:${digest}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
 	return {
 		requestId,
 		content: `Routine "${routine.name}" is running now: ${routine.prompt}${late}${run.event ? `\n\n${run.event.text}` : ""}${watched}${reads ? `\n\n${reads}` : ""}${name}${tell}${report}${until}${checked}${items}${last}${unattended}`,

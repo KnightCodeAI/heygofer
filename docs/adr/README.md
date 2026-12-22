@@ -268,7 +268,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0176. What a routine run is told, and why](0176-routine-run-prompt.md)
 - [0177. Missed schedule firings become one catch-up run, and schedules step minute by minute in the zone](0177-routine-schedules-catch-up.md)
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
-- [0242. A routine's run is named by what its sender signed, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
+- [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
 
 ### core/runs
 
