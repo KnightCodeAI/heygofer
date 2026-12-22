@@ -88,9 +88,10 @@ these in the panel:
 - Any other setting from `compose/.env.example`, the same names as in a `.env`.
 
 A value set in the panel wins over the generated one, so set a secret before the first start or never: a changed
-database password or `ENCRYPTION_KEY` breaks an existing install. Back up the `secrets` volume with the database and
-the bucket; without its `ENCRYPTION_KEY` nothing stored can be read. The sign-in code without a mail service is in
-the `api` service's log, as in Install.
+database password or `ENCRYPTION_KEY` breaks an existing install (to change the key, see "Change the encryption key").
+Back up the `secrets` volume with the database and the bucket; without its `ENCRYPTION_KEY` (or the panel's, if you set
+one there) nothing stored can be read.
+The sign-in code without a mail service is in the `api` service's log, as in Install.
 
 ## Kubernetes
 
@@ -256,9 +257,48 @@ $compose start storage
 The database dump is consistent while HeyGofer runs. The bucket copy stops `storage` for a moment, so file reads and
 computer saves fail meanwhile: run it at a quiet time.
 
+## Change the encryption key
+
+When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read it. Pick a quiet time and back up first.
+
+1. Update to a release after v0.1.1; `/healthz` names the one that runs. An older one does not know
+   `PREVIOUS_ENCRYPTION_KEY`. If you pinned a version, raise it: `BOTS_IMAGE`, or `newTag` in
+   `kubernetes/kustomization.yaml`. In a panel, also take the current Compose file from the address in "From a server
+   panel", since the older one does not pass the new setting on.
+2. Make a key with `openssl rand -base64 32`, and keep a copy of it somewhere other than this server.
+3. In the `.env`, the panel's variables or `kubernetes/secrets.env`, set `PREVIOUS_ENCRYPTION_KEY` to the value
+   `ENCRYPTION_KEY` has now, and `ENCRYPTION_KEY` to the new key. In a panel where you never set one, the value it has
+   now is in the `api` container: `cat /run/heygofer/secrets.sh`. Each name may be there only once: a `.env` made from
+   the example already has an empty `PREVIOUS_ENCRYPTION_KEY=` line. On Railway, set both on `api` only, and
+   `PREVIOUS_ENCRYPTION_KEY` to `${{api.PREVIOUS_ENCRYPTION_KEY}}` on `worker`; its `ENCRYPTION_KEY` already follows
+   `api`.
+4. Stop `api` and `worker`, then start them with the new settings: with the installer `$compose stop api worker`, then
+   `install.sh`; on Kubernetes `kubectl apply -k infra/kubernetes`; on Railway or a panel, deploy the changed variables.
+   A plain restart keeps the old ones. As they start, they wrap every account's own key again with the new one: all of
+   them, or none if something goes wrong. Files and secrets are not touched, so it takes seconds.
+5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`: the first name must be the one of the
+   copy you keep, `echo '<the new key>' | base64 -d | sha256sum | cut -c1-8`. If it is the second one instead, the two
+   values are swapped; set them the other way round and start again. If there is no such line, the settings did not
+   reach the service. The first start says how many account keys it moved, and every later one says 0.
+6. When no process with the old settings is left, restart both until both say "moved 0". On Kubernetes, on Railway and
+   in a panel an old one may run on for a minute. If no line says that accounts open with neither key, remove
+   `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. Keep the old key as long
+   as you keep backups made with it.
+
+A service that finds the wrong keys does not start, says why, and changes nothing. While an old process runs beside the
+new ones it cannot read what they moved, and an account it makes still gets the old key; the restart in step 6 moves it.
+
+Once a panel has its own `ENCRYPTION_KEY`, that one counts and the one in the `secrets` volume is out of date, so keep
+it set and back it up too.
+
+After a leak, this helps only against someone who had the key and never the database. Each account keeps its own key,
+so someone who had both can read the bucket and later copies of the database as well. Then also replace the passwords
+and API keys that people stored, at the services they belong to, and the other secrets of the server.
+
 ## Restore
 
-On a fresh server with the same `.env`:
+On a fresh server with the same `.env`. For a dump from before a change of `ENCRYPTION_KEY`, also set
+`PREVIOUS_ENCRYPTION_KEY` to the key of that time, and remove it afterwards as in step 6 there.
 
 ```sh
 $compose up -d postgres storage

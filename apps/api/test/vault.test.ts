@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AuthInteraction } from "@knightcode/ai";
 import { defaultModelPerProvider } from "@knightcode/ai/default-models";
 import { scopedDatabase } from "@heygofer/db";
@@ -5,6 +6,7 @@ import { testServerUrl } from "@heygofer/db/testing";
 import {
 	accountCredentials,
 	importKek,
+	openKek,
 	loginFields,
 	resolveAuth,
 	SignIns,
@@ -44,6 +46,58 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 	};
 	const events = async (client: ReturnType<typeof browser>) =>
 		((await (await client.get("/api/security-events")).json()) as { events: SecurityEvent[] }).events.map((event) => `${event.kind}: ${event.text}`);
+
+	it("moves every account to a new encryption key as a service starts, or nothing when the previous key is wrong", async () => {
+		const NEXT = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+		const own = await openApiHarness();
+		const said: string[] = [];
+		const spies = (["info", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation((line: unknown) => void (String(line).startsWith("Encryption key") && said.push(String(line)))));
+		try {
+			const started = await own.start();
+			const db = scopedDatabase(started.composition.database.pool);
+			const add = async (value: string, key: CryptoKey) => {
+				const client = browser(started.base);
+				const { accountId } = (await (await client.post("/__dev/session", {})).json()) as { accountId: string };
+				const item = await db.account(accountId, (sql) => vaultPut(sql, key, accountId, { kind: "api", name: "x", origin: "https://api.example", value }));
+				return { accountId, id: item.id, value };
+			};
+			const held = [await add("first", kek), await add("second", kek)];
+			const start = async (current: string, previous?: string) => {
+				said.length = 0;
+				const opened = await openKek({ ENCRYPTION_KEY: current, PREVIOUS_ENCRYPTION_KEY: previous }, db);
+				return Promise.all(held.map(({ accountId, id }) => db.account(accountId, (sql) => vaultReveal(sql, opened, accountId, id, "inject")).catch(() => "unreadable")));
+			};
+
+			await expect(start(NEXT, btoa("w".repeat(32)))).rejects.toThrow(/Nothing was changed/);
+			await expect(start(NEXT, "not a key")).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY must be 32 bytes, base64");
+			await expect(start(NEXT)).rejects.toThrow(/opens none of the newest accounts' keys/);
+			for (const same of [NEXT, NEXT.replace("=", "")])
+				await expect(start(NEXT, same)).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY is the same as ENCRYPTION_KEY");
+			await expect(start("short")).rejects.toThrow("ENCRYPTION_KEY must be 32 bytes, base64");
+			expect(await start(KEK)).toEqual(["first", "second"]);
+			expect(said).toEqual([]);
+
+			expect(await Promise.all([start(NEXT, KEK), start(NEXT, KEK)])).toEqual(Array(2).fill(["first", "second"]));
+			const [next, before] = [NEXT, KEK].map((key) => createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 8));
+			const line = (moved: number, already: number) => `Encryption key ${next}, before it ${before}: moved ${moved} account keys to ${next}, ${already} already used it.`;
+			expect(said.sort()).toEqual([line(0, 2), line(2, 0)]);
+			await expect(start(KEK)).rejects.toThrow(/opens none of the newest accounts' keys/);
+			expect(await start(NEXT)).toEqual(["first", "second"]);
+
+			held.push(await add("made by an old process meanwhile", kek));
+			expect(await start(NEXT)).toEqual(["first", "second", "unreadable"]);
+			expect(said).toEqual([expect.stringMatching(`does not open the keys of these accounts.*: ${held[2]!.accountId}\\. `)]);
+			held.push(await add("damaged", kek));
+			await own.database.query("UPDATE account_keys SET wrapped = '!' WHERE account_id = $1", [held[3]!.accountId]);
+			expect(await start(NEXT, KEK)).toEqual(["first", "second", "made by an old process meanwhile", "unreadable"]);
+			expect(said).toEqual([line(1, 2), expect.stringMatching(`1 accounts open with neither key .* Accounts: ${held[3]!.accountId}$`)]);
+			await start(NEXT, KEK);
+			expect(said[0]).toBe(line(0, 3));
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+			await own.close();
+		}
+	}, 180_000);
 
 	it("never returns a vault value through the API, and another account sees none of it", async () => {
 		const { client } = await signedIn();

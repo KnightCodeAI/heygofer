@@ -19,7 +19,7 @@ export {
 	vaultPut,
 	vaultReveal,
 } from "./items.ts";
-export { accountDataKey, importKek } from "./keys.ts";
+export { accountDataKey, importKek, openKek } from "./keys.ts";
 export { checkedFields, ProviderError, providerFields } from "../bots/provider-fields.ts";
 export {
 	completeEnrollment,
