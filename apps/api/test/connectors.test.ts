@@ -555,6 +555,51 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(gmail.status).toBe(400);
 	}, 60_000);
 
+	it("ends the sign-in at the service when its app is disconnected or removed, and says when the service may still allow it", async () => {
+		const { client } = await accountWithBot(front, "Leaving owner");
+		const signIn = async (id: string, body: object = {}) => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false, ...body })).json()) as { authorizeUrl: string };
+			await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-r`);
+			expect((await entryOf(client, id))!.connection?.status).toBe("connected");
+		};
+		const add = async (name: string, origin: string) =>
+			((await (await client.post("/api/connections", { name, url: `${origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry).id;
+		const disconnect = async (id: string) => (await client.delete(`/api/connections/${id}`)).json();
+		const refresh = { token: "refresh-1", hint: "refresh_token", client: "client-1" };
+		const access = { token: "access-1", hint: "access_token", client: "client-1" };
+
+		oauth.seen.revoked.length = 0;
+		const hub = await add("Leaving hub", oauth.origin);
+		expect(await disconnect(hub)).toEqual({ ok: true });
+		expect(oauth.seen.revoked).toEqual([]);
+		await signIn(hub);
+		expect(await disconnect(hub)).toEqual({ ok: true });
+		expect(oauth.seen.revoked).toEqual([refresh, access]);
+		expect(await disconnect(hub)).toEqual({ ok: true });
+		expect(oauth.seen.revoked).toHaveLength(2);
+
+		try {
+			for (const status of [503, 302, "not offered"] as const) {
+				oauth.answerRevocation(status);
+				await signIn(hub);
+				expect(await disconnect(hub)).toEqual({ ok: true, stillAllowed: true });
+				expect((await entryOf(client, hub))!.connection).toBeUndefined();
+			}
+			await signIn(hub);
+			expect(await (await client.delete(`/api/servers/${hub}`)).json()).toEqual({ ok: true, stillAllowed: true });
+			expect(await entryOf(client, hub)).toBeUndefined();
+		} finally {
+			oauth.answerRevocation(200);
+		}
+
+		const closed = await add("Leaving closed hub", closedOauth.origin);
+		await signIn(closed, { client: { id: "issued-1", secret: "s3cret" } });
+		closedOauth.seen.revoked.length = 0;
+		await signIn(closed, { client: { id: "issued-2" } });
+		const basic = `Basic ${btoa("issued-1:s3cret")}`;
+		expect(closedOauth.seen.revoked.map(({ token, authorization }) => [token, authorization])).toEqual([["refresh-1", basic], ["access-1", basic]]);
+	}, 60_000);
+
 	it("advises a client ID only when the server refuses to register apps, not when it is busy", async () => {
 		const { client } = await accountWithBot(front, "Busy owner");
 		const added = (await (await client.post("/api/connections", { name: "Busy hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;

@@ -31,6 +31,11 @@ test("a server that registers no apps asks for the client ID it issued, then con
 	await page.getByRole("button", { name: "Connect Team hub" }).click();
 	await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
 	await expect(page.locator("[data-ref=server-health]")).toContainText("Working · ");
+	await page.getByRole("button", { name: "Disconnect" }).click();
+	await expect(
+		page.getByRole("status").filter({ hasText: "remove HeyGofer in Team hub's settings" }),
+	).toBeAttached();
+	await expect(page.getByRole("button", { name: "Connect Team hub" }).or(page.getByRole("button", { name: "Connect", exact: true }))).toBeVisible();
 });
 for (const screen of ["catalog", "connector", "skills"])
 	test(`${screen} matches the reference`, async ({ page }) => compareToReference(page, screen));

@@ -15,6 +15,7 @@ import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
 import { importGraphql, introspection } from "./graphql.ts";
+import { endSignIn, type SignInEnd } from "./mcp-revoke.ts";
 import { importOpenApi, type OpenApiOperation, openApiRequest } from "./openapi.ts";
 import { mcpAppOf, PANEL_HTML_MAX, type ToolApp } from "./mcp-apps.ts";
 import type { CallToolResult } from "@knightcode/mcp";
@@ -384,7 +385,8 @@ export class McpServers {
 		await this.#deps.credentials().delete(`app:${id}`);
 	}
 
-	async signOut(id: string): Promise<void> {
+	async signOut(id: string): Promise<SignInEnd> {
+		const config = await this.config(id);
 		await this.#doc((sql) =>
 			updateDoc(
 				sql,
@@ -396,10 +398,22 @@ export class McpServers {
 				},
 			),
 		);
-		const { clientSecret } = await this.#secret(id);
-		if (clientSecret) await this.#saveSecret(id, () => ({ clientSecret }));
+		const { clientSecret, oauth } = await this.#secret(id);
+		if (config && clientSecret) await this.#saveSecret(id, () => ({ clientSecret }));
 		else await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
+		return this.#endSignIn(oauth, config, clientSecret);
+	}
+
+	#endSignIn(
+		oauth: McpOAuthState | undefined,
+		config: ServerConfig | undefined,
+		clientSecret: string | undefined,
+	): Promise<SignInEnd> {
+		const own = config?.clientId
+			? { id: config.clientId, ...(clientSecret ? { secret: clientSecret } : {}) }
+			: undefined;
+		return endSignIn(oauth, own, this.policy());
 	}
 
 	async setToken(id: string, token: string): Promise<void> {
@@ -409,8 +423,11 @@ export class McpServers {
 	async setClient(id: string, client: { id: string; secret?: string }): Promise<void> {
 		const clientId = client.id.trim();
 		const clientSecret = clientId && client.secret?.trim();
+		const config = await this.config(id);
+		const before = await this.#secret(id);
 		await this.#saveSecret(id, () => (clientSecret ? { clientSecret } : {}));
 		await this.#patch(id, { clientId: clientId || undefined });
+		await this.#endSignIn(before.oauth, config, before.clientSecret);
 	}
 
 	#oauth(

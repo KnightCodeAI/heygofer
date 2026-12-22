@@ -3,16 +3,19 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 export interface OAuthSeen {
 	register?: Record<string, unknown>;
 	token?: URLSearchParams;
+	revoked: { token: string | null; hint: string | null; client: string | null; authorization?: string }[];
 }
 
 export async function startOAuthMcpServer({ registers = true }: { registers?: boolean } = {}): Promise<{
+	answerRevocation(status: number | "not offered"): void;
 	answerRegistration(status: number): void;
 	sentSecret(): string | undefined;
 	origin: string;
 	seen: OAuthSeen;
 	close(): Promise<void>;
 }> {
-	const seen: OAuthSeen = {};
+	const seen: OAuthSeen = { revoked: [] };
+	let revocation: number | undefined = 200;
 	let origin = "";
 	let refusal = 0;
 	let basic: string | undefined;
@@ -28,6 +31,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 				authorization_endpoint: `${origin}/authorize`,
 				token_endpoint: `${origin}/token`,
 				...(registers ? { registration_endpoint: `${origin}/register` } : {}),
+				...(revocation ? { revocation_endpoint: `${origin}/revoke` } : {}),
 				response_types_supported: ["code"],
 				code_challenge_methods_supported: ["S256"],
 			});
@@ -40,6 +44,12 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 			basic = request.headers.authorization;
 			seen.token = new URLSearchParams(await read(request));
 			return json(response, 200, { access_token: "access-1", token_type: "Bearer", expires_in: 3600, refresh_token: "refresh-1" });
+		}
+		if (pathname === "/revoke") {
+			const sent = new URLSearchParams(await read(request));
+			const { authorization } = request.headers;
+			seen.revoked.push({ token: sent.get("token"), hint: sent.get("token_type_hint"), client: sent.get("client_id"), ...(authorization ? { authorization } : {}) });
+			return response.writeHead(revocation ?? 404, { location: `${origin}/elsewhere` }).end();
 		}
 		if (pathname === "/mcp") {
 			if (request.headers.authorization !== "Bearer access-1")
@@ -63,7 +73,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 	const sentSecret = () => seen.token?.get("client_secret") ?? (basic ? Buffer.from(basic.slice(6), "base64").toString().split(":")[1] : undefined);
-	return { origin, seen, sentSecret, answerRegistration: (status) => void (refusal = status), close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { origin, seen, sentSecret, answerRegistration: (status) => void (refusal = status), answerRevocation: (status) => void (revocation = status === "not offered" ? undefined : status), close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 function read(request: IncomingMessage): Promise<string> {

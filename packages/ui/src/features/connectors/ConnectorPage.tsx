@@ -13,13 +13,27 @@ import { ConnectFlow } from "./ConnectFlow.tsx";
 import { ConnectorPermissions } from "./ConnectorPermissions.tsx";
 import { USAGE_NOTE_MAX, UsageNote } from "./UsageNote.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
+import { useToast } from "../../primitives/Toast.tsx";
 import { useEventListener, useDerivedState, pageWindow } from "../../framework/hooks.ts";
+
+function useStillAllowed(name: string | undefined) {
+	const toast = useToast();
+	return ({ stillAllowed }: { stillAllowed?: boolean }, done: string) => {
+		if (stillAllowed)
+			toast({
+				tone: "warning",
+				text: `${done} here only`,
+				detail: `Bots can no longer use ${name}, but it did not confirm that the sign-in ended. To be sure, remove HeyGofer in ${name}'s settings.`,
+			});
+	};
+}
 
 export function ConnectorPage({ appId }: { appId: string }) {
 	const store = useStore();
 	const key = `catalog:${appId}`;
 	const { data: entry } = useResource(key, (api) => api.getCatalogEntry({ appId }));
 	const [connecting, setConnecting] = useState(useViewParam("connect") !== null);
+	const warn = useStillAllowed(entry?.name);
 	const refresh = () => {
 		store.reload(key);
 		store.reload("catalog");
@@ -47,7 +61,15 @@ export function ConnectorPage({ appId }: { appId: string }) {
 					</Button>
 				)}
 				{connected && (
-					<Button variant="secondary" onClick={() => void store.api.disconnectApp({ appId }).then(refresh)}>
+					<Button
+						variant="secondary"
+						onClick={() =>
+							void store.api.disconnectApp({ appId }).then((ended) => {
+								refresh();
+								warn(ended, "Disconnected");
+							})
+						}
+					>
 						Disconnect
 					</Button>
 				)}
@@ -103,6 +125,7 @@ function ServerHealth({ entry, onChange }: { entry: CatalogEntry; onChange: () =
 	const store = useStore();
 	const [busy, setBusy] = useState(false);
 	const [confirming, setConfirming] = useState(false);
+	const warn = useStillAllowed(entry.name);
 	const health = entry.health;
 	const connected = entry.connection?.status === "connected";
 	const check = async () => {
@@ -155,9 +178,10 @@ function ServerHealth({ entry, onChange }: { entry: CatalogEntry; onChange: () =
 								type="button"
 								className="kb-pill kb-pill--danger"
 								onClick={() =>
-									void store.api.removeCustomServer({ appId: entry.id }).then(() => {
+									void store.api.removeCustomServer({ appId: entry.id }).then((ended) => {
 										store.reload("catalog");
 										navigate("/connectors");
+										warn(ended, "Removed");
 									})
 								}
 							>
