@@ -19,6 +19,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 - The desktop app signs out, from Account > Sign out or Settings, and ends its session on the server when it does. A
   server older than this release ignores that and keeps the session: end it there under Signed-in devices.
+- "Let bots use this computer" in the desktop app belongs to the account that turned it on. After the update it is off
+  until you turn it on again.
 
 ### Security
 

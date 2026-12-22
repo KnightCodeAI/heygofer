@@ -6,6 +6,7 @@ import {
 	ComputerLink,
 	connectComputerLink,
 	type ExecAnswer,
+	type LinkSettings,
 	LocalComputerPolicy,
 	runInShell,
 } from "./computer-link.ts";
@@ -276,11 +277,10 @@ export class DesktopBots {
 		const screenPolicy = new LocalComputerPolicy();
 		this.#computer = new ComputerLink({
 			settings: {
-				read: () =>
-					existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { enabled: boolean }) : { enabled: false },
+				read: () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as LinkSettings) : {}),
 				write: (settings) => {
 					writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
-					if (settings.enabled) return;
+					if (settings.onFor) return;
 					policy.reset();
 					screenPolicy.reset();
 				},

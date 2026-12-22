@@ -21,6 +21,7 @@ import {
 	ComputerLink,
 	connectComputerLink,
 	handleExec,
+	type LinkSettings,
 	type LinkSocket,
 	LocalComputerPolicy,
 	runInShell,
@@ -145,7 +146,7 @@ test("a command asks once per session, then runs under Allow on this computer", 
 });
 
 test("computer access is off by default, needs the native confirmation, and closes the socket when revoked", async () => {
-	let settings = { enabled: false };
+	let settings: LinkSettings = {};
 	let confirm = false;
 	const sockets: { closed: boolean }[] = [];
 	const link = new ComputerLink({
@@ -170,7 +171,7 @@ test("computer access is off by default, needs the native confirmation, and clos
 });
 
 test("a link that drops connects again by itself while access is on, and not after it is revoked", async () => {
-	let settings = { enabled: true };
+	let settings: LinkSettings = { onFor: "a1" };
 	const drops: (() => void)[] = [];
 	let failNext = false;
 	const link = new ComputerLink({
@@ -458,7 +459,7 @@ test("a session ended on the server leaves as a sign-out does, and a late answer
 	const signedIn = bots.signIn();
 	await link("good");
 	await signedIn;
-	writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ enabled: true }));
+	writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ onFor: "acc-1" }));
 	const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
 	expect(computer.enabled).toBe(true);
 	status = 401;
@@ -473,7 +474,7 @@ test("a session ended on the server leaves as a sign-out does, and a late answer
 });
 
 test("access turned off while the link opens, or while the owner is asked, stays off", async () => {
-	let settings = { enabled: true };
+	let settings: LinkSettings = { onFor: "a1" };
 	const opening = Promise.withResolvers<{ close(): void }>();
 	const confirmed = Promise.withResolvers<boolean>();
 	const close = vi.fn();
@@ -496,7 +497,7 @@ test("access turned off while the link opens, or while the owner is asked, stays
 });
 
 test("turning access on twice at once opens one link, and turning it off closes it", async () => {
-	let settings = { enabled: false };
+	let settings: LinkSettings = {};
 	const closed: number[] = [];
 	let opened = 0;
 	const link = new ComputerLink({
@@ -518,7 +519,7 @@ test("access cannot be turned on while signed out, so the next account never fin
 	const confirm = vi.fn(async () => true);
 	const write = vi.fn();
 	const link = new ComputerLink({
-		settings: { read: () => ({ enabled: false }), write },
+		settings: { read: () => ({}), write },
 		account: () => undefined,
 		confirm,
 		open: () => Promise.reject(new Error("never reached")),
@@ -528,10 +529,31 @@ test("access cannot be turned on while signed out, so the next account never fin
 	expect(write).not.toHaveBeenCalled();
 });
 
+test("access left on for one account, or by an older version, never connects for another", async () => {
+	const settings = [{ onFor: "a1" }, { enabled: true } as LinkSettings];
+	for (const left of settings) {
+		let account: string | undefined;
+		const open = vi.fn(async () => ({ close: () => {} }));
+		const link = new ComputerLink({
+			settings: { read: () => left, write: () => undefined },
+			account: () => account,
+			confirm: async () => true,
+			retryMs: 5,
+			open,
+		});
+		await link.start();
+		account = "a2";
+		await link.start();
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		expect(open).not.toHaveBeenCalled();
+		expect(link.enabled).toBe(false);
+	}
+});
+
 test("a link that could not open at first keeps trying, at launch and when it is turned on", async () => {
 	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 	try {
-		let settings = { enabled: true };
+		let settings: LinkSettings = { onFor: "a1" };
 		let offline = true;
 		const close = vi.fn();
 		const link = new ComputerLink({
@@ -565,7 +587,7 @@ test("a link that could not open at first keeps trying, at launch and when it is
 test("turning access off closes the question that asks to turn it on", async () => {
 	const signals: AbortSignal[] = [];
 	const link = new ComputerLink({
-		settings: { read: () => ({ enabled: false }), write: () => undefined },
+		settings: { read: () => ({}), write: () => undefined },
 		account: () => "a1",
 		confirm: (_message, signal) =>
 			new Promise((resolve) => {

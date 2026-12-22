@@ -3,7 +3,7 @@ import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACCESS_WARNING, ComputerLink, connectComputerLink, LocalComputerPolicy, runInShell } from "../../desktop/src/main/computer-link.ts";
+import { ACCESS_WARNING, ComputerLink, connectComputerLink, type LinkSettings, LocalComputerPolicy, runInShell } from "../../desktop/src/main/computer-link.ts";
 import { connectProviders } from "../../desktop/src/main/connect.ts";
 import type { PageBlock } from "@heygofer/protocol";
 import type { Page } from "@playwright/test";
@@ -544,9 +544,10 @@ test("A user enables Let bots use this computer, and a bot runs a command on the
 	const { accountId: account } = await api.getAccount({}).then((entity) => ({ accountId: entity.id }));
 	const policy = new LocalComputerPolicy();
 	const questions: string[] = [];
-	let enabled = false;
+	let settings: LinkSettings = {};
 	const link = new ComputerLink({
-		settings: { read: () => ({ enabled }), write: (settings) => void (enabled = settings.enabled) },
+		settings: { read: () => settings, write: (next) => void (settings = next) },
+		account: () => account,
 		confirm: async (message) => message === ACCESS_WARNING,
 		open: () =>
 			connectComputerLink({

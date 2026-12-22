@@ -69,7 +69,7 @@ export type LinkFrame =
 	| { kind: "proxy-close"; id: string; reason?: string };
 
 export interface LinkSettings {
-	enabled: boolean;
+	onFor?: string;
 }
 
 export interface LinkDeps {
@@ -91,15 +91,17 @@ export class ComputerLink {
 	}
 
 	get enabled(): boolean {
-		return this.#deps.settings.read().enabled === true;
+		const { onFor } = this.#deps.settings.read();
+		return onFor !== undefined && onFor === this.#deps.account();
 	}
 
 	async enable(): Promise<boolean> {
-		if (!this.#deps.account()) throw new Error("Sign in to HeyGofer first.");
+		const account = this.#deps.account();
+		if (!account) throw new Error("Sign in to HeyGofer first.");
 		const { signal } = this.#asking;
 		const allowed = await this.#deps.confirm(ACCESS_WARNING, signal);
 		if (!allowed || signal.aborted || this.enabled) return this.enabled;
-		this.#deps.settings.write({ enabled: true });
+		this.#deps.settings.write({ onFor: account });
 		await this.#open().catch((error: unknown) => {
 			if (!this.enabled) throw error;
 			console.error("computer link: not connected yet", error);
@@ -133,7 +135,7 @@ export class ComputerLink {
 		this.#turn++;
 		this.#asking.abort();
 		this.#asking = new AbortController();
-		this.#deps.settings.write({ enabled: false });
+		this.#deps.settings.write({});
 		this.#socket?.close();
 		this.#socket = undefined;
 	}
