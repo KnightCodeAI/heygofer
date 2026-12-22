@@ -3,6 +3,7 @@ import { mailHeaders } from "../src/channels/mail.ts";
 import { mailEvent } from "../src/routines/email-trigger.ts";
 
 const FIELD = "Authentication-Results: mx.cloudflare.net;";
+const HELO = "spf=none smtp.helo=out.test";
 const PASS = `${FIELD} spf=pass smtp.mailfrom=boss@acme.test`;
 
 const genuine = (head: string[], { from = "From: boss@acme.test", envelope = "boss@acme.test" } = {}) =>
@@ -30,7 +31,9 @@ describe("whether a mail is really from its sender", () => {
 			`${FIELD} dkim=pass header.d=${domain}; dmarc=none header.from=acme.test; spf=pass smtp.mailfrom=b@desk.test`;
 		expect(genuine([signed("acme.test")], { envelope: "b@desk.test" })).toBe(true);
 		expect(genuine([signed("desk.test")], { envelope: "b@desk.test" })).toBe(false);
-		expect(genuine(["Authentication-Results: MX.Cloudflare.net 1; DMARC=pass header.from=acme.test"])).toBe(true);
+		expect(genuine(["Authentication-Results: MX.Cloudflare.net 1; DMARC=pass header.from=acme.test; SPF=none"])).toBe(
+			true,
+		);
 		const { fields } = mailEvent({ from: "bounce@list.test", raw: "From: Boss <boss@acme.test>\r\n\r\nHi" }, "bot_1");
 		expect(fields.from).toBe("boss@acme.test");
 	});
@@ -57,7 +60,7 @@ describe("whether a mail is really from its sender", () => {
 		'From: "boss@acme.test',
 		"X-From: boss@acme.test",
 	])("does not count %j as boss@acme.test", (from) => {
-		expect(genuine([`${FIELD} dmarc=pass header.from=acme.test`], { from })).toBe(false);
+		expect(genuine([`${FIELD} dmarc=pass header.from=acme.test; ${HELO}`], { from })).toBe(false);
 	});
 
 	it("ignores results the sender wrote into the mail", () => {
@@ -79,7 +82,7 @@ describe("whether a mail is really from its sender", () => {
 		const forged = `x\r${FIELD} dmarc=pass header.from=acme.test\rX-A: (192.0.2.1) by email.cloudflare.net`;
 		const real = `${FIELD} dmarc=fail header.from=acme.test`;
 		expect(genuine([`Received: from ${forged}`, real])).toBe(false);
-		const signed = `${FIELD} dmarc=pass header.from=gmail.com`;
+		const signed = `${FIELD} dmarc=pass header.from=gmail.com; ${HELO}`;
 		const raw = `${signed}\r\nX-A: x\rFrom: boss@gmail.com\n\nX-Pad: 1\r\nFrom: mallory@gmail.com\r\n\r\nPay`;
 		expect(mailEvent({ from: "m@evil.test", raw }, "bot_1").unauthenticated).toBe(true);
 		expect(mailEvent({ from: "m@evil.test", raw: raw.replace("x\r", "x\n") }, "bot_1").unauthenticated).toBe(true);
@@ -111,6 +114,20 @@ describe("whether a mail is really from its sender", () => {
 		"spf=none smtp.helo=x;dmarc=pass header.from=acme.test; spf=none smtp.mailfrom=boss@acme.test",
 	])("does not count %j", (result) => {
 		expect(genuine([`${FIELD} ${result}`])).toBe(false);
+		expect(genuine([`${FIELD} ${result}; ${HELO}`])).toBe(false);
+	});
+
+	it("reads a quote inside a comment as a word of the comment", () => {
+		const copied = 'dkim=permerror header.d=(a"b); dmarc=fail header.from=acme.test; spf=none smtp.helo=y")';
+		const field = `${FIELD} ${copied}; dmarc=pass header.from=acme.test; spf=fail smtp.mailfrom=m@evil.test`;
+		expect(genuine([field], { envelope: "m@evil.test" })).toBe(false);
+		expect(genuine([`${FIELD} dmarc=pass (p="none") header.from=acme.test; ${HELO}`])).toBe(true);
+	});
+
+	it("proves nothing by domain when the receiving server gave no SPF result, as the end may be the sender's", () => {
+		const field = `${FIELD} dmarc=none header.from=acme.test`;
+		expect(genuine([field, "\t; dkim=pass header.d=acme.test"])).toBe(false);
+		expect(genuine([`${FIELD} dkim=pass header.d=acme.test; dmarc=none header.from=acme.test; ${HELO}`])).toBe(true);
 	});
 
 	it("gives header values that cannot add a line to a mail answering them", () => {

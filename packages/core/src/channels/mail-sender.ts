@@ -8,8 +8,10 @@ interface Check {
 	of: Map<string, string>;
 }
 
-const withoutQuotes = (value: string): string | undefined => {
-	const bare = value.replace(/"(?:\\.|[^"\\])*"/g, "").replace(/\([^()]*\)/g, " ");
+const ASIDE = /"(?:\\.|[^"\\])*"|\([^()]*\)/g;
+
+const withoutAsides = (value: string): string | undefined => {
+	const bare = value.replace(ASIDE, (aside) => (aside.startsWith("(") ? " " : ""));
 	return /["()\\]/.test(bare) ? undefined : bare;
 };
 
@@ -19,9 +21,8 @@ const oddLineEnd = (raw: string): boolean => {
 };
 
 function receiverChecks(field: string): Check[] {
-	const asides = field.match(/"(?:\\.|[^"\\])*"|\([^()]*\)/g) ?? [];
-	if (asides.some((aside) => aside.includes(";"))) return [];
-	const [server, ...results] = (withoutQuotes(field) ?? "").toLowerCase().split(";");
+	if (field.match(ASIDE)?.some((aside) => aside.includes(";"))) return [];
+	const [server, ...results] = (withoutAsides(field) ?? "").toLowerCase().split(";");
 	if (server?.trim().split(/\s/)[0] !== RECEIVER) return [];
 	const checks: Check[] = [];
 	for (const result of results) {
@@ -41,7 +42,7 @@ const NAMED_FROM = new RegExp(`^[^<>,:;]*<\\s*${ADDRESS}\\s*>$`, "i");
 const BARE_FROM = new RegExp(`^${ADDRESS}$`, "i");
 
 export function writtenSender(headers: Map<string, string>): string | undefined {
-	const from = withoutQuotes(headers.get("from") ?? "")?.trim() ?? "";
+	const from = withoutAsides(headers.get("from") ?? "")?.trim() ?? "";
 	return (NAMED_FROM.exec(from) ?? BARE_FROM.exec(from))?.[1]?.toLowerCase();
 }
 
@@ -52,7 +53,7 @@ export function provenSender(raw: string, envelope: string): string | undefined 
 	const domain = from.slice(from.indexOf("@") + 1);
 	const checks = receiverChecks(headers.get("authentication-results") ?? "");
 	const spfAt = checks.findIndex((check) => check.method === "spf");
-	const beforeSpf = spfAt < 0 ? checks : checks.slice(0, spfAt);
+	const beforeSpf = checks.slice(0, Math.max(spfAt, 0));
 	const signed = beforeSpf.some(
 		({ method, result, of }) => method === "dkim" && result === "pass" && of.get("header.d") === domain,
 	);
