@@ -69,18 +69,21 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 
 			await expect(start(NEXT, btoa("w".repeat(32)))).rejects.toThrow(/Nothing was changed/);
 			await expect(start(NEXT, "not a key")).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY must be 32 bytes, base64");
+			await expect(start(NEXT)).rejects.toThrow(/opens none of the newest accounts' keys/);
+			await expect(start(NEXT, NEXT)).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY is the same as ENCRYPTION_KEY");
 			await expect(start("short")).rejects.toThrow("ENCRYPTION_KEY must be 32 bytes, base64");
 			expect(await start(KEK)).toEqual(["first", "second"]);
 			expect(said).toEqual([]);
 
 			expect(await Promise.all([start(NEXT, KEK), start(NEXT, KEK)])).toEqual(Array(2).fill(["first", "second"]));
 			expect(said.map((line) => line.replace(/key\..*/, "key")).sort()).toEqual(["Encryption key: moved 0 account keys to the new key", "Encryption key: moved 2 account keys to the new key"].map((line) => expect.stringContaining(line)));
-			expect(await start(KEK)).toEqual(["unreadable", "unreadable"]);
+			await expect(start(KEK)).rejects.toThrow(/opens none of the newest accounts' keys/);
+			expect(await start(NEXT)).toEqual(["first", "second"]);
 
 			held.push(await add("made by an old process meanwhile", kek), await add("damaged", kek));
 			await own.database.query("UPDATE account_keys SET wrapped = '!' WHERE account_id = $1", [held[3]!.accountId]);
 			expect(await start(NEXT, KEK)).toEqual(["first", "second", "made by an old process meanwhile", "unreadable"]);
-			expect(said).toEqual([expect.stringContaining("moved 1 account keys to the new key, 2 already used it."), expect.stringContaining(`left as they are: ${held[3]!.accountId}`)]);
+			expect(said).toEqual([expect.stringContaining("moved 1 account keys to the new key, 2 already used it."), expect.stringMatching(`1 accounts open with neither key .* Accounts: ${held[3]!.accountId}$`)]);
 			await start(NEXT, KEK);
 			expect(said[0]).toContain("moved 0 account keys to the new key, 3 already used it.");
 		} finally {

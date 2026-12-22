@@ -259,21 +259,29 @@ computer saves fail meanwhile: run it at a quiet time.
 
 ## Change the encryption key
 
-When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read it. It needs a release after v0.1.1:
-an older one ignores `PREVIOUS_ENCRYPTION_KEY` and starts with a key that opens nothing. Back up first.
+When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read it. Pick a quiet time and back up first.
 
-1. Make a key with `openssl rand -base64 32`, and keep a copy of it somewhere other than this server.
-2. Where the settings live (the `.env`, the panel's variables, `kubernetes/secrets.env`, on Railway the variables of
-   both services), rename `ENCRYPTION_KEY` to `PREVIOUS_ENCRYPTION_KEY`, and set `ENCRYPTION_KEY` to the new key.
-3. Stop `api` and `worker`, then start them again (with the installer: `$compose stop api worker`, then
+1. Update to a release after v0.1.1; `/healthz` names the one that runs. An older one does not know
+   `PREVIOUS_ENCRYPTION_KEY`. If you pinned a version, raise it: `BOTS_IMAGE`, or `newTag` in
+   `kubernetes/kustomization.yaml`. In a panel, also take the current Compose file from the address in "From a server
+   panel", since the older one does not pass the new setting on.
+2. Make a key with `openssl rand -base64 32`, and keep a copy of it somewhere other than this server.
+3. In the `.env`, the panel's variables or `kubernetes/secrets.env`, set `PREVIOUS_ENCRYPTION_KEY` to the value
+   `ENCRYPTION_KEY` has now, and `ENCRYPTION_KEY` to the new key. Each name may be there only once: a `.env` made from
+   the example already has an empty `PREVIOUS_ENCRYPTION_KEY=` line. On Railway, set both on `api` only, and
+   `PREVIOUS_ENCRYPTION_KEY` to `${{api.PREVIOUS_ENCRYPTION_KEY}}` on `worker`; its `ENCRYPTION_KEY` already follows
+   `api`.
+4. Stop `api` and `worker`, then start them again (with the installer: `$compose stop api worker`, then
    `install.sh`). As they start, they wrap every account's own key again with the new one: all of them, or none if
    something goes wrong. Files and secrets are not touched, so it takes seconds.
-4. The log of `api` or `worker` says how many keys moved. Restart both once more. When both say "moved 0", remove
-   `PREVIOUS_ENCRYPTION_KEY` and keep the old key as long as you keep backups made with it.
+5. Read the log of both. One of them says how many account keys it moved: more than 0, unless nobody has used this
+   install yet. If both moved 0, the two values are swapped.
+6. When no process with the old settings is left (on Kubernetes and Railway the old worker may run on for a minute),
+   restart both once more. Now both say "moved 0". If no line says that accounts open with neither key, remove
+   `PREVIOUS_ENCRYPTION_KEY`. Keep the old key as long as you keep backups made with it.
 
-If neither key opens anything, the services stop with a message and nothing is changed: `PREVIOUS_ENCRYPTION_KEY` is not
-the key that was in use. Where the old version keeps running until the new one is up (Railway), an account made in
-those seconds can still get the old key; the second restart moves it.
+A service that finds the wrong keys does not start, says why, and changes nothing. While an old process runs beside the
+new ones it cannot read what they moved, and an account it makes still gets the old key; the restart in step 6 moves it.
 
 On a server panel the old key is in the `secrets` volume, unless you had set one: `cat /run/heygofer/secrets.sh` in the
 `api` container shows it. From then on the panel's `ENCRYPTION_KEY` is the one that counts and the one in the volume is
@@ -286,7 +294,7 @@ and API keys that people stored, at the services they belong to, and the other s
 ## Restore
 
 On a fresh server with the same `.env`. For a dump from before a change of `ENCRYPTION_KEY`, also set
-`PREVIOUS_ENCRYPTION_KEY` to the key of that time.
+`PREVIOUS_ENCRYPTION_KEY` to the key of that time, and remove it afterwards as in step 6 there.
 
 ```sh
 $compose up -d postgres storage

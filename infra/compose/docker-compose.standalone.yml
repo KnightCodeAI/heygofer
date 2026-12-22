@@ -1,7 +1,8 @@
 # HeyGofer as one Compose file for server panels that deploy from a URL (Coolify, Dokploy, Hostinger's Docker Manager
 # and similar): no installer and no .env. On first start the `secrets` service writes every secret install.sh would
 # into the `secrets` volume; later starts reuse them and add any new one. A variable set in the panel wins over the generated value, so set
-# one before the first start or never: a changed database password or ENCRYPTION_KEY breaks an existing install.
+# one before the first start or never: a changed database password breaks an existing install, and a new
+# ENCRYPTION_KEY needs the steps in infra/README.md, "Change the encryption key".
 # Set APP_ORIGIN (the https:// address people open) and OWNER_EMAIL; infra/README.md, "From a server panel", has the rest.
 name: heygofer
 
