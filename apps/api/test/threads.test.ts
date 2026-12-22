@@ -110,6 +110,29 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		first.ws.close();
 	}, 60_000);
 
+	it("says which of the owner's messages a Stop dropped unread, and never answers them", async () => {
+		const { client, bot } = await accountWithBot(front, "Stopper");
+		await harness.models.script({ forBot: { Stopper: [{ text: "The long answer.", delayMs: 15_000 }, "An answer nobody should get."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Start the review", requestId: "r-start" });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		const started = socket.view(bot.id)!.entries.find((entry) => entry.kind === "message")!;
+		socket.send({ type: "submit", botId: bot.id, text: "Then read the tests", requestId: "r-later", later: true, replyTo: started.id, quote: "review" });
+		socket.send({ type: "submit", botId: bot.id, text: "Use the new branch", requestId: "r-steer" });
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		socket.send({ type: "stop", botId: bot.id });
+		const events = () => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "event");
+		await expect.poll(events, { timeout: 10_000 }).toMatchObject([{ text: "Stopped before reading “Then read the tests” and “Use the new branch”.", unread: ["r-later", "r-steer"] }]);
+		socket.send({ type: "submit", botId: bot.id, text: "And now?", requestId: "r-now" });
+		await expect.poll(() => socket.messages(bot.id), { timeout: 20_000 }).toEqual(["user: Start the review", "user: And now?", "assistant: An answer nobody should get."]);
+		socket.send({ type: "stop", botId: bot.id });
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect(events()).toHaveLength(1);
+		socket.ws.close();
+	}, 60_000);
+
 	it("pins messages newest first, once each, up to the limit, and a fresh start clears them", async () => {
 		const { client, bot } = await accountWithBot(front, "Pinner");
 		const pins = async () => (await json<{ pins: PinnedMessage[] }>(await client.get(`/api/bots/${bot.id}/pins`))).pins;

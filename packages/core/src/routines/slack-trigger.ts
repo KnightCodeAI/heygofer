@@ -4,6 +4,7 @@ import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.
 type SlackBody = {
 	type: string;
 	team_id?: string;
+	event_id?: string;
 	authorizations?: { user_id?: string }[];
 	event?: {
 		type: string;
@@ -55,6 +56,7 @@ export function slackEvent(raw: string): TriggerEvent | undefined {
 		user: event.user,
 		text: event.text,
 		reaction: event.reaction,
+		...(body.event_id ? { delivery: body.event_id } : {}),
 		...(fromBot ? { fromBot: "1", author } : {}),
 	};
 	return { kind: "slack", routeKey: body.team_id, ...slackDescribe(fields), fields };

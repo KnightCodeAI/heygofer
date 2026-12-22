@@ -33,6 +33,7 @@ import {
 	webSignIns,
 	voice,
 	LiveCalls,
+	deleteAccount,
 } from "@heygofer/adapters";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
@@ -41,7 +42,7 @@ import { COMPUTER_DENIED_NOTE, hostNote, viewOfFrames } from "@heygofer/core/thr
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
-import { sessionLive, verifyTicket } from "@heygofer/core/auth";
+import { liveSessions, sessionLive, verifyTicket } from "@heygofer/core/auth";
 import type { FakeSeed } from "@heygofer/protocol";
 import { importSeed } from "./dev-seed.ts";
 import { accountBotIds, accountModels, BotError, SettingsStore } from "@heygofer/core/bots";
@@ -56,7 +57,6 @@ import { modelHelper } from "@heygofer/core/memory";
 import { botFrame, botModelChanged, type BotWork, channelFiles } from "./bot-frames.ts";
 import { askDuringCall } from "./live-ask.ts";
 import type { ApiComposition } from "./composition.ts";
-import { stopAccountBots } from "./stop-bots.ts";
 import { SocketHub } from "./sockets/hub.ts";
 import { serveSockets } from "./sockets/serve.ts";
 
@@ -75,6 +75,7 @@ export interface ApiServer {
 export interface ApiServerOptions {
 	idleMs?: number;
 	leaseTtlMs?: number;
+	sessionRecheckMs?: number;
 	observations?: BotNudgesConfig["observations"];
 }
 
@@ -424,9 +425,21 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					}
 				: {}),
 			...(composition.webRoot ? { webRoot: composition.webRoot } : {}),
-			stopBots: (accountId) => stopAccountBots(pool, runner, accountId),
+			deleteAccount: (accountId) =>
+				deleteAccount(
+					{
+						pool,
+						database,
+						storage: composition.storage,
+						jobs: composition.jobs,
+						runner: () => runner,
+						computer: computers.provider,
+						stripe: composition.stripe,
+						...(composition.connectors.integration ? { integration: composition.connectors.integration } : {}),
+					},
+					accountId,
+				),
 			panels: { storage: composition.storage, ancestors: panelAncestors },
-			...(composition.connectors.integration ? { integration: composition.connectors.integration } : {}),
 		},
 	});
 	const server = await new Promise<Server>((resolve) => {
@@ -442,6 +455,9 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	};
 	const closeSockets = serveSockets(server, {
 		screens,
+		calls: () => liveCalls.opened(),
+		...(options.sessionRecheckMs ? { sessionRecheckMs: options.sessionRecheckMs } : {}),
+		liveSessions: async (sessionIds) => new Set((await database.system("open sign-ins", (sql) => liveSessions(sql, sessionIds))).keys()),
 		desktop: {
 			pool,
 			relay: desktop,

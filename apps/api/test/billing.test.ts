@@ -96,6 +96,17 @@ describe.skipIf(!testServerUrl)("billing", () => {
 		expect((await client.post("/api/billing/top-up", { amount: 4 })).status).toBe(400);
 	}, 60_000);
 
+	it("removes the Stripe customer of a checkout that was paid after the account was deleted", async () => {
+		const { accountId: account } = await accountWithBot(front, "Gone");
+		const customer = ((await (await stripeCall("/v1/customers", { email: "gone@example.com" })).json()) as { id: string }).id;
+		await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [account]);
+		const trial = event("customer.subscription.created", { id: "sub_gone", status: "trialing", customer, metadata: { account } });
+		for (let i = 0; i < 2; i++) expect((await deliver(trial)).status).toBe(200);
+		const found = await fetch(`${stripe.url}/v1/customers/${customer}`, { headers: { authorization: `Bearer ${STRIPE_KEY}` } });
+		expect(found.status === 404 || ((await found.json()) as { deleted?: boolean }).deleted).toBe(true);
+		expect(await inAccount(account, (sql) => plan(sql, account))).toBe("none");
+	}, 60_000);
+
 	it("Composio overage is unavailable during the trial", async () => {
 		const { accountId: account } = await accountWithBot(front, "Trialist");
 		const trial = event("customer.subscription.created", { id: "sub_t", status: "trialing", metadata: { account } });

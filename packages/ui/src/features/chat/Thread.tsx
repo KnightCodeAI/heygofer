@@ -277,12 +277,14 @@ export function Thread({
 			await delivered;
 			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
+			store.desks.refused(id);
 			store.desks.pending(chatKey, (rows) => rows.filter((row) => row.id !== id));
 			throw error;
 		}
 	};
 
 	const send = async (text: string, draft: Draft) => {
+		const typed = { text, ...draft };
 		if (botId && "botId" in target) text = commandWords(text) ?? text;
 		if (text.length > MAX_MESSAGE_CHARS)
 			throw new ApiError(
@@ -312,6 +314,7 @@ export function Thread({
 				...(routineId ? { routineId } : {}),
 				...(setup ? { setup: true } : {}),
 			});
+			store.desks.sent(submitted.id, chatKey, typed);
 			await shownUntilSent(text, submitted);
 		} catch (error) {
 			if (setup) setSetupNext(true);
@@ -354,6 +357,8 @@ export function Thread({
 		async () => store.desks.pending(chatKey, settle),
 		view && unconfirmed !== pending ? [pending, view] : null,
 	);
+	const told = store.socket.view(target)?.entries ?? view?.entries ?? [];
+	usePromise(async () => store.desks.hear(told), store.desks.hears(told) ? [told] : null);
 	const shown: ConversationView | undefined =
 		unconfirmed.length > 0
 			? {

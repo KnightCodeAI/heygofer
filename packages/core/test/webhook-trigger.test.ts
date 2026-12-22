@@ -83,10 +83,9 @@ describe("a webhook run's request id", () => {
 			})
 		).requestId;
 
-	it("is named by the delivery id when the sender gives one, else by the event", async () => {
+	it("is named by the delivery id when the sender gives one, else each post is a new run", async () => {
 		expect(await idOf({ "webhook-id": "w1" })).toBe(await idOf({ "webhook-id": "w1" }, { type: "other" }));
 		expect(await idOf({ "webhook-id": "w1" })).not.toBe(await idOf({ "webhook-id": "w2" }));
-		expect(await idOf({})).toBe(await idOf({}));
-		expect(await idOf({})).not.toBe(await idOf({}, { type: "deployment.failed" }));
+		expect(await idOf({})).not.toBe(await idOf({}));
 	});
 });

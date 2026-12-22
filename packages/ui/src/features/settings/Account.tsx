@@ -43,6 +43,10 @@ const PROVIDERS = { github: "GitHub", google: "Google" } as const;
 const notLinked = (reason: string, name: string) => {
 	if (reason === "elsewhere") return `That ${name} sign-in already opens another HeyGofer account.`;
 	if (reason === "denied") return "You cancelled. Choose Link under Sign-in below to start again.";
+	if (reason === "unverified")
+		return `Your email address on ${name} is not verified. Verify it there, then choose Link again.`;
+	if (reason === "other_browser")
+		return "It was started in another tab or browser, or too long ago. Choose Link under Sign-in below to start again.";
 	if (reason === "state") return "It took too long. Choose Link under Sign-in below to start again.";
 	return `${name} did not finish the sign-in. Choose Link under Sign-in below to try again.`;
 };

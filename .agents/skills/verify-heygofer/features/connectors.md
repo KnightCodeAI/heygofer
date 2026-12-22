@@ -11,6 +11,8 @@ the bots follow, and then sets what the bots may do with it.
   permissions (Reads, Writes).
 - `connectors-client-id` asks for a client ID, with the callback address to register, when a server the user added
   registers no apps by itself.
+- `connectors-still-allowed` says, after Disconnect or Remove server, when the service may still allow HeyGofer and
+  where to end that.
 
 ## How to get to it (user POV)
 
@@ -35,6 +37,9 @@ Preconditions:
   fake backend refuses to register on hosts that start with `no-registration.`), then click `button "Connect <name>"`.
   An `alert` says to add a client ID, above the callback address and `textbox "Client ID"`. Fill it and connect again:
   `button "Disconnect"` shows.
+- **Still allowed.** Click `button "Disconnect"` on that server. `dialog "Disconnected here only"` says to
+  remove its access in that service's settings, until you click `button "Got it"` (the fake backend's OAuth servers
+  never confirm). `button "Remove server"` ends the same way, with "Removed here only".
 - **Proof.** `node .agents/skills/verify-heygofer/scripts/drive.ts snapshot --out .verify/evidence/connectors/connected.aria.txt` and
   `node .agents/skills/verify-heygofer/scripts/drive.ts screenshot .verify/evidence/connectors/connected.png`.
 

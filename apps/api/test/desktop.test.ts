@@ -179,7 +179,7 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		expect(await desktopScreen(relay, accountId, request)).toEqual({ ok: false, error: OFFLINE });
 		const seen: unknown[] = [];
 		const link = desktopLink(
-			{ pool, relay, verifyTicket: async () => ({ accountId }), sessionLive: async () => true },
+			{ pool, relay, verifyTicket: async () => ({ accountId, sessionId: "session-1" }), sessionLive: async () => true },
 			accountId,
 			{
 				send: (text) => {

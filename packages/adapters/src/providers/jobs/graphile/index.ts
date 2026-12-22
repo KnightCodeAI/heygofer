@@ -22,7 +22,7 @@ export interface AddJobOptions {
 	jobKey?: string;
 	runAt?: Date;
 	queue?: string;
-	keepRunAt?: boolean;
+	onlyIfMissing?: boolean;
 	maxAttempts?: number;
 }
 
@@ -97,7 +97,10 @@ async function addJob<N extends JobName>(
 ): Promise<void> {
 	await add<JobName>(name, payload, {
 		...(options.jobKey
-			? { jobKey: options.jobKey, jobKeyMode: options.keepRunAt ? ("preserve_run_at" as const) : ("replace" as const) }
+			? {
+					jobKey: options.jobKey,
+					jobKeyMode: options.onlyIfMissing ? ("unsafe_dedupe" as const) : ("replace" as const),
+				}
 			: {}),
 		...(options.runAt ? { runAt: options.runAt } : {}),
 		...(options.queue ? { queueName: options.queue } : {}),

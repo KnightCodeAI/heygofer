@@ -1,7 +1,10 @@
-# 0058. Account deletion: tombstone, stop the bots, revoke, destroy, then delete rows
+# 0058. Account deletion: tombstone, stop billing, stop the bots, revoke, destroy, then delete rows
 
 - Status: accepted
-- Code: `apps/api/src/app.ts` (`deleteEverything`, `/hooks/stripe`), `apps/api/src/stop-bots.ts` (`stopAccountBots`), `packages/core/src/account/deletion.ts` (`markDeleted`, `revokeIntegrations`, `deleteAccountRows`),
+- Code: `packages/adapters/src/account/delete-account.ts` (`deleteAccount`, `finishDeletion`, `sweepDeletions`),
+  `packages/adapters/src/bots/computers.ts` (`ensureRunning`, `computerAlarm`, `withComputer`), `apps/api/src/app.ts`
+  (`/hooks/stripe`, `servePanel`), `packages/core/src/account/deletion.ts` (`closeAccount`, `revokeIntegrations`,
+  `deleteAccountRows`)
 
 ## Context
 
@@ -10,27 +13,39 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
 
 ## Decision
 
-1. Write a tombstone first, so recovery jobs cannot recreate the account. A late Stripe event for a deleted account
-   is ignored.
-2. Stop every bot (only after the tombstone). All bots are stopped in parallel: a running bot closes only after its
-   idle time, so stopping them one at a time would exceed the 60 s deadline. A bot that no process holds is not woken
-   just to be told to stop.
-3. Revoke connections and destroy computers while their credentials still exist.
-4. Delete stored objects, then rows.
+1. `closeAccount` writes a tombstone, signs every device out, and takes back what can be opened without signing in
+   (shared pages and teams, calendar feeds, link codes), in its own commit. Every job checks `isDeleted` before
+   recreating anything, and no start of a computer begins from here on; one that was under way ends, and a pass after it
+   destroys that computer too. No session of a closed account is accepted, and an app's panel is no longer served. What a
+   session had open (chat connections, bot screens, a call, the desktop app's link) is closed by the next check, which
+   the API makes every 30 seconds (`apps/api/src/sockets/serve.ts`). A late Stripe event for the account changes nothing
+   here, and a customer it names, from a checkout paid after the closing, is removed.
+2. The Stripe customers are removed first, since the person can no longer sign in to cancel. Then every bot is stopped,
+   all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A bot that
+   no process holds is not woken just to be told to stop. Then the integration connections are revoked and the computers
+   destroyed, while the credentials to do so still exist. Each of these, and each customer, connection and computer, is
+   tried on every pass, also when one before it failed: a connection that cannot be revoked must not keep a plan
+   billing. The exception is a connection with a registered event that could not be removed. It waits for the next pass,
+   because the provider lists only active events and may stop naming one whose connection is gone. The rows that name
+   them all stay until the end, so a pass after one that failed finds everything again. A computer is destroyed under
+   its lease, which the pass waits up to two minutes for, so a save or an update under way ends first. When the wait is
+   not enough, the next pass destroys what the update left.
+3. Only when all of them worked are the stored objects deleted, then every account row. No bot of the account runs
+   anywhere by then, so no run writes after its rows are gone.
 
-A failure stops before anything is lost, and running the deletion again finishes it.
+Running the deletion again after a failure finishes it. The `account-delete` job does that until it is done, waiting
+longer after each failure, up to six hours, and never gives up; the queue keeps the reason of its last failure. It is
+queued before the tombstone: queued after, a crash between the two would leave a closed account that waits for the
+sweep. A job that finds no tombstone does nothing. `deletion-sweep` runs every hour, looks for accounts closed over an
+hour ago that still have rows, logs how many there are, and queues a job for each that has none: a job can be lost, and
+accounts left half deleted before the job existed never had one. It leaves a waiting job alone. Queuing over it would
+start its waits again, so a deletion that cannot finish would be tried about eight times an hour for ever.
 
-The order is fixed:
-
-1. `markDeleted` writes a tombstone in its own commit. Every job checks `isDeleted` before recreating anything, so the
-   account stays frozen from here on.
-2. The account's bots are stopped; rows are deleted only once no bot of the account runs anywhere (the caller holds
-   each bot's lease or found it free), so no run writes after its rows are gone.
-3. Integration connections (their registered events first), bank links and Stripe customers are revoked, and computers
-   destroyed, while the credentials to do so still exist. A failure stops here, before anything is lost.
-4. Stored file bodies, then every account row.
-
-Running the deletion again after a failure finishes it.
+Confirming the deletion answers that it is done also when the job has to finish it, since the person can do nothing
+more. It answers after 30 seconds at the latest: a service that takes connections and never replies would otherwise hold
+the request until a proxy cuts it and the person reads an error. Until it is done, a sign-in to the account is refused
+and says why (`AccountClosing`). Before, the person stayed signed in to an account whose bots never start, and only
+pressing Delete again finished it.
 
 Rejected: deleting rows first and cleaning outside resources from a log (credentials needed for revocation would be
 gone) and one transaction for everything (outside calls cannot roll back).
