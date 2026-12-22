@@ -66,7 +66,12 @@ describe.skipIf(!testServerUrl)("the cloud's home route", () => {
 		const relay = createDesktopRelay(pool, fanout);
 		const opened: string[] = [];
 		const link = desktopLink(
-			{ pool, relay, verifyTicket: async () => ({ accountId: ACCOUNT }), sessionLive: async () => true },
+			{
+				pool,
+				relay,
+				verifyTicket: async () => ({ accountId: ACCOUNT, sessionId: "s1" }),
+				sessionLive: async () => true,
+			},
 			ACCOUNT,
 			{
 				send: (text) => {

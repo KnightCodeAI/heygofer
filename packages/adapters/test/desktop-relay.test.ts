@@ -236,7 +236,7 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 			{
 				pool: holder.pool,
 				relay: holder.relay,
-				verifyTicket: async () => ({ accountId: "acct-closing" }),
+				verifyTicket: async () => ({ accountId: "acct-closing", sessionId: "s1" }),
 				sessionLive: async () => true,
 			},
 			"acct-closing",
@@ -262,7 +262,7 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 			{
 				pool: holder.pool,
 				relay: holder.relay,
-				verifyTicket: async () => ({ accountId: "acct-https" }),
+				verifyTicket: async () => ({ accountId: "acct-https", sessionId: "s1" }),
 				sessionLive: async () => true,
 			},
 			"acct-https",

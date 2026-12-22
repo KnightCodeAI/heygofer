@@ -14,6 +14,7 @@ import {
 	startMaintenance,
 } from "@heygofer/adapters";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
+import { signOutDevices } from "@heygofer/core/auth";
 import { balance, grantCredits, unitCost } from "@heygofer/core/billing";
 import { setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
 import { Teaching } from "@heygofer/core/skills";
@@ -117,6 +118,16 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 	};
 
 	describe("screen URLs and the viewer", () => {
+		it("refuses a screen URL whose sign-in ended, also before it expires", async () => {
+			const { accountId: computer } = await account("Signedoutscreen", 0);
+			const { rows } = await harness.database.query<{ id: string }>("SELECT id FROM sessions WHERE account_id = $1", [computer]);
+			const token = tokenOf((await screens.issue(computer, "b1", "view", rows[0]!.id)).url);
+			expect((await screens.check(token))?.grant).toMatchObject({ botId: "b1", sessionId: rows[0]!.id });
+			await inAccount(computer, (sql) => signOutDevices(sql, undefined));
+			expect(await screens.check(token)).toBeUndefined();
+			expect(await screens.open(token)).toEqual({ status: 403, reason: "expired" });
+		});
+
 		it("expires screen URLs, revokes them, and never lets a view send input", async () => {
 			const { accountId: computer } = await account("Screener", 0);
 			const view = await screens.issue(computer, "b1", "view");
