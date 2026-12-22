@@ -11,7 +11,8 @@ export interface ReadableFile {
 	bytes: Uint8Array;
 }
 
-export const isTextFile = (mime: string) => /^text\/|json|csv|xml|yaml|markdown|x-log|javascript|typescript/.test(mime);
+export const isTextFile = (mime: string) =>
+	/^text\/|json|csv|xml(?!formats)|yaml|markdown|x-log|javascript|typescript/.test(mime);
 
 export function readPart(file: ReadableFile, ask: { tail?: number; grep?: string; offset?: number }): string {
 	const text = new TextDecoder().decode(file.bytes);
