@@ -50,7 +50,7 @@ export const VOICE_HANDLERS: Handlers = {
 		if (!deps.liveCalls) throw new HttpError(404, "not_found", "Live calls are not set up here.");
 		await ownedBot(deps.database, principal.accountId, botId);
 		try {
-			const started = await deps.liveCalls.start({ accountId: principal.accountId, botId, sdp, ...(voice ? { voice } : {}) });
+			const started = await deps.liveCalls.start({ accountId: principal.accountId, ...(principal.sessionId ? { sessionId: principal.sessionId } : {}), botId, sdp, ...(voice ? { voice } : {}) });
 			return { callId: started.call.callId, sdp: started.sdp };
 		} catch (error) {
 			if (error instanceof LiveCallBusy) throw new HttpError(409, "busy", error.message);
