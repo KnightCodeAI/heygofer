@@ -23,17 +23,28 @@ function causes(error: unknown): unknown[] {
 export const fromDatabase = (error: unknown): boolean =>
 	causes(error).some(
 		(at) =>
-			at instanceof Error &&
-			(at.name === "DatabaseUnavailable" ||
-				(at as { severity?: unknown }).severity ||
-				at.message.startsWith("MCP response stream failed: the database did not answer")),
+			at instanceof Error && (at.name === "DatabaseUnavailable" || Boolean((at as { severity?: unknown }).severity)),
 	);
 
+export async function patiently<T>(work: () => Promise<T>, failed: (error: unknown) => void = () => {}): Promise<T> {
+	for (const wait of [500, 2_000])
+		try {
+			return await work();
+		} catch (error) {
+			if (!fromDatabase(error)) throw error;
+			failed(error);
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
+	return work();
+}
+
 const OURS = [TypeError, RangeError, ReferenceError, Unreadable];
+export const streamFailed = (error: unknown): boolean =>
+	error instanceof Error && error.message.startsWith("MCP response stream failed");
 const cutOff = (error: unknown): boolean =>
 	(error instanceof TypeError && /^(fetch failed|terminated)$/.test(error.message)) ||
 	error instanceof McpConnectionClosedError ||
-	(error instanceof Error && error.message.startsWith("MCP response stream failed"));
+	streamFailed(error);
 const invalidAddress = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === "ERR_INVALID_URL";
 
 export const failedOnOurSide = (error: unknown): boolean =>
@@ -79,7 +90,7 @@ export function describeFailure(error: unknown, where = "app server"): string {
 	if (failedOnOurSide(error)) {
 		logOurFailure(where, error);
 		return causes(error).some((at) => at instanceof Unreadable)
-			? "The saved sign-in for this server can no longer be read. Enter it again."
+			? "The saved sign-in for this server can no longer be read. Disconnect it, then connect it again."
 			: "Something failed on our side while talking to the server. Try again.";
 	}
 	return (error instanceof Error ? error.message : String(error)).slice(0, 300);
