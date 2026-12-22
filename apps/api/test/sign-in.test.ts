@@ -17,7 +17,7 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const channels = { mail: { send: async (message: OutgoingMail) => (mail.push(message), message.to.startsWith("gone-") ? { undelivered: "bounced" as const } : undefined) } };
+		const channels = { mail: { send: async (message: OutgoingMail) => (mail.push(message), message.to.startsWith("gone-") ? { undelivered: "bounced" as const } : message.to.startsWith("listed-") ? { undelivered: "suppressed" as const } : undefined) } };
 		open = (await harness.start({ channels })).base;
 		closed = (await harness.start({ channels, signups: { open: false, ownerEmail: OWNER } })).base;
 	}, 180_000);
@@ -40,13 +40,20 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		expect(rows[0]?.attempts).toBe(5);
 	});
 
-	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists", async () => {
-		const answers = await Promise.all(["", "gone-"].map(async (prefix) => {
-			const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
-			return [response.status, await response.json()];
-		}));
-		expect(answers[1]).toEqual(answers[0]);
-		expect(answers[0]).toEqual([200, { ok: true }]);
+	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists, and tells the log", async () => {
+		const lines: string[] = [];
+		const logged = vi.spyOn(console, "error").mockImplementation((line: unknown) => void (String(line).startsWith("sign-in mail") && lines.push(String(line))));
+		try {
+			const answers = await Promise.all(["", "gone-", "listed-"].map(async (prefix) => {
+				const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
+				return [response.status, await response.json()];
+			}));
+			expect(answers).toEqual(Array(3).fill([200, { ok: true }]));
+		} finally {
+			logged.mockRestore();
+		}
+		expect(lines.map((line) => line.replace(/to \S+:/, "to x:")).sort()).toEqual(["sign-in mail to x: it bounced", "sign-in mail to x: the mail service blocks the address or the sender"]);
+		expect(lines.join()).not.toContain("example.com");
 	});
 
 	it("lists the account's signed-in devices and signs out one, or every other, but never this one", async () => {

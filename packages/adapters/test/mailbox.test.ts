@@ -6,6 +6,7 @@ import {
 	inboxTools,
 	keepMail,
 	MailNotSent,
+	mayStartBot,
 	type ChannelOutbound,
 	type ChannelSenders,
 } from "@heygofer/core/channels";
@@ -269,7 +270,7 @@ Lunch?`,
 		expect(counted.rows[0]).toMatchObject({ sends: "1", sent: before + 1 });
 	});
 
-	it("counts an address that bounces as a bounce, forgets one that was never tried, and undoes two sends at once", async () => {
+	it("counts an address that bounces as a bounce, keeps one that is blocked in the day's quota only, and undoes two sends at once", async () => {
 		const counts = async () => {
 			const { rows } = await db.account(ACCOUNT, (sql) =>
 				sql.query<{ sent: number; bounces: number; rows: string }>(
@@ -278,22 +279,31 @@ Lunch?`,
 			);
 			return [rows[0]!.sent, rows[0]!.bounces, Number(rows[0]!.rows)] as const;
 		};
-		const send = (answer: () => Promise<{ undelivered: "bounced" | "suppressed" }>) => {
+		const send = (answer: () => Promise<{ undelivered: "bounced" | "suppressed" } | void>, to = "gone@else.com") => {
 			const mail = emailSender({ database: db, sender: { send: answer }, domain: "bots.example" });
 			const adapter = emailWriteAdapter({ email: mail } as unknown as ChannelSenders, db, ACCOUNT, "mb");
-			return adapter.send({ intent: { args: { to: "gone@else.com", subject: "Hi", body: "Yes" } } } as never);
+			return adapter.send({ intent: { args: { to, subject: "Hi", body: "Yes" } } } as never);
 		};
 		const [sent, bounces, rows] = await counts();
 		const bounced = await send(async () => ({ undelivered: "bounced" }));
 		expect(bounced).toEqual({ ok: false, error: expect.stringContaining("gone@else.com bounces"), retryable: false });
 		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
-		expect(await send(async () => ({ undelivered: "suppressed" }))).toMatchObject({ ok: false, retryable: false });
-		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
+		expect(await send(async () => ({ undelivered: "suppressed" }))).toEqual({
+			ok: false,
+			error: expect.stringContaining("it blocks gone@else.com, or the address it was sent from"),
+			retryable: false,
+		});
+		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 2]);
+		const mayStart = () => db.account(ACCOUNT, (sql) => mayStartBot(sql, ACCOUNT, "listed@else.com"));
+		await send(async () => ({ undelivered: "suppressed" }), "Listed@Else.com");
+		expect(await mayStart()).toBe(false);
+		await send(async () => undefined, "listed@else.com");
+		expect(await mayStart()).toBe(true);
+		const before = await counts();
 		vi.spyOn(Date, "now").mockReturnValue(Date.now());
 		const busy = () => Promise.reject(new MailNotSent("busy", { waitMs: 5_000 }));
-		await Promise.all(Array.from({ length: 4 }, () => send(busy)));
-		vi.restoreAllMocks();
-		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
+		await Promise.all(Array.from({ length: 4 }, () => send(busy))).finally(() => vi.restoreAllMocks());
+		expect(await counts()).toEqual(before);
 	});
 
 	it("keeps the files of mail that starts the bot as its library files, and only names a stranger's", async () => {

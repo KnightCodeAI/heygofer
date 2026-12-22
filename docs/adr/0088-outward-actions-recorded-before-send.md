@@ -18,7 +18,7 @@ delivery job, a retry after a crash). Two failure traces:
 - Before a send, one conditional `UPDATE` claims the action: it sets the state to `unknown`, bumps `attempts` and sets
   `sending_until`, and matches only the state and attempt count the deliverer read and no live claim. Only one
   deliverer's claim lands; the others leave the action alone until that claim settles or lapses.
-- `SENDING_MS` (5 minutes) is longer than any send, so an expired claim means the sender is gone.
+- `SENDING_MS` (11 minutes) is longer than a send should take, so an expired claim means the sender is gone.
 - A crash mid-send leaves `unknown`, resolved by the adapter's kind: `reconcilable` checks the destination first,
   `idempotent` sends again with the same id, `neither` is never sent again; the card says "May have run" and the bot
   tells the owner.
