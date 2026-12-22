@@ -13,6 +13,7 @@ export { type SendMail, sendEmailCode, TooManyCodes, verifyEmailCode } from "./e
 export { claimHandle } from "./handle.ts";
 export {
 	completeOAuth,
+	spendCodes,
 	type OAuthCallback,
 	type OAuthConfig,
 	type OAuthProvider,

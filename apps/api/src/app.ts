@@ -26,6 +26,7 @@ import {
 	sha256,
 	randomToken,
 	completeOAuth,
+	spendCodes,
 	createAccount,
 	handleOf,
 	AccountClosing,
@@ -84,7 +85,7 @@ import { migrationsAtHead } from "@heygofer/db";
 import type pg from "pg";
 import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
-import { claimInstallations } from "./routes/github.ts";
+import { claimInstallation } from "./routes/github.ts";
 import { appToolsChanged, type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
 import { refusal } from "./routes/refusal.ts";
 
@@ -242,8 +243,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 					routes.oauth,
 					{
 						provider,
-						state: c.req.query("state") ?? "",
-						code: c.req.query("code") ?? "",
+						states: c.req.queries("state") ?? [],
+						codes: c.req.queries("code") ?? [],
 						error: c.req.query("error"),
 						stateCookie: cookieOf(c, STATE_COOKIE),
 						sessionAccountId: session?.accountId,
@@ -253,7 +254,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 						const name = signedInWith === "github" ? "GitHub" : "Google";
 						return routes.signedIn(accountId, linked ? `Linked ${name} sign-in to your account` : `Signed in on the web with ${name}`);
 					},
-					(accountId, signedInWith, subject) => (signedInWith === "github" ? claimInstallations(routes.database, routes.githubRoutes.app, accountId, subject) : Promise.resolve()),
+					(accountId, { subject, login }, signedInWith) =>
+						signedInWith === "github" && login ? claimInstallation(routes.database, routes.githubRoutes.app, accountId, { id: subject, login }) : Promise.resolve(),
 				),
 			);
 		});
@@ -351,7 +353,10 @@ function mountAuth(app: Hono, routes: Routes): void {
 		c.header("set-cookie", CLEAR_SESSION_COOKIE);
 		return c.json({ ok: true });
 	});
-	app.all("/auth/*", (c) => c.json({ error: "not_found" }, 404));
+	app.all("/auth/*", async (c) => {
+		await spendCodes(routes.database, c.req.queries("code") ?? []);
+		return c.json({ error: "not_found" }, 404);
+	});
 }
 
 function mountHooks(app: Hono, routes: Routes): void {
@@ -421,7 +426,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 			routeKey: `${owner.accountId}:${owner.appId.toLowerCase()}:${delivery.slug}`,
 			title: await connectors.appEventTitle(owner.appId, delivery.slug),
 			text: asOutsideText(owner.appId, readableEvent(delivery.data)),
-			fields: { event: delivery.slug },
+			fields: { event: delivery.slug, delivery: c.req.header("webhook-id") },
 		};
 		await nudgeAppEvent(routes.nudges, owner.accountId, owner.appId.toLowerCase(), `${event.title}: ${readableEvent(delivery.data)}`.slice(0, 3_900)).catch((error: unknown) =>
 			console.error("app event: preparation", error),
@@ -467,8 +472,12 @@ function mountHooks(app: Hono, routes: Routes): void {
 			fee: (intent) => (billing ? billing.fee(intent) : Promise.reject(new Error("billing is not set up"))),
 			charge: (id) => (billing ? billing.charge(id) : Promise.reject(new Error("billing is not set up"))),
 		});
-		if (result && !(await routes.database.system("stripe: deleted?", (sql) => isDeleted(sql, result.accountId))))
-			await routes.database.account(result.accountId, (sql) => applyBilling(sql, result.accountId, result.changes));
+		if (!result) return c.json({ ok: true });
+		if (await routes.database.system("stripe: deleted?", (sql) => isDeleted(sql, result.accountId))) {
+			for (const change of result.changes)
+				if (change.type === "customer" && !(await billing?.deleteCustomer(change.id)))
+					throw new Error(`Stripe did not remove ${change.id}, a customer of the deleted account ${result.accountId}`);
+		} else await routes.database.account(result.accountId, (sql) => applyBilling(sql, result.accountId, result.changes));
 		return c.json({ ok: true });
 	});
 	const chatApps = channels.chatApps;
@@ -577,7 +586,8 @@ const sessionFor = (routes: Routes, c: Context, accountId: string, client: "web"
 async function servePanel(c: Context, routes: Routes): Promise<Response> {
 	const match = /^\/panel\/([A-Za-z0-9_.-]{20,600})$/.exec(new URL(c.req.url).pathname);
 	const claim = match && c.req.method === "GET" ? await readPanelToken(routes.sessionSecret, match[1]!) : undefined;
-	const body = claim ? await routes.panels.storage.get(panelKey(claim.accountId, claim.resource)) : undefined;
+	const closed = claim && (await routes.database.system("panel: account closed?", (sql) => isDeleted(sql, claim.accountId)));
+	const body = claim && !closed ? await routes.panels.storage.get(panelKey(claim.accountId, claim.resource)) : undefined;
 	if (!body) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain", "cache-control": "no-store" } });
 	const chunks: Uint8Array[] = [];
 	for await (const chunk of body) chunks.push(chunk);

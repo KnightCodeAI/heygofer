@@ -1070,6 +1070,9 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const policy = served.headers.get("content-security-policy")!;
 		expect(policy).toContain("connect-src 'none'");
 		expect(policy).toContain(`frame-ancestors ${harness.origin} app://desktop`);
+		await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [accountId]);
+		expect((await atSandbox(path)).status).toBe(404);
+		await harness.database.query("DELETE FROM deleted_accounts WHERE account_id = $1", [accountId]);
 		const altered = `${path.slice(0, -2)}${path.endsWith("aa") ? "bb" : "aa"}`;
 		expect((await atSandbox(altered)).status).toBe(404);
 		expect((await atSandbox("/api/account")).status).toBe(404);
