@@ -1,5 +1,6 @@
 import { asSystem, DatabaseUnavailable } from "@heygofer/db";
 import { describeFailure } from "@heygofer/core/connectors";
+import { Unreadable } from "@heygofer/core/vault";
 import pg from "pg";
 import { expect, it, vi } from "vitest";
 import { HttpError } from "../src/routes/index.ts";
@@ -33,6 +34,7 @@ it("passes on what a person can act on, says plainly that a service did not answ
 	expect(describeFailure(url)).not.toContain("URL");
 	expect(told(new Error("The server could not be reached.", { cause: url }))).toEqual([400, "The server could not be reached."]);
 	expect(told(new DOMException("The operation failed for an operation-specific reason", "OperationError"))).toBe("failed");
+	expect(told(new Unreadable(new Error("atob")))).toBe("failed");
 	const database = Object.assign(new Error('duplicate key value violates unique constraint "connections_pkey"'), { severity: "ERROR", code: "23505" });
 	expect(told(database)).toBe("failed");
 	expect(told(new Error("The app was not saved.", { cause: database }))).toBe("failed");

@@ -18,7 +18,8 @@ import { type FetchPolicy, guardedFetch } from "../web/guarded-fetch.ts";
 import { REGISTRY_QUERY, type RegistryServer, registrySearchUrl, registryServers } from "./registry.ts";
 import { capped, panelKey, panelResource } from "./mcp-apps.ts";
 import { outcomeUnknown } from "./app-tools.ts";
-import { McpServers, type ServerKind, type ServerTool, SignInNeeded } from "./mcp-servers.ts";
+import { SignInNeeded } from "./mcp-failures.ts";
+import { McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
 import { DEFAULT_PERMISSIONS, permissionFor } from "./permissions.ts";
 import { latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
 import { CATALOG_CACHE, integrationEntries, readGlobal } from "./catalog-cache.ts";
@@ -655,14 +656,7 @@ export class AccountConnectors {
 			skills: [],
 			permissions: DEFAULT_PERMISSIONS,
 		};
-		await servers.add(id, url, auth, kind);
-		if (auth.kind !== "oauth") {
-			const health = await servers.check(id);
-			if (health.status !== "ok") {
-				await servers.remove(id);
-				throw new Error(health.error ?? "The server did not answer.");
-			}
-		}
+		await servers.addWorking(id, url, auth, kind);
 		await this.#log("app", `Added your server ${name.trim().slice(0, 60)} (${new URL(url).host})`);
 		await this.#scope((sql) =>
 			updateDoc(
@@ -689,8 +683,10 @@ export class AccountConnectors {
 		for (const appId of wanted) {
 			let config = configOf(appId)!;
 			if (!config.tools) {
-				await this.servers().check(appId);
-				config = (await this.servers().config(appId))!;
+				await this.servers()
+					.check(appId)
+					.catch((error: unknown) => console.error("server check", error));
+				config = (await this.servers().config(appId)) ?? config;
 			} else if (Date.now() - (config.health?.checkedAt ?? 0) > 6 * 60 * 60_000)
 				void this.servers()
 					.check(appId)

@@ -20,6 +20,8 @@ import {
 	CURATED,
 	type ConnectorsConfig,
 	executeAppTool,
+	failedOnOurSide,
+	logOurFailure,
 	mcpServerTools,
 	permissionFor,
 	readKeptResult,
@@ -246,7 +248,12 @@ export function connectorAdapter(
 							: Promise.resolve({ ...official, connection: undefined })
 						: current.addCustomServer(name, url, { kind: auth })
 				).catch((error: unknown) => error as Error);
-				if (added instanceof Error) return { ok: false, error: added.message, retryable: false };
+				if (added instanceof Error) {
+					const ours = failedOnOurSide(added);
+					if (ours) logOurFailure("adding a server", added);
+					const said = ours ? "Something failed on our side, so the server was not added." : added.message;
+					return { ok: false, error: said, retryable: false };
+				}
 				await giveBotApp(connectors, accountId, botId, added.id);
 				await toolsChanged(actions.pool, botId);
 				await actions.tellBot?.(
@@ -272,13 +279,18 @@ export function connectorAdapter(
 		answersCall: true,
 		send: async (action) => {
 			const failed = async (error: unknown): Promise<DeliveryResult> => {
-				const said = (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX);
 				const unknown = error instanceof OutcomeUnknown;
+				const ours = failedOnOurSide(error);
+				if (ours) logOurFailure(`app ${appId}: ${name}`, error);
+				const said = ours
+					? "HeyGofer could not finish this call. The app itself did not report a problem."
+					: (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX);
+				const who = ours ? "Something failed on our side" : "The tool reported an error";
 				await connectors.database.account(accountId, (sql) => markOutside(sql, accountId, botId, RUN_KEY, "web"));
 				if (!action.approvalId)
 					results.set(
 						action.id,
-						`${unknown ? "The tool reported an error, and whether any of it took effect is unknown. It was not sent again." : "The tool reported an error, so nothing was done."}\n${said}`,
+						`${who}${unknown ? ", and whether any of it took effect is unknown. It was not sent again." : ", so nothing was done."}\n${said}`,
 					);
 				if (unknown) throw new OutcomeUnknown(said, { cause: error });
 				return { ok: false, error: said, retryable: false };

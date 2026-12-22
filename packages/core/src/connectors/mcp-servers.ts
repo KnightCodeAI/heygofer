@@ -1,21 +1,19 @@
 import type { Credential, CredentialStore } from "@knightcode/ai";
 import type { ServerAuth, ServerHealth } from "@heygofer/protocol";
-import { McpAuthRequiredError } from "@knightcode/mcp";
 import {
 	adaptOAuthProvider,
 	authorizeMcp,
 	discoverOAuthServerInfo,
-	McpOAuthAuthorizationRequiredError,
 	McpOAuthProvider,
 	type McpOAuthProviderOptions,
 	type McpOAuthState,
-	OAuthRegistrationError,
 } from "@knightcode/mcp/oauth";
 import type { Database, Sql } from "@heygofer/ports";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
 import { importGraphql, introspection } from "./graphql.ts";
+import { describeFailure, fromDatabase, refusedSignIn, SignInNeeded } from "./mcp-failures.ts";
 import { Unreadable } from "../vault/envelope.ts";
 import { endSignIn, type SignInEnd } from "./mcp-revoke.ts";
 import { importOpenApi, type OpenApiOperation, openApiRequest } from "./openapi.ts";
@@ -108,44 +106,15 @@ const FORBIDDEN_HEADERS = /^(host|content-length|content-type|connection|transfe
 
 const UNREACHABLE_AFTER = 2;
 
-export class SignInNeeded extends Error {
-	constructor() {
-		super("This server needs a sign-in.");
-		this.name = "SignInNeeded";
-	}
-}
-
-export function describeFailure(error: unknown): string {
-	if (
-		error instanceof SignInNeeded ||
-		error instanceof McpAuthRequiredError ||
-		error instanceof McpOAuthAuthorizationRequiredError
-	)
-		return "The server refused the sign-in. Check the token, or sign in again.";
-	const message = error instanceof Error ? error.message : String(error);
-	if (/private address/.test(message)) return "That address is private; servers must be reachable from the internet.";
-	if (/does not resolve|could not resolve/.test(message)) return "That address does not exist.";
-	if (/timed? ?out/i.test(message)) return "The server did not answer in time.";
-	if (
-		/does not support dynamic client registration/.test(message) ||
-		(error instanceof OAuthRegistrationError && error.status >= 400 && error.status < 500 && error.status !== 429)
-	)
-		return "This server does not register apps by itself. Add a client ID from its developer settings.";
-	if (error instanceof SyntaxError) return "The server's answer was not MCP. Check the address.";
-	if ((error as { code?: unknown }).code === "ERR_INVALID_URL") return "The server gave an address that is not valid.";
-	if (error instanceof TypeError && /^(fetch failed|terminated)$/.test(message))
-		return "The server could not be reached, or it cut the connection.";
-	if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError) {
-		console.error("app server: the check failed on our side", error);
-		return "Something failed on our side while talking to the server. Try again.";
-	}
-	return message.slice(0, 300);
-}
-
-function fromDatabase(error: unknown): boolean {
-	for (let at: unknown = error; at instanceof Error; at = at.cause)
-		if (at.name === "DatabaseUnavailable" || (at as { severity?: unknown }).severity !== undefined) return true;
-	return false;
+async function patiently(store: () => Promise<void>): Promise<void> {
+	for (const wait of [500, 2_000])
+		try {
+			return await store();
+		} catch (error) {
+			if (!fromDatabase(error)) throw error;
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
+	await store();
 }
 
 function readDocument(text: string, readYaml: (text: string) => unknown): unknown {
@@ -163,8 +132,18 @@ function readDocument(text: string, readYaml: (text: string) => unknown): unknow
 const authHeaders = (kind: ServerAuth["kind"], header: string | undefined, token: string): Record<string, string> =>
 	kind === "header" && header ? { [header.trim()]: token } : { authorization: `Bearer ${token}` };
 
+function sendable(token: string): string {
+	const text = token.trim();
+	if (/[^\t\x20-\x7e\x80-\xff]/.test(text))
+		throw new Error(
+			"The token holds a character that cannot be sent. Copy it again, without line breaks or curly quotes.",
+		);
+	return text;
+}
+
 export function validateAuth(auth: ServerAuth): void {
-	if ((auth.kind === "token" || auth.kind === "header") && !auth.token?.trim()) throw new Error("Enter the token.");
+	if ((auth.kind === "token" || auth.kind === "header") && !sendable(auth.token ?? ""))
+		throw new Error("Enter the token.");
 	if (auth.kind === "header") {
 		const name = auth.header?.trim() ?? "";
 		if (!/^[A-Za-z0-9-]{1,100}$/.test(name) || FORBIDDEN_HEADERS.test(name))
@@ -381,6 +360,18 @@ export class McpServers {
 		if (Object.keys(secret).length > 0) await this.#saveSecret(id, () => secret);
 	}
 
+	async addWorking(id: string, url: string, auth: ServerAuth, kind: ServerKind): Promise<void> {
+		await this.add(id, url, auth, kind);
+		if (auth.kind === "oauth") return;
+		try {
+			const health = await this.check(id);
+			if (health.status !== "ok") throw new Error(health.error ?? "The server did not answer.");
+		} catch (error) {
+			await this.remove(id).catch((left: unknown) => console.error(`app ${id}: it was not removed again`, left));
+			throw error;
+		}
+	}
+
 	async remove(id: string): Promise<void> {
 		await this.#doc((sql) =>
 			updateDoc(
@@ -449,7 +440,7 @@ export class McpServers {
 	}
 
 	async setToken(id: string, token: string): Promise<void> {
-		await this.#saveSecret(id, (secret) => ({ ...secret, token: token.trim() }));
+		await this.#saveSecret(id, (secret) => ({ ...secret, token: sendable(token) }));
 	}
 
 	async setClient(id: string, client: { id: string; secret?: string }): Promise<void> {
@@ -495,10 +486,12 @@ export class McpServers {
 				},
 				save: async (state) => {
 					let over = false;
-					await this.#saveSecret(id, (current) => {
-						over = !lasts(current);
-						return over ? undefined : { ...current, oauth: state };
-					});
+					const store = () =>
+						this.#saveSecret(id, (current) => {
+							over = !lasts(current);
+							return over ? undefined : { ...current, oauth: state };
+						});
+					await (state.tokens ? patiently(store) : store());
 					if (!over || !state.tokens) return;
 					const end = await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
 					if (end === "kept") console.warn(`app ${id}: a sign-in ended while it was renewed, and may still be allowed`);
@@ -553,7 +546,8 @@ export class McpServers {
 			serverUrl: config.url,
 			fetch: guardedFetcher(this.policy()),
 		}).catch((error: unknown) => {
-			throw this.#deps.builtin(id) ? error : new Error(describeFailure(error), { cause: error });
+			if (fromDatabase(error) || this.#deps.builtin(id)) throw error;
+			throw new Error(describeFailure(error, `app ${id}: its sign-in`), { cause: error });
 		});
 		if (result === "AUTHORIZED" || !redirect) return undefined;
 		const state = redirect.searchParams.get("state");
@@ -612,7 +606,9 @@ export class McpServers {
 		let health: ServerHealth;
 		let tools: ServerTool[] | undefined;
 		let base: string | undefined;
+		let signIn: string | undefined;
 		try {
+			signIn = await this.#signInOf(id, config);
 			if (config.kind === "graphql") {
 				tools = await this.#graphqlTools(config.url, await this.#headers(id, config));
 				health = { status: "ok", checkedAt: Date.now(), toolCount: tools.length };
@@ -633,12 +629,11 @@ export class McpServers {
 			}
 			health = { status: "ok", checkedAt: Date.now(), toolCount: tools.length };
 		} catch (error) {
-			if (fromDatabase(error)) throw error;
-			const signin =
-				error instanceof SignInNeeded ||
-				error instanceof McpAuthRequiredError ||
-				error instanceof McpOAuthAuthorizationRequiredError;
-			health = { status: signin ? "signin" : "error", checkedAt: Date.now(), error: describeFailure(error) };
+			if (fromDatabase(error)) throw this.#forgetRenewal(id, error);
+			const signin = refusedSignIn(error);
+			const said = describeFailure(error, `app ${id}: its check`);
+			health = { status: signin ? "signin" : "error", checkedAt: Date.now(), error: said };
+			if (signin && (await this.#signInOf(id, config)) !== signIn) return (await this.config(id))?.health ?? health;
 		}
 		await this.#patch(id, { health, ...(tools ? { tools } : {}) });
 		return health;
@@ -676,7 +671,7 @@ export class McpServers {
 				await client.close().catch(() => {});
 			}
 		} catch (error) {
-			if (error instanceof McpAuthRequiredError || error instanceof SignInNeeded)
+			if (refusedSignIn(error))
 				return {
 					ok: false,
 					tools: [],
@@ -697,36 +692,55 @@ export class McpServers {
 	): Promise<{ text: string; isError: boolean; result?: CallToolResult; panel?: { html: string } }> {
 		const config = await this.config(id);
 		if (!config) throw new Error(`no server ${id}`);
+		let signIn: string | undefined;
+		let answered: Awaited<ReturnType<McpServers["call"]>>;
 		try {
-			const answered = await this.#callOnce(id, config, tool, args);
-			if (config.health && config.health.status !== "ok")
-				await this.#patch(id, {
-					health: {
-						status: "ok",
-						checkedAt: Date.now(),
-						...(config.health.toolCount !== undefined ? { toolCount: config.health.toolCount } : {}),
-					},
-				});
-			else if (config.health?.failures) await this.#patch(id, { health: { ...config.health, failures: 0 } });
-			return answered;
+			signIn = await this.#signInOf(id, config);
+			answered = await this.#callOnce(id, config, tool, args);
 		} catch (error) {
-			if (fromDatabase(error)) throw error;
-			const signin =
-				error instanceof SignInNeeded ||
-				error instanceof McpAuthRequiredError ||
-				error instanceof McpOAuthAuthorizationRequiredError;
+			if (fromDatabase(error)) throw this.#forgetRenewal(id, error);
+			const signin = refusedSignIn(error);
+			const said = describeFailure(error, `app ${id}: ${tool}`);
 			const failures = signin ? 0 : (config.health?.failures ?? 0) + 1;
 			const down = signin || failures >= UNREACHABLE_AFTER;
-			await this.#patch(id, {
-				health: {
+			await this.#noteHealth(id, async () => {
+				if (signin && (await this.#signInOf(id, config)) !== signIn) return undefined;
+				return {
 					...(config.health ?? { status: "ok" as const }),
-					...(down ? { status: signin ? ("signin" as const) : ("error" as const), error: describeFailure(error) } : {}),
+					...(down ? { status: signin ? ("signin" as const) : ("error" as const), error: said } : {}),
 					checkedAt: Date.now(),
 					failures,
-				},
-			}).catch(() => {});
+				};
+			});
 			throw error;
 		}
+		await this.#noteHealth(id, async () => {
+			if (config.health && config.health.status !== "ok")
+				return {
+					status: "ok",
+					checkedAt: Date.now(),
+					...(config.health.toolCount !== undefined ? { toolCount: config.health.toolCount } : {}),
+				};
+			return config.health?.failures ? { ...config.health, failures: 0 } : undefined;
+		});
+		return answered;
+	}
+
+	async #noteHealth(id: string, next: () => Promise<ServerHealth | undefined>): Promise<void> {
+		try {
+			const health = await next();
+			if (health) await this.#patch(id, { health });
+		} catch (error) {
+			console.error(`app ${id}: its health was not stored`, error);
+		}
+	}
+
+	#signInOf = async (id: string, config: ServerConfig): Promise<string | undefined> =>
+		config.auth === "oauth" ? (await this.#secret(id)).signIn : undefined;
+
+	#forgetRenewal(id: string, error: unknown): unknown {
+		for (const key of renewals.keys()) if (key.startsWith(`${this.#deps.accountId}\n${id}\n`)) renewals.delete(key);
+		return error;
 	}
 
 	async #callOnce(

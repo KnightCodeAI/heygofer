@@ -1,6 +1,9 @@
 import type { Database } from "@heygofer/ports";
 import { expect, it, vi } from "vitest";
-import { describeFailure, McpServers } from "../src/connectors/index.ts";
+import { McpConnectionClosedError } from "@knightcode/mcp";
+import { describeFailure, failedOnOurSide, McpServers } from "../src/connectors/index.ts";
+import { validateAuth } from "../src/connectors/mcp-servers.ts";
+import { Unreadable } from "../src/vault/index.ts";
 
 const lost = Object.assign(new Error("the database did not answer: timeout exceeded when trying to connect"), {
 	name: "DatabaseUnavailable",
@@ -32,11 +35,39 @@ it("never takes a lost database for a broken server", async () => {
 	expect(written).toEqual([]);
 });
 
-it("tells a server that cannot be reached from a mistake of ours, and logs the mistake", () => {
-	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-	expect(describeFailure(new TypeError("fetch failed"))).toContain("could not be reached");
-	expect(logged).not.toHaveBeenCalled();
-	expect(describeFailure(new TypeError("Cannot read properties of undefined"))).toContain("on our side");
-	expect(logged).toHaveBeenCalledOnce();
+it("tells a server that cannot be reached from a mistake of ours, and logs the mistake without its words", () => {
+	const said: string[] = [];
+	const logged = vi.spyOn(console, "error").mockImplementation((line: unknown) => void said.push(String(line)));
+	const closed = new McpConnectionClosedError();
+	for (const cut of [new TypeError("fetch failed"), closed, new Error("MCP response stream failed: terminated")])
+		expect(describeFailure(cut)).toContain("could not be reached");
+	const refused = new Error("10.0.0.7 is a private address; connectors may only reach public ones");
+	expect(describeFailure(new TypeError("fetch failed", { cause: refused }))).toContain("That address is private");
+	expect(describeFailure(undefined)).toBe("undefined");
+	expect(said).toEqual([]);
+
+	let header: unknown;
+	try {
+		new Headers({ authorization: "Bearer abc\ndef-SECRET" });
+	} catch (error) {
+		header = error;
+	}
+	expect(String(header)).toContain("SECRET");
+	expect(describeFailure(header, "app mine: its check")).toContain("on our side");
+	expect(describeFailure(new Unreadable(new Error("atob")))).toContain("on our side");
+	expect(said).toHaveLength(2);
+	expect(said[0]).toMatch(/^app mine: its check failed on our side: TypeError\n\s+at /);
+	expect(said[0]).not.toContain("SECRET");
+	const loop = new Error("a");
+	loop.cause = loop;
+	expect(failedOnOurSide(loop)).toBe(false);
 	logged.mockRestore();
 });
+
+it.each(["abc\ndef", "abc\0def", "\u201cabc\u201d", "abc\u200b"])(
+	"refuses a token that cannot be sent: %j",
+	(token) => {
+		expect(() => validateAuth({ kind: "token", token })).toThrow("cannot be sent");
+		expect(() => validateAuth({ kind: "token", token: " abc-123 " })).not.toThrow();
+	},
+);
