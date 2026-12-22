@@ -35,26 +35,6 @@ export interface AlongsideConfig {
 	): Promise<(() => Promise<void>) | undefined>;
 }
 
-export async function queueAlongside(
-	sql: Sql,
-	accountId: string,
-	botId: string,
-	input: Omit<AlongsideInput, "kind">,
-): Promise<void> {
-	await setMeta(
-		sql,
-		accountId,
-		botId,
-		ALONGSIDE,
-		JSON.stringify({
-			requestId: input.requestId,
-			routineId: input.routineId,
-			name: input.name,
-		} satisfies RunningBeside),
-	);
-	await queueInput(sql, accountId, botId, { kind: "alongside", ...input });
-}
-
 export async function startAlongside(
 	config: AlongsideConfig,
 	bot: RunningBot,
@@ -103,10 +83,7 @@ export async function startAlongside(
 		startedAt: (kept && begun?.startedAt) || Date.now(),
 		conversationId: String(conversation.id),
 	};
-	if (!kept)
-		await config.database.account(accountId, (sql) =>
-			setMeta(sql, accountId, botId, ALONGSIDE, JSON.stringify(running)),
-		);
+	await config.database.account(accountId, (sql) => setMeta(sql, accountId, botId, ALONGSIDE, JSON.stringify(running)));
 	const submission = await conversation.submit(
 		{ type: "input", content, requestId: input.requestId, whenBusy: "followUp" },
 		context,
@@ -141,8 +118,9 @@ export async function startAlongside(
 		} satisfies RoutineRunEntry);
 	});
 	await started.catch(async (error: unknown) => {
-		const recorded = await config.database.account(accountId, (sql) => runningBeside(sql, botId));
+		const recorded = await recordOnceAnswered(config.database, accountId, botId);
 		if (recorded?.requestId !== input.requestId || recorded.submissionId !== Number(submission.id)) throw error;
+		console.error(`bot ${botId}: routine beside the chat started, but the answer was lost`, error);
 	});
 	void settle(config, bot, { ...running, submissionId: Number(submission.id) }).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat`, error),
@@ -150,6 +128,24 @@ export async function startAlongside(
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+}
+
+const REREAD_TRIES = 15;
+const REREAD_MS = 1_000;
+
+async function recordOnceAnswered(
+	database: Database,
+	accountId: string,
+	botId: string,
+): Promise<RunningBeside | undefined> {
+	for (let tried = 1; ; tried++) {
+		await new Promise((resolve) => setTimeout(resolve, REREAD_MS));
+		try {
+			return await database.account(accountId, (sql) => runningBeside(sql, botId));
+		} catch (error) {
+			if (tried === REREAD_TRIES) throw error;
+		}
+	}
 }
 
 const STATUS_POLL_MS = 2_000;
@@ -269,7 +265,9 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 				text: `[Routine "${running.name}" ran beside this chat and posted:]\n${text.slice(0, 8_000)}`,
 			});
 	});
-	await cardsChanged(config.pool, botId);
+	await cardsChanged(config.pool, botId).catch((error: unknown) =>
+		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
+	);
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	await followUp?.().catch((error: unknown) => console.error(`bot ${botId}: routine chain`, error));
 }

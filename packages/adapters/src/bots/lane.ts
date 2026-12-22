@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { meta } from "@heygofer/core/bots";
 import type { Grant } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
-import type { ToolRegistration } from "@knightcode/durable";
+import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
+import type { ConversationId, Harness, ToolRegistration } from "@knightcode/durable";
 
 export const ALONGSIDE = "alongside_routine";
 
@@ -21,7 +22,18 @@ export const runningBeside = async (sql: Sql, botId: string): Promise<RunningBes
 
 const callingConversation = new AsyncLocalStorage<string>();
 
-export const conversationOfCall = (): string | undefined => callingConversation.getStore();
+export async function callingLane(harness: Harness): Promise<string | undefined> {
+	const calling = callingConversation.getStore();
+	if (calling === undefined) return undefined;
+	return harness.commit(async (tx) => {
+		let id = Number(calling) as ConversationId;
+		for (;;) {
+			const owner = (await tx.conversation(id))?.owner;
+			if (!owner) return String(id);
+			id = owner.conversationId;
+		}
+	}, BACKGROUND_CONTEXT);
+}
 
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
 	...tool,
@@ -33,6 +45,15 @@ export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {
 	return (await meta(sql, botId, "status")) === "working" || Boolean(await meta(sql, botId, ALONGSIDE));
 }
 
-export async function alongsideRunning(sql: Sql, botId: string): Promise<boolean> {
-	return Boolean(await meta(sql, botId, ALONGSIDE));
+export async function claimBeside(
+	sql: Sql,
+	accountId: string,
+	botId: string,
+	run: Pick<RunningBeside, "requestId" | "routineId" | "name">,
+): Promise<boolean> {
+	const { rowCount } = await sql.query(
+		"INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4) ON CONFLICT (bot_id, key) DO UPDATE SET value = excluded.value WHERE bot_meta.value = ''",
+		[accountId, botId, ALONGSIDE, JSON.stringify(run)],
+	);
+	return rowCount === 1;
 }

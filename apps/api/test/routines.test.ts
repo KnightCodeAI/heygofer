@@ -854,7 +854,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(requests.find((request) => request.bot === "Reporter")?.user).toMatch(/only tells the owner what it found/);
 	}, 60_000);
 
-	it("asks for a tell-only routine that runs beside the chat too, and not for the chat's own work meanwhile", async () => {
+	it("asks for the helper of a tell-only routine beside the chat, and not for the chat's own helper meanwhile", async () => {
 		sent.length = 0;
 		let now = Date.UTC(2026, 0, 5, 10, 58);
 		setRoutineClock(() => now);
@@ -862,8 +862,18 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
 		await create(client, bot.id, { name: "Fare watch", prompt: "Check and report.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: noGrant, tellOnly: true } as never);
 		const mail = (to: string) => ({ tool: "send_email", args: { to, subject: "Hi", body: "Hello" } });
-		await answering("Telltale", [{ ...mail("chat@example.com"), delayMs: 8_000 }, "Reported.", "Finished the long job."] as never);
-		await harness.models.script({ forText: { 'Routine "Fare watch" is running now': mail("routine@example.com") as never } });
+		const search = { tool: "tool_search", args: { query: "helper" } };
+		const helper = (task: string) => ({ tool: "start_helper", args: { task } });
+		const inTurn = {
+			"Write to the fare desk": mail("routine@example.com"),
+			"Write to the guest": mail("chat@example.com"),
+			'Routine "Fare watch" is running now': search,
+			"Check and report.": helper("Write to the fare desk"),
+			"You are running beside your chat": { text: "Reported.", delayMs: 15_000 },
+			"Do the long job": { ...search, delayMs: 5_000 },
+			"the long job": helper("Write to the guest"),
+		};
+		await harness.models.script({ byBot: { Telltale: "Done." }, forText: inTurn as never });
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
@@ -874,6 +884,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const approvals = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
 		await expect.poll(async () => (await approvals()).map((approval) => [approval.why?.kind, JSON.stringify(approval.action).includes("routine@example.com")]), { timeout: 30_000 }).toEqual([["tell", true]]);
 		await expect.poll(() => sent, { timeout: 30_000 }).toEqual(["chat@example.com"]);
+		const beside = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine'", [bot.id])).rows[0]?.value;
+		expect(await beside()).toContain("tellOnly");
 		expect(await approvals()).toHaveLength(1);
 		socket.ws.close();
 	}, 90_000);
