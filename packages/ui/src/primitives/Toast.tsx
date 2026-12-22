@@ -19,7 +19,6 @@ export interface ToastMessage {
 	bot?: Bot;
 	mood?: AvatarState;
 	action?: { label: string; onAction: () => void };
-	lasting?: boolean;
 }
 
 const ICONS: Record<ToastTone, ReactNode> = {
@@ -38,7 +37,6 @@ const MOODS: Record<ToastTone, AvatarState> = {
 
 const DURATION_MS = 6000;
 const ACTION_DURATION_MS = 9000;
-const LASTING_MS = 24 * 60 * 60_000;
 
 const ISLAND_WIDTH = 350;
 const PADDING = 12;
@@ -106,8 +104,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 				ICONS[tone]
 			),
 			styles: message.bot ? { badge: "kb-toast__face" } : undefined,
-			duration: message.lasting ? LASTING_MS : message.action ? ACTION_DURATION_MS : DURATION_MS,
-			...(message.lasting ? { autopilot: { collapse: LASTING_MS } } : {}),
+			duration: message.action ? ACTION_DURATION_MS : DURATION_MS,
 		};
 		const action = message.action;
 		if (action)

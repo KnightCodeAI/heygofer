@@ -458,7 +458,7 @@ export class AccountConnectors {
 		await this.syncAppTriggers();
 		const revoked = await this.revokeLeftovers();
 		if (!revoked) await this.#config.retryRevokes?.(this.#accountId);
-		const endSignIn = await this.servers().signOut(appId);
+		const signedOut = await this.servers().signOut(appId);
 		await this.#scope(async (sql) => {
 			const plugin = await pluginParts(sql, appId);
 			const library = new SkillLibrary(sql, this.#accountId);
@@ -473,7 +473,7 @@ export class AccountConnectors {
 				(presets) => presets.filter((preset) => preset.appId !== appId),
 			);
 		});
-		return { endSignIn };
+		return signedOut;
 	}
 
 	async revokeLeftovers(): Promise<boolean> {

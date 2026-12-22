@@ -32,12 +32,18 @@ test("a server that registers no apps asks for the client ID it issued, then con
 	await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
 	await expect(page.locator("[data-ref=server-health]")).toContainText("Working · ");
 	await page.getByRole("button", { name: "Disconnect" }).click();
-	await expect(
-		page.getByRole("status").filter({ hasText: "remove its access in Team hub's settings" }),
-	).toBeAttached();
-	await page.getByText("Got it", { exact: true }).click();
-	await expect(page.getByText("Got it", { exact: true })).toBeHidden();
-	await expect(page.getByRole("button", { name: "Connect Team hub" }).or(page.getByRole("button", { name: "Connect", exact: true }))).toBeVisible();
+	const stillAllowed = page.getByRole("dialog", { name: "Disconnected here only" });
+	await expect(stillAllowed).toContainText("remove its access in Team hub's settings");
+	await stillAllowed.getByRole("button", { name: "Got it" }).press("Enter");
+	await expect(stillAllowed).toBeHidden();
+	await page.getByRole("button", { name: "Connect", exact: true }).click();
+	await page.getByRole("button", { name: "Connect Team hub" }).click();
+	await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+	await page.getByRole("button", { name: "Remove server" }).click();
+	await page.getByRole("button", { name: "Remove for good" }).click();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog", { name: "Removed here only" })).toBeHidden();
+	await expect(page.getByRole("heading", { name: "Team hub" })).toBeHidden();
 });
 for (const screen of ["catalog", "connector", "skills"])
 	test(`${screen} matches the reference`, async ({ page }) => compareToReference(page, screen));

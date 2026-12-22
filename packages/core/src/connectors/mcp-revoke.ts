@@ -15,7 +15,7 @@ interface Client {
 }
 
 const strings = (value: unknown): string[] | undefined =>
-	Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined;
+	Array.isArray(value) && value.length && value.every((item) => typeof item === "string") ? value : undefined;
 
 function clientOf(state: McpOAuthState, own: Client | undefined): Client | undefined {
 	if (own) return own;

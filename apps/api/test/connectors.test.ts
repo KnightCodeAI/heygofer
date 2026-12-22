@@ -4,6 +4,7 @@ import type { Approval, CatalogEntry } from "@heygofer/protocol";
 import { testServerUrl } from "@heygofer/db/testing";
 import { scopedDatabase } from "@heygofer/db";
 import { NotesStore } from "@heygofer/core/memory";
+import { accountCredentials } from "@heygofer/core/vault";
 import pg from "pg";
 import { OutcomeUnknown } from "@heygofer/core/actions";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -605,32 +606,95 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await expect.poll(() => closedOauth.seen.revoked.map(({ token, authorization }) => [token, authorization])).toEqual([["refresh-1", basic], ["access-1", basic]]);
 	}, 60_000);
 
-	it("disconnects while the sign-in is being renewed, or cannot be read, and leaves nothing of it", async () => {
+	it("keeps a renewal to the sign-in it began for, whatever happens to that one meanwhile", async () => {
 		const { client, accountId } = await accountWithBot(front, "Midway owner");
-		const kept = async (id: string) => (await harness.database.query("SELECT 1 FROM provider_credentials WHERE account_id = $1 AND provider = $2", [accountId, `app:${id}`])).rowCount;
+		const { database, kek } = harness.processes[0]!.composition;
+		const vault = accountCredentials(scopedDatabase(database.pool), kek, accountId);
 		const hub = ((await (await client.post("/api/connections", { name: "Midway hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry).id;
-		const { authorizeUrl } = (await (await client.post(`/api/connections/${hub}`, { skills: false })).json()) as { authorizeUrl: string };
-		await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-r`);
-		oauth.seen.revoked.length = 0;
-		oauth.seen.token = undefined;
-		const renewed = Promise.withResolvers<void>();
-		oauth.expireUntil(renewed.promise);
-		const checking = client.post(`/api/connections/${hub}/check`, {});
-		await expect.poll(() => oauth.seen.token?.get("refresh_token"), { timeout: 10_000 }).toBe("refresh-1");
-		expect(await (await client.delete(`/api/connections/${hub}`)).json()).toEqual({ ok: true });
-		oauth.expireUntil(undefined);
-		renewed.resolve();
-		await checking;
-		await expect.poll(() => oauth.seen.revoked.map(({ token }) => token)).toEqual(["refresh-1", "access-1", "refresh-2", "access-1"]);
-		expect(await kept(hub)).toBe(0);
+		const kept = async () => {
+			const key = ((await vault.read(`app:${hub}`)) as { key: string } | undefined)?.key;
+			return key && (JSON.parse(key) as { oauth: { tokens?: { refresh_token: string } } }).oauth.tokens?.refresh_token;
+		};
+		const signIn = async (as: string) => {
+			oauth.answerRegistration(0, as);
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${hub}`, { skills: false })).json()) as { authorizeUrl: string };
+			await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-r`);
+			expect(await kept()).toBe("refresh-1");
+		};
+		const whileRenewing = async (meanwhile: () => Promise<unknown>) => {
+			oauth.seen.revoked.length = 0;
+			oauth.seen.token = undefined;
+			const renewed = Promise.withResolvers<void>();
+			oauth.expireUntil(renewed.promise);
+			try {
+				const checking = client.post(`/api/connections/${hub}/check`, {});
+				await expect.poll(() => oauth.seen.token?.get("refresh_token"), { timeout: 10_000 }).toBe("refresh-1");
+				oauth.expireUntil(undefined);
+				await meanwhile();
+				renewed.resolve();
+				await checking;
+			} finally {
+				oauth.expireUntil(undefined);
+				renewed.resolve();
+			}
+			return oauth.seen.revoked.map((revoked) => `${revoked.token} of ${revoked.client}`);
+		};
+		try {
+			await signIn("client-1");
+			const siblingRefused = () =>
+				vault.modify(`app:${hub}`, async (current) => {
+					const stored = JSON.parse((current as { key: string }).key) as { oauth: { tokens?: unknown } };
+					delete stored.oauth.tokens;
+					return { type: "api_key", key: JSON.stringify(stored) };
+				});
+			expect(await whileRenewing(siblingRefused)).toEqual([]);
+			expect(await kept()).toBe("refresh-2");
 
+			await client.delete(`/api/connections/${hub}`);
+			await signIn("client-2");
+			const disconnect = async () => expect(await (await client.delete(`/api/connections/${hub}`)).json()).toEqual({ ok: true });
+			expect(await whileRenewing(disconnect)).toEqual(["refresh-1 of client-2", "access-1 of client-2", "refresh-2 of client-2", "access-1 of client-2"]);
+			expect(await kept()).toBeUndefined();
+
+			await signIn("client-3");
+			expect(await whileRenewing(() => disconnect().then(() => signIn("client-4")))).toEqual(["refresh-1 of client-3", "access-1 of client-3", "refresh-2 of client-3", "access-1 of client-3"]);
+			expect(await kept()).toBe("refresh-1");
+		} finally {
+			oauth.answerRegistration(0);
+		}
+	}, 60_000);
+
+	it("disconnects an app whose sign-in cannot be read, takes a new client ID for it, and changes nothing when the database fails", async () => {
+		const { client, accountId } = await accountWithBot(front, "Damaged owner");
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		const kept = async (id: string) => (await query("SELECT 1 FROM provider_credentials WHERE account_id = $1 AND provider = $2", [accountId, `app:${id}`])).rowCount;
+		const damage = () => query("UPDATE provider_credentials SET sealed = 'damaged' WHERE account_id = $1", [accountId]);
 		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		try {
-			const sealed = ((await (await client.post("/api/connections", { name: "Midway key", url: mcp.url, auth: { kind: "token", token: MCP_TEST_TOKEN } })).json()) as CatalogEntry).id;
+			const sealed = ((await (await client.post("/api/connections", { name: "Damaged key", url: mcp.url, auth: { kind: "token", token: MCP_TEST_TOKEN } })).json()) as CatalogEntry).id;
 			expect(await kept(sealed)).toBe(1);
-			await harness.database.query("UPDATE provider_credentials SET sealed = 'damaged' WHERE account_id = $1", [accountId]);
+			await damage();
 			expect(await (await client.delete(`/api/connections/${sealed}`)).json()).toEqual({ ok: true });
 			expect(await kept(sealed)).toBe(0);
+
+			const closed = ((await (await client.post("/api/connections", { name: "Damaged hub", url: `${closedOauth.origin}/mcp`, auth: { kind: "oauth", clientId: "issued-1", clientSecret: "first" } })).json()) as CatalogEntry).id;
+			await damage();
+			const started = (await (await client.post(`/api/connections/${closed}`, { skills: false, client: { id: "issued-2", secret: "second" } })).json()) as { authorizeUrl: string };
+			await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}&code=code-d`);
+			expect(closedOauth.sentSecret()).toBe("second");
+
+			await query("CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+			await query("CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON provider_credentials FOR EACH ROW EXECUTE FUNCTION refuse()");
+			try {
+				expect((await client.delete(`/api/connections/${closed}`)).status).toBe(500);
+			} finally {
+				await query("DROP TRIGGER refuse ON provider_credentials");
+				await query("DROP FUNCTION refuse()");
+			}
+			expect(await kept(closed)).toBe(1);
+			closedOauth.seen.revoked.length = 0;
+			expect(await (await client.delete(`/api/connections/${closed}`)).json()).toEqual({ ok: true });
+			expect(closedOauth.seen.revoked.map(({ token }) => token)).toEqual(["refresh-1", "access-1"]);
 		} finally {
 			logged.mockRestore();
 		}
