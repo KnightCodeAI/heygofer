@@ -297,6 +297,19 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		expect(await credits(computer)).toMatchObject({ credits: 0, reserved: 0 });
 	}, 60_000);
 
+	it("never starts or changes the computer of an account being deleted", async () => {
+		const { accountId: computer } = await account("Leaving", 100);
+		await releaseHold(config, computer, await acquire(computer, "b1"));
+		await harness.database.query("INSERT INTO computer_meta (account_id, computer, key, value) VALUES ($1, $1, 'maintenance_job', $2)", [computer, JSON.stringify({ kind: "reset", running: true })]);
+		await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [computer]);
+		await fakeOf(computer).destroy(computer);
+		const calls = fakeOf(computer).calls.length;
+		await alarm(computer);
+		await expect(acquireComputer(config, computer, "b1", "run")).rejects.toThrow("being deleted");
+		expect(fakeOf(computer).calls.slice(calls)).toEqual([`reconnect:${computer}`]);
+		expect(fakeOf(computer).running).toBe(false);
+	}, 60_000);
+
 	it("stops the computer at the spending limit and keeps chat working", async () => {
 		const { client, accountId: computer, bot } = await account("Limited", unitCost("computer"));
 		await acquire(computer, "b1");

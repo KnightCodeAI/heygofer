@@ -152,11 +152,14 @@ describe.skipIf(!testServerUrl)("account", () => {
 				computer: (computer: string) => machines.get(computer)!,
 				stripe: { secretKey: "sk_test_deletion", apiUrl: `http://127.0.0.1:${(stripe.address() as AddressInfo).port}` },
 			};
-			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("its deletion stopped");
+			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("cannot be revoked without its key; deletion stopped; the computer service did not answer");
 			expect(removed).toEqual(["DELETE /v1/customers/cus_half"]);
 			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
 			machine.destroy = destroy;
-			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("its deletion stopped");
+			await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'slack', $2, true)", [accountId, `ca_refused_${accountId}`]);
+			const refusing = { triggerInstances: async () => [{ id: "ti_1" }], deleteTrigger: async () => false, deleteConnection: async (id: string) => !id.startsWith("ca_refused") } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
+			await expect(finishDeletion({ ...deletion, integration: refusing }, accountId)).rejects.toThrow(`did not remove the event ti_1; Composio did not revoke ca_refused_${accountId}`);
+			expect((await harness.database.query("SELECT app_id FROM integration_accounts WHERE account_id = $1", [accountId])).rows).toEqual([{ app_id: "slack" }]);
 			expect(machine.calls).toContain(`destroy:${accountId}`);
 			const integration = { triggerInstances: async () => [], deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
 			await finishDeletion({ ...deletion, integration }, accountId);
@@ -166,8 +169,16 @@ describe.skipIf(!testServerUrl)("account", () => {
 			await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [old.accountId]);
 			expect((await old.client.get("/api/account")).status).toBe(401);
 			expect(await queued(old.accountId)).toBe(0);
+			await harness.database.query("UPDATE deleted_accounts SET deleted_at = $2 WHERE account_id = $1", [old.accountId, Date.now()]);
+			expect(await sweepDeletions(deletion)).toBe(0);
+			await harness.database.query("UPDATE deleted_accounts SET deleted_at = 1 WHERE account_id = $1", [old.accountId]);
 			expect(await sweepDeletions(deletion)).toBe(1);
 			expect(await queued(old.accountId)).toBe(1);
+			const waits = async (set = "") =>
+				(await harness.database.query(`${set ? `UPDATE graphile_worker._private_jobs SET ${set}` : "SELECT attempts, last_error, run_at > now() + interval '1 hour' AS later FROM graphile_worker._private_jobs"} WHERE key = $1${set ? " RETURNING 1" : ""}`, [`account-delete:${old.accountId}`])).rows;
+			await waits("attempts = 9, last_error = 'Stripe did not answer', run_at = now() + interval '2 hours'");
+			expect(await sweepDeletions(deletion)).toBe(1);
+			expect(await waits()).toEqual([{ attempts: 9, last_error: "Stripe did not answer", later: true }]);
 			await finishDeletion(deletion, old.accountId);
 			expect(await sweepDeletions(deletion)).toBe(0);
 			const { accountId: kept } = await accountWithBot(front, "Kept");

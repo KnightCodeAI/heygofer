@@ -6,6 +6,7 @@ export {
 	closeAccount,
 	unfinishedDeletions,
 	deleteAccountRows,
+	eachOf,
 	type DeletionReport,
 	revokeIntegrations,
 } from "./deletion.ts";

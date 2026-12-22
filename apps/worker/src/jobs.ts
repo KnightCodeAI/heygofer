@@ -115,7 +115,7 @@ export function jobHandlers(
 		"deletion-sweep": async () => {
 			if (!deletion) throw new Error("deletion-sweep needs the deletion configuration");
 			const unfinished = await sweepDeletions(deletion);
-			if (unfinished) console.error(`deletion sweep: ${unfinished} accounts are not deleted yet`);
+			if (unfinished) console.error(`deletion sweep: ${unfinished} accounts closed over an hour ago are not deleted yet`);
 			record.ran("deletion-sweep");
 		},
 		"computer-alarm": async ({ computer }) => {

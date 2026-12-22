@@ -577,7 +577,8 @@ const sessionFor = (routes: Routes, c: Context, accountId: string, client: "web"
 async function servePanel(c: Context, routes: Routes): Promise<Response> {
 	const match = /^\/panel\/([A-Za-z0-9_.-]{20,600})$/.exec(new URL(c.req.url).pathname);
 	const claim = match && c.req.method === "GET" ? await readPanelToken(routes.sessionSecret, match[1]!) : undefined;
-	const body = claim ? await routes.panels.storage.get(panelKey(claim.accountId, claim.resource)) : undefined;
+	const closed = claim && (await routes.database.system("panel: account closed?", (sql) => isDeleted(sql, claim.accountId)));
+	const body = claim && !closed ? await routes.panels.storage.get(panelKey(claim.accountId, claim.resource)) : undefined;
 	if (!body) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain", "cache-control": "no-store" } });
 	const chunks: Uint8Array[] = [];
 	for await (const chunk of body) chunks.push(chunk);

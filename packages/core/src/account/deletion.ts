@@ -99,6 +99,19 @@ const DURABLE_TABLES = [
 	"durable_storages",
 ] as const;
 
+export async function eachOf<T>(items: readonly T[], work: (item: T) => Promise<unknown>): Promise<void> {
+	const failures: unknown[] = [];
+	for (const item of items)
+		try {
+			await work(item);
+		} catch (error) {
+			failures.push(error);
+		}
+	if (failures.length) throw new AggregateError(failures, failures.map(messageOf).join("; "));
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export async function revokeIntegrations(
 	database: Database,
 	provider: IntegrationProvider | undefined,
@@ -111,18 +124,19 @@ export async function revokeIntegrations(
 	);
 	if (rows.length === 0) return 0;
 	if (!provider) throw new Error("Composio connections cannot be revoked without its key; deletion stopped");
-	for (const instance of await provider.triggerInstances(accountId))
-		if (!(await provider.deleteTrigger(instance.id)))
-			throw new Error(`Composio did not remove the event ${instance.id}; deletion stopped`);
-	let revoked = 0;
-	for (const { id } of rows) {
-		if (!(await provider.deleteConnection(id))) throw new Error(`Composio did not revoke ${id}; deletion stopped`);
-		await database.system("delete: integration connection", (sql) =>
-			sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]),
-		);
-		revoked++;
-	}
-	return revoked;
+	const removeEvents = async () =>
+		eachOf(await provider.triggerInstances(accountId), async ({ id }) => {
+			if (!(await provider.deleteTrigger(id))) throw new Error(`Composio did not remove the event ${id}`);
+		});
+	const revokeConnections = () =>
+		eachOf(rows, async ({ id }) => {
+			if (!(await provider.deleteConnection(id))) throw new Error(`Composio did not revoke ${id}`);
+			await database.system("delete: integration connection", (sql) =>
+				sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]),
+			);
+		});
+	await eachOf([removeEvents, revokeConnections], (work) => work());
+	return rows.length;
 }
 
 export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
@@ -138,9 +152,10 @@ export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
 		await sql.query(`DELETE FROM ${table} WHERE account_id = $1`, [accountId]);
 }
 
-export async function unfinishedDeletions(sql: Sql): Promise<string[]> {
+export async function unfinishedDeletions(sql: Sql, before: number): Promise<string[]> {
 	const { rows } = await sql.query<{ account_id: string }>(
-		"SELECT d.account_id FROM deleted_accounts d JOIN accounts a ON a.id = d.account_id",
+		"SELECT d.account_id FROM deleted_accounts d JOIN accounts a ON a.id = d.account_id WHERE d.deleted_at < $1",
+		[before],
 	);
 	return rows.map((row) => row.account_id);
 }
