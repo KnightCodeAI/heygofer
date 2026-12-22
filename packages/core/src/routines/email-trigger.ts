@@ -13,13 +13,14 @@ export function mailEvent(mail: { from: string; raw: string }, botId: string): T
 	const headers = mailHeaders(mail.raw);
 	const subject = headers.get("subject") ?? "(no subject)";
 	const from = addressOf(mail.from);
+	const messageId = headers.get("message-id");
 	const text = mailText(mail.raw.slice(0, 2_000_000)).slice(0, 200_000);
 	return {
 		kind: "email",
 		routeKey: botId,
 		title: `Email from ${from}: ${subject}`.slice(0, 200),
 		text: asOutsideText(`an email from ${from}`, `From: ${from}\nSubject: ${subject}\n\n${text}`),
-		fields: { from, subject },
+		fields: { from, subject, ...(messageId ? { delivery: messageId } : {}) },
 		...(authenticated(headers) ? {} : { unauthenticated: true }),
 	};
 }

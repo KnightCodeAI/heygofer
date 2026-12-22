@@ -426,7 +426,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 			routeKey: `${owner.accountId}:${owner.appId.toLowerCase()}:${delivery.slug}`,
 			title: await connectors.appEventTitle(owner.appId, delivery.slug),
 			text: asOutsideText(owner.appId, readableEvent(delivery.data)),
-			fields: { event: delivery.slug },
+			fields: { event: delivery.slug, delivery: c.req.header("webhook-id") },
 		};
 		await nudgeAppEvent(routes.nudges, owner.accountId, owner.appId.toLowerCase(), `${event.title}: ${readableEvent(delivery.data)}`.slice(0, 3_900)).catch((error: unknown) =>
 			console.error("app event: preparation", error),

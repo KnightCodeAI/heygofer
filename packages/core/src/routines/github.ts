@@ -1,7 +1,7 @@
 import type { Trigger } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { bool, compile, nullable, num, obj, opt, type Static, str } from "@knightcode/schema";
-import { hmacHex, sameSignature } from "../auth/util.ts";
+import { hmacHex, sameSignature, sha256 } from "../auth/util.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 
 const open = { open: true } as const;
@@ -135,7 +135,13 @@ export async function githubDelivery(
 			routeKey: repo.toLowerCase(),
 			title,
 			text: asOutsideText("GitHub", text),
-			fields: { event: name, branch, user, installation: String(payload.installation?.id ?? "") },
+			fields: {
+				event: name,
+				branch,
+				user,
+				installation: String(payload.installation?.id ?? ""),
+				delivery: await sha256(input.raw),
+			},
 		},
 	};
 }
