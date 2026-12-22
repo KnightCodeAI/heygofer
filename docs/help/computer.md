@@ -5,7 +5,8 @@ user with its own browser profile. It wakes when a bot needs it or you open the
 Computer tab. A screen you can see keeps it awake; once no bot is working and
 no screen is in view, it sleeps after ten idle minutes. After two hours awake,
 only a working bot or you in control keep it up. Open tabs and sign-ins come
-back when it wakes.
+back when it wakes. On a server you run yourself, a computer whose work could
+not be saved stays on and tries again every five minutes.
 
 - Computer time is metered in five-minute blocks. At your spending limit the
   computer stops; chat keeps working.

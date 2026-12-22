@@ -27,6 +27,8 @@ import {
 	type MaintenanceKind,
 	type RestorePlan,
 	runMaintenance,
+	SAVE_AGAIN_MS,
+	saveAgainAt,
 	SaveCoordinator,
 	saveWorkspace,
 	setComputerMeta,
@@ -162,6 +164,7 @@ export async function computerAlarm(config: BotComputersConfig, computer: string
 		const decision = await inAccount(config, accountId, async (sql) => {
 			await sql.query("DELETE FROM computer_holds WHERE computer = $1 AND expires_at <= $2", [computer, now]);
 			if ((await computerState(sql, computer)) !== "running") return "none" as const;
+			if ((await saveAgainAt(sql, computer)) > now) return "none" as const;
 			const holds = await holdsOf(sql, computer);
 			const idle =
 				holds.length === 0 && now - Number((await computerMeta(sql, computer, "last_active")) ?? now) >= idleMs;
@@ -680,6 +683,7 @@ async function awake(config: BotComputersConfig, computer: string): Promise<void
 		await setComputerMeta(sql, accountId, computer, "state", "running");
 		await setComputerMeta(sql, accountId, computer, "stopped_reason", undefined);
 		await setComputerMeta(sql, accountId, computer, "awake_since", String(clock(config)));
+		await setComputerMeta(sql, accountId, computer, "save_again_at", undefined);
 	});
 	await changed(config, computer);
 }
@@ -692,6 +696,10 @@ async function sleepComputer(config: BotComputersConfig, computer: string, reaso
 			await saveComputer(config, computer, `sleep:${reason}`);
 		} catch (error) {
 			console.error(`computer ${computer}: save before sleep`, error);
+			if (reason !== "provider")
+				return inAccount(config, accountId, (sql) =>
+					setComputerMeta(sql, accountId, computer, "save_again_at", String(clock(config) + SAVE_AGAIN_MS)),
+				);
 		}
 	await provider.stop(computer);
 	await settleBlock(config, computer);
@@ -846,6 +854,7 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 	const markSaved = () =>
 		setMeta("maintenance_job", JSON.stringify({ kind, running, saved: true } satisfies MaintenanceJob));
 	let steps = Promise.resolve();
+	let stays = kind !== "stop" && running;
 	try {
 		await setMeta("state", "maintenance");
 		await runMaintenance(kind, {
@@ -862,8 +871,10 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 					}
 				: {}),
 			save: async () => {
+				stays = running;
 				await saveComputer(config, computer, `maintenance:${kind}`);
 				await markSaved();
+				stays = kind !== "stop" && running;
 			},
 			restore: async () => fill(config, computer, provider, await coordinatorOf(config, computer).restorePlan()),
 			progress: (step) => {
@@ -879,19 +890,20 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 			await provider
 				.stop(computer)
 				.catch((error: unknown) => console.error(`computer ${computer}: stop after job`, error));
-		if (kind === "stop") await settleBlock(config, computer);
+		const stopped = kind === "stop" && !stays;
+		if (stopped) await settleBlock(config, computer);
 		await inAccount(config, accountId, async (sql) => {
 			await setComputerMeta(sql, accountId, computer, "step", undefined);
 			await setComputerMeta(sql, accountId, computer, "maintenance_job", undefined);
-			await setComputerMeta(sql, accountId, computer, "state", kind !== "stop" && running ? "running" : "stopped");
-			if (kind === "stop") {
+			await setComputerMeta(sql, accountId, computer, "state", stays ? "running" : "stopped");
+			if (stopped) {
 				await sql.query("DELETE FROM computer_holds WHERE computer = $1", [computer]);
 				await setComputerMeta(sql, accountId, computer, "stopped_reason", "stopped");
 				await setComputerMeta(sql, accountId, computer, "awake_since", undefined);
 			}
 		});
-		if (kind === "stop") await revokeScreens(config, computer);
-		if (kind !== "stop" && running) await awake(config, computer);
+		if (stopped) await revokeScreens(config, computer);
+		if (stays) await awake(config, computer);
 		else await changed(config, computer);
 	}
 }

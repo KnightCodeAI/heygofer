@@ -1,6 +1,7 @@
 import type { Sql } from "@heygofer/ports";
 
 export const IDLE_MS = 10 * 60_000;
+export const SAVE_AGAIN_MS = 5 * 60_000;
 export const BLOCK_MS = 5 * 60_000;
 export const HOLD_TTL_MS = 15 * 60_000;
 export const MAX_AWAKE_MS = 2 * 60 * 60_000;
@@ -106,8 +107,11 @@ export async function nextDue(sql: Sql, computer: string, idleMs: number, now: n
 		...(holds.length === 0 ? [Number((await computerMeta(sql, computer, "last_active")) ?? now) + idleMs] : []),
 		...holds.map((hold) => hold.expiresAt),
 	];
-	return Math.min(...times);
+	return Math.max(Math.min(...times), await saveAgainAt(sql, computer));
 }
+
+export const saveAgainAt = async (sql: Sql, computer: string): Promise<number> =>
+	Number((await computerMeta(sql, computer, "save_again_at")) ?? 0);
 
 export async function holdsComputer(sql: Sql, computer: string, botId: string): Promise<boolean> {
 	if ((await computerState(sql, computer)) !== "running") return false;

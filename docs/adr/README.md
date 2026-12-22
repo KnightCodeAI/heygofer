@@ -174,6 +174,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0120. The last step of a purchase needs the owner's confirmation](0120-purchase-last-step-needs-the-owner.md)
 - [0121. When the owner asks for the computer, web_fetch and web_search point there](0121-quick-web-tools-defer-to-the-computer.md)
 - [0122. Computer saves are fenced, numbered generations](0122-save-coordinator-fenced-generations.md)
+- [0246. A computer whose save failed is not removed](0246-unsaved-computer-stays.md)
 - [0123. Saved steps find elements by role and name and never keep secrets](0123-saved-steps-by-role-and-name-without-secrets.md)
 - [0124. Screen step labels name the kind of step and the site, never what was typed](0124-screen-step-labels-never-say-typed-text.md)
 - [0125. Security checks are waited out, never answered](0125-security-checks-waited-out-never-solved.md)

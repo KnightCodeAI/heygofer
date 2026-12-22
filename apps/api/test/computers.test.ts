@@ -20,6 +20,7 @@ import {
 	setComputerControl,
 	openComputerTransport,
 	releaseHold,
+	startMaintenance,
 	wakeRun,
 } from "@heygofer/adapters";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
@@ -32,7 +33,7 @@ import type { Approval, Entry, InboxItem } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import type { Transport } from "@knightcode/env";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import type { Reply } from "./support/fake-model-server.ts";
 
@@ -115,6 +116,34 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		expect((await credits(computer)).spent).toBe(2 * unitCost("computer"));
 		expect((await credits(computer)).reserved).toBe(0);
 		expect(jobs.has(`computer-alarm:${computer}`)).toBe(false);
+	}, 60_000);
+
+	it("keeps a computer on whose work cannot be saved, and puts it to sleep once a save works again", async () => {
+		const { accountId: computer } = await account("Unsaved", 1_000);
+		const down: BotComputersConfig = {
+			...config,
+			storage: Object.assign(Object.create(config.storage), { put: () => Promise.reject(new Error("the storage is down")) }),
+		};
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			fakeOf(computer).files.set("/home/shared/report.md", { owner: "b1", mode: 0o644, data: "unsaved" });
+			now += 11 * MINUTE;
+			await computerAlarm(down, computer);
+			expect(fakeOf(computer).files.has("/home/shared/report.md")).toBe(true);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "running" });
+			expect(jobs.get(`computer-alarm:${computer}`)?.getTime()).toBe(now + 5 * MINUTE);
+			await startMaintenance(config, computer, "stop");
+			await expect(computerAlarm(down, computer)).rejects.toThrow("the storage is down");
+			expect(fakeOf(computer).files.has("/home/shared/report.md")).toBe(true);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "running" });
+		} finally {
+			logged.mockRestore();
+		}
+		now += 5 * MINUTE;
+		await alarm(computer);
+		expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", stoppedReason: "idle" });
+		expect(fakeOf(computer).running).toBe(false);
 	}, 60_000);
 
 	it("after an idle sleep the bot's tabs are open again and still signed in, restored from the save", async () => {

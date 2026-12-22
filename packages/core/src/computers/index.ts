@@ -71,6 +71,8 @@ export {
 	MAX_AWAKE_MS,
 	nextDue,
 	renewHold,
+	SAVE_AGAIN_MS,
+	saveAgainAt,
 	setComputerMeta,
 	type SleepReason,
 } from "./computer-state.ts";
