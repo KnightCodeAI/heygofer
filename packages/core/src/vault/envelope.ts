@@ -4,6 +4,17 @@ const VERSION = "v1";
 const IV_BYTES = 12;
 const encoder = new TextEncoder();
 
+export class Unreadable extends Error {
+	constructor(cause: unknown) {
+		super("a sealed value cannot be opened", { cause });
+		this.name = "Unreadable";
+	}
+}
+
+const unreadable = (cause: unknown): never => {
+	throw new Unreadable(cause);
+};
+
 // TypeScript's library types every Uint8Array's buffer as possibly shared, which Web Crypto refuses; no caller here
 // holds a SharedArrayBuffer, so the bytes are taken as they are.
 const plain = (bytes: Uint8Array) => bytes as Uint8Array<ArrayBuffer>;
@@ -18,10 +29,18 @@ export async function createDataKey(kek: CryptoKey): Promise<{ key: CryptoKey; w
 }
 
 export async function unwrapDataKey(kek: CryptoKey, wrapped: string): Promise<CryptoKey> {
-	return crypto.subtle.unwrapKey("raw", fromBase64url(wrapped), kek, "AES-KW", "AES-GCM", false, [
+	return Promise.resolve(wrapped)
+		.then(fromBase64url)
+		.then((key) => crypto.subtle.unwrapKey("raw", key, kek, "AES-KW", "AES-GCM", false, ["encrypt", "decrypt"]))
+		.catch(unreadable);
+}
+
+export async function rewrapDataKey(from: CryptoKey, to: CryptoKey, wrapped: string): Promise<string> {
+	const key = await crypto.subtle.unwrapKey("raw", fromBase64url(wrapped), from, "AES-KW", "AES-GCM", true, [
 		"encrypt",
 		"decrypt",
 	]);
+	return base64url(new Uint8Array(await crypto.subtle.wrapKey("raw", key, to, "AES-KW")));
 }
 
 export async function seal(key: CryptoKey, plaintext: Uint8Array, aad: string): Promise<string> {
@@ -30,8 +49,11 @@ export async function seal(key: CryptoKey, plaintext: Uint8Array, aad: string): 
 
 export async function open(key: CryptoKey, sealed: string, aad: string): Promise<Uint8Array<ArrayBuffer>> {
 	const [version, body, extra] = sealed.split(".");
-	if (version !== VERSION || !body || extra !== undefined) throw new Error("not a sealed value");
-	return openBytes(key, fromBase64url(body), aad);
+	if (version !== VERSION || !body || extra !== undefined) return unreadable("not a sealed value");
+	return Promise.resolve(body)
+		.then(fromBase64url)
+		.then((bytes) => openBytes(key, bytes, aad))
+		.catch(unreadable);
 }
 
 export async function sealBytes(key: CryptoKey, plaintext: Uint8Array, aad: string): Promise<Uint8Array<ArrayBuffer>> {

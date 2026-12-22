@@ -262,7 +262,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/routines
 
 - [0170. Routines a bot schedules carry no grant, and outside text cannot plant one](0170-bot-routines-carry-no-grant.md)
-- [0171. An email routine fires only on mail that passes SPF or DKIM, by default](0171-email-routines-require-spf-or-dkim.md)
+- [0171. An email routine fires only on mail that is proven to be from its sender, by default](0171-email-routines-require-spf-or-dkim.md)
 - [0172. A GitHub App installation is bound to the account that installed it](0172-github-app-installations-bound.md)
 - [0173. A report carried between routines and bots is fenced as outside text](0173-routine-chains-fence-reports.md)
 - [0174. A routine firing's request id makes firing the same deadline or event twice one input](0174-routine-firing-idempotent.md)
@@ -291,7 +291,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/vault
 
 - [0186. Authenticator keys are stored as login fields and their codes typed server-side](0186-authenticator-codes-filled-server-side.md)
-- [0187. Secrets are sealed with per-record data keys wrapped by one key-encryption key](0187-envelope-encryption.md)
+- [0187. Secrets are sealed with each account's data key, wrapped by one key-encryption key](0187-envelope-encryption.md)
 - [0188. Model provider credentials refresh under a cross-process advisory lock](0188-provider-credential-refresh-lock.md)
 - [0189. Provider sign-ins hand over tokens server-side, never through a browser](0189-provider-sign-ins-never-through-a-browser.md)
 - [0190. A saved secret is forgotten only when a service proves it wrong or the owner asks](0190-saved-secrets-forgotten-only-on-proof.md)

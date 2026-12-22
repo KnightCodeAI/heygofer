@@ -1,7 +1,8 @@
 # HeyGofer as one Compose file for server panels that deploy from a URL (Coolify, Dokploy, Hostinger's Docker Manager
 # and similar): no installer and no .env. On first start the `secrets` service writes every secret install.sh would
 # into the `secrets` volume; later starts reuse them and add any new one. A variable set in the panel wins over the generated value, so set
-# one before the first start or never: a changed database password or ENCRYPTION_KEY breaks an existing install.
+# one before the first start or never: a changed database password breaks an existing install, and a new
+# ENCRYPTION_KEY needs the steps in infra/README.md, "Change the encryption key".
 # Set APP_ORIGIN (the https:// address people open) and OWNER_EMAIL; infra/README.md, "From a server panel", has the rest.
 name: heygofer
 
@@ -23,6 +24,7 @@ x-bots: &bots
     BOTS_DB_RUNTIME_PASSWORD: ${BOTS_DB_RUNTIME_PASSWORD:-}
     SESSION_SECRET: ${SESSION_SECRET:-}
     ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+    PREVIOUS_ENCRYPTION_KEY: ${PREVIOUS_ENCRYPTION_KEY:-}
     APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
     DESKTOP_ORIGIN: ${DESKTOP_ORIGIN:-}
     SIGNUPS: ${SIGNUPS:-closed}
@@ -92,7 +94,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    command: ["node", "-e", "const fs=require('fs'),c=require('crypto'),p='/run/heygofer/secrets.sh',D='$$',Q=String.fromCharCode(34),N=String.fromCharCode(10);const old=fs.existsSync(p)?fs.readFileSync(p,'utf8'):'';const h=(n)=>c.randomBytes(n).toString('hex');const j=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'}),b=(x)=>Buffer.from(x,'base64url');const v={BOTS_DB_OWNER_PASSWORD:h(24),BOTS_DB_RUNTIME_PASSWORD:h(24),SESSION_SECRET:h(32),ENCRYPTION_KEY:c.randomBytes(32).toString('base64'),S3_SECRET_ACCESS_KEY:h(24),COMPUTER_SUPERVISOR_TOKEN:h(24),INBOUND_MAIL_SECRET:h(32),VAPID_PUBLIC_KEY:Buffer.concat([Buffer.from([4]),b(j.x),b(j.y)]).toString('base64url'),VAPID_PRIVATE_KEY:j.d};const line=(k,d)=>'export '+k+'='+Q+D+'{'+k+':-'+d+'}'+Q+N;let s=old;for(const k in v)if(!old.includes('export '+k+'='))s+=line(k,v[k]);if(!old){s+=line('DATABASE_URL','postgres://'+D+'{BOTS_DB_RUNTIME_USER:-bots_runtime}:'+D+'{BOTS_DB_RUNTIME_PASSWORD}@postgres:5432/bots');s+=line('DATABASE_MIGRATION_URL','postgres://'+D+'{BOTS_DB_OWNER_USER:-bots_owner}:'+D+'{BOTS_DB_OWNER_PASSWORD}@postgres:5432/bots');s+=line('SUPERVISOR_TOKEN',D+'COMPUTER_SUPERVISOR_TOKEN')}if(s===old){console.log('Keeping the generated secrets.');process.exit(0)}fs.writeFileSync(p+'.tmp',s,{mode:0o644});fs.renameSync(p+'.tmp',p);console.log('Wrote the secrets. Back up the secrets volume with the database: its ENCRYPTION_KEY unlocks every stored secret.')"]
+    command: ["node", "-e", "const fs=require('fs'),c=require('crypto'),p='/run/heygofer/secrets.sh',D='$$',Q=String.fromCharCode(34),N=String.fromCharCode(10);const old=fs.existsSync(p)?fs.readFileSync(p,'utf8'):'';const h=(n)=>c.randomBytes(n).toString('hex');const j=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'}),b=(x)=>Buffer.from(x,'base64url');const v={BOTS_DB_OWNER_PASSWORD:h(24),BOTS_DB_RUNTIME_PASSWORD:h(24),SESSION_SECRET:h(32),ENCRYPTION_KEY:c.randomBytes(32).toString('base64'),S3_SECRET_ACCESS_KEY:h(24),COMPUTER_SUPERVISOR_TOKEN:h(24),INBOUND_MAIL_SECRET:h(32),VAPID_PUBLIC_KEY:Buffer.concat([Buffer.from([4]),b(j.x),b(j.y)]).toString('base64url'),VAPID_PRIVATE_KEY:j.d};const line=(k,d)=>'export '+k+'='+Q+D+'{'+k+':-'+d+'}'+Q+N;let s=old;for(const k in v)if(!old.includes('export '+k+'='))s+=line(k,v[k]);if(!old){s+=line('DATABASE_URL','postgres://'+D+'{BOTS_DB_RUNTIME_USER:-bots_runtime}:'+D+'{BOTS_DB_RUNTIME_PASSWORD}@postgres:5432/bots');s+=line('DATABASE_MIGRATION_URL','postgres://'+D+'{BOTS_DB_OWNER_USER:-bots_owner}:'+D+'{BOTS_DB_OWNER_PASSWORD}@postgres:5432/bots');s+=line('SUPERVISOR_TOKEN',D+'COMPUTER_SUPERVISOR_TOKEN')}if(s===old){console.log('Keeping the generated secrets.');process.exit(0)}fs.writeFileSync(p+'.tmp',s,{mode:0o644});fs.renameSync(p+'.tmp',p);console.log('Wrote the secrets. Back up the secrets volume with the database: its ENCRYPTION_KEY unlocks every stored secret, unless you set another one in the panel.')"]
     volumes: [secrets:/run/heygofer]
 
   postgres:
