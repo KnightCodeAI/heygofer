@@ -236,7 +236,7 @@ describe.skipIf(!testServerUrl)("fleet", () => {
 
 	it("does not ping the owner for a run another bot started, and still does for their own", async () => {
 		const { client, accountId, bot } = await account("Pinger");
-		await script({ byBot: { Sender: "ok" }, forBot: { Pinger: ["Done for the other bot.", "Done for you."] } });
+		await script({ byBot: { Sender: "ok" }, forBot: { Pinger: ["Done for the \u0000other bot.", "Done for you."] } });
 		const sender = (await (await client.post("/api/bots", { name: "Sender" })).json()) as Bot;
 		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
 		const endpoint = `https://push.example/send/${accountId}`;

@@ -125,11 +125,24 @@ export async function revokeIntegrations(
 	return revoked;
 }
 
-export async function markDeleted(sql: Sql, accountId: string): Promise<void> {
+export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
 	await sql.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, $2) ON CONFLICT DO NOTHING", [
 		accountId,
 		Date.now(),
 	]);
+	await sql.query("UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL", [
+		accountId,
+		Date.now(),
+	]);
+	for (const table of ["shared_pages", "shared_teams", "routine_feeds", "link_codes", "desktop_codes"])
+		await sql.query(`DELETE FROM ${table} WHERE account_id = $1`, [accountId]);
+}
+
+export async function unfinishedDeletions(sql: Sql): Promise<string[]> {
+	const { rows } = await sql.query<{ account_id: string }>(
+		"SELECT d.account_id FROM deleted_accounts d JOIN accounts a ON a.id = d.account_id",
+	);
+	return rows.map((row) => row.account_id);
 }
 
 export async function deleteAccountRows(sql: Sql, accountId: string): Promise<DeletionReport> {

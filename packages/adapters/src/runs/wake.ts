@@ -1,16 +1,19 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import type { Grant } from "@heygofer/protocol";
+import { type Grant, previewLine } from "@heygofer/protocol";
 import {
 	type AgentChange,
 	ConversationBusy,
+	InboxDoc,
+	type ConversationId,
+	type SubmissionId,
 	type InputEntry,
 	LiveDoc,
 	UserEntry,
 	type UserInput,
 } from "@knightcode/durable";
-import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
+import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
-import { addHostEntry, HANDOVER_EVENT, type RoutineRunShown } from "@heygofer/core/threads";
+import { addHostEntry, HANDOVER_EVENT, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
@@ -31,8 +34,9 @@ export type BotInput =
 			entry?: InputEntry;
 			routine?: RoutineStart;
 			handover?: string;
+			typed?: true;
 	  }
-	| { kind: "stop"; requestId: string }
+	| { kind: "stop"; requestId: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -51,6 +55,7 @@ export type BotInput =
 export type RoutineStart = { routineId: string; run: RoutineRunSpec; ownerRequest: string; outside: OutsideSource[] };
 
 export const RECALL_TEXT_MAX = 2000;
+const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 
 export async function wakeRun(
@@ -141,12 +146,25 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const root = await bot.harness.root(context);
 	const paused = await inAccount(pool, bot.accountId, (db) => isPaused(db as Sql, bot.accountId, bot.botId));
 	let taken = 0;
-	for (const row of rows) {
-		const input = JSON.parse(row.input) as BotInput;
+	const held: QueuedWords[] = [];
+	const inputs = rows.map((row) => ({ row, input: JSON.parse(row.input) as BotInput }));
+	const dropped = new Map(
+		inputs.flatMap(({ input }) =>
+			input.kind === "stop" ? (input.queued ?? []).filter(isHeld).map((one) => [one.id, one] as const) : [],
+		),
+	);
+	for (const { row, input } of inputs) {
+		const gone = dropped.get(row.id);
+		if (gone) {
+			held.push(gone);
+			continue;
+		}
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
+			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0));
 			await root.abort(context);
 			await hooks?.stopped?.(bot);
+			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") await root.reset(undefined, context);
 		else if (input.kind === "retry")
@@ -165,11 +183,82 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 			);
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
-		else if (!(await submitInput(pool, bot, input, hooks))) continue;
+		else if (!(await submitInput(pool, bot, input, hooks))) {
+			if (input.typed) held.push({ id: input.requestId, words: typedWords(input.content) ?? "" });
+			continue;
+		}
 		taken++;
 		await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
 	}
 	return taken;
+}
+
+type QueuedWords = { id: string; words: string; submission?: SubmissionId };
+
+const isHeld = (one: QueuedWords) => one.submission === undefined;
+
+async function noteQueued(
+	pool: pg.Pool,
+	bot: RunningBot,
+	rootId: ConversationId,
+	stop: Extract<BotInput, { kind: "stop" }>,
+	held: readonly QueuedWords[],
+): Promise<QueuedWords[]> {
+	const items = (await bot.harness.snapshot(InboxDoc, rootId, context))?.items ?? [];
+	const waiting = items.flatMap((item) => {
+		const sentAs = item.mode === "write" ? undefined : (item.entry?.data as { sentAs?: unknown } | undefined)?.sentAs;
+		if (item.mode === "write" || typeof sentAs !== "string") return [];
+		const words = typedWords(item.content as UserInput);
+		return words === undefined ? [] : [{ id: sentAs, words, submission: item.id }];
+	});
+	const queued = [
+		...new Map([...(stop.queued ?? []), ...waiting, ...held].map((one) => [one.submission ?? one.id, one])).values(),
+	];
+	await inAccount(pool, bot.accountId, async (db) => {
+		await assertLeaseHeld(db, bot.lease);
+		const noted: BotInput = { ...stop, queued };
+		await db.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [JSON.stringify(noted), stop.requestId]);
+	});
+	return queued;
+}
+
+async function neverPlaced(bot: RunningBot, queued: readonly QueuedWords[]): Promise<QueuedWords[]> {
+	const records = await Promise.all(
+		queued.map(async ({ submission }) =>
+			submission === undefined ? undefined : (await bot.harness.submission(submission, context))?.status(context),
+		),
+	);
+	return queued.filter((_, index) => records[index]?.status === "unanswered" && records[index].entry === undefined);
+}
+
+async function sayUnread(
+	pool: pg.Pool,
+	{ accountId, botId, lease }: RunningBot,
+	stopId: string,
+	withdrawn: readonly QueuedWords[],
+	held: readonly QueuedWords[],
+): Promise<void> {
+	const said = await inAccount(pool, accountId, async (db) => {
+		await assertLeaseHeld(db, lease);
+		const { rows } = await db.query<{ id: string }>(
+			"DELETE FROM bot_inputs WHERE bot_id = $1 AND id = ANY($2) RETURNING id",
+			[botId, [stopId, ...held.map((one) => one.id)]],
+		);
+		const gone = new Set(rows.map((row) => row.id));
+		const unread = [...withdrawn, ...held.filter((one) => gone.has(one.id))];
+		if (unread.length === 0 || !gone.has(stopId)) return false;
+		const named = unread.slice(0, UNREAD_NAMED).map((one) => `“${previewLine(one.words, 80) || "a file"}”`);
+		const more = unread.length - named.length;
+		await addHostEntry(db as Sql, accountId, botId, {
+			kind: "event",
+			id: `unread-${stopId}`,
+			text: `Stopped before reading ${new Intl.ListFormat("en").format(more > 0 ? [...named, `${more} more`] : named)}.`,
+			createdAt: Date.now(),
+			unread: unread.map((one) => one.id),
+		});
+		return true;
+	});
+	if (said) await publish(pool, { topic: topics.botCards(botId) });
 }
 
 async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {

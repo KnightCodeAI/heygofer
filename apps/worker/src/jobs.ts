@@ -15,6 +15,9 @@ import {
 	rearmBot,
 	runNudges,
 	sendReply,
+	type DeletionConfig,
+	finishDeletion,
+	sweepDeletions,
 } from "@heygofer/adapters";
 import type { JobHandlers } from "@heygofer/adapters/providers/jobs/graphile";
 import { getAction, isApproved } from "@heygofer/core/actions";
@@ -23,7 +26,7 @@ import { type AccountConnectors, indexPlugins, REVOKE_RETRY_MS } from "@heygofer
 import { isDeleted } from "@heygofer/core/auth";
 import { jobKeys } from "@heygofer/ports";
 
-export const CRONTAB = "17 4 * * * plugin-index";
+export const CRONTAB = "17 4 * * * plugin-index\n41 * * * * deletion-sweep";
 
 export interface JobRecord {
 	ran(name: string): void;
@@ -42,6 +45,7 @@ export function jobHandlers(
 	routines?: BotRoutinesConfig,
 	computers?: BotComputersConfig,
 	nudges?: BotNudgesConfig,
+	deletion?: DeletionConfig,
 ): JobHandlers {
 	return {
 		"no-op": async ({ note }) => {
@@ -58,6 +62,7 @@ export function jobHandlers(
 		"action-delivery": async ({ botId, accountId, actionId }) => {
 			if (!actions) throw new Error("action-delivery needs the actions configuration");
 			if (!(await actions.database.account(accountId, (sql) => isApproved(sql, actionId)))) return;
+			if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
 			const context = gateContext(actions, accountId, botId);
 			const state = await deliverAction(context, actionId);
 			const kind = context.adapterFor((await getActionTool(actions, accountId, actionId)) ?? "")?.kind;
@@ -101,6 +106,17 @@ export function jobHandlers(
 			if (await nudges.database.system("nudges: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("nudges");
 			await runNudges(nudges, accountId, botId);
 			record.ran("nudges");
+		},
+		"account-delete": async ({ accountId }) => {
+			if (!deletion) throw new Error("account-delete needs the deletion configuration");
+			await finishDeletion(deletion, accountId);
+			record.ran("account-delete");
+		},
+		"deletion-sweep": async () => {
+			if (!deletion) throw new Error("deletion-sweep needs the deletion configuration");
+			const unfinished = await sweepDeletions(deletion);
+			if (unfinished) console.error(`deletion sweep: ${unfinished} accounts are not deleted yet`);
+			record.ran("deletion-sweep");
 		},
 		"computer-alarm": async ({ computer }) => {
 			if (!computers) throw new Error("computer-alarm needs the computers");
