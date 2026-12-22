@@ -102,7 +102,14 @@ export async function queueInput(
 		"INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
 		[input.requestId, accountId, botId, JSON.stringify(input)],
 	);
+	if (!("typed" in input && input.typed)) return;
+	await sql.query(
+		"DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2 AND EXISTS (SELECT 1 FROM host_entries WHERE bot_id = $2 AND created_at > $3 AND entry->'unread' ? $1)",
+		[input.requestId, botId, Date.now() - RESENT_WITHIN_MS],
+	);
 }
+
+const RESENT_WITHIN_MS = 7 * 24 * 60 * 60_000;
 
 const takeAll = (pool: pg.Pool, runner: BotRunner, accountId: string, botId: string) =>
 	runner.wake(botId, accountId, (bot) => takeInputs(pool, bot, runner.inputHooks));
@@ -146,19 +153,12 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const root = await bot.harness.root(context);
 	const paused = await inAccount(pool, bot.accountId, (db) => isPaused(db as Sql, bot.accountId, bot.botId));
 	let taken = 0;
-	const held: QueuedWords[] = [];
 	const inputs = rows.map((row) => ({ row, input: JSON.parse(row.input) as BotInput }));
-	const dropped = new Map(
-		inputs.flatMap(({ input }) =>
-			input.kind === "stop" ? (input.queued ?? []).filter(isHeld).map((one) => [one.id, one] as const) : [],
-		),
-	);
-	for (const { row, input } of inputs) {
-		const gone = dropped.get(row.id);
-		if (gone) {
-			held.push(gone);
-			continue;
-		}
+	const tried = paused ? -1 : inputs.findIndex(({ input }) => input.kind === "stop" && input.queued !== undefined);
+	const [before, after] = [inputs.slice(0, Math.max(tried, 0)), inputs.slice(Math.max(tried, 0))];
+	const held = before.flatMap(({ input }) => heldWords(input));
+	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
+	for (const { row, input } of [...after, ...waiting]) {
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
 			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0));
@@ -184,7 +184,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
 		else if (!(await submitInput(pool, bot, input, hooks))) {
-			if (input.typed) held.push({ id: input.requestId, words: typedWords(input.content) ?? "" });
+			held.push(...heldWords(input));
 			continue;
 		}
 		taken++;
@@ -194,6 +194,9 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 }
 
 type QueuedWords = { id: string; words: string; submission?: SubmissionId };
+
+const heldWords = (input: BotInput): QueuedWords[] =>
+	"typed" in input && input.typed ? [{ id: input.requestId, words: typedWords(input.content) ?? "" }] : [];
 
 const isHeld = (one: QueuedWords) => one.submission === undefined;
 
@@ -240,13 +243,17 @@ async function sayUnread(
 ): Promise<void> {
 	const said = await inAccount(pool, accountId, async (db) => {
 		await assertLeaseHeld(db, lease);
-		const { rows } = await db.query<{ id: string }>(
-			"DELETE FROM bot_inputs WHERE bot_id = $1 AND id = ANY($2) RETURNING id",
-			[botId, [stopId, ...held.map((one) => one.id)]],
-		);
-		const gone = new Set(rows.map((row) => row.id));
+		const remove = async (ids: readonly string[]) =>
+			(
+				await db.query<{ id: string }>("DELETE FROM bot_inputs WHERE bot_id = $1 AND id = ANY($2) RETURNING id", [
+					botId,
+					ids,
+				])
+			).rows.map((row) => row.id);
+		if ((await remove([stopId])).length === 0) return false;
+		const gone = new Set(await remove(held.map((one) => one.id)));
 		const unread = [...withdrawn, ...held.filter((one) => gone.has(one.id))];
-		if (unread.length === 0 || !gone.has(stopId)) return false;
+		if (unread.length === 0) return false;
 		const named = unread.slice(0, UNREAD_NAMED).map((one) => `“${previewLine(one.words, 80) || "a file"}”`);
 		const more = unread.length - named.length;
 		await addHostEntry(db as Sql, accountId, botId, {
