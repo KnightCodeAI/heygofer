@@ -12,9 +12,12 @@ const ERRORS = new Map([
 	["email", "GitHub did not share your email address. Try again, or sign in with a code sent to your email."],
 	["profile", "We could not read your profile. Try again."],
 	["signups_closed", "Registration is closed."],
+	["closing", "This account is being deleted, so you can no longer sign in to it."],
 ]);
 
 const UNAVAILABLE = "Sign-in is unavailable right now. Your details are kept; try again in a moment.";
+
+const refusalText = (status: number, otherwise: string) => (status >= 500 ? UNAVAILABLE : status === 409 ? ERRORS.get("closing")! : otherwise);
 
 export type SignInOptions = { github: boolean; google: boolean; mail: boolean; mailDomain?: string };
 
@@ -56,7 +59,7 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 		void submit("verify", async () => {
 			const response = await post("/auth/email/verify", { email: sentTo, code, next: next() });
 			if (!response.ok)
-				return setError(response.status >= 500 ? UNAVAILABLE : "That code is not right, or it expired.");
+				return setError(refusalText(response.status, "That code is not right, or it expired."));
 			const body = (await response.json().catch(() => ({}))) as { next?: string };
 			location.assign(body.next ?? next());
 		});
@@ -80,7 +83,7 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 			if (!credential) return setError("Passkey sign-in was cancelled.");
 			const response = await post("/auth/passkey", passkeyCredentialJson(credential));
 			if (!response.ok)
-				return setError(response.status >= 500 ? UNAVAILABLE : "That passkey does not belong to an account here.");
+				return setError(refusalText(response.status, "That passkey does not belong to an account here."));
 			location.assign(next());
 		});
 	};
