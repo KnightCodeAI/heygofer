@@ -3,7 +3,7 @@ import "./app.css";
 import { BotsApp, Button, type DesktopHost } from "@heygofer/ui";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { host, signInToBots, useBotsState } from "./backend.ts";
+import { host, signInToBots, signOutOfBots, useBotsState } from "./backend.ts";
 
 const desktop: DesktopHost = {
 	connectProvider: async (provider, ask) => {
@@ -26,6 +26,7 @@ const desktop: DesktopHost = {
 		enabled: async () => (await host().call("bots/computer", {})).enabled,
 		set: async (enabled) => (await host().call("bots/setComputer", { enabled })).enabled,
 	},
+	signOut: signOutOfBots,
 	openOnWeb: (path) =>
 		void host()
 			.call("bots/status", {})
@@ -57,9 +58,13 @@ function App() {
 	return (
 		<main className="desktop-signin">
 			<h1>Sign in to HeyGofer</h1>
-			<p>Your browser opens to sign in; the app signs in once you have.</p>
-			<Button variant="primary" disabled={waiting} onClick={() => void signIn()}>
-				{waiting ? "Waiting for the browser…" : "Sign in"}
+			<p>
+				{waiting
+					? "Sign in on the page that opened in your browser; the app signs in once you have."
+					: "Your browser opens to sign in; the app signs in once you have."}
+			</p>
+			<Button variant="primary" onClick={() => void signIn()}>
+				{waiting ? "Open the browser again" : "Sign in"}
 			</Button>
 			{error && <p role="alert">{error}</p>}
 		</main>

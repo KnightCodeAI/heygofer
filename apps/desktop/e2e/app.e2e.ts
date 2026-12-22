@@ -1,17 +1,84 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createFakeBackend, defaultSeed } from "@heygofer/protocol";
 import { _electron as electron, type ElectronApplication, expect, test } from "@playwright/test";
 
 // No trailing separator: on Windows `...\"` would escape the closing quote of the argument.
 const appDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const profiles: string[] = [];
 let running: ElectronApplication | undefined;
+let serving: Server | undefined;
 
-async function launch(env: Record<string, string>): Promise<ElectronApplication> {
+async function serve(): Promise<{ origin: string; heard: string[] }> {
+	const seed = defaultSeed();
+	const fake = createFakeBackend(seed);
+	const heard: string[] = [];
+	const answer = (path: string, init: RequestInit): Promise<Response> | Response => {
+		if (path === "/healthz" || path === "/auth/sign-out") return Response.json({ ok: true });
+		if (path === "/auth/desktop/exchange") return Response.json({ token: "desktop-session", accountId: seed.account.id });
+		if (path === "/api/tickets") return Response.json({ ticket: "ticket", expiresAt: Date.now() + 600_000 });
+		return fake.fetch(`https://bots.example${path}`, init);
+	};
+	const server = createServer(async (request, response) => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of request) chunks.push(chunk as Buffer);
+		const path = request.url ?? "/";
+		if (path === "/auth/sign-out") await new Promise((resolve) => setTimeout(resolve, 500));
+		if (response.destroyed) return;
+		if (path.startsWith("/auth/")) heard.push(`${path} ${request.headers.authorization}`);
+		const cors = {
+			"access-control-allow-origin": "*",
+			"access-control-allow-headers": "authorization, content-type",
+			"access-control-allow-methods": "*",
+		};
+		if (request.method === "OPTIONS") return void response.writeHead(204, cors).end();
+		const answered = await answer(path, {
+			method: request.method!,
+			headers: { "content-type": request.headers["content-type"] ?? "application/json" },
+			...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+		});
+		response.writeHead(answered.status, { ...Object.fromEntries(answered.headers), ...cors });
+		response.end(Buffer.from(await answered.arrayBuffer()));
+	});
+	serving = server;
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, heard };
+}
+
+async function signInThroughBrowser(app: ElectronApplication): Promise<string[]> {
+	const page = await app.firstWindow();
+	await app.evaluate(({ shell, safeStorage }) => {
+		const opened: string[] = [];
+		(globalThis as unknown as { opened: string[] }).opened = opened;
+		shell.openExternal = async (url: string) => void opened.push(url);
+		if (process.platform === "linux") safeStorage.setUsePlainTextEncryption(true);
+	});
+	const opened = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await page.getByRole("button", { name: "Open the browser again" }).click();
+	await expect.poll(async () => (await opened()).length).toBe(2);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	const urls = await opened();
+	const state = new URL(urls[0]!).searchParams.get("state");
+	await app.evaluate(({ app: main }, url) => void main.emit("second-instance", {}, [url]), `heygofer://signin?code=good&state=${state}`);
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+	return urls;
+}
+
+const chooseFromMenu = (app: ElectronApplication, label: string) =>
+	app.evaluate(({ Menu }, wanted) => {
+		const account = Menu.getApplicationMenu()?.items.find((item) => item.label === "Account");
+		account?.submenu?.items.find((item) => item.label === wanted)?.click();
+	}, label);
+
+async function launch(env: Record<string, string>, server?: string): Promise<ElectronApplication> {
 	const profile = mkdtempSync(join(tmpdir(), "bots-desktop-"));
 	profiles.push(profile);
+	if (server) writeFileSync(join(profile, "server"), server);
 	running = await electron.launch({ args: [appDir], env: { ...process.env, BOTS_DESKTOP_USER_DATA: profile, ...env } });
 	return running;
 }
@@ -19,6 +86,9 @@ async function launch(env: Record<string, string>): Promise<ElectronApplication>
 test.afterEach(async () => {
 	await running?.close();
 	running = undefined;
+	serving?.closeAllConnections();
+	serving?.close();
+	serving = undefined;
 	for (const profile of profiles.splice(0)) rmSync(profile, { recursive: true, force: true });
 });
 
@@ -57,6 +127,54 @@ test("offers the browser sign-in when signed out, and its sandbox reaches only t
 	expect(sandbox.refused).toContain("Unknown host method");
 	expect(sandbox.status).toEqual({ signedIn: false, origin: "http://127.0.0.1:9" });
 	expect(sandbox.scope).toContain("Unknown ticket scope");
+});
+
+test("signs in with the first of two browser tabs, and signs out on the server from Settings and from the menu", async () => {
+	const { origin, heard } = await serve();
+	const app = await launch({ HEYGOFER_ORIGIN: origin });
+	const page = await app.firstWindow();
+	const urls = await signInThroughBrowser(app);
+	expect(urls[1]).toBe(urls[0]);
+	await page.keyboard.press("Control+k");
+	await page.keyboard.type("Settings: General");
+	await page.keyboard.press("Enter");
+	await page.getByRole("button", { name: "Sign out", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+	await page.screenshot({ path: join(appDir, "test-results", "signed-out.png") });
+	const exchange = "/auth/desktop/exchange undefined";
+	const signedOut = "/auth/sign-out Bearer desktop-session";
+	expect(heard).toEqual([exchange, signedOut]);
+	await signInThroughBrowser(app);
+	await chooseFromMenu(app, "Sign out");
+	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+	expect(heard).toEqual([exchange, signedOut, exchange, signedOut]);
+});
+
+test("changing the server ends the session on the one it leaves", async () => {
+	const { origin, heard } = await serve();
+	const app = await launch({}, origin);
+	await signInThroughBrowser(app);
+	const closed = app.waitForEvent("close");
+	await app.evaluate(({ app: main }) => void (main.relaunch = () => undefined));
+	const asking = app.waitForEvent("window");
+	await chooseFromMenu(app, "Change server…");
+	await asking;
+	await app.evaluate(({ BrowserWindow }) => {
+		const dialog = BrowserWindow.getAllWindows().find((window) => window.getParentWindow());
+		dialog?.webContents.emit("will-navigate", { preventDefault: () => undefined }, "https://choose-server.invalid/?use=hosted");
+	});
+	await closed;
+	running = undefined;
+	expect(heard.at(-1)).toBe("/auth/sign-out Bearer desktop-session");
+});
+
+test("signs out of the in-memory backend and back in", async () => {
+	const app = await launch({ HEYGOFER_FAKE: "1" });
+	const page = await app.firstWindow();
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+	await chooseFromMenu(app, "Sign out");
+	await page.getByRole("button", { name: "Sign in", exact: true }).click();
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 });
 
 test("sends passkey steps to the browser instead of asking the window, whose origin no passkey belongs to", async () => {

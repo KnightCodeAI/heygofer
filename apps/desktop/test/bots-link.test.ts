@@ -301,8 +301,162 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 		authorization: "Bearer desktop-session",
 		body: JSON.stringify({ scope: "api" }),
 	});
-	bots.signOut();
+	const signingOut = bots.signOut();
 	expect(bots.status().signedIn).toBe(false);
+	await signingOut;
+	expect(calls.at(-1)).toMatchObject({
+		url: expect.stringMatching(/\/auth\/sign-out$/),
+		authorization: "Bearer desktop-session",
+	});
+
+	const deaf = new DesktopBots({
+		dir: root,
+		keychain,
+		openExternal: () => Promise.reject(new Error("no browser")),
+		showCode: () => undefined,
+		fetch: fakeFetch,
+	});
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		await expect(deaf.signIn()).rejects.toThrow("Your browser could not be opened.");
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+async function signedOutApp(answer: (url: string) => Response | Promise<Response>) {
+	const { DesktopBots } = await import("../src/main/desktop-bots.ts");
+	dir = mkdtempSync(join(tmpdir(), "kc-bots-desktop-"));
+	const states: string[] = [];
+	const calls: string[] = [];
+	const bots = new DesktopBots({
+		dir,
+		keychain: { isEncryptionAvailable: () => true, encryptString: Buffer.from, decryptString: String } as never,
+		openExternal: async (url) => void states.push(new URL(url).searchParams.get("state") ?? url),
+		showCode: () => undefined,
+		fetch: (async (url: string | URL, init: RequestInit) => {
+			calls.push(`${new URL(String(url)).pathname} ${new Headers(init.headers).get("authorization")}`);
+			return answer(new URL(String(url)).pathname);
+		}) as never,
+	});
+	const link = (code: string) => bots.complete(`heygofer://signin?code=${code}&state=${states[0]}`);
+	return { bots, states, calls, link };
+}
+
+const exchanged = (token: string, accountId: string) => Response.json({ token, accountId });
+
+test("opening the browser again keeps the sign-in begun in the first tab", async () => {
+	const { bots, states, calls, link } = await signedOutApp(() => exchanged("one", "acc-1"));
+	const first = bots.signIn();
+	const second = bots.signIn();
+	expect(states).toHaveLength(2);
+	expect(new Set(states).size).toBe(1);
+	await Promise.all([link("from-the-first-tab"), link("from-the-second-tab")]);
+	expect(await Promise.all([first, second])).toMatchObject([{ accountId: "acc-1" }, { accountId: "acc-1" }]);
+	expect(calls).toEqual(["/auth/desktop/exchange null"]);
+	expect(await bots.signIn()).toMatchObject({ signedIn: true });
+	expect(states).toHaveLength(2);
+});
+
+test("signing out while the sign-in is being finished ends the session it would have opened", async () => {
+	const answer = Promise.withResolvers<Response>();
+	const { bots, calls, link } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? answer.promise : Response.json({ ok: true }),
+	);
+	const signedIn = bots.signIn();
+	const finishing = link("good");
+	await Promise.all([expect(signedIn).rejects.toThrow("You signed out"), bots.signOut()]);
+	answer.resolve(exchanged("late", "acc-1"));
+	await finishing;
+	expect(bots.status().signedIn).toBe(false);
+	expect(calls).toEqual(["/auth/desktop/exchange null", "/auth/sign-out Bearer late"]);
+});
+
+test("a provider sign-in left open at sign-out never reaches the next account", async () => {
+	let account = "acc-1";
+	const { bots, calls, link } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged(account, account) : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signedIn = bots.signIn();
+	await link("good");
+	await signedIn;
+	await bots.connectProvider("github-copilot");
+	const ended = expect(bots.providerEnded("github-copilot")).rejects.toThrow("You signed out");
+	await Promise.all([ended, bots.signOut()]);
+	account = "acc-2";
+	expect(calls.filter((call) => call.startsWith("/api/"))).toEqual([]);
+	await expect(bots.answerProvider("github-copilot", "")).rejects.toThrow("not waiting for an answer");
+});
+
+test("a session ended on the server leaves as a sign-out does, and a late answer for an old one changes nothing", async () => {
+	let status = 200;
+	const { bots, link } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({}, { status }),
+	);
+	const signedIn = bots.signIn();
+	await link("good");
+	await signedIn;
+	writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ enabled: true }));
+	const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+	expect(computer.enabled).toBe(true);
+	status = 401;
+	const late = bots.ticket("api");
+	writeFileSync(join(dir!, "bots-session"), "two");
+	await expect(late).rejects.toThrow("The HeyGofer session ended");
+	expect(bots.status().signedIn).toBe(true);
+	expect(computer.enabled).toBe(true);
+	await expect(bots.ticket("api")).rejects.toThrow("The HeyGofer session ended");
+	expect(bots.status().signedIn).toBe(false);
+	expect(computer.enabled).toBe(false);
+});
+
+test("access turned off while the link opens, or while the owner is asked, stays off", async () => {
+	let settings = { enabled: true };
+	const opening = Promise.withResolvers<{ close(): void }>();
+	const confirmed = Promise.withResolvers<boolean>();
+	const close = vi.fn();
+	const link = new ComputerLink({
+		settings: { read: () => settings, write: (next) => void (settings = next) },
+		confirm: () => confirmed.promise,
+		open: () => opening.promise,
+	});
+	const started = link.start();
+	link.disable();
+	opening.resolve({ close });
+	await started;
+	expect(close).toHaveBeenCalledOnce();
+	const turnedOn = link.enable();
+	link.disable();
+	confirmed.resolve(true);
+	expect(await turnedOn).toBe(false);
+	expect(link.enabled).toBe(false);
+});
+
+test("a command allowed after the link closed does not run, and its Allow is not kept", async () => {
+	const answer = Promise.withResolvers<"allow-on-this-computer">();
+	const listeners: Record<string, (event: { data: unknown }) => void> = {};
+	const policy = new LocalComputerPolicy();
+	const run = vi.fn(async () => ({ output: "", exitCode: 0 }));
+	const link = await connectComputerLink({
+		origin: "https://bots.example",
+		accountId: "a1",
+		ticket: async () => "tk",
+		policy,
+		ask: () => answer.promise,
+		run,
+		socket: () => ({
+			send: () => {},
+			close: () => {},
+			addEventListener: (type: string, listener: (event: { data: unknown }) => void) => void (listeners[type] = listener),
+		}),
+	});
+	const command = { id: "x1", botId: "b1", session: "s1" };
+	listeners.message!({ data: JSON.stringify({ kind: "exec", ...command, command: "ls" }) });
+	link.close();
+	answer.resolve("allow-on-this-computer");
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(run).not.toHaveBeenCalled();
+	expect(policy.decide(command)).toBe("ask");
 });
 
 test("the computer link signs in with a socket ticket, asks once per session, then runs commands in the shell", async () => {

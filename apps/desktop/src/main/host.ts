@@ -19,7 +19,7 @@ export async function handleHost(method: unknown, params: unknown, { bots, compu
 		case "bots/signIn":
 			return bots.signIn();
 		case "bots/signOut":
-			bots.signOut();
+			await bots.signOut();
 			return {};
 		case "bots/ticket": {
 			const scope = input.scope as TicketScope;

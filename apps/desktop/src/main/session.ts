@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+const SIGN_OUT_WAIT_MS = 5_000;
+
 export interface Keychain {
 	isEncryptionAvailable(): boolean;
 	encryptString(text: string): Buffer;
@@ -12,12 +14,20 @@ export class BotsSession {
 	readonly #keychain: Keychain;
 	readonly #origin: string;
 	readonly #fetch: typeof fetch;
+	readonly #ended: (() => void) | undefined;
 
-	constructor(input: { path: string; keychain: Keychain; origin?: string; fetch?: typeof fetch }) {
+	constructor(input: {
+		path: string;
+		keychain: Keychain;
+		origin?: string;
+		fetch?: typeof fetch;
+		ended?: () => void;
+	}) {
 		this.#path = input.path;
 		this.#keychain = input.keychain;
 		this.#origin = input.origin ?? "https://bots.knightcode.dev";
 		this.#fetch = input.fetch ?? fetch;
+		this.#ended = input.ended;
 	}
 
 	save(token: string): void {
@@ -44,6 +54,24 @@ export class BotsSession {
 		rmSync(this.#path, { force: true });
 	}
 
+	async end(): Promise<void> {
+		const token = this.#token();
+		this.signOut();
+		if (token) await this.revoke(token);
+	}
+
+	async revoke(token: string): Promise<void> {
+		await this.#fetch(`${this.#origin}/auth/sign-out`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(SIGN_OUT_WAIT_MS),
+		})
+			.then((response) => {
+				if (!response.ok) throw new Error(`HeyGofer answered ${response.status}`);
+			})
+			.catch((error: unknown) => console.error("sign-out: the session was not ended on the server", error));
+	}
+
 	async ticket(scope: "socket" | "screen" | "api"): Promise<{ ticket: string; expiresAt: number }> {
 		const token = this.#token();
 		if (!token) throw new Error("Not signed in to HeyGofer.");
@@ -53,7 +81,10 @@ export class BotsSession {
 			body: JSON.stringify({ scope }),
 		});
 		if (response.status === 401) {
-			this.signOut();
+			if (this.#token() === token) {
+				this.signOut();
+				this.#ended?.();
+			}
 			throw new Error("The HeyGofer session ended; sign in again.");
 		}
 		if (!response.ok) throw new Error(`HeyGofer answered ${response.status}`);

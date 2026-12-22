@@ -128,7 +128,9 @@ export async function handleScreen(
 	frame: ScreenFrame,
 	policy: LocalComputerPolicy,
 	deps: ScreenDeps,
+	signal?: AbortSignal,
 ): Promise<ScreenResult> {
+	const cut: ScreenResult = { ok: false, error: "The link to this computer closed." };
 	const failed = (error: unknown): ScreenResult => ({
 		ok: false,
 		error: error instanceof Error ? error.message : String(error),
@@ -142,6 +144,7 @@ export async function handleScreen(
 	if (policy.decide(frame) === "ask") {
 		const answer = await deps.ask(frame);
 		if (answer === "deny") return { ok: false, error: "The owner declined letting this bot use their screen." };
+		if (signal?.aborted) return cut;
 		policy.allow({ ...frame, onThisComputer: answer === "allow-on-this-computer" });
 	}
 	const problem = await deps.ready(steps.length > 0);
@@ -154,11 +157,13 @@ export async function handleScreen(
 	const driver = deps.driver();
 	try {
 		for (const step of steps) {
+			if (signal?.aborted) return cut;
 			const stopped = await act(driver, step, onScreen, frame.keptOut, sleep);
 			if (stopped) return { ok: false, error: stopped };
 			await sleep(80);
 		}
 		if (steps.length > 0) await sleep(300);
+		if (signal?.aborted) return cut;
 		const shot = await deps.capture(Math.round(display.width * scale), Math.round(display.height * scale));
 		const tree = await controls(driver, display, scale, frame.keptOut).catch(() => undefined);
 		return {

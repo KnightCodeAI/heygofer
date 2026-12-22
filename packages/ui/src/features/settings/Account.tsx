@@ -60,6 +60,7 @@ export function Account() {
 	const [name, setName] = useDerivedState(account?.name ?? "");
 	const [theme, setTheme] = useState<ThemePreference>(getThemePreference);
 	const [deleting, setDeleting] = useState(false);
+	const [leaving, setLeaving] = useState(false);
 	const web = usePlatform() === "web";
 	const desktop = useDesktopHost();
 	const onWeb = (step: string) => {
@@ -91,6 +92,19 @@ export function Account() {
 		} catch (cause) {
 			toast({
 				text: "Your data could not be exported",
+				detail: cause instanceof Error ? cause.message : undefined,
+				tone: "error",
+			});
+		}
+	};
+	const leave = async () => {
+		setLeaving(true);
+		try {
+			await (desktop ? desktop.signOut() : signOut());
+		} catch (cause) {
+			setLeaving(false);
+			toast({
+				text: "You could not be signed out",
 				detail: cause instanceof Error ? cause.message : undefined,
 				tone: "error",
 			});
@@ -189,9 +203,9 @@ export function Account() {
 									if (file) void importData(file);
 								}}
 							/>
-							{web && (
-								<Button variant="secondary" onClick={() => void signOut()}>
-									Sign out
+							{(web || desktop) && (
+								<Button variant="secondary" disabled={leaving} onClick={() => void leave()}>
+									{leaving ? "Signing out…" : "Sign out"}
 								</Button>
 							)}
 						</div>
