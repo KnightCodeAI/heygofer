@@ -29,5 +29,7 @@ it("pages from an offset and says where to read on", () => {
 
 it("reads logs, CSV and JSON as text, and not a PDF", () => {
 	for (const mime of ["text/plain", "text/csv", "application/json", "text/x-log"]) expect(isTextFile(mime)).toBe(true);
-	expect(isTextFile("application/pdf")).toBe(false);
+	const office = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+	for (const mime of ["application/pdf", office]) expect(isTextFile(mime)).toBe(false);
+	for (const mime of ["application/atom+xml", "application/xml"]) expect(isTextFile(mime)).toBe(true);
 });

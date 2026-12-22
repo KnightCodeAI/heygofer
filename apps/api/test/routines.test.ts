@@ -684,13 +684,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const raw = [
 			"Subject: =?UTF-8?Q?R=C3=A9union_?= =?UTF-8?B?8J+OiQA=?=",
 			"Message-ID: <nul@example.com>",
-			"Authentication-Results: mx.example; spf=pass smtp.mailfrom=example.com",
+			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com",
+			"From: Jo <jo@example.com>",
 			"Content-Type: text/html; charset=utf-8",
 			"Content-Transfer-Encoding: quoted-printable",
 			"",
 			"<p>At nine=00 sharp &#99999999;</p>",
 		].join("\r\n");
-		for (const base of [front, other]) expect((await postMail(base, MAIL_SECRET, { from: "jo@example.com", to: address, raw })).status).toBe(200);
+		for (const base of [front, other]) expect((await postMail(base, MAIL_SECRET, { from: "jo\u0000@example.com", to: address, raw })).status).toBe(200);
 		expect((await harness.database.query("SELECT subject, text FROM bot_mail WHERE account_id = $1", [accountId])).rows).toEqual([{ subject: "Réunion 🎉", text: "At nine sharp &#99999999;" }]);
 		expect((await runsOf(client, routine.id)).map((run) => run.title)).toEqual(["Email from jo@example.com: Réunion 🎉"]);
 	}, 60_000);
