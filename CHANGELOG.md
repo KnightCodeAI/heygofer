@@ -17,6 +17,9 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   stored secret and file failed to open. If yours was changed at some time, set the key from before as
   `PREVIOUS_ENCRYPTION_KEY`.
 
+- The desktop app signs out, from Account > Sign out or Settings, and ends its session on the server when it does. A
+  server older than this release ignores that and keeps the session: end it there under Signed-in devices.
+
 ### Security
 
 - An app connected through Composio counts only when the sign-in is finished in a browser signed in to the account that

@@ -39,13 +39,13 @@ export async function handleExec(
 	frame: { id: string; botId: string; session: string; command: string },
 	policy: LocalComputerPolicy,
 	deps: {
-		ask(input: { botId: string; command: string }): Promise<ExecAnswer>;
+		ask(input: { botId: string; command: string }, signal?: AbortSignal): Promise<ExecAnswer>;
 		run(command: string): Promise<{ output: string; exitCode: number }>;
 	},
 	signal?: AbortSignal,
 ): Promise<LinkFrame> {
 	if (policy.decide(frame) === "ask") {
-		const answer = await deps.ask(frame);
+		const answer = await deps.ask(frame, signal);
 		if (answer === "deny" || signal?.aborted) return { kind: "exec-result", id: frame.id, refused: true };
 		policy.allow({ ...frame, onThisComputer: answer === "allow-on-this-computer" });
 	}
@@ -74,7 +74,8 @@ export interface LinkSettings {
 
 export interface LinkDeps {
 	settings: { read(): LinkSettings; write(settings: LinkSettings): void };
-	confirm(message: string): Promise<boolean>;
+	account(): string | undefined;
+	confirm(message: string, signal: AbortSignal): Promise<boolean>;
 	open(dropped: () => void): Promise<{ close(): void }>;
 	retryMs?: number;
 }
@@ -83,6 +84,7 @@ export class ComputerLink {
 	readonly #deps: LinkDeps;
 	#socket: { close(): void } | undefined;
 	#turn = 0;
+	#asking = new AbortController();
 
 	constructor(deps: LinkDeps) {
 		this.#deps = deps;
@@ -93,32 +95,44 @@ export class ComputerLink {
 	}
 
 	async enable(): Promise<boolean> {
-		const turn = this.#turn;
-		if (!(await this.#deps.confirm(ACCESS_WARNING)) || turn !== this.#turn) return false;
+		if (!this.#deps.account()) throw new Error("Sign in to HeyGofer first.");
+		const { signal } = this.#asking;
+		const allowed = await this.#deps.confirm(ACCESS_WARNING, signal);
+		if (!allowed || signal.aborted || this.enabled) return this.enabled;
 		this.#deps.settings.write({ enabled: true });
-		await this.#open();
-		return true;
+		await this.#open().catch((error: unknown) => {
+			if (!this.enabled) throw error;
+			console.error("computer link: not connected yet", error);
+		});
+		return this.enabled;
 	}
 
 	async #open(): Promise<void> {
 		const turn = this.#turn;
-		const socket = await this.#deps.open(() => {
-			if (this.#socket !== socket) return;
-			this.#socket = undefined;
-			this.#again();
-		});
+		const socket = await this.#deps
+			.open(() => {
+				if (this.#socket !== socket) return;
+				this.#socket = undefined;
+				this.#again(turn);
+			})
+			.catch((error: unknown) => {
+				this.#again(turn);
+				throw error;
+			});
 		if (turn !== this.#turn) return socket.close();
 		this.#socket = socket;
 	}
 
-	#again(turn = this.#turn): void {
+	#again(turn: number): void {
 		setTimeout(() => {
-			if (turn === this.#turn && this.enabled && !this.#socket) this.#open().catch(() => this.#again(turn));
+			if (turn === this.#turn && this.enabled && !this.#socket) this.#open().catch(() => undefined);
 		}, this.#deps.retryMs ?? 10_000).unref?.();
 	}
 
 	disable(): void {
 		this.#turn++;
+		this.#asking.abort();
+		this.#asking = new AbortController();
 		this.#deps.settings.write({ enabled: false });
 		this.#socket?.close();
 		this.#socket = undefined;
@@ -141,7 +155,7 @@ export async function connectComputerLink(input: {
 	accountId: string;
 	ticket(): Promise<string>;
 	policy: LocalComputerPolicy;
-	ask(input: { botId: string; command: string }): Promise<ExecAnswer>;
+	ask(input: { botId: string; command: string }, signal?: AbortSignal): Promise<ExecAnswer>;
 	run(command: string): Promise<{ output: string; exitCode: number }>;
 	socket?: (url: string) => LinkSocket;
 	egress?: { policy(): Promise<EgressPolicy>; localAddress?: string };
