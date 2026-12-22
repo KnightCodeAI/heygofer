@@ -11,6 +11,15 @@ const mail = (subject: string, body: string) =>
 		"bot_1",
 	);
 
+it("names an email by its Message-ID, so one sent twice with the same words is two events", () => {
+	const sent = (id: string) =>
+		mailEvent(
+			{ from: "a@b.test", raw: `From: a@b.test\r\nSubject: Hi\r\n${id ? `Message-ID: ${id}\r\n` : ""}\r\nHi` },
+			"bot_1",
+		).fields.delivery;
+	expect([sent("<1@b.test>"), sent("<2@b.test>"), sent("")]).toEqual(["<1@b.test>", "<2@b.test>", undefined]);
+});
+
 describe("trigger words", () => {
 	it("starts on an email that mentions one of the words, in the subject or the body, any case", () => {
 		const words = routine([{ kind: "email", allowUnauthenticated: true, words: ["invoice", "Overdue"] }]);

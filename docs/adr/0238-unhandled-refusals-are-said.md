@@ -18,7 +18,8 @@ a room rule looked saved and was gone on the next load.
 - A 401 is said as "You are signed out", with a button that loads the sign-in page. Loading it empties the message
   boxes, so the notice says so when one holds something. Another refusal while the live connection is signed out, or
   within 20 seconds of a 401, adds its reason to that notice and does not replace it: the connection can outlive the
-  session, and the notice itself stays for 9 seconds.
+  session by about 30 seconds (the server then closes it with 4401), and the notice itself stays for 9 seconds. The
+  chats already loaded stay on the page until it is reloaded.
 - The live connection (`packages/ui/src/client/socket.ts`) stops at a 401. It tries once more when something is sent or
   the tab is used again, so a tab goes on after a sign-in in another one. Messages and answers wait for that; a Stop or
   Retry does not, since it could reach a later run, and the notice says when a Stop did not go through.

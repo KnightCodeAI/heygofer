@@ -1,6 +1,7 @@
 import { defineTool } from "@knightcode/durable";
 import { obj, str } from "@knightcode/schema";
 import { type FetchPolicy, guardedFetch } from "./guarded-fetch.ts";
+import { decodeEntities, htmlToText } from "./html-text.ts";
 
 export interface WebAccess {
 	transport?: FetchPolicy["fetch"];
@@ -21,29 +22,6 @@ const MAX_TEXT = 20_000;
 const TIMEOUT_MS = 15_000;
 const USER_AGENT = "HeyGofer/1.0 (+https://bots.knightcode.dev)";
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-export const decodeEntities = (text: string) =>
-	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) =>
-		code[0] === "#"
-			? String.fromCodePoint(
-					code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1)),
-				)
-			: (ENTITIES[code.toLowerCase()] ?? whole),
-	);
-
-export function htmlToText(html: string): string {
-	return decodeEntities(
-		html
-			.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-			.replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, "")
-			.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, "\n")
-			.replace(/<[^>]+>/g, ""),
-	)
-		.replace(/[ \t]+/g, " ")
-		.replace(/\n\s*\n\s*/g, "\n\n")
-		.trim();
-}
-
 export function decodeBody(bytes: Uint8Array, contentType: string): string {
 	const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
 	const label =
@@ -61,7 +39,7 @@ export function clip(text: string, max: number): string {
 	return `${text.slice(0, end)}\n…(truncated)`;
 }
 
-async function readBytes(response: Response, max: number): Promise<Uint8Array> {
+export async function readBytes(response: Response, max: number): Promise<Uint8Array> {
 	const reader = response.body?.getReader();
 	if (!reader) return new Uint8Array();
 	const chunks: Uint8Array[] = [];

@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import {
 	type AssistantMessage,
+	type FauxResponseFactory,
 	createModels,
 	fauxAssistantMessage,
 	fauxProvider,
@@ -13,6 +14,7 @@ import {
 	defineExtension,
 	defineTool,
 	type EntryRecord,
+	InboxDoc,
 	ToolResultEntry,
 	type Wake,
 } from "@knightcode/durable";
@@ -234,6 +236,198 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			expect((await entriesOf(bot)).map((entry) => entry.kind)).toEqual(["knightcode.user", "knightcode.assistant"]);
 		});
 		expect(stops).toEqual(["stop"]);
+	}, 30_000);
+
+	const heldAnswer = (text: string) => {
+		const gate = Promise.withResolvers<void>();
+		const answer: FauxResponseFactory = async (_context, options) => {
+			options?.signal?.addEventListener("abort", () => gate.resolve());
+			await gate.promise;
+			return fauxAssistantMessage([fauxText(text)]);
+		};
+		return { open: gate.resolve, answer };
+	};
+	const unreadOf = async (pool: pg.Pool, botId: string, stopId: string) =>
+		inAccount(pool, ACCOUNT, async (db) => {
+			const entry = await hostEntry(db as Sql, botId, `unread-${stopId}`);
+			return entry?.kind === "event" ? entry.unread : undefined;
+		});
+	const addBot = (pool: pg.Pool, botId: string) =>
+		asSystem(pool, "test", async (db) => {
+			await db.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0) ON CONFLICT DO NOTHING", [
+				ACCOUNT,
+			]);
+			await db.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, 'Bot', '', 0)", [
+				botId,
+				ACCOUNT,
+			]);
+		});
+	const typed = (requestId: string) => ({ requestId, content: `do ${requestId}`, typed: true as const });
+
+	it("names what a Stop dropped also when the first try broke off after the stop", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "broken-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "broken-stop", input));
+		const ran = await runner.wake("broken-stop", ACCOUNT, async (bot) => {
+			await queue(typed("n-1"));
+			await takeInputs(pool, bot);
+			await queue({ ...typed("n-2"), whenBusy: "followUp" });
+			await queue({ kind: "stop", requestId: "n-stop" });
+			const broken = takeInputs(pool, bot, { stopped: () => Promise.reject(new Error("broke off")) });
+			await expect(broken).rejects.toThrow("broke off");
+			expect(await unreadOf(pool, "broken-stop", "n-stop")).toBeUndefined();
+			await takeInputs(pool, bot);
+			expect(await unreadOf(pool, "broken-stop", "n-stop")).toEqual(["n-2"]);
+			expect(await stored(pool, "n-stop")).toBe(0);
+			expect((await entriesOf(bot)).map((entry) => entry.kind)).toEqual(["knightcode.user"]);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
+	it("gives back every message that waited for a routine when a Stop is tried again after the routine ended", async () => {
+		const world = botWorld();
+		const [first, second] = [heldAnswer("too late"), heldAnswer("never asked")];
+		world.faux.setResponses([first.answer, second.answer, second.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "held-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "held-stop", input));
+		let routine = true;
+		const waits = async (_bot: unknown, input: { whenBusy?: string }) => routine && input.whenBusy === "followUp";
+		const ran = await runner.wake("held-stop", ACCOUNT, async (bot) => {
+			await queue(typed("h-0"));
+			await takeInputs(pool, bot, { waits });
+			for (const id of ["h-1", "h-2"]) await queue({ ...typed(id), whenBusy: "followUp" });
+			await queue({ kind: "stop", requestId: "h-stop" });
+			const broken = takeInputs(pool, bot, { waits, stopped: () => Promise.reject(new Error("broke off")) });
+			await expect(broken).rejects.toThrow("broke off");
+			routine = false;
+			await takeInputs(pool, bot, { waits });
+			expect(await unreadOf(pool, "held-stop", "h-stop")).toEqual(["h-1", "h-2"]);
+			for (const id of ["h-1", "h-2", "h-stop"]) expect(await stored(pool, id)).toBe(0);
+			expect((await entriesOf(bot)).map((entry) => entry.kind)).toEqual(["knightcode.user"]);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
+	it("leaves what other bots sent for after the Stop, also when the Stop is tried again", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer, fauxAssistantMessage([fauxText("read the note")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "others-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "others-stop", input));
+		let routine = true;
+		const waits = async (_bot: unknown, input: { whenBusy?: string }) => routine && input.whenBusy === "followUp";
+		const ran = await runner.wake("others-stop", ACCOUNT, async (bot) => {
+			await queue(typed("o-0"));
+			await takeInputs(pool, bot, { waits });
+			await queue({ requestId: "o-note", content: "from another bot", whenBusy: "followUp" });
+			await queue({ ...typed("o-1"), whenBusy: "followUp" });
+			await queue({ kind: "stop", requestId: "o-stop" });
+			const broken = takeInputs(pool, bot, { waits, stopped: () => Promise.reject(new Error("broke off")) });
+			await expect(broken).rejects.toThrow("broke off");
+			routine = false;
+			await queue({ kind: "stop", requestId: "o-stop-again" });
+			await takeInputs(pool, bot, { waits });
+			expect(await unreadOf(pool, "others-stop", "o-stop")).toEqual(["o-1"]);
+			first.open();
+			await expect
+				.poll(async () => (await entriesOf(bot)).map((entry) => entry.kind), { timeout: 10_000 })
+				.toEqual(["knightcode.user", "knightcode.user", "knightcode.assistant"]);
+			await queue(typed("o-1"));
+			expect(await stored(pool, "o-1")).toBe(0);
+			await queue(typed("o-2"));
+			expect(await stored(pool, "o-2")).toBe(1);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
+	it("names what came into the queue between two tries of a Stop", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "filled-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "filled-stop", input));
+		const ran = await runner.wake("filled-stop", ACCOUNT, async (bot) => {
+			await queue(typed("f-1"));
+			await takeInputs(pool, bot);
+			await queue({ ...typed("f-2"), whenBusy: "followUp" });
+			await queue({ kind: "stop", requestId: "f-stop", queued: [] });
+			await takeInputs(pool, bot);
+			expect(await unreadOf(pool, "filled-stop", "f-stop")).toEqual(["f-2"]);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
+	it("leaves a Stop to the process that has the bot now", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "lost-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "lost-stop", input));
+		const ran = await runner.wake("lost-stop", ACCOUNT, async (bot) => {
+			await queue(typed("l-1"));
+			await takeInputs(pool, bot);
+			await queue({ ...typed("l-2"), whenBusy: "followUp" });
+			await queue({ kind: "stop", requestId: "l-stop" });
+			const lost = { ...bot, lease: { ...bot.lease, fence: bot.lease.fence + 1 } };
+			await expect(takeInputs(pool, lost, { waits: async () => true })).rejects.toThrow(/lease/i);
+			for (const id of ["l-2", "l-stop"]) expect(await stored(pool, id)).toBe(1);
+			expect(await unreadOf(pool, "lost-stop", "l-stop")).toBeUndefined();
+			const later = { ...bot, lease: { ...bot.lease } };
+			const stopped = async () => void later.lease.fence++;
+			await expect(takeInputs(pool, later, { waits: async () => true, stopped })).rejects.toThrow(/lease/i);
+			for (const id of ["l-2", "l-stop"]) expect(await stored(pool, id)).toBe(1);
+			expect(await unreadOf(pool, "lost-stop", "l-stop")).toBeUndefined();
+			first.open();
+			await bot.harness.waitForIdle(context);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
+	it("does not name a message the bot took up just before the stop reached it", async () => {
+		const world = botWorld();
+		const [first, second] = [heldAnswer("done"), heldAnswer("too late")];
+		world.faux.setResponses([first.answer, second.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "late-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "late-stop", input));
+		const ran = await runner.wake("late-stop", ACCOUNT, async (bot) => {
+			await queue(typed("p-1"));
+			await takeInputs(pool, bot);
+			await queue({ ...typed("p-2"), whenBusy: "followUp" });
+			await takeInputs(pool, bot);
+			const read = bot.harness.snapshot.bind(bot.harness) as (...args: unknown[]) => Promise<unknown>;
+			const reading = vi.spyOn(bot.harness, "snapshot").mockImplementation((async (...args: unknown[]) => {
+				const queued = await read(...args);
+				if (args[0] === InboxDoc) {
+					first.open();
+					await expect.poll(async () => (await entriesOf(bot)).length, { timeout: 10_000 }).toBe(3);
+				}
+				return queued;
+			}) as never);
+			await queue({ kind: "stop", requestId: "p-stop" });
+			await takeInputs(pool, bot);
+			reading.mockRestore();
+			expect(await unreadOf(pool, "late-stop", "p-stop")).toBeUndefined();
+			expect((await entriesOf(bot)).map((entry) => entry.kind)).toEqual([
+				"knightcode.user",
+				"knightcode.assistant",
+				"knightcode.user",
+			]);
+		});
+		expect(ran.where).toBe("here");
 	}, 30_000);
 
 	it("opens a bot whose first stored input is a Stop that waits for work of the bot that wakes it", async () => {
@@ -524,10 +718,10 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			await armBotAlarm(jobs, bot, { active: false, at: now + 60 * 60_000 }, [], now);
 			await armBotAlarm(jobs, bot, { active: false, at: now + 30 * 60_000 }, [], now);
 			await armBotAlarm(jobs, bot, { active: false, at: now + 45 * 60_000 }, [now + 20 * 60_000], now);
-			const pending = await owner.query<{ run_at: Date }>(
-				"SELECT run_at FROM graphile_worker._private_jobs WHERE key = 'bot-alarm:alarmed'",
+			const pending = await owner.query<{ run_at: Date; max_attempts: number }>(
+				"SELECT run_at, max_attempts FROM graphile_worker._private_jobs WHERE key = 'bot-alarm:alarmed'",
 			);
-			expect(pending.rows).toHaveLength(1);
+			expect(pending.rows).toMatchObject([{ max_attempts: 32_767 }]);
 			expect(Math.abs(pending.rows[0]!.run_at.getTime() - (now + 20 * 60_000))).toBeLessThan(1_000);
 			await armBotAlarm(jobs, bot, { active: false }, [], now);
 			expect(

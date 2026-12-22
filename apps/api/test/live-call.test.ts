@@ -1,9 +1,11 @@
+import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
-import { accountWithBot, type ApiHarness, openApiHarness } from "./support/api-harness.ts";
+import { signOutDevices } from "@heygofer/core/auth";
+import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 const readBody = (request: IncomingMessage) =>
 	new Promise<string>((resolve) => {
@@ -105,5 +107,27 @@ describe.skipIf(!testServerUrl)("live calls", () => {
 		await expect.poll(() => sidebands[1]!.got.some((event) => event.type === "session.close"), { timeout: 10_000 }).toBe(true);
 		sidebands[1]!.socket.send(JSON.stringify({ type: "session.closed" }));
 		expect(await (await client.post("/api/live-call/end", { callId: "call_unknown" })).json()).toEqual({ ended: false });
+	}, 120_000);
+
+	it("hangs up the call and closes the chat of a device the owner signs out, and leaves another account's open", async () => {
+		const { base, composition } = await harness.start({ sessionRecheckMs: 100, transcribeUrl: `http://127.0.0.1:${(live.address() as AddressInfo).port}` });
+		const { client, accountId, bot } = await accountWithBot(base, "Signedout");
+		const other = await accountWithBot(base, "Stayer");
+		expect((await client.post("/api/providers/openai", { apiKey: "sk-live-test" })).status).toBe(200);
+		const before = sidebands.length;
+		expect((await client.post(`/api/bots/${bot.id}/live-call`, { sdp: "v=0 offer" })).status).toBe(200);
+		await expect.poll(() => sidebands.length, { timeout: 10_000 }).toBe(before + 1);
+		const codes: Record<string, number> = {};
+		for (const [name, device] of Object.entries({ client, other: other.client }))
+			(await uiSocket(base, await socketTicket(device))).ws.on("close", (code) => (codes[name] = code));
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(codes).toEqual({});
+		expect(sidebands[before]!.got).toEqual([]);
+
+		await scopedDatabase(composition.database.pool).account(accountId, (sql) => signOutDevices(sql, undefined));
+		await expect.poll(() => codes, { timeout: 10_000 }).toEqual({ client: 4401 });
+		await expect.poll(() => sidebands[before]!.got.map((event) => event.type), { timeout: 10_000 }).toContain("session.close");
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(codes).toEqual({ client: 4401 });
 	}, 120_000);
 });

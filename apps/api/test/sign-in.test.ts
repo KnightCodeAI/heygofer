@@ -2,7 +2,7 @@ import type { OutgoingMail } from "@heygofer/ports";
 import { testServerUrl } from "@heygofer/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { type ApiHarness, browser, linkGitHub, openApiHarness, signInWithGitHub } from "./support/api-harness.ts";
+import { type ApiHarness, browser, consentAtGitHub, linkGitHub, openApiHarness, signInWithGitHub } from "./support/api-harness.ts";
 
 const json = async <T>(response: Response) => (await response.json()) as T;
 
@@ -17,7 +17,7 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const channels = { mail: { send: async (message: OutgoingMail) => (mail.push(message), message.to.startsWith("gone-") ? { undelivered: "bounced" as const } : undefined) } };
+		const channels = { mail: { send: async (message: OutgoingMail) => (mail.push(message), message.to.startsWith("gone-") ? { undelivered: "bounced" as const } : message.to.startsWith("listed-") ? { undelivered: "suppressed" as const } : undefined) } };
 		open = (await harness.start({ channels })).base;
 		closed = (await harness.start({ channels, signups: { open: false, ownerEmail: OWNER } })).base;
 	}, 180_000);
@@ -40,13 +40,20 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		expect(rows[0]?.attempts).toBe(5);
 	});
 
-	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists", async () => {
-		const answers = await Promise.all(["", "gone-"].map(async (prefix) => {
-			const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
-			return [response.status, await response.json()];
-		}));
-		expect(answers[1]).toEqual(answers[0]);
-		expect(answers[0]).toEqual([200, { ok: true }]);
+	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists, and tells the log", async () => {
+		const lines: string[] = [];
+		const logged = vi.spyOn(console, "error").mockImplementation((line: unknown) => void (String(line).startsWith("sign-in mail") && lines.push(String(line))));
+		try {
+			const answers = await Promise.all(["", "gone-", "listed-"].map(async (prefix) => {
+				const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
+				return [response.status, await response.json()];
+			}));
+			expect(answers).toEqual(Array(3).fill([200, { ok: true }]));
+		} finally {
+			logged.mockRestore();
+		}
+		expect(lines.map((line) => line.replace(/to \S+:/, "to x:")).sort()).toEqual(["sign-in mail to x: it bounced", "sign-in mail to x: the mail service blocks the address or the sender"]);
+		expect(lines.join()).not.toContain("example.com");
 	});
 
 	it("lists the account's signed-in devices and signs out one, or every other, but never this one", async () => {
@@ -145,10 +152,12 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		let broken = "";
 		const oauthFetch: typeof fetch = async (url, init) => {
 			if (broken === "down" && String(url).endsWith("/access_token")) throw new TypeError("fetch failed");
+			if (broken === "unverified" && String(url).endsWith("/access_token")) return Response.json({ error: "unverified_user_email" });
 			if (broken === "expired" && String(url).endsWith("/access_token")) return Response.json({ error: "bad_verification_code" });
 			if (String(url).endsWith("/user/emails")) {
 				if (broken === "emails") return new Response("<html>Unicorn!</html>", { status: 502 });
 				if (broken === "limited") return Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+				if (broken === "secondary") return Response.json({ message: "You have exceeded a secondary rate limit" }, { status: 403, headers: { "retry-after": "60" } });
 				if (broken === "garbled") return new Response('[{"email":"ada@ex', { status: 200 });
 				if (broken === "barred") return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
 			}
@@ -170,11 +179,23 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 			expect(await signInWithGitHub(person, goal)).toBe(`/signin?error=unreachable${kept}`);
 			broken = "expired";
 			expect(await signInWithGitHub(person, goal)).toBe(`/signin?error=state${kept}`);
-			for (const [why, reason] of [["emails", "unreachable"], ["limited", "unreachable"], ["garbled", "email"], ["barred", "email"]] as const) {
+			for (const [why, reason] of [["emails", "unreachable"], ["limited", "unreachable"], ["secondary", "unreachable"], ["garbled", "unreachable"], ["barred", "email"], ["unverified", "unverified"]] as const) {
 				broken = why;
 				expect(await signInWithGitHub(person, goal), why).toBe(`/signin?error=${reason}${kept}`);
 			}
 			expect(await accounts()).toBe(before);
+
+			broken = "";
+			const slow = await person.get(`/auth/github?next=${encodeURIComponent(goal)}`);
+			expect(slow.headers.get("set-cookie")).toMatch(/kb_oauth=.*Max-Age=3600/);
+			await harness.database.query("UPDATE oauth_states SET created_at = created_at - 11 * 60 * 1000");
+			expect(await refused(person, slow)).toBe(`/signin?error=state${kept}`);
+			await harness.database.query("INSERT INTO oauth_states (state, provider, next, created_at) VALUES ('abandoned', 'github', '/', 1)");
+			logged.mockClear();
+			const forged = await person.get("/auth/github");
+			await person.get(`/auth/github/callback?state=${new URL(forged.headers.get("location")!).searchParams.get("state")}&error=${encodeURIComponent(`x\nNo mail service is set up`)}`);
+			expect(logged.mock.calls.flat().join(" ")).toContain('"x\\nNo mail service is set up"');
+			expect((await harness.database.query("SELECT 1 FROM oauth_states WHERE state = 'abandoned'")).rows).toEqual([]);
 
 			const member = browser(flaky);
 			await member.post("/__dev/session", { email: `${crypto.randomUUID()}@example.com` });
@@ -190,6 +211,105 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		} finally {
 			logged.mockRestore();
 		}
+	});
+
+	it("lets a sign-in's code be used only by the browser that started it", async () => {
+		const challenges = new Map<string, string>();
+		const fetched: string[] = [];
+		const oauthFetch: typeof fetch = async (url, init) => {
+			fetched.push(String(url));
+			if (String(url).endsWith("/access_token")) {
+				const sent = new URLSearchParams(String(init?.body));
+				const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sent.get("code_verifier") ?? ""));
+				if (Buffer.from(digest).toString("base64url") !== challenges.get(sent.get("code")!)) return Response.json({ error: "bad_verification_code" });
+			}
+			return fetch(url, init);
+		};
+		const guarded = (await harness.start({ oauthFetch })).base;
+		const started = async (client: ReturnType<typeof browser>) => {
+			const start = await client.get("/auth/github?next=/");
+			const asked = new URL(start.headers.get("location")!).searchParams;
+			expect(asked.get("code_challenge_method")).toBe("S256");
+			return { start, state: asked.get("state")!, challenge: asked.get("code_challenge")! };
+		};
+		const victim = browser(guarded);
+		const theirs = await started(victim);
+		const back = await consentAtGitHub(theirs.start);
+		challenges.set(back.searchParams.get("code")!, theirs.challenge);
+
+		const thief = browser(guarded);
+		const own = await started(thief);
+		const stolen = await thief.get(`/auth/github/callback?state=${own.state}&code=${back.searchParams.get("code")}`);
+		expect(stolen.headers.get("location")).toBe("/signin?error=state");
+		expect((await thief.get("/api/account")).status).toBe(401);
+		const named = browser(guarded);
+		await started(named);
+		expect((await named.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=other_browser");
+		expect((await victim.get(`${back.pathname}${back.search}`)).headers.get("location")).toBe("/signin?error=state");
+		expect((await victim.get("/api/account")).status).toBe(401);
+
+		const starter = browser(guarded);
+		const handedOver = {
+			"without its state": (code: string) => `/auth/github/callback?code=${code}`,
+			"with another state": (code: string) => `/auth/github/callback?state=made-up&code=${code}`,
+			"with an empty code before it": (code: string) => `/auth/github/callback?code=&code=${code}`,
+			"after many other codes": (code: string) => `/auth/github/callback?${Array.from({ length: 40 }, (_, i) => `code=junk${i}&`).join("")}code=${code}`,
+			"before many other codes": (code: string) => `/auth/github/callback?code=${code}${Array.from({ length: 40 }, (_, i) => `&code=junk${i}`).join("")}`,
+			"with an encoded name before it": (code: string) => `/auth/github/callback?c%6Fde=junk&code=${code}`,
+			"under the callback, after a junk code": (code: string) => `/auth/github/callback/x?code=junk&code=${code}`,
+			"under the callback, after another code": (code: string) => `/auth/github/callback/x?code=&code=${code}`,
+			"to an address under the callback": (code: string, state: string) => `/auth/github/callback/x?state=${state}&code=${code}`,
+		};
+		for (const [how, address] of Object.entries(handedOver)) {
+			const planned = await started(starter);
+			const approved = await consentAtGitHub(planned.start);
+			const code = approved.searchParams.get("code")!;
+			challenges.set(code, planned.challenge);
+			const person = browser(guarded);
+			const { state } = await started(person);
+			const cookie = person.cookie();
+			await person.get(address(code, planned.state));
+			expect(person.cookie(), how).toBe(cookie);
+			expect((await starter.get(`${approved.pathname}${approved.search}`)).headers.get("location"), how).toBe("/signin?error=state");
+			expect((await starter.get("/api/account")).status, how).toBe(401);
+			expect((await harness.database.query("SELECT 1 FROM oauth_states WHERE state = $1", [state])).rows, how).toHaveLength(1);
+		}
+		for (const [how, change] of [
+			["with a space after the code", (code: string) => `${code}%20`],
+			["in capitals", (code: string) => code.toUpperCase()],
+			["with a mark in it", (code: string) => `${code}.`],
+		] as const) {
+			const planned = await started(starter);
+			const approved = await consentAtGitHub(planned.start);
+			const code = approved.searchParams.get("code")!;
+			challenges.set(code, planned.challenge);
+			await browser(guarded).get(`/auth/github/callback?code=${code}`);
+			const asked = fetched.length;
+			const answer = await starter.get(`/auth/github/callback?state=${planned.state}&code=${change(code)}`);
+			expect(answer.headers.get("location"), how).toMatch(/error=(state|other_browser)$/);
+			expect(fetched.length, how).toBe(asked);
+		}
+		await harness.database.query("DELETE FROM oauth_codes");
+		const many = Array.from({ length: 1_300 }, (_, i) => `code=c${i}`);
+		const floods = await Promise.all([many, [...many].reverse(), many, [...many].reverse()].map((codes) => starter.get(`/auth/x?${codes.join("&")}`)));
+		expect(floods.map((answer) => answer.status)).toEqual([404, 404, 404, 404]);
+		expect((await harness.database.query("SELECT 1 FROM oauth_codes")).rows).toHaveLength(16);
+		await harness.database.query("UPDATE oauth_codes SET seen_at = 0");
+
+		const first = await started(victim);
+		const lateTab = await consentAtGitHub(first.start);
+		const second = await started(victim);
+		const lastTab = await consentAtGitHub(second.start);
+		challenges.set(lastTab.searchParams.get("code")!, second.challenge);
+		expect((await victim.get(`${lateTab.pathname}${lateTab.search}`)).headers.get("location")).toBe("/signin?error=other_browser");
+		expect((await harness.database.query("SELECT 1 FROM oauth_codes WHERE seen_at = 0")).rows).toEqual([]);
+		expect((await victim.get(`${lastTab.pathname}${lastTab.search}`)).headers.get("location")).toBe("/handle?next=%2F");
+		expect((await victim.get("/api/account")).status).toBe(200);
+
+		const link = await victim.submit("/auth/github/link");
+		await victim.get("/auth/github");
+		const linked = await consentAtGitHub(link);
+		expect((await victim.get(`${linked.pathname}${linked.search}`)).headers.get("location")).toBe("/settings/account?link_error=other_browser&link=github");
 	});
 
 	it("links a GitHub sign-in to the signed-in account from settings, whatever its email, and never moves one", async () => {

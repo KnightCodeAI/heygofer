@@ -7,6 +7,7 @@ export interface ScreenGrant {
 	botId: string;
 	mode: ScreenMode;
 	computer?: string;
+	sessionId?: string;
 	expiresAt: number;
 	nonce: string;
 }

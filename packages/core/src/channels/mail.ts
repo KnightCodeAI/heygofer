@@ -1,5 +1,7 @@
 import type { Database, MailSender, OutgoingMail, Sql } from "@heygofer/ports";
+import { storedText } from "@heygofer/protocol";
 import { SettingsStore } from "../bots/settings.ts";
+import { htmlToText } from "../web/html-text.ts";
 import { accountAddress, namedAddress, taggedAddress } from "./mail-addresses.ts";
 import { hmacHex, sameSignature } from "../auth/util.ts";
 import type {
@@ -31,9 +33,12 @@ function entity(raw: string): { headers: Map<string, string>; body: string } {
 	const cut = /\r?\n\r?\n/.exec(raw);
 	const head = cut ? raw.slice(0, cut.index) : raw;
 	const headers = new Map<string, string>();
-	for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) {
+	for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r\n|\r|\n/)) {
 		const colon = line.indexOf(":");
-		if (colon > 0) headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+		const name = line.slice(0, colon).trim().toLowerCase();
+		if (colon <= 0 || (name === "authentication-results" && headers.has(name))) continue;
+		const value = line.slice(colon + 1).trim();
+		headers.set(name, name === "from" && headers.has(name) ? `${headers.get(name)}, ${value}` : value);
 	}
 	return { headers, body: cut ? raw.slice(cut.index + cut[0].length) : "" };
 }
@@ -71,29 +76,6 @@ function decodeBody(headers: Map<string, string>, body: string): string {
 	}
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const decodeEntities = (text: string) =>
-	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) =>
-		code[0] === "#"
-			? String.fromCodePoint(
-					code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1)),
-				)
-			: (ENTITIES[code.toLowerCase()] ?? whole),
-	);
-
-export function htmlToText(html: string): string {
-	return decodeEntities(
-		html
-			.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-			.replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, "")
-			.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, "\n")
-			.replace(/<[^>]+>/g, ""),
-	)
-		.replace(/[ \t]+/g, " ")
-		.replace(/\n\s*\n\s*/g, "\n\n")
-		.trim();
-}
-
 export function mailText(raw: string): string {
 	const find = (part: string, depth = 0): { type: "plain" | "html"; text: string } | undefined => {
 		const { headers, body } = entity(part);
@@ -114,7 +96,7 @@ export function mailText(raw: string): string {
 		if (type.startsWith("text/")) return { type: "plain", text: decodeBody(headers, body) };
 		return undefined;
 	};
-	return (find(raw)?.text ?? "").trim();
+	return storedText(find(raw)?.text ?? "").trim();
 }
 
 export interface MailAttachment {
@@ -124,19 +106,21 @@ export interface MailAttachment {
 }
 
 const decodeWords = (value: string) =>
-	value.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, kind: string, text: string) => {
-		try {
-			const binary =
-				kind.toUpperCase() === "B"
-					? atob(text)
-					: text
-							.replace(/_/g, " ")
-							.replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-			return new TextDecoder(charset).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
-		} catch {
-			return whole;
-		}
-	});
+	value
+		.replace(/(\?=)\s+(?==\?)/g, "$1")
+		.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, kind: string, text: string) => {
+			try {
+				const binary =
+					kind.toUpperCase() === "B"
+						? atob(text)
+						: text
+								.replace(/_/g, " ")
+								.replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+				return new TextDecoder(charset).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+			} catch {
+				return whole;
+			}
+		});
 
 /** A part's file name: `filename*=utf-8''…` (RFC 2231), `filename="…"`, or the type's `name="…"`. */
 function fileName(headers: Map<string, string>): string | undefined {
@@ -171,8 +155,8 @@ export function mailAttachments(raw: string): MailAttachment[] {
 		const name = fileName(headers);
 		if (!name) return;
 		found.push({
-			name: name.replace(/[\\/]/g, "_").slice(0, 200),
-			mime: contentType.split(";")[0]!.trim().toLowerCase(),
+			name: storedText(name.replace(/[\\/]/g, "_").slice(0, 200)),
+			mime: /^[\w.+-]+\/[\w.+-]+/.exec(contentType.trim())?.[0].toLowerCase() ?? "application/octet-stream",
 			bytes: transferBytes(headers, body) ?? new TextEncoder().encode(body),
 		});
 	};
@@ -180,7 +164,15 @@ export function mailAttachments(raw: string): MailAttachment[] {
 	return found;
 }
 
-export const mailHeaders = (raw: string): Map<string, string> => entity(raw).headers;
+export function mailHeaders(raw: string): Map<string, string> {
+	const { headers } = entity(raw);
+	return new Map(
+		[...headers].map(([name, value]) => [
+			name,
+			storedText((name === "subject" ? decodeWords(value) : value).replace(/\p{Cc}+/gu, " ").trim()),
+		]),
+	);
+}
 
 export const NEW_RECIPIENTS_PER_DAY = 50;
 export const BOUNCE_RATE = 0.05;
@@ -204,6 +196,35 @@ export async function recordBounce(sql: Sql, accountId: string, now = Date.now()
 	const row = rows[0];
 	if (row && row.sent >= BOUNCE_MIN_SENT && row.bounces / row.sent > BOUNCE_RATE)
 		await sql.query("UPDATE mail_health SET paused_until = $1 WHERE account_id = $2", [now + PAUSE_MS, accountId]);
+}
+
+export async function recordReturnedMail(sql: Sql, accountId: string, raw: string): Promise<void> {
+	const report = raw.slice(0, 2_000_000);
+	const copy = report.search(/^content-type:\s*(?:message\/(?:rfc822|global(?:-headers)?)|text\/rfc822-headers)\b/im);
+	const status = copy < 0 ? report : report.slice(0, copy);
+	const copiedHead =
+		copy < 0
+			? ""
+			: report
+					.slice(copy)
+					.split(/\r?\n\r?\n/, 2)
+					.join("\n");
+	const named = [
+		...`${status}\n${copiedHead}`.matchAll(/^(?:x-)?(?:original-)?message-id:\s*(<[^<>\s\p{Cc}\p{Cs}]+>)/gimu),
+	]
+		.slice(0, 20)
+		.map(([, id]) => id);
+	if (
+		!named.length ||
+		/^disposition:/im.test(status) ||
+		(/^action:/im.test(status) && !/^action:\s*failed/im.test(status))
+	)
+		return;
+	const { rowCount } = await sql.query(
+		"UPDATE mail_routes SET sent = false WHERE account_id = $1 AND sent AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb))",
+		[accountId, JSON.stringify(named)],
+	);
+	if (rowCount) await recordBounce(sql, accountId);
 }
 
 export async function admitSend(
@@ -260,7 +281,19 @@ async function forgetSend(sql: Sql, accountId: string, recipient: string, at: nu
 		"DELETE FROM mail_sends WHERE ctid = (SELECT ctid FROM mail_sends WHERE account_id = $1 AND day = $4 AND recipient = $2 AND at = $3 LIMIT 1)",
 		[accountId, recipient.toLowerCase(), at, day(at)],
 	);
-	if (rowCount) await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
+	if (rowCount) await uncountSend(sql, accountId);
+}
+
+async function refuseSend(sql: Sql, accountId: string, recipient: string, at: number): Promise<void> {
+	await uncountSend(sql, accountId);
+	await sql.query(
+		"UPDATE mail_sends SET refused = true WHERE account_id = $1 AND day = $4 AND recipient = $2 AND at = $3",
+		[accountId, recipient.toLowerCase(), at, day(at)],
+	);
+}
+
+async function uncountSend(sql: Sql, accountId: string): Promise<void> {
+	await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
 }
 
 export const messageId = (domain: string) => `<${crypto.randomUUID()}@${domain}>`;
@@ -323,8 +356,15 @@ export async function sendMail(
 		const sent = await config.sender.send(mail);
 		if (!sent || !sent.undelivered) return { ok: true, messageId: (sent && sent.messageId) || id };
 		if (sent.undelivered === "bounced") await recount((sql) => recordBounce(sql, input.accountId));
-		else await forget();
-		return { ok: false, error: `Mail to ${input.to} bounces, so it was not delivered.`, retryable: false };
+		else await recount((sql) => refuseSend(sql, input.accountId, input.to, at));
+		return {
+			ok: false,
+			error:
+				sent.undelivered === "bounced"
+					? `Mail to ${input.to} bounces, so it was not delivered.`
+					: `The mail service refused this mail: it blocks ${input.to}, or the address it was sent from.`,
+			retryable: false,
+		};
 	} catch (error) {
 		if (!(error instanceof MailNotSent)) throw error;
 		await forget();
@@ -353,12 +393,12 @@ export async function botSender(
 
 export async function recordMailRoute(
 	sql: Sql,
-	input: { messageId: string; accountId: string; botId: string; correspondent: string },
+	input: { messageId: string; accountId: string; botId: string; correspondent: string; sent?: boolean },
 	now = Date.now(),
 ): Promise<void> {
 	await sql.query(
-		"INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (message_id) DO NOTHING",
-		[input.messageId, input.accountId, input.botId, input.correspondent.toLowerCase(), now],
+		"INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id) DO NOTHING",
+		[input.messageId, input.accountId, input.botId, input.correspondent.toLowerCase(), now, input.sent ?? false],
 	);
 }
 
@@ -418,6 +458,7 @@ export function emailSender(config: MailConfig): ChannelSender {
 							accountId: link.accountId,
 							botId: link.botId,
 							correspondent: link.externalChat,
+							sent: true,
 						}),
 					)
 					.catch((error: unknown) => console.error("mail: route not kept", error));
@@ -442,6 +483,6 @@ export async function verifyInboundMail(
 	if (!sameSignature(signature, await hmacHex(secret, `${timestamp}.${body}`))) return undefined;
 	const mail = JSON.parse(body) as { from?: unknown; to?: unknown; raw?: unknown };
 	return typeof mail.from === "string" && typeof mail.to === "string" && typeof mail.raw === "string"
-		? { from: mail.from, to: mail.to, raw: mail.raw }
+		? { from: storedText(mail.from), to: storedText(mail.to), raw: mail.raw }
 		: undefined;
 }

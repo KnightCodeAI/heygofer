@@ -35,6 +35,7 @@ shared variables. So `api` holds every value and `worker` only references `api`.
 | `OWNER_EMAIL` | asked when deploying |
 | `SESSION_SECRET` | `${{secret(64, "abcdef0123456789")}}` |
 | `ENCRYPTION_KEY` | `${{secret(43, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/")}}=` (32 bytes, base64) |
+| `PREVIOUS_ENCRYPTION_KEY` | not in the template; only while the key is changed (`infra/README.md`, "Change the encryption key") |
 | `BOTS_DB_RUNTIME_PASSWORD` | `${{secret(48, "abcdef0123456789")}}` |
 | `DATABASE_URL` | `postgresql://bots_runtime:${{BOTS_DB_RUNTIME_PASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}` |
 | `DATABASE_MIGRATION_URL` | `${{Postgres.DATABASE_URL}}` |
@@ -67,12 +68,13 @@ Apply, publish, and replace the template code in the button above.
 
 Sign-in needs nothing more: without mail set up, the owner enters their address on the sign-in page and reads the code
 from the `api` service's Deploy Logs (the line starting "No mail service is set up"). To sign in with GitHub or Google
-instead, set an OAuth app (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, callback `<APP_ORIGIN>/auth/github/callback`;
-`GOOGLE_*` likewise); to mail the codes, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `MAIL_DOMAIN`. Every
+instead, set an OAuth app (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, only the callback
+`<APP_ORIGIN>/auth/github/callback`, with wildcard matching off; `GOOGLE_*` likewise); to mail the codes, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `MAIL_DOMAIN`. Every
 other setting is optional and described in `infra/compose/.env.example`.
 
 ## Backups
 
 Railway backs up the PostgreSQL volume from the database's Backups tab. Bucket contents are not covered by it; copy them
 with any S3 tool (`rclone sync`, `aws s3 sync`) against the bucket's credentials. Keep `ENCRYPTION_KEY` somewhere other
-than Railway: without it no file or secret in a restored database can be read.
+than Railway: without it no file or secret in a restored database can be read. To change it, see "Change the encryption
+key" in `infra/README.md`.

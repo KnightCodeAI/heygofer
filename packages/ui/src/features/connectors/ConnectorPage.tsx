@@ -13,13 +13,39 @@ import { ConnectFlow } from "./ConnectFlow.tsx";
 import { ConnectorPermissions } from "./ConnectorPermissions.tsx";
 import { USAGE_NOTE_MAX, UsageNote } from "./UsageNote.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
+import { Dialog } from "../../primitives/Dialog.tsx";
 import { useEventListener, useDerivedState, pageWindow } from "../../framework/hooks.ts";
+
+function StillAllowed({ name, done, onClose }: { name: string; done: string; onClose: () => void }) {
+	return (
+		<Dialog
+			open
+			onOpenChange={(open) => !open && onClose()}
+			title={`${done} here only`}
+			width={420}
+			footer={
+				<Button variant="primary" onClick={onClose}>
+					Got it
+				</Button>
+			}
+		>
+			<div className="kb-dialog__body kb-settings">
+				<p className="kb-clear-chat__text">
+					Bots can no longer use {name}, but it did not confirm that the sign-in ended. To be sure, remove its access in{" "}
+					{name}'s settings.
+				</p>
+			</div>
+		</Dialog>
+	);
+}
 
 export function ConnectorPage({ appId }: { appId: string }) {
 	const store = useStore();
 	const key = `catalog:${appId}`;
 	const { data: entry } = useResource(key, (api) => api.getCatalogEntry({ appId }));
 	const [connecting, setConnecting] = useState(useViewParam("connect") !== null);
+	const [leaving, setLeaving] = useState(false);
+	const [stillAllowed, setStillAllowed] = useState(false);
 	const refresh = () => {
 		store.reload(key);
 		store.reload("catalog");
@@ -29,6 +55,15 @@ export function ConnectorPage({ appId }: { appId: string }) {
 	useEventListener(waiting ? pageWindow : null, "focus", () => refresh());
 	if (!entry) return <div className="kb-browser__scroll" />;
 	const connected = entry.connection?.status === "connected";
+	const disconnect = async () => {
+		setLeaving(true);
+		try {
+			setStillAllowed((await store.api.disconnectApp({ appId })).stillAllowed === true);
+			refresh();
+		} finally {
+			setLeaving(false);
+		}
+	};
 	return (
 		<div className="kb-browser__scroll kb-connector">
 			<button type="button" className="kb-browser__back" onClick={() => navigate(catalogHref())}>
@@ -46,9 +81,9 @@ export function ConnectorPage({ appId }: { appId: string }) {
 						{entry.connection?.status === "reconnect" ? "Reconnect" : "Connect"}
 					</Button>
 				)}
-				{connected && (
-					<Button variant="secondary" onClick={() => void store.api.disconnectApp({ appId }).then(refresh)}>
-						Disconnect
+				{entry.connection && !connecting && (
+					<Button variant="secondary" disabled={leaving} onClick={() => void disconnect()}>
+						{leaving ? "Disconnecting…" : "Disconnect"}
 					</Button>
 				)}
 			</div>
@@ -95,6 +130,7 @@ export function ConnectorPage({ appId }: { appId: string }) {
 				/>
 			)}
 			{connected && <Connected entry={entry} onChange={refresh} />}
+			{stillAllowed && <StillAllowed name={entry.name} done="Disconnected" onClose={() => setStillAllowed(false)} />}
 		</div>
 	);
 }
@@ -103,6 +139,7 @@ function ServerHealth({ entry, onChange }: { entry: CatalogEntry; onChange: () =
 	const store = useStore();
 	const [busy, setBusy] = useState(false);
 	const [confirming, setConfirming] = useState(false);
+	const [removing, setRemoving] = useState<"now" | "still allowed">();
 	const health = entry.health;
 	const connected = entry.connection?.status === "connected";
 	const check = async () => {
@@ -112,6 +149,20 @@ function ServerHealth({ entry, onChange }: { entry: CatalogEntry; onChange: () =
 		} finally {
 			setBusy(false);
 			onChange();
+		}
+	};
+	const leave = () => {
+		store.reload("catalog");
+		navigate("/connectors");
+	};
+	const remove = async () => {
+		setRemoving("now");
+		try {
+			if ((await store.api.removeCustomServer({ appId: entry.id })).stillAllowed) setRemoving("still allowed");
+			else leave();
+		} catch (error) {
+			setRemoving(undefined);
+			throw error;
 		}
 	};
 	const state = !connected ? "idle" : busy ? "checking" : (health?.status ?? "idle");
@@ -154,16 +205,17 @@ function ServerHealth({ entry, onChange }: { entry: CatalogEntry; onChange: () =
 							<button
 								type="button"
 								className="kb-pill kb-pill--danger"
-								onClick={() =>
-									void store.api.removeCustomServer({ appId: entry.id }).then(() => {
-										store.reload("catalog");
-										navigate("/connectors");
-									})
-								}
+								disabled={removing !== undefined}
+								onClick={() => void remove()}
 							>
-								Remove for good
+								{removing ? "Removing…" : "Remove for good"}
 							</button>
-							<button type="button" className="kb-pill" onClick={() => setConfirming(false)}>
+							<button
+								type="button"
+								className="kb-pill"
+								disabled={removing !== undefined}
+								onClick={() => setConfirming(false)}
+							>
 								Keep
 							</button>
 						</>
@@ -173,6 +225,7 @@ function ServerHealth({ entry, onChange }: { entry: CatalogEntry; onChange: () =
 						</button>
 					))}
 			</span>
+			{removing === "still allowed" && <StillAllowed name={entry.name} done="Removed" onClose={leave} />}
 		</div>
 	);
 }

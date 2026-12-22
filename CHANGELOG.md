@@ -6,6 +6,17 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ## [Unreleased]
 
+### Added
+
+- `ENCRYPTION_KEY` can be changed, with the old one as `PREVIOUS_ENCRYPTION_KEY`: `infra/README.md`, "Change the
+  encryption key".
+
+### Changed
+
+- The server does not start when `ENCRYPTION_KEY` opens none of the newest accounts' keys. Before, it ran, and every
+  stored secret and file failed to open. If yours was changed at some time, set the key from before as
+  `PREVIOUS_ENCRYPTION_KEY`.
+
 ### Security
 
 - An app connected through Composio counts only when the sign-in is finished in a browser signed in to the account that
@@ -13,6 +24,11 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   worker before you upgrade, or deploy it right after the API: until then, an older worker can use a sign-in that nobody
   approved. Sign-ins that are open during the upgrade, and apps that already ask to be reconnected, have to be connected
   again. Remove a second account that comes back for an app you disconnected just before the upgrade.
+- A Google or GitHub sign-in can be finished only by the browser that started it, and its code is taken once, from the
+  first browser that brings it. Before, whoever read an unused callback address, in a proxy's log for example, could be
+  signed in as that person. Sign-ins that are open during the upgrade have to be started again. In your GitHub OAuth
+  app's settings, turn wildcard matching of the callback address off if it is on, and at GitHub and Google remove any
+  callback address other than your server's.
 
 ## [0.1.1] - 2026-12-18
 

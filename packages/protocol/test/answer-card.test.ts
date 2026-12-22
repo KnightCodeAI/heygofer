@@ -120,4 +120,6 @@ Reply "send it" to send it as it is.`);
 		fence,
 	].join("\n");
 	expect(previewLine(reply)).toMatch(/^Here it is: Email draft/);
+	const card = '```card\n{"kind":"facts","title":"Book\\u0000ing","facts":[{"label":"When","value":"Fri"}]}\n```';
+	expect(previewLine(card)).toContain("Booking");
 });

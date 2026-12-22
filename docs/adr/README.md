@@ -82,7 +82,7 @@ The `/delete-comment` skill moves decision comments here.
 
 ### api
 
-- [0058. Account deletion: tombstone, stop the bots, revoke, destroy, then delete rows](0058-account-deletion-order.md)
+- [0058. Account deletion: tombstone, stop billing, stop the bots, revoke, destroy, then delete rows](0058-account-deletion-order.md)
 - [0059. An account export needs a passkey when the account has one, and leaves out earlier exports](0059-account-export-confirmed-and-not-nested.md)
 - [0060. The API test suite runs at most four files at once](0060-api-tests-four-workers.md)
 - [0061. Cancelling a plan calls Stripe before it marks the plan as ending](0061-cancel-plan-in-stripe-first.md)
@@ -130,6 +130,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/auth
 
 - [0093. A new sign-in joins an existing account only by a verified email](0093-only-verified-emails-join-accounts.md)
+- [0241. The Google and GitHub sign-in cookie holds a secret, and the state is its hash](0241-sign-in-cookie-holds-the-secret.md)
 
 ### core/billing
 
@@ -261,7 +262,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/routines
 
 - [0170. Routines a bot schedules carry no grant, and outside text cannot plant one](0170-bot-routines-carry-no-grant.md)
-- [0171. An email routine fires only on mail that passes SPF or DKIM, by default](0171-email-routines-require-spf-or-dkim.md)
+- [0171. An email routine fires only on mail that is proven to be from its sender, by default](0171-email-routines-require-spf-or-dkim.md)
 - [0172. A GitHub App installation is bound to the account that installed it](0172-github-app-installations-bound.md)
 - [0173. A report carried between routines and bots is fenced as outside text](0173-routine-chains-fence-reports.md)
 - [0174. A routine firing's request id makes firing the same deadline or event twice one input](0174-routine-firing-idempotent.md)
@@ -269,6 +270,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0176. What a routine run is told, and why](0176-routine-run-prompt.md)
 - [0177. Missed schedule firings become one catch-up run, and schedules step minute by minute in the zone](0177-routine-schedules-catch-up.md)
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
+- [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
 
 ### core/runs
 
@@ -289,7 +291,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/vault
 
 - [0186. Authenticator keys are stored as login fields and their codes typed server-side](0186-authenticator-codes-filled-server-side.md)
-- [0187. Secrets are sealed with per-record data keys wrapped by one key-encryption key](0187-envelope-encryption.md)
+- [0187. Secrets are sealed with each account's data key, wrapped by one key-encryption key](0187-envelope-encryption.md)
 - [0188. Model provider credentials refresh under a cross-process advisory lock](0188-provider-credential-refresh-lock.md)
 - [0189. Provider sign-ins hand over tokens server-side, never through a browser](0189-provider-sign-ins-never-through-a-browser.md)
 - [0190. A saved secret is forgotten only when a service proves it wrong or the owner asks](0190-saved-secrets-forgotten-only-on-proof.md)

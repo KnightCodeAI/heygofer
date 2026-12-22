@@ -147,7 +147,6 @@ export {
 	emailSender,
 	MAIL_CONVERSATION_MS,
 	mailConversationBot,
-	htmlToText,
 	type MailConfig,
 	type MailAttachment,
 	mailAttachments,

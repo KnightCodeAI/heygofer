@@ -6,6 +6,7 @@ import {
 	migrationFolders,
 	openDatabase,
 	openFanout,
+	scopedDatabase,
 	type Database,
 	UNBOUND_LOGIN_WARNING,
 } from "@heygofer/db";
@@ -27,7 +28,7 @@ import {
 } from "@heygofer/adapters";
 import type { OAuthConfig, Signups } from "@heygofer/core/auth";
 import { type ModelsConfig, modelsConfigFrom } from "@heygofer/core/bots";
-import { devVaultOrigins, importKek } from "@heygofer/core/vault";
+import { devVaultOrigins, openKek } from "@heygofer/core/vault";
 import type { ObjectStorage } from "@heygofer/ports";
 import type { WriteAdapter } from "@heygofer/core/actions";
 import type { ComputerProvider } from "@heygofer/core/computers";
@@ -67,12 +68,10 @@ export async function composeApi(env: Readonly<Record<string, string | undefined
 	const urls = databaseUrls(env);
 	const sessionSecret = env.SESSION_SECRET?.trim();
 	if (!sessionSecret) throw new Error("SESSION_SECRET is not set");
-	const encryptionKey = env.ENCRYPTION_KEY?.trim();
-	if (!encryptionKey) throw new Error("ENCRYPTION_KEY is not set (32 random bytes, base64)");
-	const kek = await importKek(encryptionKey);
 	const storage = objectStorageFrom(env);
 	const database = openDatabase(urls.url, { applicationName: "bots-api", poolMax: positive(env.DB_POOL_MAX) ?? 8 });
 	if (!(await loginIsBound(database.pool).catch(() => true))) console.warn(`WARNING: ${UNBOUND_LOGIN_WARNING}`);
+	const kek = await openKek(env, scopedDatabase(database.pool));
 	const fanout = await openFanout({ connectionString: urls.url });
 	const jobs = await openJobAdder(urls.url);
 	const appOrigin = env.APP_ORIGIN?.trim() || "https://bots.knightcode.dev";

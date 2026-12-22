@@ -62,6 +62,24 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		}
 	});
 
+	it("ends the alarm of a deleted account's bot without waking it", async () => {
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		await owner.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ('acct-gone', 1)");
+		await owner.end();
+		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 2 });
+		const seen: string[] = [];
+		const wake = vi.fn(async () => Promise.reject(new Error("acct-gone was deleted")));
+		const routines = { pool, database: scopedDatabase(pool) } as unknown as Parameters<typeof jobHandlers>[4];
+		try {
+			await jobHandlers({ ran: (name) => seen.push(name) }, { wake }, undefined, undefined, routines)["bot-alarm"]({ botId: "bot-gone", accountId: "acct-gone" });
+			expect(seen).toEqual(["bot-alarm"]);
+			expect(wake).not.toHaveBeenCalled();
+		} finally {
+			await pool.end();
+		}
+	});
+
 	it("reports the runner and the jobs it ran on /healthz", async () => {
 		const up = createHealthApp({ running: () => true, jobsRun: () => ({ "no-op": 2 }) });
 		const response = await up.request("/healthz");
@@ -182,7 +200,7 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 	}, 60_000);
 
 	it("indexes the plugin marketplaces on the daily crontab, asking GitHub with a User-Agent", async () => {
-		expect(parseCrontab(CRONTAB).map((item) => item.task)).toEqual(["plugin-index"]);
+		expect(parseCrontab(CRONTAB).map((item) => item.task)).toEqual(["plugin-index", "deletion-sweep"]);
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 2 });
 		const PATHS = ["plugins/pr-tools/commands/review.md", "plugins/pr-tools/agents/test-writer.md", "plugins/pr-tools/skills/changelog/SKILL.md"];
 		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {

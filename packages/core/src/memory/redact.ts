@@ -1,5 +1,5 @@
 const PATTERNS: RegExp[] = [
-	/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+	/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
 	/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/g,
 	/\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/g,
 	/\bgithub_pat_[A-Za-z0-9_]{20,}/g,
@@ -7,7 +7,7 @@ const PATTERNS: RegExp[] = [
 	/\bAKIA[0-9A-Z]{16}/g,
 	/\bAIza[0-9A-Za-z_-]{35}/g,
 	/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
-	/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+	/\beyJ[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 	/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/g,
 ];
 
@@ -17,8 +17,24 @@ const LABELLED =
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
 const QUERY =
 	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>]+/gi;
-const URL_LOGIN = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
-const CARD = /\b[2-6]\d(?:[ -]?\d){11,17}(?!\d)/g;
+const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
+const GAP = "[ \\t\\u00a0\\u2007\\u2009\\u202f\\u3000\\u2010-\\u2014\\u2212\\uff0d.-]";
+const CARD = new RegExp(
+	[
+		"(?<![0-9a-z])(?:",
+		[
+			"(?<!\\d\\.)\\d{14,19}",
+			`\\d{4}(?:${GAP}\\d{4}){2}(?:${GAP}\\d{5,7}|(?:${GAP}\\d{4})?(?:${GAP}\\d{1,3}(?![/\\d]))?)`,
+			`\\d{4}${GAP}\\d{6}${GAP}\\d{4,9}`,
+			`\\d{8}${GAP}\\d{8}`,
+			`\\d{6}${GAP}\\d{13}`,
+		].join("|"),
+		")(?!\\d)(?![0-9a-f]+(?![0-9a-z]))",
+	].join(""),
+	"gi",
+);
+const ISSUED =
+	/^(?:4\d{15}(?:\d{2,3})?|493698(?:\d{8,9}|\d{11})|5\d{15,18}|2[2-7]\d{14}|2131\d{12,15}|220[0-4]\d{13,15}|3[47]\d{13}|35\d{14,17}|3[0689]\d{12}(?:\d{2}|\d{5})?|6\d{15,18})$/;
 
 export const REDACTED = "[redacted]";
 
@@ -35,12 +51,28 @@ function luhn(digits: string): boolean {
 	return sum % 10 === 0;
 }
 
+function withoutCards(text: string): string {
+	const plain = text.replace(/[\uff10-\uff19]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
+	let kept = "";
+	let from = 0;
+	CARD.lastIndex = 0;
+	for (let match = CARD.exec(plain); match; match = CARD.exec(plain)) {
+		const digits = match[0].replace(/\D/g, "");
+		const withoutCode = digits === match[0] ? [] : [digits.slice(0, 16)];
+		if ([digits, ...withoutCode].some((number) => ISSUED.test(number) && luhn(number))) {
+			kept += `${text.slice(from, match.index)}${REDACTED}`;
+			from = CARD.lastIndex;
+		} else CARD.lastIndex = match.index + 1;
+	}
+	return kept + text.slice(from);
+}
+
 export function redactSecrets(text: string): string {
 	let out = text;
 	for (const pattern of PATTERNS) out = out.replace(pattern, REDACTED);
 	out = out
 		.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
 		.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`);
-	out = out.replace(CARD, (match) => (luhn(match.replace(/[ -]/g, "")) ? REDACTED : match));
+	out = withoutCards(out);
 	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
 }

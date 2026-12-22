@@ -782,7 +782,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 	}, 60_000);
 
 	it("refuses the 51st new recipient in a day, never caps replies, and pauses after bounces", async () => {
-		const { accountId, handle } = await owner("Bulk");
+		const { accountId, bot, handle } = await owner("Bulk");
 		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		const config = { database: scopedDatabase(pool), sender: { send: async () => undefined }, domain: "bots.knightcode.dev" };
 		const send = (to: string) => sendMail(config, { accountId, from: `${handle}@bots.knightcode.dev`, to, subject: "Hi", text: "Hello" });
@@ -792,7 +792,31 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postMail(front, { from: "friend@example.com", to: `${handle}@bots.knightcode.dev`, raw: rawMail({ subject: "Hi", body: "Hello" }) });
 		expect((await send("friend@example.com")).ok).toBe(true);
 		expect((await send("person1@example.com")).ok).toBe(true);
-		for (let i = 0; i < 4; i++) await postMail(other, { from: "mailer-daemon@example.com", to: `${handle}@bots.knightcode.dev`, raw: rawMail({ subject: "Undelivered", body: "bounce" }) });
+		const bounces = async () => (await harness.database.query<{ bounces: number }>("SELECT bounces FROM mail_health WHERE account_id = $1", [accountId])).rows[0]?.bounces;
+		const returned = (body: string, from = "mailer-daemon@example.com") => postMail(other, { from, to: `${handle}@bots.knightcode.dev`, raw: rawMail({ subject: "Undelivered", body }) });
+		for (let i = 0; i < 4; i++) await returned("bounce");
+		await postMail(other, { from: "friend@example.com", to: `${handle}@bots.knightcode.dev`, raw: rawMail({ subject: "Mine", messageId: "<mine@example.com>", body: "Hello again" }) });
+		await returned("Message-ID: <mine@example.com>");
+		await returned("Message-ID: <made.up@bots.knightcode.dev>");
+		expect(await bounces()).toBe(0);
+		const bySender = emailSender(config);
+		const ids: string[] = [];
+		for (let i = 0; i < 4; i++) {
+			const sent = await bySender.send({ channel: "email", externalChat: "friend@example.com", accountId, botId: bot.id, mode: "direct" }, { text: `Number ${i}` });
+			if (sent.ok && sent.messageId) ids.push(sent.messageId);
+		}
+		expect(ids).toHaveLength(4);
+		await returned(`Disposition: manual-action/MDN-sent-manually; displayed\r\nMessage-ID: ${ids[0]}`);
+		expect((await returned("Message-ID: <nul\0@example.com>")).status).toBe(200);
+		await returned(`Action: delayed\r\n\r\nMessage-ID: ${ids[0]}`);
+		await returned(`Action: delayed\r\n\r\nContent-Type: message/global\r\n\r\nMessage-ID: ${ids[0]}\r\n\r\nAction: failed`);
+		await returned(`Action: failed\r\n\r\nContent-Type: message/rfc822\r\n\r\nSubject: Hi\r\n\r\nMessage-ID: ${ids[0]}`);
+		expect(await bounces()).toBe(0);
+		await returned(`Action: failed\r\n\r\nContent-Type: message/rfc822\r\n\r\nMessage-ID: ${ids[0]}\r\nIn-Reply-To: ${ids[1]}\r\n\r\nDisposition: ask Kim`);
+		await returned(`Action: failed\r\n\r\nMessage-ID: ${ids[0]}`);
+		expect(await bounces()).toBe(1);
+		for (const id of ids.slice(1)) await returned(`Message-ID:\r\n ${id}`);
+		expect(await bounces()).toBe(4);
 		expect(await send("friend@example.com")).toMatchObject({ ok: false, error: expect.stringMatching(/paused/) });
 		await pool.end();
 	}, 60_000);

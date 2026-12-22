@@ -73,7 +73,7 @@ export class DockerComputerProvider extends BridgedComputerProvider {
 
 	async stop(_id: string): Promise<void> {
 		const answer = await this.#supervisor("", { method: "DELETE" });
-		if (!answer.ok) throw new Error(`the computer did not stop: ${await answer.text()}`);
+		if (!answer.ok) throw new Error(`the computer did not stop: ${(await answer.text()).slice(0, 200)}`);
 	}
 
 	async destroy(id: string): Promise<void> {

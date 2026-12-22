@@ -3,7 +3,7 @@ import { speakable } from "@heygofer/core/voice";
 import { hearingProvider, transcribeAudio } from "./transcribe.ts";
 import { OPENAI_VOICES, SPEECH_PROVIDERS, type SpeechProviderId, speechProviders } from "./providers.ts";
 
-export { LiveCallBusy, LiveCalls, type LiveCallsDeps } from "./live-calls.ts";
+export { LiveCallBusy, LiveCalls, type LiveCallsDeps, type OpenedBySignIn } from "./live-calls.ts";
 export { LiveSessionError } from "./live-call.ts";
 export { SPEECH_PROVIDERS, type SpeechProviderId } from "./providers.ts";
 

@@ -6,7 +6,7 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { ALONGSIDE } from "./lane.ts";
+import { ALONGSIDE, callingLane, inItsConversation } from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -123,6 +123,10 @@ export function hostExtensions(ctx: HostContext) {
 		const cloudModels = countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
 		const images = await availableImageModels(cloudModels);
 		let ownTools: readonly ToolRegistration[] = [];
+		const laneSession = async (session: string) => {
+			const harness = config.runner().held(botId)?.harness;
+			return `${session}:${harness ? await callingLane(harness) : ""}`;
+		};
 		const helper = {
 			...startHelperTool({
 				tools: () => ownTools,
@@ -206,13 +210,18 @@ export function hostExtensions(ctx: HostContext) {
 				...(config.desktop
 					? [
 							checkedComputerTool(
-								myComputerTool((session, command) =>
-									desktopExec(config.desktop!, accountId, { botId, session, command }),
+								myComputerTool(async (session, command) =>
+									desktopExec(config.desktop!, accountId, { botId, session: await laneSession(session), command }),
 								),
 								computerChecker(gateContext(actions, accountId, botId)),
 							),
 							...myScreenTools(
-								(input) => desktopScreen(config.desktop!, accountId, { botId, ...input }),
+								async (input) =>
+									desktopScreen(config.desktop!, accountId, {
+										botId,
+										...input,
+										session: await laneSession(input.session),
+									}),
 								() => database.account(accountId, async (sql) => (await readAccount(sql, accountId)).keptOutApps ?? []),
 							).map((tool) =>
 								tool.name === "my_screen_act"
@@ -462,8 +471,9 @@ export function hostExtensions(ctx: HostContext) {
 			botId,
 			choosableTools(agent).map((tool) => ({ name: tool.name, description: tool.description })),
 		);
-		const { core, toolSearch } = botExtensions(agent);
-		ownTools = core.tools ?? [];
+		const { core: own, toolSearch } = botExtensions(agent);
+		const core = { ...own, tools: (own.tools ?? []).map(inItsConversation) };
+		ownTools = core.tools;
 		observers.set(
 			botId,
 			observerExtension(nudges, accountId, botId, {

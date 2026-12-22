@@ -14,6 +14,7 @@ import {
 	type LiveState,
 	ToolResultEntry,
 	UserEntry,
+	type UserInput,
 } from "@knightcode/durable";
 
 type Message = { role: string; content: unknown; timestamp?: number };
@@ -144,6 +145,12 @@ export function messageSource(text: string): "note" | "owner" | "other" {
 	)
 		return "other";
 	return "owner";
+}
+
+export function typedWords(content: UserInput): string | undefined {
+	const text = textOf({ role: "user", content, timestamp: 0 } as Message);
+	if (messageSource(text) !== "owner") return undefined;
+	return withoutRoomNotes(splitReplyContext(splitAttachments(text).text).text);
 }
 
 export function project(
