@@ -21,6 +21,7 @@ export {
 	ROUTINE_NOTE,
 	TEXTING_NOTE,
 	withForwards,
+	typedPart,
 	withoutOutsideText,
 	withoutRoomNotes,
 } from "./live-view.ts";

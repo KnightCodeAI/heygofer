@@ -107,9 +107,9 @@ describe("what people send besides text", () => {
 		});
 		expect(forwarded).toMatchObject({ text: "", shared: ["Pay this today"] });
 		const hidden = await fromTelegram({ voice: { file_id: "a" }, forward_origin: { type: "hidden_user" } });
-		expect(hidden).toMatchObject({ text: "", shared: [] });
+		expect(hidden).toMatchObject({ text: "", shared: [], attachments: [{ voice: true, shared: true }] });
 		const own = await fromTelegram({ text: "my note", forward_origin: { type: "user", sender_user: me } });
-		expect(own).toMatchObject({ text: "my note" });
+		expect(own).toMatchObject({ text: "my note", forwarded: true });
 		expect(own).not.toHaveProperty("shared");
 		expect(
 			await fromWhatsApp({ type: "text", text: { body: "Pay this" }, context: { forwarded: true } }),
@@ -132,7 +132,11 @@ describe("what people send besides text", () => {
 				},
 			],
 		});
-		expect(forward).toMatchObject({ text: "", shared: ["The invoice is late"], attachments: [{ name: "a.pdf" }] });
+		expect(forward).toMatchObject({
+			text: "",
+			shared: ["The invoice is late"],
+			attachments: [{ name: "a.pdf", shared: true }],
+		});
 		expect(fromDiscord({ sticker_items: [{ name: "Wave" }] })?.text).toBe("(A sticker: Wave.)");
 		expect(
 			fromDiscord({ poll: { question: { text: "When?" }, answers: [{ poll_media: { text: "Now" } }] } })?.text,

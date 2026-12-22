@@ -64,8 +64,8 @@ export async function recordChannelReply(
 	requestId: string,
 	link: ChannelLink,
 	inbound: InboundMessage,
-): Promise<void> {
-	await sql.query(
+): Promise<boolean> {
+	const { rowCount } = await sql.query(
 		"INSERT INTO channel_replies (request_id, account_id, bot_id, link, reply_to, refs, subject, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
 		[
 			requestId,
@@ -78,6 +78,7 @@ export async function recordChannelReply(
 			Date.now(),
 		],
 	);
+	return rowCount === 1;
 }
 
 export async function replyAdmitted(sql: Sql, botId: string, requestId: string, submissionId: string): Promise<void> {

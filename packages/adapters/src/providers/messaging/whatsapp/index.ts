@@ -224,7 +224,9 @@ export function whatsapp(config: WhatsAppConfig) {
 							externalUser: message.from,
 							text: forwarded ? "" : text,
 							...(forwarded ? { shared: text ? [text] : [] } : {}),
-							...(media ? { attachments: [mediaFile(message.type, media)] } : {}),
+							...(media
+								? { attachments: [{ ...mediaFile(message.type, media), ...(forwarded ? { shared: true } : {}) }] }
+								: {}),
 							messageId: message.id,
 							group: false,
 							directChat: message.from,

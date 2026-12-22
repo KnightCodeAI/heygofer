@@ -497,10 +497,16 @@ function mountHooks(app: Hono, routes: Routes): void {
 	chatHook("/hooks/googlechat", chatApps.googleChat && ((request) => chatApps.googleChat!.verify(request)));
 	app.post("/hooks/imessage/:account/:secret", async (c) => {
 		const { account, secret } = c.req.param();
-		const messages = await chatApps.imessage.verify(account, secret, c.req.raw);
-		if (messages === undefined) return c.json({ error: "unauthorized" }, 401);
-		await chatAppMessages(chatApps.routing, messages, account);
-		return c.json({});
+		const heard = (async () => {
+			const messages = await chatApps.imessage.verify(account, secret, c.req.raw);
+			if (messages) await chatAppMessages(chatApps.routing, messages, account);
+			return messages !== undefined;
+		})();
+		const late = Promise.withResolvers<"late">();
+		const timer = setTimeout(late.resolve, IMESSAGE_ANSWER_MS, "late");
+		const known = await Promise.race([heard, late.promise]).finally(() => clearTimeout(timer));
+		if (known === "late") heard.catch((error: unknown) => console.error("imessage: a message was not heard", error));
+		return known ? c.json({}) : c.json({ error: "unauthorized" }, 401);
 	});
 	app.post("/hooks/email", async (c) => {
 		const mail = await verifyInboundMail(c.req.raw, channels.inboundMailSecret);
@@ -551,6 +557,7 @@ ${error.stack ?? ""}` : String(error) }, 500);
 	});
 }
 
+const IMESSAGE_ANSWER_MS = 12_000;
 const ICON_TYPES = /^image\/(png|x-icon|vnd\.microsoft\.icon|gif|jpeg|webp)$/;
 
 async function siteIcon(c: Context, routes: Routes, host: string): Promise<Response> {

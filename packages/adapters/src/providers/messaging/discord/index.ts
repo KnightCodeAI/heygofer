@@ -162,7 +162,10 @@ export function discord(config: DiscordConfig, database: Database) {
 	const inbound = (message: DiscordMessage): ChatAppMessage | undefined => {
 		const forwards = (message.message_snapshots ?? []).flatMap((snapshot) => snapshot.message ?? []);
 		const origin = config.apiUrl ? new URL(config.apiUrl).origin : undefined;
-		const files = [message, ...forwards].flatMap((one) => discordFiles(one, origin));
+		const files = [
+			...discordFiles(message, origin),
+			...forwards.flatMap((one) => discordFiles(one, origin)).map((file) => ({ ...file, shared: true })),
+		];
 		const shared = forwards.flatMap((one) => (one.content?.trim() ? [one.content] : []));
 		const said = message.content || described(message);
 		if ((!said && !files.length && !shared.length) || message.author.id === self) return undefined;

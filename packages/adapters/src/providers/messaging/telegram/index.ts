@@ -76,9 +76,6 @@ function described(message: Message): string {
 	return message.sticker ? stickerText(message.sticker.emoji) : "";
 }
 
-const fromSomeoneElse = (message: Message) =>
-	message.forward_origin !== undefined && message.forward_origin.sender_user?.id !== message.from?.id;
-
 const CALLBACK_BYTES = 64;
 
 export function callbackData(choice: string): string {
@@ -293,23 +290,27 @@ export function telegram(config: TelegramConfig) {
 					},
 				];
 			if (!message?.from) return [];
-			const files = attachments(message);
+			const shared = message.forward_origin !== undefined && message.forward_origin.sender_user?.id !== message.from.id;
+			const files = attachments(message).map((file) => (shared ? { ...file, shared } : file));
 			const text = message.text ?? message.caption ?? described(message);
 			if (!text && !files.length) return [];
-			const forwarded = fromSomeoneElse(message);
 			return [
 				{
 					channel: "telegram",
 					externalChat: String(message.chat.id),
 					externalUser: String(message.from.id),
 					...(message.from.is_bot && !message.sender_chat ? { fromBot: true } : {}),
-					text: forwarded ? "" : text,
-					...(forwarded ? { shared: text ? [text] : [] } : {}),
+					text: shared ? "" : text,
+					...(shared ? { shared: text ? [text] : [] } : {}),
+					...(message.forward_origin ? { forwarded: true } : {}),
 					...(files.length ? { attachments: files } : {}),
 					messageId: String(message.message_id),
 					...(message.chat.type === "private"
 						? {}
-						: { mentioned: await addressed(message), ...(message.chat.title ? { title: message.chat.title } : {}) }),
+						: {
+								mentioned: !message.forward_origin && (await addressed(message)),
+								...(message.chat.title ? { title: message.chat.title } : {}),
+							}),
 				},
 			];
 		},

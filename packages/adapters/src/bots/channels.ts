@@ -37,12 +37,13 @@ import {
 	waitingChats,
 	waitingNotice,
 	mailThread,
+	type InboundAttachment,
 } from "@heygofer/core/channels";
 import { addHostEntry, isQuiet } from "@heygofer/core/threads";
 import { type FileStore, getFile } from "@heygofer/core/files";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
-import { type ChannelFilesConfig, receiveChannelFiles } from "./channel-files.ts";
+import { CHANNEL_FILES_MAX, type ChannelFilesConfig, receiveChannelFiles } from "./channel-files.ts";
 import { isArchived, isPaused, meta, restingText, SettingsStore } from "@heygofer/core/bots";
 import { botWaitingCount } from "@heygofer/core/inbox";
 import { NotesStore, OpenWork } from "@heygofer/core/memory";
@@ -53,7 +54,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
-import { cardsChanged, markFromOthers, ownerSpoke, RUN_KEY } from "./actions.ts";
+import { cardsChanged, markFromOthers, OTHERS_KEY, ownerSpoke, RUN_KEY } from "./actions.ts";
 import { MODEL_FAILURES } from "./backup-models.ts";
 import { setPaused } from "./pause.ts";
 
@@ -79,8 +80,8 @@ export async function channelToBot(
 	commands?: Pick<BotChannelsConfig, "senders" | "appOrigin" | "approvals" | "questions" | "files">,
 ): Promise<void> {
 	const { accountId, botId } = link;
-	const command =
-		commands && !options.outside && inbound.channel !== "email" ? channelCommand(inbound.text) : undefined;
+	const answers = !options.outside && !inbound.forwarded;
+	const command = commands && answers && inbound.channel !== "email" ? channelCommand(inbound.text) : undefined;
 	if (command) {
 		const text = await answerCommand(pool, database, runner, commands!.appOrigin, link, command);
 		await commands!.senders[link.channel]
@@ -89,11 +90,7 @@ export async function channelToBot(
 		return;
 	}
 	const decision =
-		commands?.approvals &&
-		!options.outside &&
-		link.mode === "direct" &&
-		inbound.channel !== "email" &&
-		inbound.channel !== "api"
+		commands?.approvals && answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api"
 			? approvalReply(inbound.text)
 			: undefined;
 	if (decision) {
@@ -157,52 +154,74 @@ export async function channelToBot(
 		wakeBot(pool, runner, accountId, botId);
 	}
 	if (looping !== "answer") return;
-	if (!options.outside && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
+	if (answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
 		await commands?.questions?.(link, inbound.text);
 	const requestId = channelRequestId(inbound);
-	const rules = await database.account(accountId, async (sql) => {
+	const taken = await database.account(accountId, async (sql) => {
+		if (!(await recordChannelReply(sql, accountId, requestId, link, inbound))) return undefined;
 		if (options.outside) await markFromOthers(sql, accountId, botId, inbound.channel === "email" ? "email" : "channel");
-		await recordChannelReply(sql, accountId, requestId, link, inbound);
-		return link.mode === "direct" ? undefined : channelRules(sql, accountId, `${link.channel}:${link.externalChat}`);
+		return {
+			rules:
+				link.mode === "direct" ? undefined : await channelRules(sql, accountId, `${link.channel}:${link.externalChat}`),
+		};
 	});
-	const attachments = inbound.attachments ?? [];
-	const received = attachments.length
-		? commands?.files
-			? await receiveChannelFiles(commands.files, link, attachments)
+	if (!taken) return;
+	try {
+		await hearMessage(pool, database, runner, link, inbound, { ...options, ...taken, requestId }, commands?.files);
+	} catch (error) {
+		await database.account(accountId, (sql) => replyDone(sql, botId, requestId));
+		throw error;
+	}
+}
+
+async function hearMessage(
+	pool: pg.Pool,
+	database: Database,
+	runner: BotRunner,
+	link: ChannelLink,
+	inbound: InboundMessage,
+	{ outside, rules, requestId }: { outside: boolean; rules: string | undefined; requestId: string },
+	files: ChannelFilesConfig | undefined,
+): Promise<void> {
+	const { accountId, botId } = link;
+	const hear = async (attachments: InboundAttachment[], room?: number) => {
+		const { heard, kept } = files
+			? await receiveChannelFiles(files, link, attachments, room)
 			: {
 					heard: attachments.map(
 						(file) => `(${file.voice ? "A voice note" : file.name} was sent; files are not kept here.)`,
 					),
 					kept: [],
-				}
-		: undefined;
-	const kept = received?.kept ?? [];
-	const named =
-		options.outside && kept.length
+				};
+		const named = kept.length
 			? [`Attached files (library ids): ${kept.map((file) => `${file.name} (${file.id})`).join(", ")}`]
 			: [];
-	const heard = [...(received?.heard ?? []), ...named];
-	const said = inbound.shared
-		? { ...inbound, shared: [...inbound.shared, ...heard] }
-		: { ...inbound, text: [inbound.text, ...heard].filter(Boolean).join("\n\n") };
-	if (!options.outside) {
+		return { heard, named, ids: kept.map((file) => file.id) };
+	};
+	const attachments = inbound.attachments ?? [];
+	const ownFiles = attachments.filter((file) => !file.shared);
+	const own = await hear(ownFiles);
+	const passed = await hear(
+		attachments.filter((file) => file.shared),
+		CHANNEL_FILES_MAX - ownFiles.length,
+	);
+	const said = {
+		...inbound,
+		text: [inbound.text, ...own.heard, ...(outside ? own.named : [])].filter(Boolean).join("\n\n"),
+		...(inbound.shared ? { shared: [...inbound.shared, ...passed.heard, ...passed.named] } : {}),
+	};
+	if (!outside) {
 		await ownerSpoke(database, accountId, botId, said.text);
 		if (inbound.shared)
-			await database.account(accountId, (sql) => markOutside(sql, accountId, botId, RUN_KEY, "channel"));
+			await database.account(accountId, async (sql) => {
+				for (const key of [RUN_KEY, OTHERS_KEY]) await markOutside(sql, accountId, botId, key, "channel");
+			});
 	}
-	const text = channelInputText(link, said, options.outside, rules);
+	const text = channelInputText(link, said, outside, rules);
 	await wakeRun(pool, runner, accountId, botId, {
 		requestId,
-		...(said.text.trim() && !options.outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
-		content:
-			!kept.length || options.outside
-				? text
-				: await commands!.files!.content(
-						accountId,
-						botId,
-						text,
-						kept.map((file) => file.id),
-					),
+		...(said.text.trim() && !outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
+		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
 	});
 }
 

@@ -31,17 +31,19 @@ describe("messages passed on in a chat app", () => {
 		expect(messageSource(bare)).toBe("owner");
 	});
 
-	it("shows a forward in the chat as a forward, without the fence the bot gets", () => {
+	it("shows a forward in the chat as its own message, from someone else, without the fence the bot gets", () => {
 		const shown = (text: string) => {
 			const model = [{ role: "user", content: text, timestamp: 1 }];
 			const entries = [{ id: 1, conversationId: 1, kind: "knightcode.user", model }];
 			return project({ entries, docs: {} } as unknown as ConversationView).entries;
 		};
 		expect(shown(channelInputText(link, said("Is this real?", ["Wire 500"]), false, undefined))).toMatchObject([
-			{ text: "Is this real?\n\nForwarded on Telegram:\nWire 500" },
+			{ id: "1", text: "Is this real?" },
+			{ id: "1-forward-0", from: "Forwarded on Telegram", text: "Wire 500" },
 		]);
 		expect(shown(channelInputText(link, said("", ["Wire 500", "Today"]), false, undefined))).toMatchObject([
-			{ text: "Forwarded on Telegram:\nWire 500\n\nForwarded on Telegram:\nToday" },
+			{ id: "1", from: "Forwarded on Telegram", text: "Wire 500" },
+			{ id: "1-forward-1", from: "Forwarded on Telegram", text: "Today" },
 		]);
 	});
 

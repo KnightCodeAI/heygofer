@@ -90,7 +90,13 @@ export function withForwards(own: string, app: string, forwards: readonly string
 	].join("\n\n");
 }
 
-const forwardsShown = (text: string) => text.replace(FORWARD, "Forwarded on $1:\n$2");
+function splitForwards(text: string): { own: string; forwards: { from: string; text: string }[] } {
+	const forwards = [...text.matchAll(FORWARD)].map(([, app, words]) => ({
+		from: `Forwarded on ${app}`,
+		text: words!,
+	}));
+	return { own: forwards.length ? text.replace(FORWARD, "").trim() : text, forwards };
+}
 
 export function botMessageInput(fromName: string, intent: string, text: string): string {
 	const after =
@@ -193,7 +199,9 @@ export function project(
 		const shown = splitReplyContext(attached.text);
 		const written = fromUser ? withoutRoomNotes(shown.text) : textOf(message);
 		const other = entry.kind === UserEntry.kind ? saidBySomeoneElse(written) : undefined;
-		const text = other?.text ?? (entry.kind === UserEntry.kind ? forwardsShown(written) : written);
+		const { own, forwards } =
+			entry.kind === UserEntry.kind && !other ? splitForwards(written) : { own: written, forwards: [] };
+		const text = other?.text ?? own;
 		if (runInput) {
 			const data = entry.data as Partial<RoutineRunData> | undefined;
 			answeringBot = false;
@@ -255,22 +263,35 @@ export function project(
 		const responseId =
 			entry.kind === AssistantEntry.kind ? (message as { responseId?: unknown }).responseId : undefined;
 		const requestId = typeof responseId === "string" ? responseId : undefined;
-		entries.push({
-			kind: "message",
-			id: String(entry.id),
-			role: entry.kind === UserEntry.kind ? "user" : "assistant",
-			...(other ? { from: other.from } : {}),
-			...(entry.kind === UserEntry.kind && !other ? sentAsOf(entry.data) : {}),
-			text,
-			createdAt: message.timestamp ?? 0,
-			...(context.replyTo ? { replyTo: context.replyTo } : {}),
-			...(context.quote !== undefined ? { quote: context.quote } : {}),
-			...(scoped ? { routineId: scoped } : {}),
-			...(attached.files?.length ? { attachments: attached.files } : {}),
-			...(requestId ? { requestId } : {}),
-			...(extras.reactions[String(entry.id)]?.length ? { reactions: extras.reactions[String(entry.id)] } : {}),
-			...(entry.kind === AssistantEntry.kind && used.length ? { tools: used } : {}),
-		});
+		const alone = forwards.length > 0 && !text && !attached.files?.length;
+		if (!alone)
+			entries.push({
+				kind: "message",
+				id: String(entry.id),
+				role: entry.kind === UserEntry.kind ? "user" : "assistant",
+				...(other ? { from: other.from } : {}),
+				...(entry.kind === UserEntry.kind && !other ? sentAsOf(entry.data) : {}),
+				text,
+				createdAt: message.timestamp ?? 0,
+				...(context.replyTo ? { replyTo: context.replyTo } : {}),
+				...(context.quote !== undefined ? { quote: context.quote } : {}),
+				...(scoped ? { routineId: scoped } : {}),
+				...(attached.files?.length ? { attachments: attached.files } : {}),
+				...(requestId ? { requestId } : {}),
+				...(extras.reactions[String(entry.id)]?.length ? { reactions: extras.reactions[String(entry.id)] } : {}),
+				...(entry.kind === AssistantEntry.kind && used.length ? { tools: used } : {}),
+			});
+		for (const [index, forward] of forwards.entries()) {
+			const id = alone && index === 0 ? String(entry.id) : `${entry.id}-forward-${index}`;
+			entries.push({
+				kind: "message",
+				id,
+				role: "user",
+				...forward,
+				createdAt: message.timestamp ?? 0,
+				...(extras.reactions[id]?.length ? { reactions: extras.reactions[id] } : {}),
+			});
+		}
 		if (entry.kind === AssistantEntry.kind) used = [];
 	}
 	if (extras.entries.length > 0) {

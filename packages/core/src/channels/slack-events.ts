@@ -35,7 +35,10 @@ function slackContent(
 ): { files: InboundAttachment[]; shared?: string[] } {
 	const shares = (event.attachments ?? []).filter((one) => one.is_share || one.is_msg_unfurl);
 	return {
-		files: slackFiles([...(event.files ?? []), ...shares.flatMap((one) => one.files ?? [])], team, download),
+		files: [
+			...slackFiles(event.files, team, download),
+			...shares.flatMap((one) => slackFiles(one.files, team, download)).map((file) => ({ ...file, shared: true })),
+		],
 		...(shares.length
 			? {
 					shared: shares.flatMap((one) =>

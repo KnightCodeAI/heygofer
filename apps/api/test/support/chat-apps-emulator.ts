@@ -33,6 +33,7 @@ export async function photonSigned(body: string): Promise<Record<string, string>
 }
 
 export async function startChatApps() {
+	const uploaded = new Set<string>();
 	const keys = (await crypto.subtle.generateKey(
 		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
 		true,
@@ -104,6 +105,10 @@ export async function startChatApps() {
 		const photonFile = /^\/photon\/v1\/projects\/[^/]+\/attachments\/([^/]+)(\/content)?$/.exec(path);
 		if (photonFile) {
 			if (request.headers.authorization !== `Bearer ${PHOTON_KEY}`) return json(response, 401, { title: "Unauthorized" });
+			if (photonFile[1]!.includes("photo") && !uploaded.has(path)) {
+				uploaded.add(path);
+				return void response.writeHead(409, { "retry-after": "1" }).end(JSON.stringify({ code: "ATTACHMENT_NOT_READY" }));
+			}
 			if (photonFile[2]) return void response.writeHead(200, { "content-type": "image/jpeg" }).end(Buffer.from(`bytes of ${path}`));
 			const voice = photonFile[1]!.includes("voice");
 			return json(response, 200, { id: photonFile[1], contentType: voice ? "audio/x-caf" : "image/jpeg", sizeBytes: 40, ...(voice ? {} : { filename: "IMG_1.jpeg" }) });

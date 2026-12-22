@@ -4,6 +4,7 @@ import { type ChatAppMessage, type InboundAttachment, pollText } from "@heygofer
 export const PHOTON_API = "https://api.photon.codes/v1";
 export const PHOTON_CHAT = "photon:";
 const VERSION = "2026-07-01";
+const UPLOAD_WAIT_MS = 60_000;
 
 export interface PhotonProject {
 	projectId: string;
@@ -41,6 +42,12 @@ type PhotonMessage = {
 const UNNAMED: Record<string, string> = { voice: "Voice note", sticker: "iMessage sticker" };
 const XML_MARKS: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
 
+const unescaped = (whole: string, mark?: string, decimal?: string, hex?: string): string => {
+	if (mark) return XML_MARKS[mark.toLowerCase()]!;
+	const code = decimal ? Number(decimal) : parseInt(hex!, 16);
+	return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+};
+
 const wordsOf = (content: PhotonContent): string => {
 	if (content.type === "poll")
 		return pollText(
@@ -52,7 +59,7 @@ const wordsOf = (content: PhotonContent): string => {
 	if (content.type !== "text") return "";
 	const text = content.text ?? "";
 	return content.format === "xml"
-		? text.replace(/<[^>]*>/g, "").replace(/&(lt|gt|quot|apos|amp);/g, (_, mark: string) => XML_MARKS[mark]!)
+		? text.replace(/<[^>]*>/g, "").replace(/&(?:(lt|gt|quot|apos|amp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, unescaped)
 		: text;
 };
 
@@ -68,22 +75,33 @@ export function photon(call: typeof fetch, base = PHOTON_API) {
 			body: JSON.stringify(body),
 			signal: AbortSignal.timeout(15_000),
 		});
-	const read = (project: PhotonProject, path: string, waitMs: number) =>
-		call(`${base}/projects/${encodeURIComponent(project.projectId)}${path}`, {
-			headers: { authorization: `Bearer ${project.apiKey}`, "photon-version": VERSION },
-			signal: AbortSignal.timeout(waitMs),
-		});
+	const read = async (project: PhotonProject, path: string, tryMs: number): Promise<Response> => {
+		const until = Date.now() + UPLOAD_WAIT_MS;
+		for (;;) {
+			const response = await call(`${base}/projects/${encodeURIComponent(project.projectId)}${path}`, {
+				headers: { authorization: `Bearer ${project.apiKey}`, "photon-version": VERSION },
+				signal: AbortSignal.timeout(tryMs),
+			});
+			const wait = Number(response.headers.get("retry-after")) * 1000;
+			if (response.ok || !(wait > 0) || Date.now() + wait > until) return response;
+			await response.body?.cancel();
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
+	};
 	return {
 		async attachment(project: PhotonProject, content: PhotonContent): Promise<InboundAttachment> {
 			const path = `/attachments/${encodeURIComponent(content.attachmentId!)}`;
-			const about = (await read(project, path, 5_000)
-				.then((response) => (response.ok ? response.json() : undefined))
+			const about = (await read(project, path, 20_000)
+				.then((response) =>
+					response.ok ? response.json() : Promise.reject(new Error(`Photon answered ${response.status}`)),
+				)
 				.catch((error: unknown) => {
 					console.error("imessage: Photon did not describe a file", error);
 					return undefined;
 				})) as { filename?: string; contentType?: string; sizeBytes?: number } | undefined;
 			const mime = about?.contentType ?? "application/octet-stream";
-			const unnamed = `${UNNAMED[content.type!] ?? "iMessage file"}${about?.contentType ? `.${mime.split("/")[1]!.replace(/^x-/, "")}` : ""}`;
+			const ending = about?.contentType?.split("/")[1]?.replace(/^x-/, "");
+			const unnamed = `${UNNAMED[content.type!] ?? "iMessage file"}${ending ? `.${ending}` : ""}`;
 			return {
 				name: about?.filename ?? unnamed,
 				mime,
@@ -174,7 +192,7 @@ export async function photonInbound(
 		return { messages: [] };
 	const chat = `${accountId}/${PHOTON_CHAT}${message.space.id}`;
 	const files = await Promise.all(sentFiles.map(fileOf));
-	const group = message.space.kind === "group";
+	const group = message.space.kind !== "direct";
 	return {
 		messages: [
 			{
@@ -187,7 +205,7 @@ export async function photonInbound(
 				group,
 				directChat: group ? `${accountId}/${PHOTON_CHAT}with:${handle}` : chat,
 				...(group
-					? { mentioned: text.includes("@"), ...(message.space.name ? { title: message.space.name } : {}) }
+					? { mentioned: /(^|\s)@\S/.test(text), ...(message.space.name ? { title: message.space.name } : {}) }
 					: {}),
 			},
 		],
