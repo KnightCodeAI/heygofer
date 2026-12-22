@@ -285,9 +285,9 @@ export function connectorAdapter(
 			const failed = async (error: unknown): Promise<DeliveryResult> => {
 				const unknown = error instanceof OutcomeUnknown;
 				const ours = failedOnOurSide(error);
-				if (ours) logOurFailure(`app ${appId}: ${name}`, error);
+				if (ours) logOurFailure(`app ${appId}: ${JSON.stringify(name)}`, error);
 				const said = ours
-					? "HeyGofer could not finish this call. The app itself did not report a problem."
+					? "HeyGofer could not finish this call. Try again later."
 					: (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX);
 				const who = ours ? "Something failed on our side" : "The tool reported an error";
 				await connectors.database.account(accountId, (sql) => markOutside(sql, accountId, botId, RUN_KEY, "web"));

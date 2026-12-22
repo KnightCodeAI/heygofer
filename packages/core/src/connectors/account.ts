@@ -686,7 +686,10 @@ export class AccountConnectors {
 				await this.servers()
 					.check(appId)
 					.catch((error: unknown) => console.error("server check", error));
-				config = (await this.servers().config(appId)) ?? config;
+				config =
+					(await this.servers()
+						.config(appId)
+						.catch(() => undefined)) ?? config;
 			} else if (Date.now() - (config.health?.checkedAt ?? 0) > 6 * 60 * 60_000)
 				void this.servers()
 					.check(appId)

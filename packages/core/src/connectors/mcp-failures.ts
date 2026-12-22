@@ -22,7 +22,11 @@ function causes(error: unknown): unknown[] {
 
 export const fromDatabase = (error: unknown): boolean =>
 	causes(error).some(
-		(at) => at instanceof Error && (at.name === "DatabaseUnavailable" || (at as { severity?: unknown }).severity),
+		(at) =>
+			at instanceof Error &&
+			(at.name === "DatabaseUnavailable" ||
+				(at as { severity?: unknown }).severity ||
+				at.message.startsWith("MCP response stream failed: the database did not answer")),
 	);
 
 const OURS = [TypeError, RangeError, ReferenceError, Unreadable];
@@ -38,9 +42,23 @@ export const failedOnOurSide = (error: unknown): boolean =>
 
 export function logOurFailure(where: string, error: unknown): void {
 	const trace = causes(error).flatMap((at) =>
-		at instanceof Error ? [at.name, ...(at.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line))] : [],
+		at instanceof Error
+			? [
+					at.name,
+					...(at.stack ?? "")
+						.split("\n")
+						.slice(at.message.split("\n").length)
+						.filter((line) => /^\s+at /.test(line)),
+				]
+			: [],
 	);
 	console.error(`${where} failed on our side: ${trace.join("\n")}`);
+}
+
+export function toldFailure(where: string, error: unknown): string {
+	if (!failedOnOurSide(error)) return error instanceof Error ? error.message : String(error);
+	logOurFailure(where, error);
+	return "Something failed on our side, so there is no answer. Try again later.";
 }
 
 export function describeFailure(error: unknown, where = "app server"): string {
@@ -60,7 +78,9 @@ export function describeFailure(error: unknown, where = "app server"): string {
 	if (cutOff(error)) return "The server could not be reached, or it cut the connection.";
 	if (failedOnOurSide(error)) {
 		logOurFailure(where, error);
-		return "Something failed on our side while talking to the server. Try again.";
+		return causes(error).some((at) => at instanceof Unreadable)
+			? "The saved sign-in for this server can no longer be read. Enter it again."
+			: "Something failed on our side while talking to the server. Try again.";
 	}
 	return (error instanceof Error ? error.message : String(error)).slice(0, 300);
 }

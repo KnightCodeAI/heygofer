@@ -739,7 +739,29 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await failing("provider_credentials", "true", async () => expect((await check()).status).toBe(500));
 			oauth.expireUntil(undefined);
 			expect(((await (await check()).json()) as CatalogEntry).health?.status).toBe("ok");
+
+			oauth.accept("access-2");
+			const asked = Promise.withResolvers<void>();
+			oauth.expireUntil(asked.promise);
+			oauth.paths.length = 0;
+			const renewing = check();
+			await expect.poll(() => oauth.paths.filter((path) => path === "/token").length, { timeout: 10_000 }).toBe(1);
+			await query("ALTER TABLE provider_credentials RENAME TO provider_credentials_away");
+			try {
+				oauth.expireUntil(undefined);
+				asked.resolve();
+				expect((await check()).status).toBe(500);
+			} finally {
+				await query("ALTER TABLE provider_credentials_away RENAME TO provider_credentials");
+			}
+			const meanwhile = check();
+			for (const answer of [await renewing, await meanwhile]) expect(((await answer.json()) as CatalogEntry).health?.status).toBe("ok");
+			const { database, kek } = harness.processes[0]!.composition;
+			const { key } = (await accountCredentials(scopedDatabase(database.pool), kek, accountId).read(`app:${hub}`)) as { key: string };
+			expect(JSON.parse(key)).toMatchObject({ oauth: { tokens: { access_token: "access-2", refresh_token: "refresh-2" } } });
+			expect(oauth.paths.filter((path) => path === "/token")).toHaveLength(1);
 		} finally {
+			oauth.accept("access-1");
 			oauth.expireUntil(undefined);
 			mcp.setMode("ok");
 			logged.mockRestore();

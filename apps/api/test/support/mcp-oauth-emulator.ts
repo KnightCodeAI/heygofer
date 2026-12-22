@@ -9,6 +9,7 @@ export interface OAuthSeen {
 export async function startOAuthMcpServer({ registers = true }: { registers?: boolean } = {}): Promise<{
 	answerRevocation(status: number | "not offered", error?: string): void;
 	expireUntil(renewed: Promise<void> | undefined): void;
+	accept(access: string): void;
 	paths: string[];
 	answerRegistration(status: number, client?: string): void;
 	sentSecret(): string | undefined;
@@ -22,6 +23,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 	let held: Promise<void> | undefined;
 	const paths: string[] = [];
 	let origin = "";
+	let accepted = "access-1";
 	let refusal = 0;
 	let registered = "client-1";
 	let basic: string | undefined;
@@ -52,7 +54,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 			const asked = new URLSearchParams(await read(request));
 			seen.token = asked;
 			await held;
-			return json(response, 200, { access_token: "access-1", token_type: "Bearer", expires_in: 3600, refresh_token: asked.get("grant_type") === "refresh_token" ? "refresh-2" : "refresh-1" });
+			return json(response, 200, { access_token: accepted, token_type: "Bearer", expires_in: 3600, refresh_token: asked.get("grant_type") === "refresh_token" ? "refresh-2" : "refresh-1" });
 		}
 		if (pathname === "/revoke") {
 			const sent = new URLSearchParams(await read(request));
@@ -61,7 +63,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 			return response.writeHead(revocation ?? 404, { location: `${origin}/elsewhere` }).end(refusedWith && JSON.stringify({ error: refusedWith }));
 		}
 		if (pathname === "/mcp") {
-			if (held || request.headers.authorization !== "Bearer access-1")
+			if (held || request.headers.authorization !== `Bearer ${accepted}`)
 				return response
 					.writeHead(401, {
 						"www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
@@ -82,7 +84,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 	const sentSecret = () => seen.token?.get("client_secret") ?? (basic ? Buffer.from(basic.slice(6), "base64").toString().split(":")[1] : undefined);
-	return { origin, seen, sentSecret, answerRegistration: (status, client = "client-1") => void ([refusal, registered] = [status, client]), answerRevocation: (status, error) => void ([revocation, refusedWith] = [status === "not offered" ? undefined : status, error]), expireUntil: (renewed) => void (held = renewed), paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { origin, seen, sentSecret, answerRegistration: (status, client = "client-1") => void ([refusal, registered] = [status, client]), answerRevocation: (status, error) => void ([revocation, refusedWith] = [status === "not offered" ? undefined : status, error]), expireUntil: (renewed) => void (held = renewed), accept: (access) => void (accepted = access), paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 function read(request: IncomingMessage): Promise<string> {

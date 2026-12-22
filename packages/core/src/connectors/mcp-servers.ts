@@ -11,9 +11,10 @@ import {
 import type { Database, Sql } from "@heygofer/ports";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
+import type { AuthProvider } from "@knightcode/mcp";
 import { connectMcp, type McpConnection } from "./mcp.ts";
 import { importGraphql, introspection } from "./graphql.ts";
-import { describeFailure, fromDatabase, refusedSignIn, SignInNeeded } from "./mcp-failures.ts";
+import { describeFailure, failedOnOurSide, fromDatabase, refusedSignIn, SignInNeeded } from "./mcp-failures.ts";
 import { Unreadable } from "../vault/envelope.ts";
 import { endSignIn, type SignInEnd } from "./mcp-revoke.ts";
 import { importOpenApi, type OpenApiOperation, openApiRequest } from "./openapi.ts";
@@ -21,11 +22,27 @@ import { mcpAppOf, PANEL_HTML_MAX, type ToolApp } from "./mcp-apps.ts";
 import type { CallToolResult } from "@knightcode/mcp";
 import { destroysByName } from "@heygofer/protocol";
 
-const renewals = new Map<string, ReturnType<typeof adaptOAuthProvider>>();
+interface Renewal extends AuthProvider {
+	running: number;
+	trouble?: unknown;
+	broken?: boolean;
+}
+
+const renewals = new Map<string, Renewal>();
 const RENEWALS_MAX = 500;
 
 export class RotationSafeProvider extends McpOAuthProvider {
 	#seen: string | undefined;
+	storingTokens = false;
+
+	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
+		this.storingTokens = true;
+		try {
+			await super.saveTokens(tokens);
+		} finally {
+			this.storingTokens = false;
+		}
+	}
 
 	override async tokens() {
 		const tokens = await super.tokens();
@@ -106,15 +123,16 @@ const FORBIDDEN_HEADERS = /^(host|content-length|content-type|connection|transfe
 
 const UNREACHABLE_AFTER = 2;
 
-async function patiently(store: () => Promise<void>): Promise<void> {
+async function patiently<T>(work: () => Promise<T>, failed: (error: unknown) => void = () => {}): Promise<T> {
 	for (const wait of [500, 2_000])
 		try {
-			return await store();
+			return await work();
 		} catch (error) {
 			if (!fromDatabase(error)) throw error;
+			failed(error);
 			await new Promise((resolve) => setTimeout(resolve, wait));
 		}
-	await store();
+	return work();
 }
 
 function readDocument(text: string, readYaml: (text: string) => unknown): unknown {
@@ -361,13 +379,15 @@ export class McpServers {
 	}
 
 	async addWorking(id: string, url: string, auth: ServerAuth, kind: ServerKind): Promise<void> {
-		await this.add(id, url, auth, kind);
-		if (auth.kind === "oauth") return;
 		try {
+			await this.add(id, url, auth, kind);
+			if (auth.kind === "oauth") return;
 			const health = await this.check(id);
 			if (health.status !== "ok") throw new Error(health.error ?? "The server did not answer.");
 		} catch (error) {
-			await this.remove(id).catch((left: unknown) => console.error(`app ${id}: it was not removed again`, left));
+			await patiently(() => this.remove(id)).catch((left: unknown) =>
+				console.error(`app ${id}: it was not removed again`, left),
+			);
 			throw error;
 		}
 	}
@@ -459,7 +479,7 @@ export class McpServers {
 		secret: ServerSecret,
 		signIn: string | undefined,
 		options: Partial<Pick<McpOAuthProviderOptions, "store" | "onRedirect">> = {},
-	): McpOAuthProvider {
+	): RotationSafeProvider {
 		return new RotationSafeProvider({
 			serverUrl: config.url,
 			redirectUrl: this.#deps.redirectUrl,
@@ -476,40 +496,73 @@ export class McpServers {
 		});
 	}
 
-	#renewing(id: string, config: ServerConfig, secret: ServerSecret): McpOAuthProvider {
+	#renewal(id: string, config: ServerConfig, secret: ServerSecret): Renewal {
 		const lasts = (stored: ServerSecret) => stored.oauth !== undefined && stored.signIn === secret.signIn;
-		return this.#oauth(id, config, secret, undefined, {
+		const stored = async <T>(work: () => Promise<T>): Promise<T> => {
+			try {
+				const done = await (provider.storingTokens
+					? patiently(work, (error) => {
+							renewal.trouble = error;
+						})
+					: work());
+				if (!renewal.broken) delete renewal.trouble;
+				return done;
+			} catch (error) {
+				if (fromDatabase(error)) Object.assign(renewal, { trouble: error, broken: true });
+				throw error;
+			}
+		};
+		const provider = this.#oauth(id, config, secret, undefined, {
 			store: {
-				load: async () => {
-					const stored = await this.#secret(id);
-					return lasts(stored) ? stored.oauth : undefined;
-				},
+				load: () =>
+					stored(async () => {
+						const kept = await this.#secret(id);
+						return lasts(kept) ? kept.oauth : undefined;
+					}),
 				save: async (state) => {
 					let over = false;
-					const store = () =>
+					await stored(() =>
 						this.#saveSecret(id, (current) => {
 							over = !lasts(current);
 							return over ? undefined : { ...current, oauth: state };
-						});
-					await (state.tokens ? patiently(store) : store());
+						}),
+					);
 					if (!over || !state.tokens) return;
 					const end = await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
 					if (end === "kept") console.warn(`app ${id}: a sign-in ended while it was renewed, and may still be allowed`);
 				},
 			},
 		});
+		const shared = adaptOAuthProvider(provider);
+		const renewal: Renewal = {
+			running: 0,
+			token: shared.token,
+			onUnauthorized: async (context) => {
+				renewal.running++;
+				try {
+					await shared.onUnauthorized?.(context);
+				} finally {
+					renewal.running--;
+				}
+			},
+		};
+		return renewal;
 	}
 
-	async #connection(id: string, config: ServerConfig, timeoutMs?: number): Promise<McpConnection> {
+	async #connection(
+		id: string,
+		config: ServerConfig,
+		timeoutMs?: number,
+	): Promise<McpConnection & { authProvider?: Renewal }> {
 		const secret = await this.#secret(id);
 		const base = { url: config.url, ...(timeoutMs ? { timeoutMs } : {}) };
 		if (config.auth === "token") {
 			if (!secret.token) throw new SignInNeeded();
-			return { ...base, token: secret.token };
+			return { ...base, token: sendable(secret.token) };
 		}
 		if (config.auth === "header") {
 			if (!secret.token || !config.header) throw new SignInNeeded();
-			return { ...base, headers: { [config.header]: secret.token } };
+			return { ...base, headers: { [config.header]: sendable(secret.token) } };
 		}
 		if (config.auth === "oauth") {
 			if (!secret.oauth?.tokens) throw new SignInNeeded();
@@ -522,8 +575,8 @@ export class McpServers {
 				secret.signIn ?? "",
 			].join("\n");
 			let shared = renewals.get(key);
-			if (!shared) {
-				shared = adaptOAuthProvider(this.#renewing(id, config, secret));
+			if (!shared || (shared.broken && !shared.running)) {
+				shared = this.#renewal(id, config, secret);
 				renewals.set(key, shared);
 				if (renewals.size > RENEWALS_MAX) renewals.delete(renewals.keys().next().value!);
 			}
@@ -547,7 +600,8 @@ export class McpServers {
 			fetch: guardedFetcher(this.policy()),
 		}).catch((error: unknown) => {
 			if (fromDatabase(error) || this.#deps.builtin(id)) throw error;
-			throw new Error(describeFailure(error, `app ${id}: its sign-in`), { cause: error });
+			const said = describeFailure(error, `app ${id}: its sign-in`);
+			throw new Error(said, failedOnOurSide(error) ? {} : { cause: error });
 		});
 		if (result === "AUTHORIZED" || !redirect) return undefined;
 		const state = redirect.searchParams.get("state");
@@ -607,6 +661,7 @@ export class McpServers {
 		let tools: ServerTool[] | undefined;
 		let base: string | undefined;
 		let signIn: string | undefined;
+		let renewal: Renewal | undefined;
 		try {
 			signIn = await this.#signInOf(id, config);
 			if (config.kind === "graphql") {
@@ -621,7 +676,9 @@ export class McpServers {
 				await this.#patch(id, { health, tools, base });
 				return health;
 			}
-			const client = await connectMcp(await this.#connection(id, config, CHECK_TIMEOUT_MS), this.policy());
+			const connection = await this.#connection(id, config, CHECK_TIMEOUT_MS);
+			renewal = connection.authProvider;
+			const client = await connectMcp(connection, this.policy());
 			try {
 				tools = toTools(await client.listTools());
 			} finally {
@@ -629,7 +686,8 @@ export class McpServers {
 			}
 			health = { status: "ok", checkedAt: Date.now(), toolCount: tools.length };
 		} catch (error) {
-			if (fromDatabase(error)) throw this.#forgetRenewal(id, error);
+			if (fromDatabase(error)) throw error;
+			if (renewal?.trouble) throw renewal.trouble;
 			const signin = refusedSignIn(error);
 			const said = describeFailure(error, `app ${id}: its check`);
 			health = { status: signin ? "signin" : "error", checkedAt: Date.now(), error: said };
@@ -698,9 +756,9 @@ export class McpServers {
 			signIn = await this.#signInOf(id, config);
 			answered = await this.#callOnce(id, config, tool, args);
 		} catch (error) {
-			if (fromDatabase(error)) throw this.#forgetRenewal(id, error);
+			if (fromDatabase(error)) throw error;
 			const signin = refusedSignIn(error);
-			const said = describeFailure(error, `app ${id}: ${tool}`);
+			const said = describeFailure(error, `app ${id}: ${JSON.stringify(tool)}`);
 			const failures = signin ? 0 : (config.health?.failures ?? 0) + 1;
 			const down = signin || failures >= UNREACHABLE_AFTER;
 			await this.#noteHealth(id, async () => {
@@ -738,11 +796,6 @@ export class McpServers {
 	#signInOf = async (id: string, config: ServerConfig): Promise<string | undefined> =>
 		config.auth === "oauth" ? (await this.#secret(id)).signIn : undefined;
 
-	#forgetRenewal(id: string, error: unknown): unknown {
-		for (const key of renewals.keys()) if (key.startsWith(`${this.#deps.accountId}\n${id}\n`)) renewals.delete(key);
-		return error;
-	}
-
 	async #callOnce(
 		id: string,
 		config: ServerConfig,
@@ -754,7 +807,9 @@ export class McpServers {
 		const client = await connectMcp(await this.#connection(id, config, CALL_TIMEOUT_MS), this.policy());
 		try {
 			const result = await client.callTool(tool, args);
-			const parts = (result.content ?? []).map((block) => (block.type === "text" ? block.text : JSON.stringify(block)));
+			const parts = (result.content ?? []).map((block) =>
+				block?.type === "text" ? block.text : JSON.stringify(block),
+			);
 			const structured =
 				result.structuredContent && parts.length === 0 ? [JSON.stringify(result.structuredContent)] : [];
 			const text = [...parts, ...structured].join("\n").slice(0, RESULT_MAX) || "(no content)";
@@ -770,7 +825,7 @@ export class McpServers {
 		if (config.auth === "none") return {};
 		const secret = await this.#secret(id);
 		if (!secret.token) throw new SignInNeeded();
-		return authHeaders(config.auth, config.header, secret.token);
+		return authHeaders(config.auth, config.header, sendable(secret.token));
 	}
 
 	async #openApi(url: string, headers: Record<string, string>): Promise<{ base: string; tools: ServerTool[] }> {
@@ -840,9 +895,9 @@ export class McpServers {
 			await this.#headers(id, config),
 			{ query: document, variables: args },
 			CALL_TIMEOUT_MS,
-		)) as { data?: unknown; errors?: { message?: string }[] };
+		)) as { data?: unknown; errors?: ({ message?: string } | null)[] };
 		const errors = Array.isArray(answer.errors)
-			? answer.errors.map((error) => error.message ?? "error").join("; ")
+			? answer.errors.map((error) => error?.message ?? "error").join("; ")
 			: "";
 		const text = (errors ? `Errors: ${errors}\n` : "") + (answer.data === undefined ? "" : JSON.stringify(answer.data));
 		return { text: text.slice(0, RESULT_MAX) || "(no content)", isError: errors !== "" && answer.data == null };

@@ -54,10 +54,13 @@ it("tells a server that cannot be reached from a mistake of ours, and logs the m
 	}
 	expect(String(header)).toContain("SECRET");
 	expect(describeFailure(header, "app mine: its check")).toContain("on our side");
-	expect(describeFailure(new Unreadable(new Error("atob")))).toContain("on our side");
-	expect(said).toHaveLength(2);
+	expect(describeFailure(new Unreadable(new Error("atob")))).toContain("Enter it again");
+	const frames = new TypeError('"Bearer abc\n    at SECRET-PART" is an invalid header value');
+	expect(describeFailure(frames)).toContain("on our side");
+	expect(said).toHaveLength(3);
 	expect(said[0]).toMatch(/^app mine: its check failed on our side: TypeError\n\s+at /);
-	expect(said[0]).not.toContain("SECRET");
+	expect(said.join("\n")).not.toContain("SECRET");
+	expect(failedOnOurSide(new Error(`MCP response stream failed: ${lost.message}`))).toBe(true);
 	const loop = new Error("a");
 	loop.cause = loop;
 	expect(failedOnOurSide(loop)).toBe(false);
