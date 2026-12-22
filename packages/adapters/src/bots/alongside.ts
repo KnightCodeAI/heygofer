@@ -4,7 +4,7 @@ import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/rou
 import { addHostEntry, hostEntry, isQuiet, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
-import type { RoutineRunEntry } from "@heygofer/protocol";
+import { type RoutineRunEntry, storedText } from "@heygofer/protocol";
 import type { Extension, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
@@ -196,11 +196,12 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 					.items[0]
 			: undefined;
 		const message = answer?.model?.[0] as { content?: { type: string; text?: string }[] } | undefined;
-		text = (message?.content ?? [])
-			.filter((block) => block.type === "text")
-			.map((block) => block.text)
-			.join("")
-			.trim();
+		text = storedText(
+			(message?.content ?? [])
+				.filter((block) => block.type === "text")
+				.map((block) => block.text)
+				.join(""),
+		).trim();
 	}
 	const ok = settled?.status === "done";
 	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
