@@ -1,9 +1,9 @@
 # 0057. Each write adapter's retry kind follows what a second send would do
 
 - Status: accepted
-- Code: `packages/adapters/src/bots/connectors.ts` (`connectorAdapter`), `packages/adapters/src/bots/coding.ts`
-  (`codingRunAdapter`), `packages/adapters/src/bots/fleet.ts` (`fleetAdapter`), `packages/core/src/actions/actions.ts`
-  (`WriteAdapter.kind`)
+- Code: `packages/adapters/src/bots/connectors.ts` (`connectorAdapter`), `packages/adapters/src/bots/fleet.ts`
+  (`fleetAdapter`), `packages/core/src/actions/actions.ts` (`WriteAdapter.kind`, `dispatch`),
+  `packages/core/src/channels/mail.ts` (`sendMail`, `admitSend`)
 
 ## Context
 
@@ -11,15 +11,14 @@ Dispatch of an approved action may resend it after a crash or a lost response. A
 `idempotent` (resending is safe), `reconcilable`, or `neither` (a lost response leaves the action `unknown` and it is
 never retried). The kind is a one-word field; nothing checks it against what the adapter's `send` really does.
 
-Example: `bot.add_server` resent after a timeout would register a second MCP server; `coding.run` resent would start
-a second coding run and open a second pull request; an app tool's write (`<app>.<tool>`, a Gmail send) whose response
-was lost may already have happened.
+Example: `bot.add_server` resent after a timeout would register a second MCP server; an app tool's write
+(`<app>.<tool>`, a Gmail send) whose response was lost may already have happened.
 
 ## Decision
 
 - `bot.use_app` and the fleet's settings changes are `idempotent`: turning an app on, or applying the same settings,
   twice is the same change.
-- `bot.add_server`, `coding.run` and every `<app>.<tool>` write are `neither`: a second send makes a second effect,
+- `bot.add_server` and every `<app>.<tool>` write are `neither`: a second send makes a second effect,
   and a lost response may follow a completed write, so dispatch keeps it `unknown` rather than retrying.
 
 An app call that fails is `unknown` only when it was a write that had been sent (`OutcomeUnknown`). A failed read, and a
@@ -30,18 +29,22 @@ cut to 2,000 characters, so it can correct a wrong argument or tell the owner wh
 in the note that follows an approval. Both are fenced as outside text. They are never an error result, because error
 results pass the fence.
 
-The kind also decides what a plain failure means. `neither` is sent again only when its adapter says `retryable:
-true`, which claims that nothing went out; a failure that says nothing is `failed`. `idempotent` is sent again unless
-it says `retryable: false`, and ten sends at most. Before, a failure that said nothing was sent again whatever the
-kind: a credentialed POST answered with HTTP 400, or a comment GitHub refused, went out every two minutes with no end.
-An HTTP answer of 5xx or 408, a connection that broke after the request left, or any failure after a redirect (the
-write was answered, the page it led to was not) is `OutcomeUnknown` for `vault.call` and `github.comment`, as it is
-for an app call. The one exception is the 307 or 308 GitHub gives for a renamed repository: it says the comment was
-not taken, so the comment is posted once more at the new address, on the same host, and that answer decides. While a
-send still holds its lease, a second delivery is `pending`, so the backup job comes back for it; once the lease has
-passed the outcome is `unknown`, and `deliverAction` tells the bot, whichever process finds out. The backup job is
-queued before the action is marked approved, and drops an action that never was: queued after, a crash between the two
-left an approved action that nothing sent and nobody heard about.
+The kind also decides what a plain failure means. `neither` is sent again only when its adapter says `retryable: true`,
+which claims that nothing went out; a failure that says nothing is `failed`. `idempotent` is sent again unless it says
+`retryable: false`, and ten sends at most. Before, a failure that said nothing was sent again whatever the kind: a
+credentialed POST answered with HTTP 400, or a comment GitHub refused, went out every two minutes with no end. An HTTP
+answer of 5xx or 408, a connection that broke after the request left, or any failure after a redirect (the write was
+answered, the page it led to was not) is `OutcomeUnknown` for `vault.call` and `github.comment`, as it is for an app
+call. The one exception is the 307 or 308 GitHub gives for a renamed repository: it says the comment was not taken, so
+the comment is posted once more at the new address, on the same host, and that answer decides. While a send still holds
+its lease, a second delivery is `pending`, so the backup job comes back for it; once the lease has passed the outcome is
+`unknown`, and `deliverAction` tells the bot, whichever process finds out. The lease is 11 minutes, because an app call
+has 5 minutes to connect and 5 to answer. A try that takes longer still is told twice: first that it was cut off, then
+what came of it. After a crash the next try waits for the lease too. `dispatch` itself says whether there is something
+to tell (it made a try, or it found a lease that ran out). Read before or after it, the row may have changed in between,
+and the bot hears it twice or not at all. The backup job is queued before the action is marked approved, and drops an
+action that never was: queued after, a crash between the two left an approved action that nothing sent and nobody heard
+about.
 
 `github.comment` and `email.send` say `retryable: true` when nothing was taken and it may be later: GitHub or the mail
 provider could not be reached, answered 429 (GitHub also says it with a 403), or failed before the comment itself was
@@ -57,8 +60,16 @@ is not counted as sent: counted, each try would dilute the bounce rate that paus
 pass as one the owner has written to.
 
 A provider that says at once that the address bounced returns that (`undelivered`), and does not throw. The bot hears
-it, and it counts as a bounce. The sign-in form sends through the same provider and must not show it: anyone could then
-ask it whether a mailbox exists.
+it, and it counts as a bounce. The provider also refuses mail to an address on its block list (400, code 10205), which
+an address gets on after a bounce or a spam complaint, for any account's mail. The sender returns that as `suppressed`.
+It is taken off the count of sent mail, but not off the day's quota of new addresses: free, a bot could ask about any
+number of them. Its row is marked `refused`, so mail from that address does not start the bot. The same code also means
+that the address the mail is from is blocked, so the bot is told both.
+
+The sign-in form sends through the same provider and must not show any of this: anyone could then ask it whether a
+mailbox exists. The server logs each sign-in mail that was not delivered, with the provider's status and codes, not its
+words, which may quote the mail and its code, and a keyed hash in place of the address. A run of them for many addresses
+means that the sending address is blocked.
 
 The rejected alternative is a blanket retry policy; it double-sends anything not naturally idempotent.
 

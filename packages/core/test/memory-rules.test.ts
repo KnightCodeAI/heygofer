@@ -9,6 +9,51 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		"visa [redacted], amex [redacted], diners [redacted]",
 	);
 	expect(redactSecrets("at 1731772800000, order 4242424242424241")).toBe("at 1731772800000, order 4242424242424241");
+	for (const id of [
+		"https://app.example/doc/06228056-4242-4242-8424-24242bf2dd46",
+		"file_06228056-4242-4242-8424-24242bf2dd46",
+		"06228056-4242-4242-8424-24242bf2dd46_v2.pdf",
+		"mcp:42444316252230251ef1d35b",
+		"order 306-9984033-4532282",
+		"+49 157 31742750",
+		"0.4532015112830366",
+		"serial 53074185296309",
+		"serial 520990017614812",
+	])
+		expect(redactSecrets(id)).toBe(id);
+	for (const [written, kept] of [
+		["card-4242424242424242", "card-[redacted]"],
+		["card_4242424242424242", "card_[redacted]"],
+		["4242 4242 4242 4242 12/27", "[redacted] 12/27"],
+		["4242 4242 4242 4242 123", "[redacted]"],
+		["4242424242424242 123", "[redacted] 123"],
+		["4242.4242.4242.4242", "[redacted]"],
+		["4242\u00a04242\u20134242\t4242", "[redacted]"],
+		["06228056-4242-4242-8424-24242bf2dd46 4242424242424242", "06228056-4242-4242-8424-24242bf2dd46 [redacted]"],
+		["4242424242424242-06228056-4242-4242-8424-24242bf2dd46", "[redacted]-06228056-4242-4242-8424-24242bf2dd46"],
+		["Card number:4242 4242 4242 4242Expiry:12/27", "Card number:[redacted]Expiry:12/27"],
+		["3056930009020004", "[redacted]"],
+		["5078 5078 5078 5078 12", "[redacted]"],
+		["506066 6666666666666", "[redacted]"],
+		["5060 6666 6666 6666666", "[redacted]"],
+		["5078 5078 5078 507812", "[redacted]"],
+		["3056 930009 020004", "[redacted]"],
+		["2131307418529639", "[redacted]"],
+		["49369830741852968", "[redacted]"],
+		["4936 9830 7418 58", "[redacted]"],
+		["4936 983074 18520", "[redacted]"],
+		["\uff14\uff12\uff14\uff12\u3000\uff14\uff12\uff14\uff12\uff0d4242\u22124242", "[redacted]"],
+		["5060 6666 6666 6666 666", "[redacted]"],
+		["3782 8224 6310 005", "[redacted]"],
+		["3622 7206 2716 67", "[redacted]"],
+		["Order 1001 4111 1111 1111 1111", "Order 1001 [redacted]"],
+		["12345678 42424242 42424242", "12345678 [redacted]"],
+		["q=card+4242424242424242+exp", "q=card+[redacted]+exp"],
+		["1.4242 4242 4242 4242", "1.[redacted]"],
+		["\uff14\uff12\uff14\uff12 \uff14\uff12\uff14\uff12\u20144242\u202f4242", "[redacted]"],
+		["4242 4242 4242 4242Dec 2027", "4242 4242 4242 4242Dec 2027"],
+	] as const)
+		expect(redactSecrets(written)).toBe(kept);
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
 		"Authorization: [redacted] [redacted]",
 	);
@@ -24,6 +69,15 @@ const result = (i: number): Message => ({
 	timestamp: i * 1_000,
 });
 const size = (message: Message) => JSON.stringify(message.content).length;
+
+it("cuts secrets from 250,000 characters made to be slow in under two seconds", () => {
+	for (const unit of ["a-", "eyJ-", "-----BEGIN PRIVATE KEY-----", "4242 ", "4242-", "1.", "12345678 "]) {
+		const text = unit.repeat(Math.ceil(250_000 / unit.length));
+		const start = performance.now();
+		redactSecrets(text);
+		expect(performance.now() - start, unit).toBeLessThan(2_000);
+	}
+});
 
 it("15: old exchanges are shortened by rule; recent ones and the structure are kept", () => {
 	const long = "x".repeat(5_000);
