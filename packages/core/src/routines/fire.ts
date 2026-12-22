@@ -26,7 +26,7 @@ export interface RoutineRunSpec {
 	lateMs: number;
 	event?: TriggerEvent;
 	test?: boolean;
-	after?: { name: string; hops: number };
+	after?: { name: string; hops: number; runId: string };
 	watched?: { title: string; change: string; url: string };
 }
 
@@ -123,9 +123,11 @@ export async function routineInput(
 			})
 		: run.event
 			? crypto.randomUUID()
-			: run.test || run.after
-				? `${run.test ? "test" : "after"}-${run.firedAt}`
-				: String(routine.nextRunAt ?? run.firedAt);
+			: run.test
+				? `test-${run.firedAt}`
+				: run.after
+					? `after-${run.after.runId}`
+					: `at-${routine.nextRunAt ?? run.firedAt}`;
 	const late =
 		run.lateMs > LATE_MS
 			? `\n(This scheduled run is ${Math.round(run.lateMs / 60_000)} minutes late; earlier firings were missed and are covered by this one run.)`

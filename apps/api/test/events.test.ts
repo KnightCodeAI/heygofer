@@ -139,7 +139,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), action: "closed" });
 		expect(await runsOf(client, routine.id)).toHaveLength(3);
 		await postGitHub("installation", { action: "deleted", installation: { id: 42 }, sender: { id: 1001 } });
-		expect(await (await postGitHub("pull_request", pullRequestOpened("owner/repo"))).json()).toMatchObject({ fired: 0 });
+		expect(await (await postGitHub("pull_request", { ...pullRequestOpened("owner/repo"), updated_at: "10:10" })).json()).toMatchObject({ fired: 0 });
 	}, 60_000);
 
 	it("does not fire a PR comment routine on the app's own comment", async () => {

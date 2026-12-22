@@ -273,6 +273,7 @@ const hops = (run: RoutineRunSpec) => (run.after ? { chainHops: run.after.hops }
 
 type ChainFollowUp = {
 	name: string;
+	runId: string;
 	hops: number;
 	woken: { id: string; botId: string }[];
 	handedTo?: string;
@@ -332,6 +333,7 @@ async function chainAfterReport(
 	return woken.length || handedTo || postedIn
 		? {
 				name: routine.name,
+				runId: run.id,
 				hops: hopsSoFar + 1,
 				woken,
 				...(handedTo ? { handedTo } : {}),
@@ -363,7 +365,7 @@ async function followChain(config: BotRoutinesConfig, accountId: string, chained
 			title: `After "${chained.name}"`,
 			startedBy: "routine",
 			lateMs: 0,
-			after: { name: chained.name, hops: chained.hops },
+			after: { name: chained.name, hops: chained.hops, runId: chained.runId },
 		}).catch((error: unknown) => console.error(`routine ${next.id}: after "${chained.name}"`, error));
 	}
 	if (chained.handedTo) wakeBot(config.pool, config.runner(), accountId, chained.handedTo);

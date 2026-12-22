@@ -314,7 +314,7 @@ describe("a routine's run in the chat", () => {
 				title: 'After "Morning news"',
 				startedBy: "routine",
 				lateMs: 0,
-				after: { name: "Morning news", hops: 1 },
+				after: { name: "Morning news", hops: 1, runId: "run_1" },
 			},
 			0,
 			reads,

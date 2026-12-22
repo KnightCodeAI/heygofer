@@ -806,7 +806,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 	}, 90_000);
 
 	it("runs a webhook each time it posts, the same body too, and two copies of one delivery once", async () => {
-		const { client, bot } = await owner("Pinged");
+		const { client, bot, accountId } = await owner("Pinged");
 		const routine = await create(client, bot.id, { name: "Ping", prompt: "Say ok.", triggers: [{ kind: "webhook" }], grant: noGrant });
 		const { url } = (await (await client.post(`/api/routines/${routine.id}/webhook`, {})).json()) as { url: string };
 		const post = async (headers: Record<string, string> = {}) =>
@@ -816,8 +816,13 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const copies = await Promise.all(Array.from({ length: 4 }, () => post({ "webhook-id": "msg_once" })));
 		expect(copies.map((copy) => copy.fired).sort()).toEqual([0, 0, 0, 1]);
 		expect(await runsOf(client, routine.id)).toHaveLength(3);
-		const long = "m".repeat(5_000);
-		expect([await post({ "webhook-id": long }), await post({ "webhook-id": long })].map((copy) => copy.fired)).toEqual([1, 0]);
+		await routines.database.account(accountId, async (sql) => {
+			const store = new RoutineStore(sql, accountId, bot.id);
+			const long = `<${"m".repeat(5_000)}@mail.example>`;
+			await store.recordRun(routine, { firedAt: Date.now(), title: "Mail", startedBy: "email", lateMs: 0, delivery: long }, "routine:long-mail");
+			expect(await store.ranDelivery(routine.id, long)).toBe(true);
+			expect(await store.ranDelivery(routine.id, long.replace("m@", "n@"))).toBe(false);
+		});
 	}, 60_000);
 
 	it("fires an event while another run of the same routine is being stored on a busy bot, and neither gives way", async () => {
@@ -843,11 +848,16 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Chained");
 		const routine = await create(client, bot.id, { name: "Brief", prompt: "Brief me.", triggers: [{ kind: "schedule", cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant });
-		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0, after: { name: "Digest", hops: 1 } };
+		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0, after: { name: "Digest", hops: 1, runId: "run_digest" } };
 		expect(await fireRoutine(routines, accountId, routine, after)).toEqual({ ran: true });
+		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toEqual({ ran: true });
+		await harness.database.query("UPDATE routine_runs SET request_id = $1 WHERE request_id = $2", [
+			`routine:${routine.id}:${Date.UTC(2026, 0, 5, 9, 0)}`,
+			`routine:${routine.id}:after-run_digest`,
+		]);
 		now = Date.UTC(2026, 0, 5, 9, 0, 10);
 		await fireDue(routines, accountId, bot.id);
-		expect(await runsOf(client, routine.id)).toHaveLength(2);
+		expect(await runsOf(client, routine.id)).toHaveLength(3);
 	}, 60_000);
 
 	it("sends a test event through the saved routine's webhook, matching its type and filters", async () => {
