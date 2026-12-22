@@ -1,7 +1,7 @@
 import "@heygofer/ui/styles.css";
 import "./app.css";
 import { BotsApp, Button, type DesktopHost } from "@heygofer/ui";
-import { StrictMode, useRef, useState } from "react";
+import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { host, signInToBots, signOutOfBots, useBotsState } from "./backend.ts";
 
@@ -41,20 +41,18 @@ function App() {
 	const state = useBotsState();
 	const [waiting, setWaiting] = useState(false);
 	const [error, setError] = useState<string>();
-	const latest = useRef(0);
 	if (state.kind === "ready")
 		return <BotsApp api={state.backend.api} connect={state.backend.connect} platform="desktop" desktop={desktop} />;
 	if (state.kind === "loading") return null;
 	const signIn = async () => {
-		const mine = ++latest.current;
 		setWaiting(true);
 		setError(undefined);
 		try {
 			await signInToBots();
 		} catch (cause) {
-			if (mine === latest.current) setError(cause instanceof Error ? cause.message : "The sign-in did not finish.");
+			setError(cause instanceof Error ? cause.message : "The sign-in did not finish.");
 		} finally {
-			if (mine === latest.current) setWaiting(false);
+			setWaiting(false);
 		}
 	};
 	return (
@@ -62,7 +60,7 @@ function App() {
 			<h1>Sign in to HeyGofer</h1>
 			<p>
 				{waiting
-					? "Waiting for your browser. The app signs in once you have."
+					? "Sign in on the page that opened in your browser; the app signs in once you have."
 					: "Your browser opens to sign in; the app signs in once you have."}
 			</p>
 			<Button variant="primary" onClick={() => void signIn()}>

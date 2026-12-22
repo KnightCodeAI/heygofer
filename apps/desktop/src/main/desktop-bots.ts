@@ -16,11 +16,20 @@ import { HOSTED_ORIGIN } from "./server.ts";
 import { BotsSession, type Keychain } from "./session.ts";
 
 const SIGN_IN_TIMEOUT_MS = 60 * 60_000;
+const EXCHANGE_TIMEOUT_MS = 30_000;
 
 export interface BotsStatus {
 	signedIn: boolean;
 	accountId?: string;
 	origin: string;
+}
+
+interface PendingSignIn {
+	state: string;
+	done: Promise<BotsStatus>;
+	resolve: (status: BotsStatus) => void;
+	reject: (error: Error) => void;
+	exchanging: boolean;
 }
 
 interface ProviderSignIn {
@@ -37,7 +46,7 @@ export class DesktopBots {
 	readonly #openExternal: (url: string) => Promise<void>;
 	readonly #showCode: (code: string) => void;
 	readonly #fetch: typeof fetch;
-	#pending: { state: string; resolve: (status: BotsStatus) => void; reject: (error: Error) => void } | undefined;
+	#pending: PendingSignIn | undefined;
 	readonly #providerSignIns = new Map<string, ProviderSignIn>();
 	readonly #origin: string;
 	#leftFake = false;
@@ -57,6 +66,7 @@ export class DesktopBots {
 			keychain: input.keychain,
 			origin: this.#origin,
 			fetch: this.#fetch,
+			ended: () => this.#leave(),
 		});
 		this.#accountFile = join(input.dir, "bots-account");
 		this.#dir = input.dir;
@@ -72,45 +82,57 @@ export class DesktopBots {
 	}
 
 	signIn(): Promise<BotsStatus> {
-		this.#pending?.reject(new Error("a newer sign-in started"));
-		const state = randomBytes(24).toString("base64url");
-		const done = new Promise<BotsStatus>((resolve, reject) => {
-			this.#pending = { state, resolve, reject };
-			setTimeout(() => {
-				if (this.#pending?.state !== state) return;
-				this.#pending = undefined;
-				reject(new Error("the sign-in was not finished"));
-			}, SIGN_IN_TIMEOUT_MS).unref?.();
-		});
-		this.#openExternal(`${this.#origin}/auth/desktop?state=${state}`).catch((error: unknown) => {
-			console.error("sign-in: the browser did not open", error);
-			if (this.#pending?.state !== state) return;
-			this.#pending.reject(new Error("Your browser could not be opened."));
-			this.#pending = undefined;
-		});
-		return done;
+		if (process.env.HEYGOFER_FAKE === "1") this.#leftFake = false;
+		if (this.status().signedIn) return Promise.resolve(this.status());
+		const pending = this.#pending ?? this.#startSignIn();
+		if (!pending.exchanging)
+			this.#openExternal(`${this.#origin}/auth/desktop?state=${pending.state}`).catch((error: unknown) => {
+				console.error("sign-in: the browser did not open", error);
+				this.#failSignIn(pending, new Error("Your browser could not be opened."));
+			});
+		return pending.done;
+	}
+
+	#startSignIn(): PendingSignIn {
+		const { promise: done, resolve, reject } = Promise.withResolvers<BotsStatus>();
+		const pending = { state: randomBytes(24).toString("base64url"), done, resolve, reject, exchanging: false };
+		this.#pending = pending;
+		setTimeout(
+			() => this.#failSignIn(pending, new Error("The sign-in was not finished. Press Sign in to start again.")),
+			SIGN_IN_TIMEOUT_MS,
+		).unref?.();
+		return pending;
+	}
+
+	#failSignIn(pending: PendingSignIn | undefined, error: Error): void {
+		if (!pending || this.#pending !== pending) return;
+		this.#pending = undefined;
+		pending.reject(error);
 	}
 
 	async complete(link: string): Promise<void> {
 		const url = new URL(link);
 		const code = url.searchParams.get("code");
-		const state = url.searchParams.get("state");
 		const pending = this.#pending;
-		if (!pending || !code || state !== pending.state) return;
-		this.#pending = undefined;
+		if (!pending || pending.exchanging || !code || url.searchParams.get("state") !== pending.state) return;
+		pending.exchanging = true;
 		try {
 			const response = await this.#fetch(`${this.#origin}/auth/desktop/exchange`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ code, state }),
+				body: JSON.stringify({ code, state: pending.state }),
+				signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
 			});
+			if (response.status === 401) throw new Error("That sign-in took too long. Press Sign in to start again.");
 			if (!response.ok) throw new Error(`HeyGofer answered ${response.status}`);
 			const { token, accountId } = (await response.json()) as { token: string; accountId: string };
+			if (this.#pending !== pending) return await this.#session.revoke(token);
 			this.#session.save(token);
 			writeFileSync(this.#accountFile, accountId, { mode: 0o600 });
+			this.#pending = undefined;
 			pending.resolve(this.status());
 		} catch (error) {
-			pending.reject(error instanceof Error ? error : new Error(String(error)));
+			this.#failSignIn(pending, error instanceof Error ? error : new Error(String(error)));
 		}
 	}
 
@@ -159,16 +181,19 @@ export class DesktopBots {
 		ask: (question: SignInQuestion) => Promise<string>,
 		signal: AbortSignal,
 	): Promise<void> {
+		const account = this.status().accountId;
 		const { builtinModels } = await import("@knightcode/ai/providers/all");
 		const api = createApiClient(
-			async (input, init) =>
-				this.#fetch(input, {
+			async (input, init) => {
+				signal.throwIfAborted();
+				if (this.status().accountId !== account) throw new Error("Another account signed in meanwhile.");
+				const { ticket } = await this.ticket("api");
+				signal.throwIfAborted();
+				return this.#fetch(input, {
 					...init,
-					headers: {
-						...Object.fromEntries(new Headers(init?.headers)),
-						authorization: `Ticket ${(await this.ticket("api")).ticket}`,
-					},
-				}),
+					headers: { ...Object.fromEntries(new Headers(init?.headers)), authorization: `Ticket ${ticket}` },
+				});
+			},
 			this.#origin,
 		);
 		const [result] = await connectProviders([{ id: provider, kind: "oauth" }], {
@@ -242,11 +267,21 @@ export class DesktopBots {
 	#computer: ComputerLink | undefined;
 
 	async signOut(): Promise<void> {
-		if (process.env.HEYGOFER_FAKE === "1") this.#leftFake = true;
-		if (this.#computer?.enabled) this.#computer.disable();
+		if (process.env.HEYGOFER_FAKE === "1") {
+			this.#leftFake = true;
+			return;
+		}
 		const ended = this.#session.end();
-		rmSync(this.#accountFile, { force: true });
+		this.#leave();
 		await ended;
+	}
+
+	#leave(): void {
+		const left = new Error("You signed out of HeyGofer.");
+		this.#failSignIn(this.#pending, left);
+		for (const run of this.#providerSignIns.values()) run.stop.abort(left);
+		this.#computer?.disable();
+		rmSync(this.#accountFile, { force: true });
 	}
 }
 
