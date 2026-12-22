@@ -333,6 +333,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			const broken = takeInputs(pool, bot, { waits, stopped: () => Promise.reject(new Error("broke off")) });
 			await expect(broken).rejects.toThrow("broke off");
 			routine = false;
+			await queue({ kind: "stop", requestId: "o-stop-again" });
 			await takeInputs(pool, bot, { waits });
 			expect(await unreadOf(pool, "others-stop", "o-stop")).toEqual(["o-1"]);
 			first.open();

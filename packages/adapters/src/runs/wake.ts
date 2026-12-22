@@ -104,12 +104,12 @@ export async function queueInput(
 	);
 	if (!("typed" in input && input.typed)) return;
 	await sql.query(
-		"DELETE FROM bot_inputs WHERE id = $1 AND EXISTS (SELECT 1 FROM host_entries WHERE bot_id = $2 AND created_at > $3 AND entry->'unread' ? $1)",
+		"DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2 AND EXISTS (SELECT 1 FROM host_entries WHERE bot_id = $2 AND created_at > $3 AND entry->'unread' ? $1)",
 		[input.requestId, botId, Date.now() - RESENT_WITHIN_MS],
 	);
 }
 
-const RESENT_WITHIN_MS = 24 * 60 * 60_000;
+const RESENT_WITHIN_MS = 7 * 24 * 60 * 60_000;
 
 const takeAll = (pool: pg.Pool, runner: BotRunner, accountId: string, botId: string) =>
 	runner.wake(botId, accountId, (bot) => takeInputs(pool, bot, runner.inputHooks));
@@ -158,7 +158,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const [before, after] = [inputs.slice(0, Math.max(tried, 0)), inputs.slice(Math.max(tried, 0))];
 	const held = before.flatMap(({ input }) => heldWords(input));
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
-	for (const { row, input } of [...after.slice(0, 1), ...waiting, ...after.slice(1)]) {
+	for (const { row, input } of [...after, ...waiting]) {
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
 			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0));
