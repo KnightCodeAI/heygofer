@@ -200,9 +200,18 @@ export async function recordBounce(sql: Sql, accountId: string, now = Date.now()
 
 export async function recordReturnedMail(sql: Sql, accountId: string, raw: string): Promise<void> {
 	const report = raw.slice(0, 2_000_000);
-	const copy = report.search(/^content-type:\s*(?:message\/rfc822|text\/rfc822-headers)\b/im);
+	const copy = report.search(/^content-type:\s*(?:message\/(?:rfc822|global(?:-headers)?)|text\/rfc822-headers)\b/im);
 	const status = copy < 0 ? report : report.slice(0, copy);
-	const named = [...report.matchAll(/^(?:x-)?(?:original-)?message-id:\s*(<[^<>\s\p{Cc}\p{Cs}]+>)/gimu)]
+	const copiedHead =
+		copy < 0
+			? ""
+			: report
+					.slice(copy)
+					.split(/\r?\n\r?\n/, 2)
+					.join("\n");
+	const named = [
+		...`${status}\n${copiedHead}`.matchAll(/^(?:x-)?(?:original-)?message-id:\s*(<[^<>\s\p{Cc}\p{Cs}]+>)/gimu),
+	]
 		.slice(0, 20)
 		.map(([, id]) => id);
 	if (

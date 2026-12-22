@@ -8,15 +8,17 @@ export const addressOf = (value: string) => (/<([^>]+)>/.exec(value)?.[1] ?? val
 export function mailEvent(mail: { from: string; raw: string }, botId: string): TriggerEvent {
 	const headers = mailHeaders(mail.raw);
 	const subject = headers.get("subject") ?? "(no subject)";
-	const from = writtenSender(headers) ?? addressOf(mail.from);
+	const envelope = addressOf(mail.from);
+	const from = writtenSender(headers) ?? envelope;
+	const messageId = headers.get("message-id");
 	const text = mailText(mail.raw.slice(0, 2_000_000)).slice(0, 200_000);
 	return {
 		kind: "email",
 		routeKey: botId,
 		title: `Email from ${from}: ${subject}`.slice(0, 200),
 		text: asOutsideText(`an email from ${from}`, `From: ${from}\nSubject: ${subject}\n\n${text}`),
-		fields: { from, subject },
-		...(provenSender(mail.raw) ? {} : { unauthenticated: true }),
+		fields: { from, subject, ...(messageId ? { delivery: messageId } : {}) },
+		...(provenSender(mail.raw, envelope) ? {} : { unauthenticated: true }),
 	};
 }
 

@@ -4,7 +4,7 @@ const RECEIVER = "mx.cloudflare.net";
 
 interface Check {
 	method: string;
-	passed: boolean;
+	result: string;
 	of: Map<string, string>;
 }
 
@@ -13,7 +13,14 @@ const withoutQuotes = (value: string): string | undefined => {
 	return /["()\\]/.test(bare) ? undefined : bare;
 };
 
+const oddLineEnd = (raw: string): boolean => {
+	const [head] = raw.split("\r\n\r\n", 1) as [string];
+	return /\r(?!\n)/.test(head) || (head.includes("\r\n") && /(?<!\r)\n/.test(head));
+};
+
 function receiverChecks(field: string): Check[] {
+	const asides = field.match(/"(?:\\.|[^"\\])*"|\([^()]*\)/g) ?? [];
+	if (asides.some((aside) => aside.includes(";"))) return [];
 	const [server, ...results] = (withoutQuotes(field) ?? "").toLowerCase().split(";");
 	if (server?.trim().split(/\s/)[0] !== RECEIVER) return [];
 	const checks: Check[] = [];
@@ -22,12 +29,9 @@ function receiverChecks(field: string): Check[] {
 		if (!first) continue;
 		const outcome = /^([a-z0-9-]+)=([a-z]+)$/.exec(first);
 		const named = properties.map((property) => /^([a-z]+\.[a-z0-9_-]+)=(\S*)$/.exec(property));
-		if (!outcome || named.includes(null)) return [];
-		checks.push({
-			method: outcome[1]!,
-			passed: outcome[2] === "pass",
-			of: new Map(named.map((property) => [property![1]!, property![2]!])),
-		});
+		const of = new Map(named.map((property) => [property?.[1] ?? "", property?.[2] ?? ""]));
+		if (!outcome || named.includes(null) || of.size < named.length) return [];
+		checks.push({ method: outcome[1]!, result: outcome[2]!, of });
 	}
 	return checks;
 }
@@ -41,19 +45,25 @@ export function writtenSender(headers: Map<string, string>): string | undefined 
 	return (NAMED_FROM.exec(from) ?? BARE_FROM.exec(from))?.[1]?.toLowerCase();
 }
 
-export function provenSender(raw: string): string | undefined {
+export function provenSender(raw: string, envelope: string): string | undefined {
 	const headers = mailHeaders(raw);
 	const from = writtenSender(headers);
-	if (!from) return undefined;
+	if (!from || oddLineEnd(raw)) return undefined;
+	const domain = from.slice(from.indexOf("@") + 1);
 	const checks = receiverChecks(headers.get("authentication-results") ?? "");
-	const dmarc = checks.filter((check) => check.method === "dmarc");
-	const spf = checks.filter((check) => check.method === "spf" && check.of.has("smtp.mailfrom"));
 	const spfAt = checks.findIndex((check) => check.method === "spf");
+	const beforeSpf = spfAt < 0 ? checks : checks.slice(0, spfAt);
+	const signed = beforeSpf.some(
+		({ method, result, of }) => method === "dkim" && result === "pass" && of.get("header.d") === domain,
+	);
+	const dmarc = checks.filter((check) => check.method === "dmarc");
 	const byDomain =
 		dmarc.length === 1 &&
-		(spfAt < 0 || checks.indexOf(dmarc[0]!) < spfAt) &&
-		dmarc[0]!.passed &&
-		dmarc[0]!.of.get("header.from") === from.slice(from.indexOf("@") + 1);
-	const byAddress = spf.length === 1 && spf[0]!.passed && spf[0]!.of.get("smtp.mailfrom") === from;
+		beforeSpf.includes(dmarc[0]!) &&
+		dmarc[0]!.of.get("header.from") === domain &&
+		(dmarc[0]!.result === "pass" || (dmarc[0]!.result === "none" && signed));
+	const spf = checks.filter((check) => check.method === "spf" && check.of.has("smtp.mailfrom"));
+	const byAddress =
+		spf.length === 1 && spf[0]!.result === "pass" && spf[0]!.of.get("smtp.mailfrom") === from && envelope === from;
 	return byDomain || byAddress ? from : undefined;
 }

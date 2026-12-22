@@ -37,6 +37,7 @@ export interface ApiHarness {
 	start(options?: {
 		idleMs?: number;
 		leaseTtlMs?: number;
+		sessionRecheckMs?: number;
 		modelUrl?: string;
 		vision?: boolean;
 		devVaultOrigins?: string[];
@@ -137,6 +138,7 @@ export async function openApiHarness(): Promise<ApiHarness> {
 			const api = await startApi(composition, {
 				...(options.idleMs ? { idleMs: options.idleMs } : {}),
 				...(options.leaseTtlMs ? { leaseTtlMs: options.leaseTtlMs } : {}),
+				...(options.sessionRecheckMs ? { sessionRecheckMs: options.sessionRecheckMs } : {}),
 			});
 			processes.push({ api, composition });
 			return { api, composition, base: `http://127.0.0.1:${api.port}` };

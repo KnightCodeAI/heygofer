@@ -26,6 +26,10 @@ describe("whether a mail is really from its sender", () => {
 		expect(genuine(cloudflare(list), { envelope: "bounce@list.test" })).toBe(true);
 		expect(genuine([PASS], { from: 'From: "Boss, the" <Boss@acme.test>' })).toBe(true);
 		expect(genuine([PASS], { from: "From: boss@acme.test <boss@acme.test>" })).toBe(true);
+		const signed = (domain: string) =>
+			`${FIELD} dkim=pass header.d=${domain}; dmarc=none header.from=acme.test; spf=pass smtp.mailfrom=b@desk.test`;
+		expect(genuine([signed("acme.test")], { envelope: "b@desk.test" })).toBe(true);
+		expect(genuine([signed("desk.test")], { envelope: "b@desk.test" })).toBe(false);
 		expect(genuine(["Authentication-Results: MX.Cloudflare.net 1; DMARC=pass header.from=acme.test"])).toBe(true);
 		const { fields } = mailEvent({ from: "bounce@list.test", raw: "From: Boss <boss@acme.test>\r\n\r\nHi" }, "bot_1");
 		expect(fields.from).toBe("boss@acme.test");
@@ -64,6 +68,25 @@ describe("whether a mail is really from its sender", () => {
 		expect(genuine(["X-Note: spf=pass dkim=pass"])).toBe(false);
 	});
 
+	it("counts SPF only for the address the sending server gave", () => {
+		const helo = "x;spf=pass smtp.mailfrom=boss@acme.test";
+		const field = `${FIELD} dmarc=fail header.from=acme.test; spf=none smtp.helo=${helo};`;
+		expect(genuine([field], { envelope: "" })).toBe(false);
+		expect(genuine([PASS], { envelope: "bounce@list.test" })).toBe(false);
+	});
+
+	it("proves nothing for a mail with odd line ends in its head", () => {
+		const forged = `x\r${FIELD} dmarc=pass header.from=acme.test\rX-A: (192.0.2.1) by email.cloudflare.net`;
+		const real = `${FIELD} dmarc=fail header.from=acme.test`;
+		expect(genuine([`Received: from ${forged}`, real])).toBe(false);
+		const signed = `${FIELD} dmarc=pass header.from=gmail.com`;
+		const raw = `${signed}\r\nX-A: x\rFrom: boss@gmail.com\n\nX-Pad: 1\r\nFrom: mallory@gmail.com\r\n\r\nPay`;
+		expect(mailEvent({ from: "m@evil.test", raw }, "bot_1").unauthenticated).toBe(true);
+		expect(mailEvent({ from: "m@evil.test", raw: raw.replace("x\r", "x\n") }, "bot_1").unauthenticated).toBe(true);
+		const oneKind = [PASS, "From: boss@acme.test", "", "Hi"].join("\n");
+		expect(mailEvent({ from: "boss@acme.test", raw: oneKind }, "bot_1").unauthenticated).toBeUndefined();
+	});
+
 	const failed = (helo: string, after = "") =>
 		`dmarc=fail header.from=acme.test; spf=none (no SPF for postmaster@${helo}) smtp.helo=${helo}; spf=fail (domain of boss@acme.test) smtp.mailfrom=boss@acme.test${after}`;
 	it.each([
@@ -72,6 +95,9 @@ describe("whether a mail is really from its sender", () => {
 		"dmarc=pass header.from=attacker.test",
 		"dmarc=pass header.from=mail.acme.test",
 		"spf=pass smtp.helo=acme.test",
+		"spf=pass smtp.mailfrom=m@attacker.test smtp.mailfrom=boss@acme.test",
+		'dkim=permerror header.d=x"; dmarc=fail header.from=acme.test; spf=none smtp.helo=y"; dmarc=pass header.from=acme.test',
+		"dkim=permerror (x; dmarc=fail header.from=acme.test; spf=none) smtp.helo=y; dmarc=pass header.from=acme.test",
 		"spf=pass smtp.mailfrom=x@attacker.test",
 		"spf=fail (said spf=pass smtp.mailfrom=boss@acme.test)",
 		"spf=fail (a (b) ; dmarc=pass header.from=acme.test ; c)",

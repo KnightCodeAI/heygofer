@@ -314,6 +314,40 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(ran.where).toBe("here");
 	}, 30_000);
 
+	it("leaves what other bots sent for after the Stop, also when the Stop is tried again", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer, fauxAssistantMessage([fauxText("read the note")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "others-stop");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "others-stop", input));
+		let routine = true;
+		const waits = async (_bot: unknown, input: { whenBusy?: string }) => routine && input.whenBusy === "followUp";
+		const ran = await runner.wake("others-stop", ACCOUNT, async (bot) => {
+			await queue(typed("o-0"));
+			await takeInputs(pool, bot, { waits });
+			await queue({ requestId: "o-note", content: "from another bot", whenBusy: "followUp" });
+			await queue({ ...typed("o-1"), whenBusy: "followUp" });
+			await queue({ kind: "stop", requestId: "o-stop" });
+			const broken = takeInputs(pool, bot, { waits, stopped: () => Promise.reject(new Error("broke off")) });
+			await expect(broken).rejects.toThrow("broke off");
+			routine = false;
+			await queue({ kind: "stop", requestId: "o-stop-again" });
+			await takeInputs(pool, bot, { waits });
+			expect(await unreadOf(pool, "others-stop", "o-stop")).toEqual(["o-1"]);
+			first.open();
+			await expect
+				.poll(async () => (await entriesOf(bot)).map((entry) => entry.kind), { timeout: 10_000 })
+				.toEqual(["knightcode.user", "knightcode.user", "knightcode.assistant"]);
+			await queue(typed("o-1"));
+			expect(await stored(pool, "o-1")).toBe(0);
+			await queue(typed("o-2"));
+			expect(await stored(pool, "o-2")).toBe(1);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
 	it("names what came into the queue between two tries of a Stop", async () => {
 		const world = botWorld();
 		const first = heldAnswer("too late");
@@ -348,6 +382,11 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			await queue({ kind: "stop", requestId: "l-stop" });
 			const lost = { ...bot, lease: { ...bot.lease, fence: bot.lease.fence + 1 } };
 			await expect(takeInputs(pool, lost, { waits: async () => true })).rejects.toThrow(/lease/i);
+			for (const id of ["l-2", "l-stop"]) expect(await stored(pool, id)).toBe(1);
+			expect(await unreadOf(pool, "lost-stop", "l-stop")).toBeUndefined();
+			const later = { ...bot, lease: { ...bot.lease } };
+			const stopped = async () => void later.lease.fence++;
+			await expect(takeInputs(pool, later, { waits: async () => true, stopped })).rejects.toThrow(/lease/i);
 			for (const id of ["l-2", "l-stop"]) expect(await stored(pool, id)).toBe(1);
 			expect(await unreadOf(pool, "lost-stop", "l-stop")).toBeUndefined();
 			first.open();
@@ -679,10 +718,10 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			await armBotAlarm(jobs, bot, { active: false, at: now + 60 * 60_000 }, [], now);
 			await armBotAlarm(jobs, bot, { active: false, at: now + 30 * 60_000 }, [], now);
 			await armBotAlarm(jobs, bot, { active: false, at: now + 45 * 60_000 }, [now + 20 * 60_000], now);
-			const pending = await owner.query<{ run_at: Date }>(
-				"SELECT run_at FROM graphile_worker._private_jobs WHERE key = 'bot-alarm:alarmed'",
+			const pending = await owner.query<{ run_at: Date; max_attempts: number }>(
+				"SELECT run_at, max_attempts FROM graphile_worker._private_jobs WHERE key = 'bot-alarm:alarmed'",
 			);
-			expect(pending.rows).toHaveLength(1);
+			expect(pending.rows).toMatchObject([{ max_attempts: 32_767 }]);
 			expect(Math.abs(pending.rows[0]!.run_at.getTime() - (now + 20 * 60_000))).toBeLessThan(1_000);
 			await armBotAlarm(jobs, bot, { active: false }, [], now);
 			expect(
