@@ -52,8 +52,7 @@ import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
-import { queueAlongside } from "./alongside.ts";
-import { alongsideRunning, laneBusy } from "./lane.ts";
+import { callingLane, claimBeside, laneBusy, runningBeside } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -219,14 +218,14 @@ async function fireIn(
 	const reads = readFrom.length ? chainReadBlock(await latestReports(sql, accountId, readFrom)) : "";
 	const input = await routineInput(routine, run, attempt, reads);
 	const busy = (await meta(sql, botId, "status")) === "working";
-	if (busy && routine.whenBusy !== "wait" && !(await alongsideRunning(sql, botId))) {
+	const beside = { requestId: input.requestId, routineId: routine.id, name: routine.name };
+	if (busy && routine.whenBusy !== "wait" && (await claimBeside(sql, accountId, botId, beside))) {
 		if (run.event) await markFromOthers(sql, accountId, botId, outsideSourceOf(run.event));
 		if (run.watched) await markFromOthers(sql, accountId, botId, "web");
 		if (reads.trim()) await markFromOthers(sql, accountId, botId, "bot");
-		await queueAlongside(sql, accountId, botId, {
-			requestId: input.requestId,
-			routineId: routine.id,
-			name: routine.name,
+		await queueInput(sql, accountId, botId, {
+			kind: "alongside",
+			...beside,
 			prompt: input.content,
 			grant: routine.tellOnly ? ({ ...routine.grant, tellOnly: true } as Grant) : routine.grant,
 			shown: routineRunShown(input.entry.data),
@@ -649,11 +648,34 @@ export async function runGrant(
 	accountId: string,
 	botId: string,
 ): Promise<{ grant: Grant; since: number; tellOnly?: boolean } | undefined> {
-	const placed = await placedRunInputs(database, harness, accountId, botId);
+	const beside = await database.account(accountId, (sql) => runningBeside(sql, botId));
+	if (beside?.conversationId !== undefined && (await callingLane(harness)) === beside.conversationId) {
+		const grant = beside.grant ?? (await storedGrant(database, accountId, beside.requestId));
+		return grantOf(grant ?? { ...NOTHING, tellOnly: true }, beside.startedAt ?? Date.now());
+	}
+	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
+		(row) => row.request_id !== beside?.requestId,
+	);
 	if (placed.length === 0 || placed.some((row) => row.grant_json === null)) return undefined;
-	const { tellOnly, ...grant } = placed[0]!.grant_json! as Grant & { tellOnly?: boolean };
-	return { grant, since: Number(placed[0]!.at), ...(tellOnly ? { tellOnly: true } : {}) };
+	return grantOf(placed[0]!.grant_json!, Number(placed[0]!.at));
 }
+
+const NOTHING: Grant = { actions: [], targets: [], limits: {} };
+
+const storedGrant = (database: Database, accountId: string, requestId: string) =>
+	database.account(accountId, async (sql) => {
+		const { rows } = await sql.query<{ grant_json: Grant | null }>(
+			"SELECT grant_json FROM run_inputs WHERE request_id = $1",
+			[requestId],
+		);
+		return rows[0]?.grant_json;
+	});
+
+const grantOf = ({ tellOnly, ...grant }: Grant & { tellOnly?: boolean }, since: number) => ({
+	grant,
+	since,
+	...(tellOnly ? { tellOnly: true } : {}),
+});
 
 export interface RunInputSettled {
 	entry?: string;
