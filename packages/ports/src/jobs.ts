@@ -9,6 +9,8 @@ export interface JobPayloads {
 	"computer-alarm": { computer: string };
 	nudges: { botId: string; accountId: string };
 	"chat-reply": { botId: string; accountId: string; reply: Record<string, unknown> };
+	"account-delete": { accountId: string };
+	"deletion-sweep": Record<string, unknown>;
 }
 
 export type JobName = keyof JobPayloads;
@@ -24,6 +26,8 @@ export const JOB_NAMES = Object.keys({
 	"computer-alarm": true,
 	nudges: true,
 	"chat-reply": true,
+	"account-delete": true,
+	"deletion-sweep": true,
 } satisfies Record<JobName, true>) as JobName[];
 
 export const jobKeys = {
@@ -34,4 +38,5 @@ export const jobKeys = {
 	pushFlush: (accountId: string) => `push-flush:${accountId}`,
 	computerAlarm: (computer: string) => `computer-alarm:${computer}`,
 	nudges: (botId: string) => `nudges:${botId}`,
+	accountDelete: (accountId: string) => `account-delete:${accountId}`,
 };

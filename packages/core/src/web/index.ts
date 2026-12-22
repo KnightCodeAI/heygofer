@@ -1,7 +1,7 @@
+export { htmlToText } from "./html-text.ts";
 export {
 	clip,
 	decodeBody,
-	htmlToText,
 	parseExa,
 	SEARCH_UNAVAILABLE_WITH_COMPUTER,
 	SearchUnavailable,
