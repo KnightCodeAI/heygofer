@@ -14,6 +14,7 @@ export {
 	KEPT_REPLY,
 	LiveView,
 	messageSource,
+	typedWords,
 	project,
 	runningActivity,
 	type ViewExtras,
@@ -33,7 +34,7 @@ export {
 } from "./reply-context.ts";
 export { addReaction, type Reactions, toggleReaction } from "./reactions.ts";
 export { latestOwnerEntry, reactTool } from "./react-tool.ts";
-export { decodeEntities } from "./entities.ts";
+export { decodeEntities } from "../web/html-text.ts";
 export {
 	continueNote,
 	FINISH_CHECK_MAX,

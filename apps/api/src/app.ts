@@ -4,31 +4,32 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type FakeSeed, PAGE_CSP, pageDocument, parse, ProtocolError, type Route, ROUTES, type RouteName, type RouteRequest } from "@heygofer/protocol";
-import { deleteAccountRows, markDeleted, revokeIntegrations } from "@heygofer/core/account";
+import type { DeletionReport } from "@heygofer/core/account";
 import {
 	addInboxItem,
 	beginPasskey,
 	finishPasskey,
 	nudgeAppEvent,
 	publicOnlyFetch,
-	revokeBilling,
 } from "@heygofer/adapters";
 import { stripeBillingFor } from "@heygofer/adapters/providers/payment-wallet/stripe";
 import { applyBilling, billingChanges, type StripeEvent, verifyStripeSignature } from "@heygofer/core/billing";
 import { BotError } from "@heygofer/core/bots";
 import { isDeleted } from "@heygofer/core/auth";
 import { appSignIn, isSandboxRequest, panelKey, panelResponse, readPanelToken } from "@heygofer/core/connectors";
-import type { Database, IntegrationProvider, ObjectStorage } from "@heygofer/ports";
+import type { Database, ObjectStorage } from "@heygofer/ports";
 import { guardedFetch } from "@heygofer/core/web";
-import { deleteAccountObjects, getFile } from "@heygofer/core/files";
+import { getFile } from "@heygofer/core/files";
 import { pageMarkdown, sharedPage } from "@heygofer/core/pages";
 import {
 	CLEAR_SESSION_COOKIE,
 	sha256,
 	randomToken,
 	completeOAuth,
+	spendCodes,
 	createAccount,
 	handleOf,
+	AccountClosing,
 	issueSession,
 	type Principal,
 	readSession,
@@ -84,7 +85,7 @@ import { migrationsAtHead } from "@heygofer/db";
 import type pg from "pg";
 import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
-import { claimInstallations } from "./routes/github.ts";
+import { claimInstallation } from "./routes/github.ts";
 import { appToolsChanged, type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
 import { refusal } from "./routes/refusal.ts";
 
@@ -98,9 +99,8 @@ export interface AppDependencies {
 		devRoutes: boolean;
 		devSeed?: (accountId: string, seed: FakeSeed) => Promise<{ bots: number }>;
 		webRoot?: string;
-		stopBots(accountId: string): Promise<void>;
+		deleteAccount(accountId: string): Promise<DeletionReport | undefined>;
 		panels: { storage: ObjectStorage; ancestors: readonly string[] };
-		integration?: IntegrationProvider;
 		signedIn(accountId: string, text: string): Promise<void>;
 		sendMail?: SendMail;
 		routines: {
@@ -175,7 +175,7 @@ export function createApp(dependencies: AppDependencies): Hono {
 			const { confirm } = (await c.req.json().catch(() => ({}))) as { confirm?: unknown };
 			const handle = await routes.database.system("delete: handle", (sql) => handleOf(sql, principal.accountId));
 			if (!handle || confirm !== handle) return c.json({ error: "confirm_mismatch", message: "type your handle to confirm" }, 400);
-			await deleteEverything(routes, principal.accountId);
+			await routes.deleteAccount(principal.accountId);
 			c.header("set-cookie", CLEAR_SESSION_COOKIE);
 			return c.json({ ok: true });
 		});
@@ -243,8 +243,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 					routes.oauth,
 					{
 						provider,
-						state: c.req.query("state") ?? "",
-						code: c.req.query("code") ?? "",
+						states: c.req.queries("state") ?? [],
+						codes: c.req.queries("code") ?? [],
 						error: c.req.query("error"),
 						stateCookie: cookieOf(c, STATE_COOKIE),
 						sessionAccountId: session?.accountId,
@@ -254,7 +254,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 						const name = signedInWith === "github" ? "GitHub" : "Google";
 						return routes.signedIn(accountId, linked ? `Linked ${name} sign-in to your account` : `Signed in on the web with ${name}`);
 					},
-					(accountId, signedInWith, subject) => (signedInWith === "github" ? claimInstallations(routes.database, routes.githubRoutes.app, accountId, subject) : Promise.resolve()),
+					(accountId, { subject, login }, signedInWith) =>
+						signedInWith === "github" && login ? claimInstallation(routes.database, routes.githubRoutes.app, accountId, { id: subject, login }) : Promise.resolve(),
 				),
 			);
 		});
@@ -309,8 +310,10 @@ function mountAuth(app: Hono, routes: Routes): void {
 			).rows[0],
 		);
 		if (!row || row.state !== state || Number(row.expires_at) <= Date.now()) return c.json({ error: "invalid_code" }, 401);
+		const token = await sessionFor(routes, c, row.account_id, "desktop");
+		if (!token) return c.json({ error: "closing" }, 409);
 		await routes.signedIn(row.account_id, "Signed in on the desktop app");
-		return c.json({ token: await issueSession(routes.database, row.account_id, "desktop", c.req.header("user-agent")), accountId: row.account_id });
+		return c.json({ token, accountId: row.account_id });
 	});
 	app.post("/auth/passkey/options", async (c) => {
 		const principal = await readSession(routes.database, credentials(c));
@@ -319,7 +322,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 	app.post("/auth/passkey", async (c) => {
 		const accountId = await finishPasskey(routes.database, routes.appOrigin, await c.req.json().catch(() => undefined));
 		if (!accountId) return c.json({ error: "invalid_passkey" }, 401);
-		const token = await issueSession(routes.database, accountId, "web", c.req.header("user-agent"));
+		const token = await sessionFor(routes, c, accountId);
+		if (!token) return c.json({ error: "closing" }, 409);
 		await routes.signedIn(accountId, "Signed in on the web with a passkey");
 		c.header("set-cookie", sessionCookie(token));
 		return c.json({ ok: true });
@@ -329,7 +333,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 		const accountId =
 			typeof email === "string" && typeof code === "string" ? await verifyEmailCode(routes.database, routes.sessionSecret, email, code, routes.oauth.signups) : undefined;
 		if (!accountId) return c.json({ error: "invalid_code" }, 401);
-		const token = await issueSession(routes.database, accountId, "web", c.req.header("user-agent"));
+		const token = await sessionFor(routes, c, accountId);
+		if (!token) return c.json({ error: "closing" }, 409);
 		await routes.signedIn(accountId, "Signed in on the web");
 		c.header("set-cookie", sessionCookie(token));
 		return c.json({ ok: true, next: safeNext(typeof next === "string" ? next : "/") });
@@ -348,7 +353,10 @@ function mountAuth(app: Hono, routes: Routes): void {
 		c.header("set-cookie", CLEAR_SESSION_COOKIE);
 		return c.json({ ok: true });
 	});
-	app.all("/auth/*", (c) => c.json({ error: "not_found" }, 404));
+	app.all("/auth/*", async (c) => {
+		await spendCodes(routes.database, c.req.queries("code") ?? []);
+		return c.json({ error: "not_found" }, 404);
+	});
 }
 
 function mountHooks(app: Hono, routes: Routes): void {
@@ -531,7 +539,8 @@ ${error.stack ?? ""}` : String(error) }, 500);
 		const { accountId } = (await c.req.json().catch(() => ({}))) as { accountId?: string };
 		if (!accountId) return c.json({ error: "bad_request" }, 400);
 		try {
-			return c.json(await deleteEverything(routes, accountId));
+			const report = await routes.deleteAccount(accountId);
+			return report ? c.json(report) : c.json({ error: "delete_stopped" }, 500);
 		} catch (error) {
 			return c.json({ error: "delete_failed", message: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error) }, 500);
 		}
@@ -564,19 +573,11 @@ async function siteIcon(c: Context, routes: Routes, host: string): Promise<Respo
 	}
 }
 
-async function deleteEverything(routes: Routes, accountId: string) {
-	await routes.database.system("delete: tombstone", (sql) => markDeleted(sql, accountId));
-	await routes.stopBots(accountId);
-	const composio = await revokeIntegrations(routes.database, routes.integration, accountId);
-	const billing = await revokeBilling(routes.database, routes.billingRoutes.stripe, accountId);
-	const computers = await routes.database.account(accountId, async (sql) =>
-		(await sql.query<{ computer: string }>("SELECT DISTINCT computer FROM computer_meta")).rows.map((row) => row.computer),
-	);
-	for (const computer of computers) await routes.computerRoutes.config.provider(computer).destroy(computer);
-	const objects = await deleteAccountObjects(routes.files.storage, accountId);
-	const report = await routes.database.system("delete: rows", (sql) => deleteAccountRows(sql, accountId));
-	return { ...report, r2Objects: objects, revoked: { ...report.revoked, composio, ...billing } };
-}
+const sessionFor = (routes: Routes, c: Context, accountId: string, client: "web" | "desktop" = "web") =>
+	issueSession(routes.database, accountId, client, c.req.header("user-agent")).catch((error: unknown) => {
+		if (error instanceof AccountClosing) return undefined;
+		throw error;
+	});
 
 async function servePanel(c: Context, routes: Routes): Promise<Response> {
 	const match = /^\/panel\/([A-Za-z0-9_.-]{20,600})$/.exec(new URL(c.req.url).pathname);
