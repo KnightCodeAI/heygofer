@@ -29,6 +29,18 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["4242\u00a04242\u20134242\t4242", "[redacted]"],
 		["06228056-4242-4242-8424-24242bf2dd46 4242424242424242", "06228056-4242-4242-8424-24242bf2dd46 [redacted]"],
 		["4242424242424242-06228056-4242-4242-8424-24242bf2dd46", "[redacted]-06228056-4242-4242-8424-24242bf2dd46"],
+		["Card number:4242 4242 4242 4242Expiry:12/27", "Card number:[redacted]Expiry:12/27"],
+		["3056930009020004", "[redacted]"],
+		["5078 5078 5078 5078 12", "[redacted]"],
+		["506066 6666666666666", "[redacted]"],
+		["5060 6666 6666 6666 666", "[redacted]"],
+		["3782 8224 6310 005", "[redacted]"],
+		["3622 7206 2716 67", "[redacted]"],
+		["Order 1001 4111 1111 1111 1111", "Order 1001 [redacted]"],
+		["12345678 42424242 42424242", "12345678 [redacted]"],
+		["q=card+4242424242424242+exp", "q=card+[redacted]+exp"],
+		["1.4242 4242 4242 4242", "1.[redacted]"],
+		["\uff14\uff12\uff14\uff12 \uff14\uff12\uff14\uff12\u20144242\u202f4242", "[redacted]"],
 	] as const)
 		expect(redactSecrets(written)).toBe(kept);
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
@@ -46,6 +58,15 @@ const result = (i: number): Message => ({
 	timestamp: i * 1_000,
 });
 const size = (message: Message) => JSON.stringify(message.content).length;
+
+it("cuts secrets from 250,000 characters made to be slow in under two seconds", () => {
+	for (const unit of ["a-", "eyJ-", "-----BEGIN PRIVATE KEY-----", "4242 ", "4242-", "1.", "12345678 "]) {
+		const text = unit.repeat(Math.ceil(250_000 / unit.length));
+		const start = performance.now();
+		redactSecrets(text);
+		expect(performance.now() - start, unit).toBeLessThan(2_000);
+	}
+});
 
 it("15: old exchanges are shortened by rule; recent ones and the structure are kept", () => {
 	const long = "x".repeat(5_000);
