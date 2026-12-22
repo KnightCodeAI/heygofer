@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type ChannelFilesConfig, receiveChannelFiles } from "../src/bots/channel-files.ts";
 import { SCOPES, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
 
 let server: Server | undefined;
+const addressOf = (one: Server) => `http://127.0.0.1:${(one.address() as { port: number }).port}`;
 afterEach(async () => {
 	vi.restoreAllMocks();
 	await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
@@ -89,25 +90,35 @@ describe("Slack channel and user names", () => {
 
 describe("files people send on Slack", () => {
 	it("keeps a file, and never the sign-in page Slack sends in its place, saying how to fix it", async () => {
+		const signIn = createServer((_request, response) =>
+			response
+				.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+				.end("<!DOCTYPE html><title>Slack</title>"),
+		);
 		server = createServer((request, response) => {
-			const page = request.url === "/api/locked/plan.png" || request.url === "/api/own.html";
-			response.writeHead(200, { "content-type": page ? "text/html; charset=utf-8" : "image/png" });
-			response.end(page ? "<!DOCTYPE html><title>Slack</title>" : "PNG");
+			if (request.url!.startsWith("/api/locked/"))
+				return response.writeHead(302, { location: `${addressOf(signIn)}/?redir=x` }).end();
+			const page = request.url === "/api/own.html" || request.url === "/api/canvas";
+			response.writeHead(200, { "content-type": page ? "text/html" : "image/png" }).end(page ? "<h1>Mine</h1>" : "PNG");
 		});
-		await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
-		const apiUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+		for (const one of [signIn, server]) await new Promise<void>((resolve) => one.listen(0, "127.0.0.1", resolve));
+		onTestFinished(() => void signIn.close());
+		const apiUrl = `${addressOf(server)}/api`;
 		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", apiUrl, token: async () => "xoxb" });
 		const load = (path: string) => () => app.download("a", "T1", `${apiUrl}/${path}`);
 		expect(new TextDecoder().decode(await load("open/plan.png")())).toBe("PNG");
-		expect(new TextDecoder().decode(await load("own.html")())).toContain("<title>Slack");
+		for (const mine of ["own.html", "canvas"])
+			expect(new TextDecoder().decode(await load(mine)())).toBe("<h1>Mine</h1>");
 		const { heard, kept } = await receiveChannelFiles({} as ChannelFilesConfig, { accountId: "a", botId: "b" }, [
 			{ name: "plan.png", mime: "image/png", load: load("locked/plan.png") },
+			{ name: "report.html", mime: "text/html", load: load("locked/report.html") },
 		]);
 		expect(kept).toEqual([]);
 		expect(heard).toEqual([
 			expect.stringMatching(
 				/^\(plan\.png could not be fetched\. Slack sent its sign-in page[^]*choose Reinstall under Slack/,
 			),
+			expect.stringMatching(/^\(report\.html could not be fetched\. Slack sent its sign-in page/),
 		]);
 	});
 

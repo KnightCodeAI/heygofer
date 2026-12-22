@@ -22,8 +22,10 @@ they reinstall. Each scope beyond the basics exists for one feature:
 Keep `SCOPES` to that list, and make every feature tolerate an install that predates its scope: charts go as text
 when the upload fails, a channel shows by id when its name cannot be read, and a shared chat's answer starts with
 the bot's name when it cannot post under it (`canRename`); a file it cannot open is named to the bot with the way to
-fix it (`FileWithheld`), never saved as the page Slack sent; a private channel stays silent; a reaction Slack refuses turns into a few words
-of reply. We rejected forcing a reinstall when a scope is added.
+fix it (`FileWithheld`), never saved as the page Slack sent, which is known by the redirect to another address and not
+by its type, because a canvas is a page too; posts in a private channel do not arrive, and a routine does not run on a
+mention there unless the channel is linked (0247); a reaction Slack refuses turns into a few words of reply. We
+rejected forcing a reinstall when a scope is added.
 
 ## Consequences
 

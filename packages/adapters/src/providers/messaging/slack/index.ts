@@ -26,6 +26,7 @@ export const SCOPES =
 const STATE_TTL_MS = 10 * 60_000;
 export const SLACK_NAME_TTL_MS = 10 * 60_000;
 const SLACK_NAMES_HELD = 5_000;
+const MEMBER_PAGES_MAX = 20;
 
 export type SlackInstall =
 	| {
@@ -69,19 +70,29 @@ export function slack(config: SlackConfig) {
 		return body?.ok ? body : undefined;
 	};
 
-	const names = new Map<string, { until: number; name: Promise<string | undefined> }>();
-	const named = (key: string, look: () => Promise<string | undefined>): Promise<string | undefined> => {
+	const answers = new Map<string, { until: number; answer: Promise<unknown> }>();
+	const kept = <T>(key: string, look: () => Promise<T | undefined>): Promise<T | undefined> => {
 		const now = Date.now();
-		const held = names.get(key);
-		if (held && held.until > now) return held.name;
-		if (names.size >= SLACK_NAMES_HELD) for (const [old, entry] of names) if (entry.until <= now) names.delete(old);
-		if (names.size >= SLACK_NAMES_HELD) names.clear();
-		const name = look();
-		names.set(key, { until: now + SLACK_NAME_TTL_MS, name });
-		void name.then((found) => {
-			if (found === undefined && names.get(key)?.name === name) names.delete(key);
+		const held = answers.get(key);
+		if (held && held.until > now) return held.answer as Promise<T | undefined>;
+		if (answers.size >= SLACK_NAMES_HELD)
+			for (const [old, entry] of answers) if (entry.until <= now) answers.delete(old);
+		if (answers.size >= SLACK_NAMES_HELD) answers.clear();
+		const answer = look();
+		answers.set(key, { until: now + SLACK_NAME_TTL_MS, answer });
+		void answer.then((found) => {
+			if (found === undefined && answers.get(key)?.answer === answer) answers.delete(key);
 		});
-		return name;
+		return answer;
+	};
+	const conversation = async (accountId: string, externalChat: string) => {
+		const [team, channel] = externalChat.split(":");
+		if (!team || !channel) return undefined;
+		return kept(`${accountId}:${team}:channel:${channel}`, async () => {
+			const body = (await read(accountId, team, `conversations.info?channel=${encodeURIComponent(channel)}`)) as
+				{ channel?: { name?: string; is_private?: boolean; is_mpim?: boolean; is_im?: boolean } } | undefined;
+			return body?.channel;
+		});
 	};
 
 	const deliver = async (
@@ -192,23 +203,38 @@ export function slack(config: SlackConfig) {
 			});
 			if (!response.ok) throw new Error(`Slack answered ${response.status}`);
 			const page = response.headers.get("content-type")?.startsWith("text/html");
-			if (page && !/\.html?$/i.test(new URL(url).pathname))
+			if (page && response.redirected && new URL(response.url).origin !== new URL(url).origin)
 				throw new FileWithheld(
-					"Slack sent its sign-in page in place of the file, which it does when the app was installed before it could open files. The owner can choose Reinstall under Slack in HeyGofer, Settings, Chat apps, and send the file again",
+					"Slack sent its sign-in page in place of the file. If the app was installed before it could open files, the owner can choose Reinstall under Slack in HeyGofer, Settings, Chat apps; then the file can be sent again",
 				);
 			return new Uint8Array(await response.arrayBuffer());
 		},
 		async channelName(accountId: string, externalChat: string): Promise<string | undefined> {
-			const [team, channel] = externalChat.split(":");
-			if (!team || !channel) return undefined;
-			return named(`${accountId}:${team}:channel:${channel}`, async () => {
-				const body = (await read(accountId, team, `conversations.info?channel=${encodeURIComponent(channel)}`)) as
-					{ channel?: { name?: string } } | undefined;
-				return body?.channel?.name;
+			return (await conversation(accountId, externalChat))?.name;
+		},
+		async isPublic(accountId: string, externalChat: string): Promise<boolean> {
+			const found = await conversation(accountId, externalChat);
+			return found !== undefined && !found.is_private && !found.is_mpim && !found.is_im;
+		},
+		async isMember(accountId: string, externalChat: string, user: string): Promise<boolean> {
+			const [team, channel = ""] = externalChat.split(":");
+			const member = await kept(`${accountId}:${externalChat}:member:${user}`, async () => {
+				let cursor = "";
+				for (let page = 0; page < MEMBER_PAGES_MAX; page++) {
+					const query = new URLSearchParams({ channel, limit: "1000", ...(cursor ? { cursor } : {}) });
+					const body = (await read(accountId, team, `conversations.members?${query}`)) as
+						{ members?: string[]; response_metadata?: { next_cursor?: string } } | undefined;
+					if (!body) return undefined;
+					if (body.members?.includes(user)) return true;
+					cursor = body.response_metadata?.next_cursor ?? "";
+					if (!cursor) return false;
+				}
+				return false;
 			});
+			return member ?? false;
 		},
 		async userName(accountId: string, team: string, user: string): Promise<string | undefined> {
-			return named(`${accountId}:${team}:user:${user}`, async () => {
+			return kept(`${accountId}:${team}:user:${user}`, async () => {
 				const body = (await read(accountId, team, `users.info?user=${encodeURIComponent(user)}`)) as
 					{ user?: { real_name?: string; profile?: { display_name?: string } } } | undefined;
 				return body?.user?.profile?.display_name || body?.user?.real_name || undefined;

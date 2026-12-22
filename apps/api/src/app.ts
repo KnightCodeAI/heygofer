@@ -105,7 +105,7 @@ export interface AppDependencies {
 		sendMail?: SendMail;
 		routines: {
 			dispatch(event: TriggerEvent, perAccount?: (accountId: string) => Promise<Record<string, string | undefined>>): Promise<{ fired: number; why?: string }>;
-			slackNames(event: TriggerEvent): (accountId: string) => Promise<Record<string, string | undefined>>;
+			slackFields(event: TriggerEvent): (accountId: string) => Promise<Record<string, string | undefined>>;
 			github?: { webhookSecret: string | undefined; appId: string };
 			appEventsSecret?: string;
 			connectors(accountId: string): AccountConnectors;
@@ -385,7 +385,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 		await slackDirect(channels.routing, slackDirectMessages(body, channels.slackDownload));
 		for (const message of slackChannelMessages(body, channels.slackDownload)) await slackChannelPost(channels.routing, message);
 		const event = slackEvent(body);
-		return c.json({ ok: true, fired: event ? (await routes.routines.dispatch(event, routes.routines.slackNames(event))).fired : 0 });
+		return c.json({ ok: true, fired: event ? (await routes.routines.dispatch(event, routes.routines.slackFields(event))).fired : 0 });
 	});
 	app.post("/hooks/github", async (c) => {
 		const github = routes.routines.github;
