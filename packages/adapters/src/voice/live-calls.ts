@@ -53,9 +53,23 @@ interface Heard {
 	endMs?: number;
 }
 
+interface StartCall {
+	accountId: string;
+	sessionId?: string;
+	botId: string;
+	sdp: string;
+	voice?: string;
+}
+
+export interface OpenedBySignIn {
+	sessionId(): string | undefined;
+	end(): void;
+}
+
 interface Call {
 	state: LiveCallState;
 	accountId: string;
+	sessionId?: string;
 	socket: LiveSocket | null;
 	heard: Heard[];
 	spoke: number[];
@@ -99,7 +113,7 @@ export class LiveCalls {
 		return call ? { ...call.state } : undefined;
 	}
 
-	async start(input: { accountId: string; botId: string; sdp: string; voice?: string }): Promise<{
+	async start(input: StartCall): Promise<{
 		call: LiveCallState;
 		sdp: string;
 	}> {
@@ -113,7 +127,7 @@ export class LiveCalls {
 		}
 	}
 
-	async #open(input: { accountId: string; botId: string; sdp: string; voice?: string }): Promise<{
+	async #open(input: StartCall): Promise<{
 		call: LiveCallState;
 		sdp: string;
 	}> {
@@ -133,6 +147,7 @@ export class LiveCalls {
 		const call: Call = {
 			state: { callId: `call_${crypto.randomUUID()}`, botId: input.botId, status: "connecting" },
 			accountId: input.accountId,
+			...(input.sessionId ? { sessionId: input.sessionId } : {}),
 			socket: null,
 			heard: [],
 			spoke: [],
@@ -160,6 +175,18 @@ export class LiveCalls {
 		if (!call || call.state.callId !== callId) return undefined;
 		this.#hangUp(call);
 		return { ...call.state };
+	}
+
+	opened(): OpenedBySignIn[] {
+		return [...this.#calls.values()]
+			.filter((call) => !this.#ended(call))
+			.map((call) => ({
+				sessionId: () => call.sessionId,
+				end: () => {
+					call.goodbye = true;
+					this.#hangUp(call);
+				},
+			}));
 	}
 
 	#onSideband(call: Call, raw: unknown): void {

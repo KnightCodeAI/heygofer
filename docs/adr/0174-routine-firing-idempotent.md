@@ -1,6 +1,6 @@
 # 0174. A routine firing's request id makes firing the same deadline or event twice one input
 
-- Status: accepted
+- Status: superseded by 0242
 - Code: `packages/core/src/routines/fire.ts` (`routineInput`)
 
 ## Context

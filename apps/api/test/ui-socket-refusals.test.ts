@@ -20,7 +20,7 @@ it.each([
 		{
 			pool: { connect: async () => ({ query: async () => ({ rows: [{ seq: 0 }] }), release: () => undefined }) } as unknown as pg.Pool,
 			hub: { join: () => undefined } as unknown as SocketHub,
-			verifyTicket: async () => ({ accountId: "a1" }),
+			verifyTicket: async () => ({ accountId: "a1", sessionId: "s1" }),
 			handle: async (_, botId) => {
 				if (botId === "paused") return false;
 				throw new Error("no database");
