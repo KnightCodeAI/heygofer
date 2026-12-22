@@ -1,6 +1,3 @@
-import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type { AuthInteraction } from "@knightcode/ai";
 import { defaultModelPerProvider } from "@knightcode/ai/default-models";
 import { scopedDatabase } from "@heygofer/db";
@@ -8,6 +5,7 @@ import { testServerUrl } from "@heygofer/db/testing";
 import {
 	accountCredentials,
 	importKek,
+	openKek,
 	loginFields,
 	resolveAuth,
 	SignIns,
@@ -48,9 +46,11 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 	const events = async (client: ReturnType<typeof browser>) =>
 		((await (await client.get("/api/security-events")).json()) as { events: SecurityEvent[] }).events.map((event) => `${event.kind}: ${event.text}`);
 
-	it("moves every account to a new encryption key, all or none, and can be run again", async () => {
+	it("moves every account to a new encryption key as a service starts, or nothing when the previous key is wrong", async () => {
 		const NEXT = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 		const own = await openApiHarness();
+		const said: string[] = [];
+		const spies = (["info", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation((line: unknown) => void (String(line).startsWith("Encryption key") && said.push(String(line)))));
 		try {
 			const started = await own.start();
 			const db = scopedDatabase(started.composition.database.pool);
@@ -61,29 +61,30 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 				return { accountId, id: item.id, value };
 			};
 			const held = [await add("first", kek), await add("second", kek)];
-			const changeKey = (env: Record<string, string>) =>
-				promisify(execFile)(process.execPath, [fileURLToPath(new URL("../../../infra/src/change-key/main.ts", import.meta.url))], {
-					env: { ...process.env, DATABASE_URL: own.database.runtimeUrl, ...env },
-				}).then(
-					({ stdout }) => stdout,
-					(error: { stderr: string }) => error.stderr,
-				);
-			const read = (key: CryptoKey) =>
-				Promise.all(held.map(({ accountId, id }) => db.account(accountId, (sql) => vaultReveal(sql, key, accountId, id, "inject")).catch(() => "unreadable")));
+			const start = async (current: string, previous?: string) => {
+				said.length = 0;
+				const opened = await openKek({ ENCRYPTION_KEY: current, PREVIOUS_ENCRYPTION_KEY: previous }, db);
+				return Promise.all(held.map(({ accountId, id }) => db.account(accountId, (sql) => vaultReveal(sql, opened, accountId, id, "inject")).catch(() => "unreadable")));
+			};
 
-			expect(await changeKey({ ENCRYPTION_KEY: KEK, NEW_ENCRYPTION_KEY: KEK })).toContain("already in use");
-			expect(await changeKey({ ENCRYPTION_KEY: NEXT, NEW_ENCRYPTION_KEY: btoa("w".repeat(32)) })).toContain("2 of 2 account keys open with neither");
-			expect(await read(kek)).toEqual(["first", "second"]);
+			await expect(start(NEXT, btoa("w".repeat(32)))).rejects.toThrow(/Nothing was changed/);
+			await expect(start(NEXT, "not a key")).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY must be 32 bytes, base64");
+			await expect(start("short")).rejects.toThrow("ENCRYPTION_KEY must be 32 bytes, base64");
+			expect(await start(KEK)).toEqual(["first", "second"]);
+			expect(said).toEqual([]);
 
-			expect(await changeKey({ ENCRYPTION_KEY: KEK, NEW_ENCRYPTION_KEY: NEXT })).toContain("moved to NEW_ENCRYPTION_KEY: 2.");
-			const next = await importKek(NEXT);
-			expect(await read(next)).toEqual(["first", "second"]);
-			expect(await read(kek)).toEqual(["unreadable", "unreadable"]);
+			expect(await Promise.all([start(NEXT, KEK), start(NEXT, KEK)])).toEqual(Array(2).fill(["first", "second"]));
+			expect(said.map((line) => line.replace(/key\..*/, "key")).sort()).toEqual(["Encryption key: moved 0 account keys to the new key", "Encryption key: moved 2 account keys to the new key"].map((line) => expect.stringContaining(line)));
+			expect(await start(KEK)).toEqual(["unreadable", "unreadable"]);
 
-			held.push(await add("made with the old key meanwhile", kek));
-			expect(await changeKey({ ENCRYPTION_KEY: KEK, NEW_ENCRYPTION_KEY: NEXT })).toContain("moved to NEW_ENCRYPTION_KEY: 1 (2 already were).");
-			expect(await read(next)).toEqual(held.map(({ value }) => value));
+			held.push(await add("made by an old process meanwhile", kek), await add("damaged", kek));
+			await own.database.query("UPDATE account_keys SET wrapped = '!' WHERE account_id = $1", [held[3]!.accountId]);
+			expect(await start(NEXT, KEK)).toEqual(["first", "second", "made by an old process meanwhile", "unreadable"]);
+			expect(said).toEqual([expect.stringContaining("moved 1 account keys to the new key, 2 already used it."), expect.stringContaining(`left as they are: ${held[3]!.accountId}`)]);
+			await start(NEXT, KEK);
+			expect(said[0]).toContain("moved 0 account keys to the new key, 3 already used it.");
 		} finally {
+			for (const spy of spies) spy.mockRestore();
 			await own.close();
 		}
 	}, 180_000);

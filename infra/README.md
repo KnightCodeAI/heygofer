@@ -89,7 +89,8 @@ these in the panel:
 
 A value set in the panel wins over the generated one, so set a secret before the first start or never: a changed
 database password or `ENCRYPTION_KEY` breaks an existing install (to change the key, see "Change the encryption key").
-Back up the `secrets` volume with the database and the bucket; without its `ENCRYPTION_KEY` nothing stored can be read.
+Back up the `secrets` volume with the database and the bucket; without its `ENCRYPTION_KEY` (or the panel's, if you set
+one there) nothing stored can be read.
 The sign-in code without a mail service is in the `api` service's log, as in Install.
 
 ## Kubernetes
@@ -258,30 +259,34 @@ computer saves fail meanwhile: run it at a quiet time.
 
 ## Change the encryption key
 
-When someone else may have read `ENCRYPTION_KEY`, or your policy asks for a new one. Back up first. From the repository
-root, with `$compose` as above:
+When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read it. It needs a release after v0.1.1:
+an older one ignores `PREVIOUS_ENCRYPTION_KEY` and starts with a key that opens nothing. Back up first.
 
-```sh
-export NEW_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-$compose stop api worker
-$compose run --rm --no-deps -e NEW_ENCRYPTION_KEY api node infra/dist/change-key.js
-sed -i "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=$NEW_ENCRYPTION_KEY|" infra/compose/.env
-$compose up -d
-```
+1. Make a key with `openssl rand -base64 32`, and keep a copy of it somewhere other than this server.
+2. Where the settings live (the `.env`, the panel's variables, `kubernetes/secrets.env`, on Railway the variables of
+   both services), rename `ENCRYPTION_KEY` to `PREVIOUS_ENCRYPTION_KEY`, and set `ENCRYPTION_KEY` to the new key.
+3. Stop `api` and `worker`, then start them again (with the installer: `$compose stop api worker`, then
+   `install.sh`). As they start, they wrap every account's own key again with the new one: all of them, or none if
+   something goes wrong. Files and secrets are not touched, so it takes seconds.
+4. The log of `api` or `worker` says how many keys moved. Restart both once more. When both say "moved 0", remove
+   `PREVIOUS_ENCRYPTION_KEY` and keep the old key as long as you keep backups made with it.
 
-It wraps every account's own key again with the new one, all of them or none; files and secrets are not touched, so it
-takes seconds. If the command fails, nothing changed: start the services again with the old key. Running it twice is
-safe. Keep the old key as long as you keep backups made with it.
+If neither key opens anything, the services stop with a message and nothing is changed: `PREVIOUS_ENCRYPTION_KEY` is not
+the key that was in use. Where the old version keeps running until the new one is up (Railway), an account made in
+those seconds can still get the old key; the second restart moves it.
 
-It does not undo a leak: someone who has the old key and an old copy of the database can still read that copy. Replace
-the passwords and API keys stored in it too.
+On a server panel the old key is in the `secrets` volume, unless you had set one: `cat /run/heygofer/secrets.sh` in the
+`api` container shows it. From then on the panel's `ENCRYPTION_KEY` is the one that counts and the one in the volume is
+out of date, so keep it set and back it up too.
 
-Without the installer (a server panel, Kubernetes, Railway), stop the worker, run `node infra/dist/change-key.js` in the
-`api` container with both variables set, then set `ENCRYPTION_KEY` to the new value and restart both services at once.
+After a leak, this helps only against someone who had the key and never the database. Each account keeps its own key,
+so someone who had both can read the bucket and later copies of the database as well. Then also replace the passwords
+and API keys that people stored, at the services they belong to, and the other secrets of the server.
 
 ## Restore
 
-On a fresh server with the same `.env`:
+On a fresh server with the same `.env`. For a dump from before a change of `ENCRYPTION_KEY`, also set
+`PREVIOUS_ENCRYPTION_KEY` to the key of that time.
 
 ```sh
 $compose up -d postgres storage

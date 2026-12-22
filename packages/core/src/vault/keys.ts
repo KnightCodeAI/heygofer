@@ -1,10 +1,27 @@
-import type { Sql } from "@heygofer/ports";
+import type { Database, Sql } from "@heygofer/ports";
 import { createDataKey, rewrapDataKey, unwrapDataKey } from "./envelope.ts";
 
 export async function importKek(base64: string, name = "ENCRYPTION_KEY"): Promise<CryptoKey> {
-	const raw = Uint8Array.from(atob(base64.trim()), (c) => c.charCodeAt(0));
-	if (raw.length !== 32) throw new Error(`${name} must be 32 bytes, base64`);
+	const text = base64.trim();
+	const raw = /^[A-Za-z0-9+/]{43}=?$/.test(text) ? Uint8Array.from(atob(text), (c) => c.charCodeAt(0)) : undefined;
+	if (raw?.length !== 32) throw new Error(`${name} must be 32 bytes, base64`);
 	return crypto.subtle.importKey("raw", raw, "AES-KW", false, ["wrapKey", "unwrapKey"]);
+}
+
+export async function openKek(env: Readonly<Record<string, string | undefined>>, db: Database): Promise<CryptoKey> {
+	const current = env.ENCRYPTION_KEY?.trim();
+	if (!current) throw new Error("ENCRYPTION_KEY is not set (32 random bytes, base64)");
+	const kek = await importKek(current);
+	const previous = env.PREVIOUS_ENCRYPTION_KEY?.trim();
+	if (!previous) return kek;
+	const old = await importKek(previous, "PREVIOUS_ENCRYPTION_KEY");
+	const { moved, already, unreadable } = await db.system("encryption key", (sql) => rewrapAccountKeys(sql, old, kek));
+	console.info(`Encryption key: moved ${moved} account keys to the new key, ${already} already used it.`);
+	if (unreadable.length)
+		console.error(
+			`Encryption key: the keys of ${unreadable.length} accounts open with neither key and were left as they are: ${unreadable.slice(0, 20).join(", ")}`,
+		);
+	return kek;
 }
 
 export async function accountDataKey(sql: Sql, kek: CryptoKey, accountId: string): Promise<CryptoKey> {
@@ -18,34 +35,36 @@ export async function accountDataKey(sql: Sql, kek: CryptoKey, accountId: string
 	return unwrapDataKey(kek, (await wrappedKey(sql, accountId))!);
 }
 
-export async function rewrapAccountKeys(
+async function rewrapAccountKeys(
 	sql: Sql,
 	from: CryptoKey,
 	to: CryptoKey,
-): Promise<{ changed: number; already: number }> {
+): Promise<{ moved: number; already: number; unreadable: string[] }> {
 	await sql.query("LOCK TABLE account_keys IN EXCLUSIVE MODE");
 	const { rows } = await sql.query<{ account_id: string; wrapped: string }>(
 		"SELECT account_id, wrapped FROM account_keys",
 	);
-	const changed: { id: string; wrapped: string }[] = [];
+	const moved: { id: string; wrapped: string }[] = [];
+	const unreadable: string[] = [];
 	let already = 0;
-	let unreadable = 0;
 	for (const row of rows) {
-		const wrapped = await rewrapDataKey(from, to, row.wrapped);
-		if (wrapped) changed.push({ id: row.account_id, wrapped });
-		else if (await opens(to, row.wrapped)) already++;
-		else unreadable++;
+		if (await opens(to, row.wrapped)) already++;
+		else {
+			const wrapped = await rewrapDataKey(from, to, row.wrapped).catch(() => undefined);
+			if (wrapped) moved.push({ id: row.account_id, wrapped });
+			else unreadable.push(row.account_id);
+		}
 	}
-	if (unreadable)
+	if (rows.length > 0 && unreadable.length === rows.length)
 		throw new Error(
-			`${unreadable} of ${rows.length} account keys open with neither the current key nor the new one. Nothing was changed.`,
+			"No account's key opens with ENCRYPTION_KEY or PREVIOUS_ENCRYPTION_KEY. Nothing was changed: set the key that was in use before.",
 		);
 	await sql.query(
 		`UPDATE account_keys k SET wrapped = n.wrapped
 		 FROM jsonb_to_recordset($1::jsonb) AS n(id text, wrapped text) WHERE k.account_id = n.id`,
-		[JSON.stringify(changed)],
+		[JSON.stringify(moved)],
 	);
-	return { changed: changed.length, already };
+	return { moved: moved.length, already, unreadable };
 }
 
 const opens = (kek: CryptoKey, wrapped: string) =>

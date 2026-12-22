@@ -27,7 +27,7 @@ import { modelsConfigFrom } from "@heygofer/core/bots";
 import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { jobKeys } from "@heygofer/ports";
 import { hostNote } from "@heygofer/core/threads";
-import { importKek } from "@heygofer/core/vault";
+import { openKek } from "@heygofer/core/vault";
 import { databaseUrls, type Fanout, openDatabase, openFanout, scopedDatabase, type Database } from "@heygofer/db";
 import type pg from "pg";
 
@@ -53,18 +53,16 @@ export interface WorkerComposition {
 
 export async function composeWorker(env: Readonly<Record<string, string | undefined>>): Promise<WorkerComposition> {
 	const urls = databaseUrls(env);
-	const encryptionKey = env.ENCRYPTION_KEY?.trim();
-	if (!encryptionKey) throw new Error("ENCRYPTION_KEY is not set (32 random bytes, base64)");
-	const kek = await importKek(encryptionKey);
 	const storage = objectStorageFrom(env);
 	const database: Database = openDatabase(urls.url, { applicationName: "bots-worker", poolMax: positive(env.DB_POOL_MAX) ?? 8 });
+	const scoped = scopedDatabase(database.pool);
+	const kek = await openKek(env, scoped);
 	const fanout = await openFanout({ connectionString: urls.url });
 	const jobs = await openJobAdder(urls.url);
 	const runner: { current?: BotRunner } = {};
 	const tellBot = (accountId: string, botId: string, note: string, requestId: string) =>
 		wakeRun(database.pool, runner.current!, accountId, botId, { requestId, content: hostNote(note), whenBusy: "followUp", afterCard: true });
 	const appOrigin = env.APP_ORIGIN?.trim() || "https://bots.knightcode.dev";
-	const scoped = scopedDatabase(database.pool);
 	const channelSettings = channelSettingsFrom(env);
 	const channels = openChannels(channelSettings, { database: scoped, kek, sessionSecret: env.SESSION_SECRET?.trim() ?? "", appOrigin });
 	const botChannels = {

@@ -8,7 +8,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ### Added
 
-- `ENCRYPTION_KEY` can be changed: `infra/README.md`, "Change the encryption key".
+- `ENCRYPTION_KEY` can be changed, with the old one as `PREVIOUS_ENCRYPTION_KEY`: `infra/README.md`, "Change the
+  encryption key".
 
 ### Security
 

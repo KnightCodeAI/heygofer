@@ -24,11 +24,12 @@ export async function unwrapDataKey(kek: CryptoKey, wrapped: string): Promise<Cr
 	]);
 }
 
-export async function rewrapDataKey(from: CryptoKey, to: CryptoKey, wrapped: string): Promise<string | undefined> {
-	const key = await crypto.subtle
-		.unwrapKey("raw", fromBase64url(wrapped), from, "AES-KW", "AES-GCM", true, ["encrypt", "decrypt"])
-		.catch(() => undefined);
-	return key && base64url(new Uint8Array(await crypto.subtle.wrapKey("raw", key, to, "AES-KW")));
+export async function rewrapDataKey(from: CryptoKey, to: CryptoKey, wrapped: string): Promise<string> {
+	const key = await crypto.subtle.unwrapKey("raw", fromBase64url(wrapped), from, "AES-KW", "AES-GCM", true, [
+		"encrypt",
+		"decrypt",
+	]);
+	return base64url(new Uint8Array(await crypto.subtle.wrapKey("raw", key, to, "AES-KW")));
 }
 
 export async function seal(key: CryptoKey, plaintext: Uint8Array, aad: string): Promise<string> {
