@@ -130,6 +130,7 @@ The `/delete-comment` skill moves decision comments here.
 ### core/auth
 
 - [0093. A new sign-in joins an existing account only by a verified email](0093-only-verified-emails-join-accounts.md)
+- [0241. The Google and GitHub sign-in cookie holds a secret, and the state is its hash](0241-sign-in-cookie-holds-the-secret.md)
 
 ### core/billing
 
