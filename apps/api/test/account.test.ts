@@ -159,10 +159,11 @@ describe.skipIf(!testServerUrl)("account", () => {
 			await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'slack', $2, true)", [accountId, `ca_refused_${accountId}`]);
 			const refusing = { triggerInstances: async () => [{ id: "ti_1" }], deleteTrigger: async () => false, deleteConnection: async (id: string) => !id.startsWith("ca_refused") } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
 			await expect(finishDeletion({ ...deletion, integration: refusing }, accountId)).rejects.toThrow(`did not remove the event ti_1; Composio did not revoke ca_refused_${accountId}`);
-			expect((await harness.database.query("SELECT app_id FROM integration_accounts WHERE account_id = $1", [accountId])).rows).toEqual([{ app_id: "slack" }]);
+			const events = ["ti_1"];
 			expect(machine.calls).toContain(`destroy:${accountId}`);
-			const integration = { triggerInstances: async () => [], deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
+			const integration = { triggerInstances: async () => events.map((id) => ({ id })), deleteTrigger: async () => events.pop() !== undefined, deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
 			await finishDeletion({ ...deletion, integration }, accountId);
+			expect(events).toEqual([]);
 			expect(await exists()).toBe(0);
 
 			const old = await accountWithBot(front, "Abandoned");

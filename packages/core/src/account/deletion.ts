@@ -131,9 +131,6 @@ export async function revokeIntegrations(
 	const revokeConnections = () =>
 		eachOf(rows, async ({ id }) => {
 			if (!(await provider.deleteConnection(id))) throw new Error(`Composio did not revoke ${id}`);
-			await database.system("delete: integration connection", (sql) =>
-				sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]),
-			);
 		});
 	await eachOf([removeEvents, revokeConnections], (work) => work());
 	return rows.length;

@@ -22,7 +22,8 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
    no process holds is not woken just to be told to stop. Then the integration connections are revoked (their
    registered events first) and the computers destroyed, while the credentials to do so still exist. Each of these, and
    each connection and computer, is tried on every pass, also when one before it failed: a connection that cannot be
-   revoked must not keep a plan billing. A computer is destroyed under its lease, so a save or an update under way ends
+   revoked must not keep a plan billing. The rows that name them stay until the end, so a pass after one that failed
+   finds everything again. A computer is destroyed under its lease, so a save or an update under way ends
    first and cannot bring it back.
 3. Only when all of them worked are the stored objects deleted, then every account row. No bot of the account runs
    anywhere by then, so no run writes after its rows are gone.
