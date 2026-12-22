@@ -46,6 +46,10 @@ test.describe("the address a sign-in goes on to", () => {
 	test("is kept when a Google or GitHub sign-in fails and the person signs in another way", async ({ page }) => {
 		await page.goto(`/signin?error=unreachable&next=${encodeURIComponent("/settings/usage")}`);
 		await expect(page.getByRole("alert")).toContainText("did not answer");
+		await expect.poll(() => page.evaluate(() => JSON.stringify(history.state))).not.toContain("error=");
+		await page.reload();
+		await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+		await expect(page.getByRole("alert")).toHaveCount(0);
 		await page.getByRole("button", { name: "Sign in with a passkey" }).click();
 		await expect(page).toHaveURL(/\/settings\/usage$/);
 	});
@@ -63,6 +67,7 @@ test.describe("the address a sign-in goes on to", () => {
 	for (const [reason, said] of [
 		["elsewhere", "already opens another HeyGofer account"],
 		["denied", "You cancelled"],
+		["other_browser", "started in another tab or browser"],
 		["unreachable", "GitHub did not finish the sign-in"],
 	] as const)
 		test(`says once why a sign-in was not linked: ${reason}`, async ({ page }) => {
