@@ -196,6 +196,28 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 90_000);
 
+	it("drops a message that waits for a routine's run to end when the owner stops it, and says so", async () => {
+		const { client, bot } = await owner("Holder");
+		const routine = await create(client, bot.id, { name: "Sweep", prompt: "Sweep the inbox.", triggers: [], grant: noGrant });
+		await harness.models.script({ forBot: { Holder: [{ text: "Swept.", delayMs: 15_000 }, "An answer nobody should get."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		expect((await client.post(`/api/routines/${routine.id}/test`, {})).status).toBe(200);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		socket.send({ type: "submit", botId: bot.id, text: "Also check the invoices", requestId: "r-held", later: true });
+		const held = async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1 AND id = 'r-held'", [bot.id])).rowCount;
+		await expect.poll(held, { timeout: 10_000 }).toBe(1);
+		socket.send({ type: "stop", botId: bot.id });
+		await expect
+			.poll(() => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "event"), { timeout: 10_000 })
+			.toMatchObject([{ text: "Stopped before reading “Also check the invoices”.", unread: ["r-held"] }]);
+		expect(await held()).toBe(0);
+		await new Promise((resolve) => setTimeout(resolve, 3_000));
+		expect(socket.messages(bot.id)).toEqual([]);
+		socket.ws.close();
+	}, 60_000);
+
 	it("runs a routine due during a long turn beside the chat, on time, and posts what it found there", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);
 		setRoutineClock(() => now);
@@ -233,6 +255,52 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const counted = async () => (await harness.database.query("SELECT routine_id, helper FROM usage WHERE bot_id = $1 AND NOT helper ORDER BY at", [bot.id])).rows;
 		await expect.poll(counted, { timeout: 10_000 }).toEqual([{ routine_id: routine.id, helper: false }, { routine_id: null, helper: false }]);
 		socket.ws.close();
+	}, 90_000);
+
+	it("runs a routine beside the chat once although recording its start failed", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 58);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Besideonce");
+		const routine = await create(client, bot.id, { name: "Fare check", prompt: "Check the fare.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant });
+		await answering("Besideonce", [
+			{ tool: "set_status", args: { status: "Starting the long job" } },
+			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 12_000 },
+			"Finished the long job.",
+		]);
+		await harness.models.script({ forText: { 'Routine "Fare check" is running now': "The fare is $90." } });
+		await harness.database.query(`
+			CREATE SEQUENCE beside_tries;
+			CREATE FUNCTION fail_first_start() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				IF NEW.request_id LIKE 'routine:${routine.id}:%' AND nextval('beside_tries') = 1 THEN RAISE EXCEPTION 'the first start is not recorded'; END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER fail_first_start BEFORE INSERT ON run_inputs FOR EACH ROW EXECUTE FUNCTION fail_first_start();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const ask = pg.Pool.prototype.query as (...args: unknown[]) => Promise<unknown>;
+		let refused = 0;
+		const notify = vi.spyOn(pg.Pool.prototype, "query").mockImplementation(async function (this: pg.Pool, ...args: unknown[]) {
+			if (String(args[1]).includes(`bot-cards:${bot.id}`) && (await harness.database.query("SELECT 1 FROM run_inputs WHERE request_id LIKE $1", [`routine:${routine.id}:%`])).rowCount && refused++ === 0)
+				throw new Error("the notice was not sent");
+			return ask.apply(this, args);
+		} as never);
+		try {
+			const socket = await uiSocket(front, await socketTicket(client));
+			socket.send({ type: "subscribe", botId: bot.id });
+			socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+			now = Date.UTC(2026, 0, 5, 11, 0, 30);
+			await fireDue(routines, accountId, bot.id);
+			await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
+			expect(Number((await harness.database.query<{ n: string }>("SELECT last_value AS n FROM beside_tries")).rows[0]!.n)).toBeGreaterThan(1);
+			expect(refused).toBeGreaterThan(0);
+			const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { user: string }[] };
+			expect(requests.filter((request) => request.user.startsWith('Routine "Fare check" is running now'))).toHaveLength(1);
+			socket.ws.close();
+		} finally {
+			notify.mockRestore();
+			logged.mockRestore();
+			await harness.database.query("DROP TRIGGER fail_first_start ON run_inputs; DROP FUNCTION fail_first_start; DROP SEQUENCE beside_tries");
+		}
 	}, 90_000);
 
 	it("stops a routine running beside the chat when the bot is stopped", async () => {
@@ -609,7 +677,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			"",
 			"<p>At nine=00 sharp &#99999999;</p>",
 		].join("\r\n");
-		for (const base of [front, other]) expect((await postMail(base, MAIL_SECRET, { from: "jo@example.com", to: address, raw })).status).toBe(200);
+		for (const base of [front, other]) expect((await postMail(base, MAIL_SECRET, { from: "jo\u0000@example.com", to: address, raw })).status).toBe(200);
 		expect((await harness.database.query("SELECT subject, text FROM bot_mail WHERE account_id = $1", [accountId])).rows).toEqual([{ subject: "Réunion 🎉", text: "At nine sharp &#99999999;" }]);
 		expect((await runsOf(client, routine.id)).map((run) => run.title)).toEqual(["Email from jo@example.com: Réunion 🎉"]);
 	}, 60_000);

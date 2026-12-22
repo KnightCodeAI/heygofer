@@ -452,6 +452,6 @@ export async function verifyInboundMail(
 	if (!sameSignature(signature, await hmacHex(secret, `${timestamp}.${body}`))) return undefined;
 	const mail = JSON.parse(body) as { from?: unknown; to?: unknown; raw?: unknown };
 	return typeof mail.from === "string" && typeof mail.to === "string" && typeof mail.raw === "string"
-		? { from: mail.from, to: mail.to, raw: mail.raw }
+		? { from: storedText(mail.from), to: storedText(mail.to), raw: mail.raw }
 		: undefined;
 }

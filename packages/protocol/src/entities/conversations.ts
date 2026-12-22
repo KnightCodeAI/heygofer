@@ -235,6 +235,12 @@ export const EntrySchema = Type.Union(
 						"The run this note ends failed, and the owner may try it again: offered while the note is the chat's latest.",
 				}),
 			),
+			unread: Opt(
+				Type.Array(Type.String(), {
+					description:
+						"The request ids of the owner's messages that a Stop dropped before the bot read them, so the app that sent them can put them back in the box.",
+				}),
+			),
 		}),
 		Type.Object(
 			{

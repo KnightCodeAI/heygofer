@@ -1,6 +1,6 @@
 import type { SignedInDevice } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
-import { accountById } from "./accounts.ts";
+import { accountById, isDeleted } from "./accounts.ts";
 import { cookie, randomToken, sha256 } from "./util.ts";
 
 export const SESSION_COOKIE = "kb_session";
@@ -14,12 +14,20 @@ export type Principal = {
 	sessionId?: string;
 };
 
+export class AccountClosing extends Error {
+	constructor() {
+		super("this account is being deleted");
+		this.name = "AccountClosing";
+	}
+}
+
 export async function issueSession(
 	db: Database,
 	accountId: string,
 	client: Principal["client"] = "web",
 	userAgent?: string,
 ): Promise<string> {
+	if (await db.system("sign in: deleted?", (sql) => isDeleted(sql, accountId))) throw new AccountClosing();
 	return db.account(accountId, async (sql) => {
 		const account = await accountById(sql, accountId);
 		if (!account) throw new Error("no such account");
@@ -59,7 +67,7 @@ export async function readSession(db: Database, credentials: SessionCredentials)
 	const sessionId = await sha256(token);
 	const { rows } = await db.system("read session", (sql) =>
 		sql.query<{ account_id: string; workspace_id: string; client: Principal["client"]; last_seen_at: string | null }>(
-			"SELECT account_id, workspace_id, client, last_seen_at FROM sessions WHERE id = $1 AND expires_at > $2 AND revoked_at IS NULL",
+			"SELECT account_id, workspace_id, client, last_seen_at FROM sessions s WHERE id = $1 AND expires_at > $2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)",
 			[sessionId, Date.now()],
 		),
 	);
@@ -75,11 +83,11 @@ export async function readSession(db: Database, credentials: SessionCredentials)
 }
 
 export async function sessionLive(db: Database, accountId: string, sessionId: string): Promise<boolean> {
-	const { rows } = await db.account(accountId, (sql) =>
-		sql.query("SELECT 1 FROM sessions WHERE id = $1 AND expires_at > $2 AND revoked_at IS NULL", [
-			sessionId,
-			Date.now(),
-		]),
+	const { rows } = await db.system("session live", (sql) =>
+		sql.query(
+			"SELECT 1 FROM sessions s WHERE id = $1 AND account_id = $3 AND expires_at > $2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM deleted_accounts d WHERE d.account_id = s.account_id)",
+			[sessionId, Date.now(), accountId],
+		),
 	);
 	return rows.length > 0;
 }

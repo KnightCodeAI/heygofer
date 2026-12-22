@@ -14,6 +14,7 @@ export {
 	KEPT_REPLY,
 	LiveView,
 	messageSource,
+	typedWords,
 	project,
 	runningActivity,
 	type ViewExtras,

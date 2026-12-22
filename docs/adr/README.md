@@ -82,7 +82,7 @@ The `/delete-comment` skill moves decision comments here.
 
 ### api
 
-- [0058. Account deletion: tombstone, stop the bots, revoke, destroy, then delete rows](0058-account-deletion-order.md)
+- [0058. Account deletion: tombstone, stop billing, stop the bots, revoke, destroy, then delete rows](0058-account-deletion-order.md)
 - [0059. An account export needs a passkey when the account has one, and leaves out earlier exports](0059-account-export-confirmed-and-not-nested.md)
 - [0060. The API test suite runs at most four files at once](0060-api-tests-four-workers.md)
 - [0061. Cancelling a plan calls Stripe before it marks the plan as ending](0061-cancel-plan-in-stripe-first.md)
