@@ -1,5 +1,6 @@
 import { isArchived } from "../bots/bots.ts";
 import type { Database } from "@heygofer/ports";
+import { storedText } from "@heygofer/protocol";
 import { markOnboarding } from "../account/account.ts";
 import { mailOwner } from "./mail-addresses.ts";
 import { type FileStore, putFile } from "../files/files.ts";
@@ -185,7 +186,7 @@ export async function receiveMail(
 	if (messageId && earlier && (await database.account(accountId, (sql) => mailKept(sql, earlier, messageId))))
 		return true;
 	const attachments = mailAttachments(mail.raw);
-	const text = (mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000);
+	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
 	const known = await database.account(accountId, async (sql) => {
 		const known = await mayStartBot(sql, accountId, from);

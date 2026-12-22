@@ -138,3 +138,27 @@ test("a message that waits for a busy bot stays shown, also after the chat was c
 	await expect(bubble("Fourth round done.")).toBeVisible({ timeout: 60_000 });
 	await staysShown(["Asked on the other device", "Then the last part"]);
 });
+
+test("Stop puts the messages that still waited back in the box, and the bot never answers them", async ({ context, page }) => {
+	test.skip(!REAL, "only the real backend keeps a message waiting until the bot takes it");
+	await page.addInitScript(() => localStorage.setItem("kb.prefs", JSON.stringify({ waitWhileBusy: true })));
+	await page.goto("/bots/reviewer?pane=closed");
+	const box = page.getByRole("textbox", { name: /Message/ });
+	const bubble = (text: string) => page.locator(".kb-bubble", { hasText: text });
+	const stop = page.getByRole("button", { name: "Stop", exact: true });
+	await script(context.request, { Reviewer: [{ text: "First round done.", delay: 20_000 }] });
+	for (const text of ["Start the review", "Then read the tests", "And the docs"]) {
+		await box.fill(text);
+		await box.press("Enter");
+		await expect(bubble(text)).toHaveCount(1);
+		await expect(stop.first()).toBeVisible();
+	}
+	await page.waitForTimeout(1_000);
+	await stop.first().click();
+	await expect(box).toHaveValue("Then read the tests\nAnd the docs");
+	await expect(page.getByText("Stopped before reading “Then read the tests” and “And the docs”.")).toBeVisible();
+	await expect(stop).toHaveCount(0);
+	await page.waitForTimeout(5_000);
+	for (const gone of ["Then read the tests", "And the docs"]) await expect(bubble(gone)).toHaveCount(0, { timeout: 1 });
+	await expect(bubble("Start the review")).toHaveCount(1);
+});
