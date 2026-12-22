@@ -81,7 +81,7 @@ export async function mayStartBot(sql: Sql, accountId: string, sender: string): 
 	const { rows } = await sql.query(
 		`SELECT 1 FROM accounts WHERE id = $1 AND lower(email) = $2
 		 UNION ALL SELECT 1 FROM identities WHERE account_id = $1 AND lower(email) = $2
-		 UNION ALL SELECT 1 FROM mail_sends WHERE account_id = $1 AND recipient = $2
+		 UNION ALL SELECT 1 FROM mail_sends WHERE account_id = $1 AND recipient = $2 AND NOT refused
 		 LIMIT 1`,
 		[accountId, sender.toLowerCase()],
 	);

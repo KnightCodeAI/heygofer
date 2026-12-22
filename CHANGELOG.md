@@ -6,6 +6,17 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ## [Unreleased]
 
+### Added
+
+- `ENCRYPTION_KEY` can be changed, with the old one as `PREVIOUS_ENCRYPTION_KEY`: `infra/README.md`, "Change the
+  encryption key".
+
+### Changed
+
+- The server does not start when `ENCRYPTION_KEY` opens none of the newest accounts' keys. Before, it ran, and every
+  stored secret and file failed to open. If yours was changed at some time, set the key from before as
+  `PREVIOUS_ENCRYPTION_KEY`.
+
 ### Security
 
 - An app connected through Composio counts only when the sign-in is finished in a browser signed in to the account that

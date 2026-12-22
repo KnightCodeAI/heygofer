@@ -54,8 +54,12 @@ export async function learnStyleFromGmail(
 ): Promise<void> {
 	const provider = connectors.integration;
 	const { database } = memory;
-	const helper = provider && (await accountHelper(memory, accountId).catch(() => undefined));
-	if (!provider || !helper) return;
+	if (!provider) return;
+	const helper = await accountHelper(memory, accountId).then(
+		(found) => found ?? void console.warn("writing style", "no bot of the account has a model"),
+		(error: unknown) => console.error("writing style", error),
+	);
+	if (!helper) return;
 	const account = accountConnectors(connectors, memory.kek, accountId);
 	const shared = () => database.account(accountId, (sql) => readDoc(sql, accountId, SHARED_MEMORY, emptyShared));
 	await learnWritingStyle({

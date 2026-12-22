@@ -3,6 +3,7 @@ import {
 	getAction,
 	isApproved,
 	recordAction,
+	type DeliveryResult,
 	type WriteAdapter,
 	deliverWithRetries,
 } from "@heygofer/core/actions";
@@ -314,7 +315,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 
 	it("tells the bot when a later try of an action nobody had to approve may have gone through", async () => {
 		const told: string[] = [];
-		const answers: (() => Promise<{ ok: false; error: string; retryable: true }>)[] = [
+		const answers: (() => Promise<DeliveryResult>)[] = [
 			async () => ({ ok: false, error: "busy", retryable: true }),
 			() => Promise.reject(new Error("GitHub failed while posting the comment (502)")),
 		];
@@ -322,6 +323,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		const withNote: GateContext = {
 			...context(adapter),
 			failed: async (_intent, error, outcome) => void told.push(`${outcome}: ${error}`),
+			done: async () => void told.push("done"),
 		};
 		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
 		expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
@@ -345,6 +347,36 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		answers.push(() => Promise.reject(new Error("cut off")));
 		const inCall = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
 		expect([await deliverAction(withNote, inCall.id, { answersCall: true }), told]).toEqual(["unknown", []]);
+
+		const overlap = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		const set = (state: string, until: number | null) =>
+			withSql((sql) =>
+				sql.query("UPDATE actions SET state = $2, attempts = 1, sending_until = $3 WHERE id = $1", [
+					overlap.id,
+					state,
+					until,
+				]),
+			);
+		const whileTheJobReads = async (state: string, until: number | null) => {
+			told.length = 0;
+			await set("unknown", Date.now() + 60_000);
+			let reads = 0;
+			const account: GateContext["database"]["account"] = async (accountId, work) => {
+				const read = await withNote.database.account(accountId, work);
+				if (reads++ === 0) await set(state, until);
+				return read;
+			};
+			const ended = await deliverAction({ ...withNote, database: { ...withNote.database, account } }, overlap.id);
+			return [ended, ...told];
+		};
+		expect(await whileTheJobReads("unknown", null)).toEqual(["unknown"]);
+		expect(await whileTheJobReads("unknown", 1)).toEqual(["unknown", "unknown: the send was cut off"]);
+		answers.push(() => Promise.reject(new Error("reset")));
+		expect(await whileTheJobReads("pending", null)).toEqual(["unknown", "unknown: reset"]);
+		expect(await whileTheJobReads("confirmed", null)).toEqual(["confirmed"]);
+		expect(await whileTheJobReads("failed", null)).toEqual(["failed"]);
+		answers.push(async () => ({ ok: true }));
+		expect(await whileTheJobReads("pending", null)).toEqual(["sent", "done"]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

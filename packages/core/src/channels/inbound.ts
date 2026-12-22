@@ -4,6 +4,7 @@ import { storedText } from "@heygofer/protocol";
 import { markOnboarding } from "../account/account.ts";
 import { mailOwner } from "./mail-addresses.ts";
 import { type FileStore, putFile } from "../files/files.ts";
+import { isTextFile } from "../files/read-file.ts";
 import { keepMail, mailKept, type MailFile, mayStartBot } from "./mail-inbox.ts";
 import {
 	type MailAttachment,
@@ -11,9 +12,9 @@ import {
 	mailHeaders,
 	mailConversationBot,
 	mailText,
-	recordBounce,
 	recordCorrespondent,
 	recordMailRoute,
+	recordReturnedMail,
 } from "./mail.ts";
 import type { ChannelLink, InboundMessage, StoredLink } from "./contract.ts";
 import { consumeLinkCode, linkFor, ROOM_TAKEN, slackInstaller, unlink } from "./linking.ts";
@@ -167,7 +168,7 @@ export async function receiveMail(
 	const from = addressOf(mail.from);
 	const headers = mailHeaders(mail.raw);
 	if (/^(mailer-daemon|postmaster)@/i.test(from) || /multipart\/report/i.test(headers.get("content-type") ?? "")) {
-		await database.account(accountId, (sql) => recordBounce(sql, accountId));
+		await database.account(accountId, (sql) => recordReturnedMail(sql, accountId, mail.raw));
 		return true;
 	}
 	const messageId = headers.get("message-id");
@@ -307,11 +308,6 @@ const INLINE_TEXT_MAX = 100_000;
 
 const inlineTexts = (attachments: MailAttachment[]) =>
 	attachments
-		.filter(
-			(file) =>
-				/^text\/|json|csv|xml|yaml|markdown/.test(file.mime) &&
-				file.bytes.byteLength > 0 &&
-				file.bytes.byteLength <= INLINE_TEXT_MAX,
-		)
+		.filter((file) => isTextFile(file.mime) && file.bytes.byteLength > 0 && file.bytes.byteLength <= INLINE_TEXT_MAX)
 		.map((file) => `\n\n--- Attached file ${file.name} ---\n${new TextDecoder().decode(file.bytes).trim()}`)
 		.join("");
