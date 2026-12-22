@@ -23,6 +23,7 @@ export {
 export {
 	CLEAR_SESSION_COOKIE,
 	deviceName,
+	AccountClosing,
 	issueSession,
 	listDevices,
 	type Principal,

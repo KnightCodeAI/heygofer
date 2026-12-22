@@ -1,4 +1,5 @@
 import { type RoutineWatch, storedText } from "@heygofer/protocol";
+import { decodeEntities } from "../web/html-text.ts";
 
 export const WATCH_STUCK_AFTER = 3;
 const EXCERPT = 4_000;
@@ -19,18 +20,7 @@ export interface WatchReading {
 	items?: { id: string; title: string; link?: string }[];
 }
 
-const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: " " };
-
-function decodeEntities(text: string): string {
-	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+|#39);/gi, (whole, body: string) => {
-		const named = ENTITY[body.toLowerCase()];
-		if (named !== undefined) return named;
-		if (body[0] !== "#") return whole;
-		const code = body[1]!.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-		if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return whole;
-		return String.fromCodePoint(code);
-	});
-}
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
 
 const HIDDEN_OPEN = /<(script|style)(?!\w)/iy;
 const HIDDEN_CLOSE: Record<string, RegExp> = { script: /<\/script[\s/>]/gi, style: /<\/style[\s/>]/gi };

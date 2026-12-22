@@ -1,5 +1,7 @@
 import type { Database, MailSender, OutgoingMail, Sql } from "@heygofer/ports";
+import { storedText } from "@heygofer/protocol";
 import { SettingsStore } from "../bots/settings.ts";
+import { htmlToText } from "../web/html-text.ts";
 import { accountAddress, namedAddress, taggedAddress } from "./mail-addresses.ts";
 import { hmacHex, sameSignature } from "../auth/util.ts";
 import type {
@@ -71,29 +73,6 @@ function decodeBody(headers: Map<string, string>, body: string): string {
 	}
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const decodeEntities = (text: string) =>
-	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) =>
-		code[0] === "#"
-			? String.fromCodePoint(
-					code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1)),
-				)
-			: (ENTITIES[code.toLowerCase()] ?? whole),
-	);
-
-export function htmlToText(html: string): string {
-	return decodeEntities(
-		html
-			.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-			.replace(/<(script|style|noscript|svg|head)\b[\s\S]*?<\/\1>/gi, "")
-			.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, "\n")
-			.replace(/<[^>]+>/g, ""),
-	)
-		.replace(/[ \t]+/g, " ")
-		.replace(/\n\s*\n\s*/g, "\n\n")
-		.trim();
-}
-
 export function mailText(raw: string): string {
 	const find = (part: string, depth = 0): { type: "plain" | "html"; text: string } | undefined => {
 		const { headers, body } = entity(part);
@@ -114,7 +93,7 @@ export function mailText(raw: string): string {
 		if (type.startsWith("text/")) return { type: "plain", text: decodeBody(headers, body) };
 		return undefined;
 	};
-	return (find(raw)?.text ?? "").trim();
+	return storedText(find(raw)?.text ?? "").trim();
 }
 
 export interface MailAttachment {
@@ -124,19 +103,21 @@ export interface MailAttachment {
 }
 
 const decodeWords = (value: string) =>
-	value.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, kind: string, text: string) => {
-		try {
-			const binary =
-				kind.toUpperCase() === "B"
-					? atob(text)
-					: text
-							.replace(/_/g, " ")
-							.replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-			return new TextDecoder(charset).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
-		} catch {
-			return whole;
-		}
-	});
+	value
+		.replace(/(\?=)\s+(?==\?)/g, "$1")
+		.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, kind: string, text: string) => {
+			try {
+				const binary =
+					kind.toUpperCase() === "B"
+						? atob(text)
+						: text
+								.replace(/_/g, " ")
+								.replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+				return new TextDecoder(charset).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+			} catch {
+				return whole;
+			}
+		});
 
 /** A part's file name: `filename*=utf-8''…` (RFC 2231), `filename="…"`, or the type's `name="…"`. */
 function fileName(headers: Map<string, string>): string | undefined {
@@ -171,8 +152,8 @@ export function mailAttachments(raw: string): MailAttachment[] {
 		const name = fileName(headers);
 		if (!name) return;
 		found.push({
-			name: name.replace(/[\\/]/g, "_").slice(0, 200),
-			mime: contentType.split(";")[0]!.trim().toLowerCase(),
+			name: storedText(name.replace(/[\\/]/g, "_").slice(0, 200)),
+			mime: /^[\w.+-]+\/[\w.+-]+/.exec(contentType.trim())?.[0].toLowerCase() ?? "application/octet-stream",
 			bytes: transferBytes(headers, body) ?? new TextEncoder().encode(body),
 		});
 	};
@@ -180,7 +161,21 @@ export function mailAttachments(raw: string): MailAttachment[] {
 	return found;
 }
 
-export const mailHeaders = (raw: string): Map<string, string> => entity(raw).headers;
+export function mailHeaders(raw: string): Map<string, string> {
+	const { headers } = entity(raw);
+	return new Map(
+		[...headers].map(([name, value]) => [
+			name,
+			storedText(
+				name === "subject"
+					? decodeWords(value)
+							.replace(/\p{Cc}+/gu, " ")
+							.trim()
+					: value,
+			),
+		]),
+	);
+}
 
 export const NEW_RECIPIENTS_PER_DAY = 50;
 export const BOUNCE_RATE = 0.05;
