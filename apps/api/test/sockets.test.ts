@@ -19,6 +19,7 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 	let server: Server;
 	let closeSockets: () => void;
 	let base: string;
+	const ended = new Set<string>();
 
 	beforeAll(async () => {
 		database = await createTestDatabase();
@@ -28,17 +29,18 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		server = createServer((_request, response) => response.end("http"));
 		closeSockets = serveSockets(server, {
 			screens: noScreens,
-			desktop: { pool, relay: undefined as never, verifyTicket: async () => undefined, sessionLive: async () => false },
+			desktop: { pool, relay: undefined as never, verifyTicket: async () => undefined, sessionLive: async (_accountId, sessionId) => !ended.has(sessionId) },
+			sessionRecheckMs: 50,
 			bot: {
 				pool,
 				hub,
-				verifyTicket: async (ticket) => (ticket === "good" ? { accountId: "acct-ws" } : undefined),
+				verifyTicket: async (ticket) => (ticket.startsWith("good") ? { accountId: "acct-ws", sessionId: ticket } : undefined),
 				handle: async () => true,
 			},
 			ui: {
 				pool,
 				hub,
-				verifyTicket: async (ticket) => (ticket === "good" ? { accountId: "acct-ws" } : undefined),
+				verifyTicket: async (ticket) => (ticket.startsWith("good") ? { accountId: "acct-ws", sessionId: ticket } : undefined),
 				handle: async () => true,
 				isNotFound: () => false,
 				open: async () => undefined,
@@ -74,6 +76,31 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		await expect.poll(() => received.map((frame) => frame.version).filter(Boolean)).toEqual([1]);
 		ws.close();
 		await expect.poll(() => hub.topics()).not.toContain("bot:wsbot");
+	});
+
+	it("closes the sockets of a session that ended, and only those", async () => {
+		const connect = async (path: string, ticket: string) => {
+			const ws = new WebSocket(`${base}${path}`);
+			const received: string[] = [];
+			const closes: number[] = [];
+			ws.on("message", (data) => received.push(data.toString()));
+			ws.on("close", (code) => closes.push(code));
+			await new Promise((resolve) => ws.once("open", resolve));
+			ws.send(JSON.stringify({ type: "auth", ticket }));
+			await expect.poll(() => received.length).toBe(1);
+			return { ws, received, closes };
+		};
+		const gone = [await connect("/api/socket", "good-old"), await connect("/api/bots/endbot/socket", "good-old")];
+		const kept = await connect("/api/socket", "good-new");
+		gone[1]!.ws.send(JSON.stringify({ type: "subscribe", botId: "endbot" }));
+		await expect.poll(() => hub.topics()).toContain("bot:endbot");
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(gone.map((one) => one.closes)).toEqual([[], []]);
+		ended.add("good-old");
+		await expect.poll(() => gone.map((one) => one.closes)).toEqual([[4401], [4401]]);
+		expect(hub.topics()).not.toContain("bot:endbot");
+		expect(kept.closes).toEqual([]);
+		kept.ws.close();
 	});
 
 	it("serves the UI socket: ticket, then a subscribed bot's frames and the account's events", async () => {
