@@ -182,7 +182,7 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 	}, 60_000);
 
 	it("indexes the plugin marketplaces on the daily crontab, asking GitHub with a User-Agent", async () => {
-		expect(parseCrontab(CRONTAB).map((item) => item.task)).toEqual(["plugin-index"]);
+		expect(parseCrontab(CRONTAB).map((item) => item.task)).toEqual(["plugin-index", "deletion-sweep"]);
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 2 });
 		const PATHS = ["plugins/pr-tools/commands/review.md", "plugins/pr-tools/agents/test-writer.md", "plugins/pr-tools/skills/changelog/SKILL.md"];
 		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
