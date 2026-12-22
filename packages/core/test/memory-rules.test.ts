@@ -33,6 +33,12 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["3056930009020004", "[redacted]"],
 		["5078 5078 5078 5078 12", "[redacted]"],
 		["506066 6666666666666", "[redacted]"],
+		["5060 6666 6666 6666666", "[redacted]"],
+		["5078 5078 5078 507812", "[redacted]"],
+		["3056 930009 020004", "[redacted]"],
+		["2131307418529639", "[redacted]"],
+		["49369830741852968", "[redacted]"],
+		["\uff14\uff12\uff14\uff12\u3000\uff14\uff12\uff14\uff12\uff0d4242\u22124242", "[redacted]"],
 		["5060 6666 6666 6666 666", "[redacted]"],
 		["3782 8224 6310 005", "[redacted]"],
 		["3622 7206 2716 67", "[redacted]"],
@@ -41,6 +47,7 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["q=card+4242424242424242+exp", "q=card+[redacted]+exp"],
 		["1.4242 4242 4242 4242", "1.[redacted]"],
 		["\uff14\uff12\uff14\uff12 \uff14\uff12\uff14\uff12\u20144242\u202f4242", "[redacted]"],
+		["4242 4242 4242 4242Dec 2027", "4242 4242 4242 4242Dec 2027"],
 	] as const)
 		expect(redactSecrets(written)).toBe(kept);
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
