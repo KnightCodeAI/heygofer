@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { finishDeletion, sweepDeletions } from "@heygofer/adapters";
+import { deleteAccount, finishDeletion, sweepDeletions } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { mintFeed } from "@heygofer/core/routines";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
@@ -152,16 +152,21 @@ describe.skipIf(!testServerUrl)("account", () => {
 				computer: (computer: string) => machines.get(computer)!,
 				stripe: { secretKey: "sk_test_deletion", apiUrl: `http://127.0.0.1:${(stripe.address() as AddressInfo).port}` },
 			};
-			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("cannot be revoked without its key; deletion stopped; the computer service did not answer");
+			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("cannot be revoked without its key; the computer service did not answer");
 			expect(removed).toEqual(["DELETE /v1/customers/cus_half"]);
 			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
 			machine.destroy = destroy;
 			await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'slack', $2, true)", [accountId, `ca_refused_${accountId}`]);
-			const refusing = { triggerInstances: async () => [{ id: "ti_1" }], deleteTrigger: async () => false, deleteConnection: async (id: string) => !id.startsWith("ca_refused") } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
+			const asked: string[] = [];
+			const refusing = { triggerInstances: async () => [{ id: "ti_1", connectedAccountId: `ca_${accountId}` }], deleteTrigger: async () => false, deleteConnection: async (id: string) => asked.push(id) < 0 } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
 			await expect(finishDeletion({ ...deletion, integration: refusing }, accountId)).rejects.toThrow(`did not remove the event ti_1; Composio did not revoke ca_refused_${accountId}`);
+			expect(asked).toEqual([`ca_refused_${accountId}`]);
+			const silent = { triggerInstances: () => new Promise(() => undefined) } as unknown as typeof refusing;
+			expect(await deleteAccount({ ...deletion, integration: silent, answerWithinMs: 100 }, accountId)).toBeUndefined();
+			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
 			const events = ["ti_1"];
 			expect(machine.calls).toContain(`destroy:${accountId}`);
-			const integration = { triggerInstances: async () => events.map((id) => ({ id })), deleteTrigger: async () => events.pop() !== undefined, deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
+			const integration = { triggerInstances: async () => events.map((id) => ({ id, connectedAccountId: `ca_${accountId}` })), deleteTrigger: async () => events.pop() !== undefined, deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
 			await finishDeletion({ ...deletion, integration }, accountId);
 			expect(events).toEqual([]);
 			expect(await exists()).toBe(0);

@@ -105,7 +105,7 @@ export async function screenBusy(
 
 export type HoldRefused = { refused: "spending_limit" | "maintenance" };
 
-export const COMPUTER_LEASE_MS = 3 * 60_000;
+const COMPUTER_LEASE_MS = 3 * 60_000;
 const LOCK_WAIT_MS = 2 * 60_000;
 
 export async function acquireComputer(
@@ -119,7 +119,8 @@ export async function acquireComputer(
 	if (privateBot && botId !== privateBot) throw new Error("This computer belongs to another bot.");
 	if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "maintenance")
 		return { refused: "maintenance" };
-	if (!(await locked(config, computer, () => ensureRunning(config, computer)))) return { refused: "spending_limit" };
+	if (!(await withComputer(config, computer, () => ensureRunning(config, computer))))
+		return { refused: "spending_limit" };
 	const holdId = await inAccount(config, accountId, (sql) =>
 		addHold(sql, accountId, computer, botId, kind, clock(config), ttlMs),
 	);
@@ -140,7 +141,7 @@ export async function releaseHold(config: BotComputersConfig, computer: string, 
 
 export async function budgetChanged(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
-	await locked(config, computer, async () => {
+	await withComputer(config, computer, async () => {
 		if (!config.metered) return;
 		if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) !== "running") return;
 		const probe = await inAccount(config, accountId, (sql) => reserveFor(sql, accountId, "computer", 1));
@@ -153,7 +154,7 @@ export async function budgetChanged(config: BotComputersConfig, computer: string
 export async function computerAlarm(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
 	const idleMs = config.idleMs ?? IDLE_MS;
-	const closed = await locked(config, computer, async () => {
+	const closed = await withComputer(config, computer, async () => {
 		if (await accountClosed(config, accountId)) return true;
 		const job = await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "maintenance_job"));
 		if (job) return void (await runJob(config, computer, JSON.parse(job) as MaintenanceJob));
@@ -570,7 +571,11 @@ const holds = (config: BotComputersConfig, computer: string, botId: string) =>
 
 const chains = new Map<string, Promise<unknown>>();
 
-async function locked<T>(config: BotComputersConfig, computer: string, work: () => Promise<T>): Promise<T> {
+export async function withComputer<T>(
+	config: Pick<BotComputersConfig, "pool" | "now">,
+	computer: string,
+	work: () => Promise<T>,
+): Promise<T> {
 	const previous = chains.get(computer) ?? Promise.resolve();
 	const run = previous
 		.catch(() => undefined)

@@ -107,10 +107,12 @@ export async function eachOf<T>(items: readonly T[], work: (item: T) => Promise<
 		} catch (error) {
 			failures.push(error);
 		}
-	if (failures.length) throw new AggregateError(failures, failures.map(messageOf).join("; "));
+	if (failures.length)
+		throw new AggregateError(
+			failures,
+			failures.map((error) => (error instanceof Error ? error.message : String(error))).join("; "),
+		);
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function revokeIntegrations(
 	database: Database,
@@ -123,13 +125,16 @@ export async function revokeIntegrations(
 		]),
 	);
 	if (rows.length === 0) return 0;
-	if (!provider) throw new Error("Composio connections cannot be revoked without its key; deletion stopped");
-	const removeEvents = async () =>
-		eachOf(await provider.triggerInstances(accountId), async ({ id }) => {
-			if (!(await provider.deleteTrigger(id))) throw new Error(`Composio did not remove the event ${id}`);
+	if (!provider) throw new Error("Composio connections cannot be revoked without its key");
+	const events = new Set(await provider.triggerInstances(accountId));
+	const removeEvents = () =>
+		eachOf([...events], async (event) => {
+			if (!(await provider.deleteTrigger(event.id))) throw new Error(`Composio did not remove the event ${event.id}`);
+			events.delete(event);
 		});
 	const revokeConnections = () =>
 		eachOf(rows, async ({ id }) => {
+			if ([...events].some((event) => event.connectedAccountId === id)) return;
 			if (!(await provider.deleteConnection(id))) throw new Error(`Composio did not revoke ${id}`);
 		});
 	await eachOf([removeEvents, revokeConnections], (work) => work());
