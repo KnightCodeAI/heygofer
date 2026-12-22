@@ -201,8 +201,7 @@ export async function linkGitHub(client: Browser, next = "/settings/account"): P
 	return throughGitHub(client, await client.submit(`/auth/github/link?next=${encodeURIComponent(next)}`), 303);
 }
 
-async function throughGitHub(client: Browser, start: Response, status = 302): Promise<string> {
-	expect(start.status).toBe(status);
+export async function consentAtGitHub(start: Response): Promise<URL> {
 	const page = await fetch(start.headers.get("location")!);
 	const html = await page.text();
 	const form = /<form[^>]*action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/.exec(html);
@@ -210,7 +209,12 @@ async function throughGitHub(client: Browser, start: Response, status = 302): Pr
 	const fields = new URLSearchParams();
 	for (const input of form[2]!.matchAll(/<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/g)) fields.set(input[1]!, input[2]!.replace(/&amp;/g, "&"));
 	const consent = await fetch(new URL(form[1]!, page.url), { method: "POST", body: fields, redirect: "manual" });
-	const back = new URL(consent.headers.get("location")!);
+	return new URL(consent.headers.get("location")!);
+}
+
+async function throughGitHub(client: Browser, start: Response, status = 302): Promise<string> {
+	expect(start.status).toBe(status);
+	const back = await consentAtGitHub(start);
 	const done = await client.get(`${back.pathname}${back.search}`);
 	expect(done.status).toBe(302);
 	return done.headers.get("location")!;
