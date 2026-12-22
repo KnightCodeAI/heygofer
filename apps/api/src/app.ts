@@ -26,6 +26,7 @@ import {
 	sha256,
 	randomToken,
 	completeOAuth,
+	spendCodes,
 	createAccount,
 	handleOf,
 	AccountClosing,
@@ -84,7 +85,7 @@ import { migrationsAtHead } from "@heygofer/db";
 import type pg from "pg";
 import { mountPublicApi } from "./public-api.ts";
 import { sharedTeam } from "./team-links.ts";
-import { claimInstallations } from "./routes/github.ts";
+import { claimInstallation } from "./routes/github.ts";
 import { appToolsChanged, type Handler, HANDLERS, HttpError, type RouteDependencies } from "./routes/index.ts";
 import { refusal } from "./routes/refusal.ts";
 
@@ -242,8 +243,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 					routes.oauth,
 					{
 						provider,
-						state: c.req.query("state") ?? "",
-						code: c.req.query("code") ?? "",
+						states: c.req.queries("state") ?? [],
+						codes: c.req.queries("code") ?? [],
 						error: c.req.query("error"),
 						stateCookie: cookieOf(c, STATE_COOKIE),
 						sessionAccountId: session?.accountId,
@@ -253,7 +254,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 						const name = signedInWith === "github" ? "GitHub" : "Google";
 						return routes.signedIn(accountId, linked ? `Linked ${name} sign-in to your account` : `Signed in on the web with ${name}`);
 					},
-					(accountId, signedInWith, subject) => (signedInWith === "github" ? claimInstallations(routes.database, routes.githubRoutes.app, accountId, subject) : Promise.resolve()),
+					(accountId, { subject, login }, signedInWith) =>
+						signedInWith === "github" && login ? claimInstallation(routes.database, routes.githubRoutes.app, accountId, { id: subject, login }) : Promise.resolve(),
 				),
 			);
 		});
@@ -351,7 +353,10 @@ function mountAuth(app: Hono, routes: Routes): void {
 		c.header("set-cookie", CLEAR_SESSION_COOKIE);
 		return c.json({ ok: true });
 	});
-	app.all("/auth/*", (c) => c.json({ error: "not_found" }, 404));
+	app.all("/auth/*", async (c) => {
+		await spendCodes(routes.database, c.req.queries("code") ?? []);
+		return c.json({ error: "not_found" }, 404);
+	});
 }
 
 function mountHooks(app: Hono, routes: Routes): void {

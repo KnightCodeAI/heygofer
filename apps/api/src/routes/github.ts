@@ -1,4 +1,4 @@
-import { appUrl, type GithubAppConfig, installationDetails, userInstallations } from "@heygofer/adapters/providers/source-control/github";
+import { appUrl, type GithubAppConfig, installationDetails, userInstallation } from "@heygofer/adapters/providers/source-control/github";
 import type { Database } from "@heygofer/ports";
 import type { Principal } from "@heygofer/core/auth";
 import type { GitHubSettings } from "@heygofer/protocol";
@@ -28,14 +28,11 @@ export const GITHUB_HANDLERS: Handlers = {
 	getGitHubSettings: async (deps, principal) => githubSettings(deps, principal),
 };
 
-export async function claimInstallations(database: Database, app: GithubAppConfig | undefined, accountId: string, githubUserId: string): Promise<void> {
+export async function claimInstallation(database: Database, app: GithubAppConfig | undefined, accountId: string, user: { id: string; login: string }): Promise<void> {
 	if (!app) return;
-	const found = await userInstallations(app, githubUserId).catch((error: unknown) => {
-		console.error("github: installations", error);
-		return [];
-	});
-	if (found.length === 0) return;
+	const id = await userInstallation(app, user);
+	if (id === undefined) return;
 	await database.account(accountId, async (sql) => {
-		for (const id of found) await sql.query("INSERT INTO source_control_installations (installation_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, accountId]);
+		await sql.query("INSERT INTO source_control_installations (installation_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, accountId]);
 	});
 }

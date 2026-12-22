@@ -1,5 +1,5 @@
 import { type ApiClient, ApiError, safeNext } from "@heygofer/protocol";
-import { Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, viewParam } from "@heygofer/ui";
+import { Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
 import { type FormEvent, useState } from "react";
 import "./signin.css";
 
@@ -7,9 +7,11 @@ const next = () => safeNext(viewParam("next") ?? (location.pathname === "/signin
 
 const ERRORS = new Map([
 	["state", "That sign-in expired. Try again."],
+	["other_browser", "That sign-in was started in another tab or browser, or too long ago. Start again here."],
 	["denied", "Sign-in was cancelled."],
 	["unreachable", "That sign-in service did not answer. Try again, or sign in another way."],
-	["email", "GitHub did not share your email address. Try again, or sign in with a code sent to your email."],
+	["email", "GitHub did not share your email address. Try again, or sign in another way."],
+	["unverified", "Your email address on GitHub is not verified. Verify it on GitHub, then try again."],
 	["profile", "We could not read your profile. Try again."],
 	["signups_closed", "Registration is closed."],
 	["closing", "This account is being deleted, so you can no longer sign in to it."],
@@ -26,7 +28,8 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 	const [code, setCode] = useState("");
 	const [sentTo, setSentTo] = useState<string>();
 	const sent = sentTo !== undefined;
-	const [error, setError] = useState(() => ERRORS.get(viewParam("error") ?? "") ?? "");
+	const reason = useTakenParam("error", true);
+	const [error, setError] = useState(() => ERRORS.get(reason ?? "") ?? "");
 	const [busy, setBusy] = useState<"passkey" | "send" | "verify">();
 	const pending = busy !== undefined;
 	const post = (path: string, body: unknown) =>
