@@ -2,7 +2,7 @@ export { type ArchiveManifest, openArchive, sealArchive } from "./archive.ts";
 export { AUTHENTICATOR_FIELD, type AuthenticatorKey, authenticatorCode, authenticatorKey } from "./authenticator.ts";
 export { type AccountCredentials, accountCredentials, disconnectProvider } from "./credentials.ts";
 export { beginEnrollment, spendEnrollment } from "./enrollment.ts";
-export { createDataKey, open, openBytes, seal, sealBytes, unwrapDataKey } from "./envelope.ts";
+export { createDataKey, open, openBytes, seal, sealBytes, Unreadable, unwrapDataKey } from "./envelope.ts";
 export {
 	loginField,
 	loginFields,
