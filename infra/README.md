@@ -267,25 +267,29 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
    panel", since the older one does not pass the new setting on.
 2. Make a key with `openssl rand -base64 32`, and keep a copy of it somewhere other than this server.
 3. In the `.env`, the panel's variables or `kubernetes/secrets.env`, set `PREVIOUS_ENCRYPTION_KEY` to the value
-   `ENCRYPTION_KEY` has now, and `ENCRYPTION_KEY` to the new key. Each name may be there only once: a `.env` made from
+   `ENCRYPTION_KEY` has now, and `ENCRYPTION_KEY` to the new key. In a panel where you never set one, the value it has
+   now is in the `api` container: `cat /run/heygofer/secrets.sh`. Each name may be there only once: a `.env` made from
    the example already has an empty `PREVIOUS_ENCRYPTION_KEY=` line. On Railway, set both on `api` only, and
    `PREVIOUS_ENCRYPTION_KEY` to `${{api.PREVIOUS_ENCRYPTION_KEY}}` on `worker`; its `ENCRYPTION_KEY` already follows
    `api`.
-4. Stop `api` and `worker`, then start them again (with the installer: `$compose stop api worker`, then
-   `install.sh`). As they start, they wrap every account's own key again with the new one: all of them, or none if
-   something goes wrong. Files and secrets are not touched, so it takes seconds.
-5. Read the log of both. One of them says how many account keys it moved: more than 0, unless nobody has used this
-   install yet. If both moved 0, the two values are swapped.
-6. When no process with the old settings is left (on Kubernetes and Railway the old worker may run on for a minute),
-   restart both once more. Now both say "moved 0". If no line says that accounts open with neither key, remove
-   `PREVIOUS_ENCRYPTION_KEY`. Keep the old key as long as you keep backups made with it.
+4. Stop `api` and `worker`, then start them with the new settings: with the installer `$compose stop api worker`, then
+   `install.sh`; on Kubernetes `kubectl apply -k infra/kubernetes`; on Railway or a panel, deploy the changed variables.
+   A plain restart keeps the old ones. As they start, they wrap every account's own key again with the new one: all of
+   them, or none if something goes wrong. Files and secrets are not touched, so it takes seconds.
+5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`: the first name must be the one of the
+   copy you keep, `echo '<the new key>' | base64 -d | sha256sum | cut -c1-8`. If it is the second one instead, the two
+   values are swapped; set them the other way round and start again. If there is no such line, the settings did not
+   reach the service. The first start says how many account keys it moved, and every later one says 0.
+6. When no process with the old settings is left, restart both until both say "moved 0". On Kubernetes, on Railway and
+   in a panel an old one may run on for a minute. If no line says that accounts open with neither key, remove
+   `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. Keep the old key as long
+   as you keep backups made with it.
 
 A service that finds the wrong keys does not start, says why, and changes nothing. While an old process runs beside the
 new ones it cannot read what they moved, and an account it makes still gets the old key; the restart in step 6 moves it.
 
-On a server panel the old key is in the `secrets` volume, unless you had set one: `cat /run/heygofer/secrets.sh` in the
-`api` container shows it. From then on the panel's `ENCRYPTION_KEY` is the one that counts and the one in the volume is
-out of date, so keep it set and back it up too.
+Once a panel has its own `ENCRYPTION_KEY`, that one counts and the one in the `secrets` volume is out of date, so keep
+it set and back it up too.
 
 After a leak, this helps only against someone who had the key and never the database. Each account keeps its own key,
 so someone who had both can read the bucket and later copies of the database as well. Then also replace the passwords

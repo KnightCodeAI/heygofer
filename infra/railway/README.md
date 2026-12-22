@@ -35,6 +35,7 @@ shared variables. So `api` holds every value and `worker` only references `api`.
 | `OWNER_EMAIL` | asked when deploying |
 | `SESSION_SECRET` | `${{secret(64, "abcdef0123456789")}}` |
 | `ENCRYPTION_KEY` | `${{secret(43, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/")}}=` (32 bytes, base64) |
+| `PREVIOUS_ENCRYPTION_KEY` | not in the template; only while the key is changed (`infra/README.md`, "Change the encryption key") |
 | `BOTS_DB_RUNTIME_PASSWORD` | `${{secret(48, "abcdef0123456789")}}` |
 | `DATABASE_URL` | `postgresql://bots_runtime:${{BOTS_DB_RUNTIME_PASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}` |
 | `DATABASE_MIGRATION_URL` | `${{Postgres.DATABASE_URL}}` |

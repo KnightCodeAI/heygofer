@@ -1,11 +1,19 @@
 import type { Database, Sql } from "@heygofer/ports";
 import { createDataKey, rewrapDataKey, unwrapDataKey } from "./envelope.ts";
 
-export async function importKek(base64: string, name = "ENCRYPTION_KEY"): Promise<CryptoKey> {
+function kekBytes(base64: string, name: string): Uint8Array<ArrayBuffer> {
 	const text = base64.replace(/\s/g, "");
 	const raw = /^[A-Za-z0-9+/]{43}=?$/.test(text) ? Uint8Array.from(atob(text), (c) => c.charCodeAt(0)) : undefined;
 	if (raw?.length !== 32) throw new Error(`${name} must be 32 bytes, base64`);
-	return crypto.subtle.importKey("raw", raw, "AES-KW", false, ["wrapKey", "unwrapKey"]);
+	return raw;
+}
+
+export const importKek = async (base64: string, name = "ENCRYPTION_KEY"): Promise<CryptoKey> =>
+	crypto.subtle.importKey("raw", kekBytes(base64, name), "AES-KW", false, ["wrapKey", "unwrapKey"]);
+
+async function fingerprint(base64: string, name: string): Promise<string> {
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", kekBytes(base64, name)));
+	return Array.from(digest.slice(0, 4), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export async function openKek(env: Readonly<Record<string, string | undefined>>, db: Database): Promise<CryptoKey> {
@@ -15,20 +23,33 @@ export async function openKek(env: Readonly<Record<string, string | undefined>>,
 	const previous = env.PREVIOUS_ENCRYPTION_KEY?.trim();
 	if (!previous) {
 		const { rows } = await db.system("encryption key", (sql) =>
-			sql.query<{ wrapped: string }>("SELECT wrapped FROM account_keys ORDER BY created_at DESC LIMIT 5"),
+			sql.query<{ account_id: string; wrapped: string }>(
+				"SELECT account_id, wrapped FROM account_keys ORDER BY created_at DESC LIMIT 5",
+			),
 		);
 		const opened = await Promise.all(rows.map((row) => opens(kek, row.wrapped)));
-		if (rows.length > 0 && !opened.includes(true))
+		const closed = rows.filter((_, index) => !opened[index]).map((row) => row.account_id);
+		if (rows.length > 0 && closed.length === rows.length)
 			throw new Error(
-				"ENCRYPTION_KEY is not the key this database was used with: it opens none of the newest accounts' keys. If you are changing it, set the key from before as PREVIOUS_ENCRYPTION_KEY.",
+				"ENCRYPTION_KEY is not the key this database was used with: it opens none of the newest accounts' keys, and PREVIOUS_ENCRYPTION_KEY is not set in this process. Set it to the key from before.",
+			);
+		if (closed.length)
+			console.error(
+				`Encryption key: it does not open the keys of these accounts, which are damaged or were made with another key: ${closed.join(", ")}. If you changed ENCRYPTION_KEY, set PREVIOUS_ENCRYPTION_KEY to the one from before and start again.`,
 			);
 		return kek;
 	}
-	if (previous === current)
+	const [now, before] = await Promise.all([
+		fingerprint(current, "ENCRYPTION_KEY"),
+		fingerprint(previous, "PREVIOUS_ENCRYPTION_KEY"),
+	]);
+	if (now === before)
 		throw new Error("PREVIOUS_ENCRYPTION_KEY is the same as ENCRYPTION_KEY. Set ENCRYPTION_KEY to the new key.");
 	const old = await importKek(previous, "PREVIOUS_ENCRYPTION_KEY");
 	const { moved, already, unreadable } = await db.system("encryption key", (sql) => rewrapAccountKeys(sql, old, kek));
-	console.info(`Encryption key: moved ${moved} account keys to the new key, ${already} already used it.`);
+	console.info(
+		`Encryption key ${now}, before it ${before}: moved ${moved} account keys to ${now}, ${already} already used it.`,
+	);
 	if (unreadable.length)
 		console.error(
 			`Encryption key: the keys of ${unreadable.length} accounts open with neither key and were left as they are. If they worked before, PREVIOUS_ENCRYPTION_KEY is not the key they were made with; keep every key you have. Accounts: ${unreadable.slice(0, 20).join(", ")}`,
