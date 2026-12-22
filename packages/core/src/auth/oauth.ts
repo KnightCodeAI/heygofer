@@ -1,4 +1,4 @@
-import type { Database } from "@heygofer/ports";
+import type { Database, Sql } from "@heygofer/ports";
 import {
 	type AccountRef,
 	accountForIdentity,
@@ -9,12 +9,14 @@ import {
 	SignupsClosed,
 } from "./accounts.ts";
 import { AccountClosing, issueSession, sessionCookie } from "./session.ts";
-import { cookie, randomToken, safeNext } from "./util.ts";
+import { cookie, randomToken, safeEqual, safeNext, sha256 } from "./util.ts";
 
 export type OAuthProvider = "github" | "google";
 
 const STATE_COOKIE = "kb_oauth";
 const STATE_TTL_MS = 10 * 60 * 1000;
+const COOKIE_SECONDS = 60 * 60;
+const ABANDONED_MS = COOKIE_SECONDS * 1000;
 const PROVIDER_WAIT_MS = 15_000;
 
 export interface OAuthConfig {
@@ -65,6 +67,8 @@ function endpoints(config: OAuthConfig, provider: OAuthProvider): Endpoints {
 	};
 }
 
+const stateOf = (verifier: string) => sha256(`sign-in state:${verifier}`);
+
 const callbackUrl = (config: OAuthConfig, provider: OAuthProvider) => `${config.appOrigin}/auth/${provider}/callback`;
 
 export async function startOAuth(
@@ -75,27 +79,71 @@ export async function startOAuth(
 	linkAccountId?: string,
 ): Promise<Redirect> {
 	const endpoint = endpoints(config, provider);
-	const state = randomToken(24);
-	await db.system("start sign-in", (sql) =>
-		sql.query(
+	const verifier = randomToken(32);
+	const state = await stateOf(verifier);
+	const now = Date.now();
+	await db.system("start sign-in", async (sql) => {
+		await sql.query("DELETE FROM oauth_states WHERE created_at < $1", [now - ABANDONED_MS]);
+		await sql.query(
 			"INSERT INTO oauth_states (state, provider, next, created_at, link_account_id) VALUES ($1, $2, $3, $4, $5)",
-			[state, provider, safeNext(next), Date.now(), linkAccountId ?? null],
-		),
-	);
+			[state, provider, safeNext(next), now, linkAccountId ?? null],
+		);
+	});
 	const url = new URL(endpoint.authorize);
 	url.searchParams.set("client_id", endpoint.clientId);
 	url.searchParams.set("redirect_uri", callbackUrl(config, provider));
 	url.searchParams.set("scope", endpoint.scope);
 	url.searchParams.set("state", state);
+	url.searchParams.set("code_challenge", await sha256(verifier));
+	url.searchParams.set("code_challenge_method", "S256");
 	if (provider === "google") url.searchParams.set("response_type", "code");
 	return {
 		location: url.toString(),
-		cookies: [cookie(STATE_COOKIE, state, { path: "/auth", maxAgeSeconds: STATE_TTL_MS / 1000 })],
+		cookies: [cookie(STATE_COOKIE, verifier, { path: "/auth", maxAgeSeconds: COOKIE_SECONDS })],
 	};
 }
 
+const CODES_KEPT_AT_EACH_END = 8;
+
+const sameCodeText = (code: string) => code.replace(/[^a-z0-9]/gi, "").toLowerCase();
+
+async function codeHashes(codes: readonly string[]): Promise<string[]> {
+	const named = codes.filter(Boolean);
+	const ends =
+		named.length > 2 * CODES_KEPT_AT_EACH_END
+			? [...named.slice(0, CODES_KEPT_AT_EACH_END), ...named.slice(-CODES_KEPT_AT_EACH_END)]
+			: named;
+	const hashes = await Promise.all(ends.map((code) => sha256(`sign-in code:${sameCodeText(code)}`)));
+	return [...new Set(hashes)].sort();
+}
+
+async function claimCodes(sql: Sql, codes: readonly string[]): Promise<number> {
+	const now = Date.now();
+	const hashes = await codeHashes(codes);
+	await sql.query("DELETE FROM oauth_codes WHERE seen_at < $1", [now - ABANDONED_MS]);
+	const { rowCount } = await sql.query(
+		"INSERT INTO oauth_codes (code_hash, seen_at) SELECT hash, $2 FROM jsonb_array_elements_text($1::jsonb) AS hash ON CONFLICT DO NOTHING",
+		[JSON.stringify(hashes), now],
+	);
+	return rowCount ?? 0;
+}
+
+export async function spendCodes(db: Database, codes: readonly string[]): Promise<void> {
+	if (codes.some(Boolean)) await db.system("spend sign-in codes", (sql) => claimCodes(sql, codes));
+}
+
 export type OAuthFailure =
-	"provider" | "state" | "denied" | "unreachable" | "profile" | "email" | "signups_closed" | "elsewhere" | "closing";
+	| "provider"
+	| "state"
+	| "other_browser"
+	| "denied"
+	| "unreachable"
+	| "profile"
+	| "email"
+	| "unverified"
+	| "signups_closed"
+	| "elsewhere"
+	| "closing";
 
 function failed(reason: OAuthFailure, next = "/"): Redirect {
 	return {
@@ -106,8 +154,8 @@ function failed(reason: OAuthFailure, next = "/"): Redirect {
 
 export interface OAuthCallback {
 	provider: string;
-	state: string;
-	code: string;
+	states: readonly string[];
+	codes: readonly string[];
 	error?: string | undefined;
 	stateCookie: string | undefined;
 	sessionAccountId?: string | undefined;
@@ -120,25 +168,35 @@ interface ProviderIdentity {
 	emailVerified: boolean;
 	emailUnread?: "unreachable" | "email" | undefined;
 	name?: string | undefined;
+	login?: string | undefined;
 }
 
-const EXPIRED_CODE = new Set(["bad_verification_code", "invalid_grant"]);
+const NO_TOKEN = new Map<string, "state" | "unverified">([
+	["bad_verification_code", "state"],
+	["invalid_grant", "state"],
+	["unverified_user_email", "unverified"],
+]);
 
 async function readIdentity(
 	config: OAuthConfig,
 	provider: OAuthProvider,
 	code: string,
-): Promise<ProviderIdentity | "unreachable" | "profile" | "state"> {
+	verifier: string,
+): Promise<ProviderIdentity | "unreachable" | "profile" | "state" | "unverified"> {
 	const endpoint = endpoints(config, provider);
 	const ask = async (url: string, init: RequestInit) => {
 		try {
 			const response = await (config.fetch ?? fetch)(url, { ...init, signal: AbortSignal.timeout(PROVIDER_WAIT_MS) });
-			const limited = response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0";
+			const body = (await response.json().catch(() => undefined)) as unknown;
+			const limited =
+				response.status === 403 &&
+				(response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after"));
+			const cutOff = response.ok && body === undefined;
 			return {
 				status: response.status,
 				ok: response.ok,
-				busy: response.status >= 500 || response.status === 429 || limited,
-				body: (await response.json().catch(() => undefined)) as unknown,
+				busy: response.status >= 500 || response.status === 429 || limited || cutOff,
+				body,
 			};
 		} catch (error) {
 			console.error(`sign-in: ${provider} did not answer`, error);
@@ -153,6 +211,7 @@ async function readIdentity(
 			client_id: endpoint.clientId,
 			client_secret: endpoint.clientSecret,
 			code,
+			code_verifier: verifier,
 			redirect_uri: callbackUrl(config, provider),
 			grant_type: "authorization_code",
 		}),
@@ -160,7 +219,7 @@ async function readIdentity(
 	const grant = token?.body as { access_token?: string; error?: string } | null | undefined;
 	if (!token?.ok || !grant?.access_token) {
 		if (token) console.error(`sign-in: ${provider} gave no token`, token.status, grant?.error);
-		return EXPIRED_CODE.has(grant?.error ?? "") ? "state" : "unreachable";
+		return NO_TOKEN.get(grant?.error ?? "") ?? "unreachable";
 	}
 	const headers = {
 		authorization: `Bearer ${grant.access_token}`,
@@ -191,6 +250,7 @@ async function readIdentity(
 		emailVerified: primary?.verified === true,
 		emailUnread: read ? undefined : !emails || emails.busy ? "unreachable" : "email",
 		name: typeof profile.name === "string" ? profile.name : String(profile.login ?? ""),
+		login: typeof profile.login === "string" ? profile.login : undefined,
 	};
 }
 
@@ -209,19 +269,40 @@ export async function completeOAuth(
 	config: OAuthConfig,
 	callback: OAuthCallback,
 	signedIn?: (accountId: string, provider: OAuthProvider, linked: boolean) => Promise<void>,
-	identified?: (accountId: string, provider: OAuthProvider, subject: string) => Promise<void>,
+	identified?: (
+		accountId: string,
+		who: Pick<ProviderIdentity, "subject" | "login">,
+		provider: OAuthProvider,
+	) => Promise<void>,
 ): Promise<Redirect> {
 	const provider = callback.provider as OAuthProvider;
 	if (provider !== "github" && provider !== "google") return failed("provider");
-	const { state, code } = callback;
-	if (!state || callback.stateCookie !== state) return failed("state");
-	const { rows } = await db.system("finish sign-in", (sql) =>
-		sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
+	const { states, codes, stateCookie: verifier } = callback;
+	const [state = "", code = ""] = [states[0], codes[0]];
+	const notFromProvider = states.length > 1 || codes.length > 1 || !/^[!-~]*$/.test(code);
+	if (notFromProvider || !verifier || !(await safeEqual(await stateOf(verifier), state))) {
+		await spendCodes(db, codes);
+		const { rows } = await db.system("cancel sign-in", (sql) =>
+			sql.query<{ link_account_id: string | null }>(
+				"DELETE FROM oauth_states WHERE state = $1 RETURNING link_account_id",
+				[state],
+			),
+		);
+		const link = rows[0]?.link_account_id;
+		const back =
+			link && link === callback.sessionAccountId
+				? linkFailed("/settings/account", provider, "other_browser")
+				: failed("other_browser");
+		return { ...back, cookies: [] };
+	}
+	const { stored, firstUse } = await db.system("finish sign-in", async (sql) => {
+		const firstUse = !code || (await claimCodes(sql, [code])) === 1;
+		const { rows } = await sql.query<{ next: string; created_at: string; link_account_id: string | null }>(
 			"DELETE FROM oauth_states WHERE state = $1 AND provider = $2 RETURNING next, created_at, link_account_id",
 			[state, provider],
-		),
-	);
-	const stored = rows[0];
+		);
+		return { stored: rows[0], firstUse };
+	});
 	if (!stored) return failed("state");
 	const linking = stored.link_account_id ?? undefined;
 	if (linking && callback.sessionAccountId !== linking) return failed("state", stored.next);
@@ -230,22 +311,29 @@ export async function completeOAuth(
 	if (Date.now() - Number(stored.created_at) > STATE_TTL_MS) return refuse("state");
 	if (!code) {
 		if (callback.error === "access_denied") return refuse("denied");
-		console.error(`sign-in: ${provider} sent the person back without a code`, callback.error);
+		console.error(
+			`sign-in: ${provider} sent the person back without a code`,
+			JSON.stringify(callback.error?.slice(0, 64)),
+		);
 		return refuse("unreachable");
 	}
+	if (!firstUse) return refuse("state");
 
-	const identity = await readIdentity(config, provider, code);
+	const identity = await readIdentity(config, provider, code, verifier);
 	if (typeof identity === "string") return refuse(identity);
+	const comesWith = async (accountId: string) =>
+		identified?.(accountId, identity, provider).catch((error: unknown) =>
+			console.error("sign-in: what comes with the identity", error),
+		);
 
 	if (linking) {
 		const result = await db.system("link sign-in", (sql) =>
 			linkIdentity(sql, linking, { provider, subject: identity.subject, email: identity.email }),
 		);
 		if (result === "elsewhere") return refuse("elsewhere");
-		if (result === "linked") {
+		if (result === "linked")
 			await signedIn?.(linking, provider, true).catch((error: unknown) => console.error("security log", error));
-			await identified?.(linking, provider, identity.subject);
-		}
+		await comesWith(linking);
 		return { location: stored.next, cookies: [cookie(STATE_COOKIE, "", { path: "/auth", maxAgeSeconds: 0 })] };
 	}
 
@@ -257,9 +345,7 @@ export async function completeOAuth(
 		if (error instanceof EmailUnread) return refuse(identity.emailUnread ?? "email");
 		throw error;
 	}
-	await identified?.(account.accountId, provider, identity.subject).catch((error: unknown) =>
-		console.error("sign-in: what comes with the identity", error),
-	);
+	await comesWith(account.accountId);
 	const session = await issueSession(db, account.accountId, "web", callback.userAgent).catch((error: unknown) => {
 		if (error instanceof AccountClosing) return undefined;
 		throw error;
