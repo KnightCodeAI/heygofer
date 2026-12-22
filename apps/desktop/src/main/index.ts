@@ -188,7 +188,7 @@ function createWindow(): void {
 async function changeServer(): Promise<void> {
 	const chosen = await askForServer(window, BOTS_ORIGIN, HOSTED_ORIGIN);
 	if (!chosen || chosen === BOTS_ORIGIN) return;
-	bots.signOut();
+	await bots.signOut();
 	saveServer(app.getPath("userData"), chosen);
 	app.relaunch();
 	app.exit(0);
@@ -229,10 +229,7 @@ function buildMenu(): void {
 				{ type: "separator" },
 				{
 					label: "Sign out",
-					click: () => {
-						bots.signOut();
-						window?.webContents.reload();
-					},
+					click: () => void bots.signOut().finally(() => window?.webContents.reload()),
 				},
 			],
 		},

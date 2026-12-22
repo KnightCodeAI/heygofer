@@ -13,6 +13,7 @@ import {
 	gateContext,
 	type OutgoingReply,
 	rearmBot,
+	retryPush,
 	runNudges,
 	sendReply,
 	type DeletionConfig,
@@ -101,6 +102,11 @@ export function jobHandlers(
 			if (!actions) throw new Error("push-flush needs the actions configuration");
 			await flushPushes(actions, accountId);
 			record.ran("push-flush");
+		},
+		"push-retry": async ({ accountId, endpoint, attempt }) => {
+			if (!actions) throw new Error("push-retry needs the actions configuration");
+			await retryPush(actions, accountId, endpoint, attempt);
+			record.ran("push-retry");
 		},
 		nudges: async ({ botId, accountId }) => {
 			if (!nudges) throw new Error("nudges needs the preparation configuration");

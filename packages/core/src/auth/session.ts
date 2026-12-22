@@ -98,9 +98,10 @@ export async function sessionLive(db: Database, accountId: string, sessionId: st
 export async function revokeSession(db: Database, cookieToken: string | undefined): Promise<void> {
 	if (!cookieToken) return;
 	const sessionId = await sha256(cookieToken);
-	await db.system("sign out", (sql) =>
-		sql.query("UPDATE sessions SET revoked_at = $1 WHERE id = $2", [Date.now(), sessionId]),
-	);
+	await db.system("sign out", async (sql) => {
+		await sql.query("UPDATE sessions SET revoked_at = $1 WHERE id = $2", [Date.now(), sessionId]);
+		await sql.query("DELETE FROM push_subscriptions WHERE session_id = $1", [sessionId]);
+	});
 }
 
 const deviceId = (sessionId: string) => sessionId.slice(0, 16);
@@ -129,6 +130,12 @@ export async function signOutDevices(sql: Sql, current: string | undefined, id?:
 	const { rowCount } = await sql.query(
 		`UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL AND expires_at > $1 AND id IS DISTINCT FROM $2${id ? " AND left(id, 16) = $3" : ""}`,
 		id ? [Date.now(), current ?? null, id] : [Date.now(), current ?? null],
+	);
+	await sql.query(
+		id
+			? "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1 AND (session_id IS NULL OR left(session_id, 16) = $2)"
+			: "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1",
+		id ? [current ?? null, id] : [current ?? null],
 	);
 	return rowCount ?? 0;
 }
