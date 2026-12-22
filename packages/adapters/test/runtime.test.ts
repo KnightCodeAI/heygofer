@@ -679,10 +679,10 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			await armBotAlarm(jobs, bot, { active: false, at: now + 60 * 60_000 }, [], now);
 			await armBotAlarm(jobs, bot, { active: false, at: now + 30 * 60_000 }, [], now);
 			await armBotAlarm(jobs, bot, { active: false, at: now + 45 * 60_000 }, [now + 20 * 60_000], now);
-			const pending = await owner.query<{ run_at: Date }>(
-				"SELECT run_at FROM graphile_worker._private_jobs WHERE key = 'bot-alarm:alarmed'",
+			const pending = await owner.query<{ run_at: Date; max_attempts: number }>(
+				"SELECT run_at, max_attempts FROM graphile_worker._private_jobs WHERE key = 'bot-alarm:alarmed'",
 			);
-			expect(pending.rows).toHaveLength(1);
+			expect(pending.rows).toMatchObject([{ max_attempts: 32_767 }]);
 			expect(Math.abs(pending.rows[0]!.run_at.getTime() - (now + 20 * 60_000))).toBeLessThan(1_000);
 			await armBotAlarm(jobs, bot, { active: false }, [], now);
 			expect(
