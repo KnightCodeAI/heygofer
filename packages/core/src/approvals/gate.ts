@@ -375,7 +375,7 @@ export async function deliverAction(
 	if (!before) return "failed";
 	const adapter = context.adapterFor(before.intent.tool);
 	if (!adapter) return before.state;
-	const state = await dispatch(context.database, context.accountId, actionId, adapter);
+	const { state, news } = await dispatch(context.database, context.accountId, actionId, adapter);
 	if (state === "pending" || state === "failed" || (state === "unknown" && adapter.kind === "neither")) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
 		if (error)
@@ -393,8 +393,7 @@ export async function deliverAction(
 			.failed?.(before.intent, error, undefined, actionId)
 			.catch((failure: unknown) => console.error("action failed note", failure));
 	}
-	const news = before.approvalId || before.state !== "unknown" || before.cutOff;
-	if (state === "unknown" && adapter.kind === "neither" && news && !options.answersCall) {
+	if (state === "unknown" && adapter.kind === "neither" && (before.approvalId || news) && !options.answersCall) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
 		await context
 			.failed?.(before.intent, error ?? "the send was cut off", "unknown", actionId)

@@ -42,7 +42,7 @@ import { COMPUTER_DENIED_NOTE, hostNote, viewOfFrames } from "@heygofer/core/thr
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
-import { sessionLive, verifyTicket } from "@heygofer/core/auth";
+import { sessionLive, sha256, verifyTicket } from "@heygofer/core/auth";
 import type { FakeSeed } from "@heygofer/protocol";
 import { importSeed } from "./dev-seed.ts";
 import { accountBotIds, accountModels, BotError, SettingsStore } from "@heygofer/core/bots";
@@ -347,7 +347,12 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			...(channels.mail?.sender
 				? {
 						sendMail: async (message: { to: string; subject: string; text: string }) => {
-							await channels.mail!.sender!.send({ ...message, from: `HeyGofer <signin@${channels.mail!.domain}>` });
+							const failed = async (why: string) => console.error(`sign-in mail to ${(await sha256(message.to)).slice(0, 8)}: ${why.replaceAll(message.to, "the address")}`);
+							const sent = await channels.mail!.sender!.send({ ...message, from: `HeyGofer <signin@${channels.mail!.domain}>` }).catch(async (error: unknown) => {
+								await failed(error instanceof Error ? error.message : String(error));
+								throw error;
+							});
+							if (sent?.undelivered) await failed(sent.undelivered === "bounced" ? "it bounced" : "the mail service blocks the address or the sender");
 						},
 					}
 				: {}),

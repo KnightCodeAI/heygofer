@@ -118,6 +118,10 @@ it("tells a mail that never went out from one that may have, and when to try it 
 	};
 	expect(await answered(400)).toEqual([true, undefined]);
 	expect(await answered(429, { "retry-after": "20" })).toEqual([true, 20_000]);
+	expect(await answered(400, {}, '{"success":false,"errors":[{"code":10001}],"messages":[{"code":10205}]}')).toEqual([
+		true,
+		undefined,
+	]);
 	expect(await answered(409, {}, '{"success":false,"errors":[{"code":10206}]}')).toEqual([true, 5_000]);
 	for (const [status, said, undelivered] of [
 		[200, '{"success":true,"result":{"message_id":"<m>","permanent_bounces":["b@example.com"]}}', "bounced"],

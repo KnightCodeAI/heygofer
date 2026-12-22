@@ -40,12 +40,17 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		expect(rows[0]?.attempts).toBe(5);
 	});
 
-	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists", async () => {
+	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists, and tells the log", async () => {
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const answers = await Promise.all(["", "gone-", "listed-"].map(async (prefix) => {
 			const response = await browser(open).post("/auth/email", { email: `${prefix}${crypto.randomUUID()}@example.com` });
 			return [response.status, await response.json()];
 		}));
 		expect(answers).toEqual(Array(3).fill([200, { ok: true }]));
+		const lines = logged.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("sign-in mail"));
+		logged.mockRestore();
+		expect(lines.map((line) => line.replace(/to \S+:/, "to x:")).sort()).toEqual(["sign-in mail to x: it bounced", "sign-in mail to x: the mail service blocks the address or the sender"]);
+		expect(lines.join()).not.toContain("example.com");
 	});
 
 	it("lists the account's signed-in devices and signs out one, or every other, but never this one", async () => {

@@ -255,7 +255,11 @@ async function forgetSend(sql: Sql, accountId: string, recipient: string, at: nu
 		"DELETE FROM mail_sends WHERE ctid = (SELECT ctid FROM mail_sends WHERE account_id = $1 AND day = $4 AND recipient = $2 AND at = $3 LIMIT 1)",
 		[accountId, recipient.toLowerCase(), at, day(at)],
 	);
-	if (rowCount) await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
+	if (rowCount) await uncountSend(sql, accountId);
+}
+
+async function uncountSend(sql: Sql, accountId: string): Promise<void> {
+	await sql.query("UPDATE mail_health SET sent = sent - 1 WHERE account_id = $1", [accountId]);
 }
 
 export const messageId = (domain: string) => `<${crypto.randomUUID()}@${domain}>`;
@@ -318,13 +322,13 @@ export async function sendMail(
 		const sent = await config.sender.send(mail);
 		if (!sent || !sent.undelivered) return { ok: true, messageId: (sent && sent.messageId) || id };
 		if (sent.undelivered === "bounced") await recount((sql) => recordBounce(sql, input.accountId));
-		else await forget();
+		else await recount((sql) => uncountSend(sql, input.accountId));
 		return {
 			ok: false,
 			error:
 				sent.undelivered === "bounced"
 					? `Mail to ${input.to} bounces, so it was not delivered.`
-					: `The mail service no longer delivers to ${input.to}: earlier mail bounced or was marked as spam.`,
+					: `The mail service refused this mail: it blocks ${input.to}, or the address it was sent from.`,
 			retryable: false,
 		};
 	} catch (error) {

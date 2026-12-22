@@ -39,7 +39,10 @@ write was answered, the page it led to was not) is `OutcomeUnknown` for `vault.c
 for an app call. The one exception is the 307 or 308 GitHub gives for a renamed repository: it says the comment was
 not taken, so the comment is posted once more at the new address, on the same host, and that answer decides. While a
 send still holds its lease, a second delivery is `pending`, so the backup job comes back for it; once the lease has
-passed the outcome is `unknown`, and `deliverAction` tells the bot, whichever process finds out. The backup job is
+passed the outcome is `unknown`, and `deliverAction` tells the bot, whichever process finds out. The lease is 11
+minutes, longer than the longest try: an app call has 5 minutes to connect and 5 to answer. `dispatch` itself says
+whether there is something to tell (it made a try, or it found a lease that ran out). Read before or after it, the row
+may have changed in between, and the bot hears it twice or not at all. The backup job is
 queued before the action is marked approved, and drops an action that never was: queued after, a crash between the two
 left an approved action that nothing sent and nobody heard about.
 
@@ -57,9 +60,14 @@ is not counted as sent: counted, each try would dilute the bounce rate that paus
 pass as one the owner has written to.
 
 A provider that says at once that the address bounced returns that (`undelivered`), and does not throw. The bot hears
-it, and it counts as a bounce. After a bounce the provider refuses the address outright (400, code 10205), and the
-sender returns that too. The sign-in form sends through the same provider and must not show either: anyone could then
-ask it whether a mailbox exists.
+it, and it counts as a bounce. The provider also refuses mail to an address on its block list (400, code 10205), which
+an address gets on after a bounce or a spam complaint, for any account's mail. The sender returns that as `suppressed`.
+It is taken off the count of sent mail, but not off the day's quota of new addresses: free, a bot could ask about any
+number of them. The same code also means that the address the mail is from is blocked, so the bot is told both.
+
+The sign-in form sends through the same provider and must not show any of this: anyone could then ask it whether a
+mailbox exists. The server logs each sign-in mail that was not delivered, with a hash in place of the address. A run
+of them for many addresses means that the sending address is blocked.
 
 The rejected alternative is a blanket retry policy; it double-sends anything not naturally idempotent.
 

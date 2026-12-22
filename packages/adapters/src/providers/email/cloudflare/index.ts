@@ -9,13 +9,22 @@ export interface CloudflareMailConfig {
 	apiUrl?: string;
 }
 
-const NOT_SENT_RETRY_LATER = /"code":\s*10206\b/;
-const SUPPRESSED = /"code":\s*10205\b/;
+const NOT_SENT_RETRY_LATER = 10206;
+const SUPPRESSED = 10205;
 
 interface SendResult {
 	message_id?: unknown;
 	permanent_bounces?: unknown[];
 	suppressed_recipients?: unknown[];
+}
+
+function errorCodes(body: string): unknown[] {
+	try {
+		const { errors } = JSON.parse(body) as { errors?: { code?: unknown }[] };
+		return Array.isArray(errors) ? errors.map((error) => error?.code) : [];
+	} catch {
+		return [];
+	}
 }
 
 export function cloudflareMail(config: CloudflareMailConfig): MailSender {
@@ -56,10 +65,12 @@ export function cloudflareMail(config: CloudflareMailConfig): MailSender {
 				throw error;
 			});
 			if (!response.ok) {
-				const said = `mail provider answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`;
+				const body = await response.text().catch(() => "");
+				const said = `mail provider answered ${response.status}: ${body.slice(0, 300)}`;
 				if (response.status >= 500 || response.status === 408) throw new Error(said);
-				if (SUPPRESSED.test(said)) return { undelivered: "suppressed" };
-				const later = response.status === 429 || NOT_SENT_RETRY_LATER.test(said);
+				const codes = errorCodes(body);
+				if (codes.includes(SUPPRESSED)) return { undelivered: "suppressed" };
+				const later = response.status === 429 || codes.includes(NOT_SENT_RETRY_LATER);
 				throw new MailNotSent(said, later ? { waitMs: askedWait(response) } : {});
 			}
 			const { result } = (await response.json().catch(() => ({}))) as { result?: SendResult };

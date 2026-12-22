@@ -269,7 +269,7 @@ Lunch?`,
 		expect(counted.rows[0]).toMatchObject({ sends: "1", sent: before + 1 });
 	});
 
-	it("counts an address that bounces as a bounce, forgets one that was never tried, and undoes two sends at once", async () => {
+	it("counts an address that bounces as a bounce, keeps one that is blocked in the day's quota only, and undoes two sends at once", async () => {
 		const counts = async () => {
 			const { rows } = await db.account(ACCOUNT, (sql) =>
 				sql.query<{ sent: number; bounces: number; rows: string }>(
@@ -289,14 +289,14 @@ Lunch?`,
 		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
 		expect(await send(async () => ({ undelivered: "suppressed" }))).toEqual({
 			ok: false,
-			error: expect.stringContaining("no longer delivers to gone@else.com"),
+			error: expect.stringContaining("it blocks gone@else.com, or the address it was sent from"),
 			retryable: false,
 		});
-		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
+		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 2]);
 		vi.spyOn(Date, "now").mockReturnValue(Date.now());
 		const busy = () => Promise.reject(new MailNotSent("busy", { waitMs: 5_000 }));
 		await Promise.all(Array.from({ length: 4 }, () => send(busy))).finally(() => vi.restoreAllMocks());
-		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 1]);
+		expect(await counts()).toEqual([sent + 1, bounces + 1, rows + 2]);
 	});
 
 	it("keeps the files of mail that starts the bot as its library files, and only names a stranger's", async () => {
