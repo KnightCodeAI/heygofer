@@ -278,14 +278,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const ask = pg.Pool.prototype.query as (...args: unknown[]) => Promise<unknown>;
 		let refused = 0;
+		let unanswered = 0;
 		const notify = vi.spyOn(pg.Pool.prototype, "query").mockImplementation(async function (this: pg.Pool, ...args: unknown[]) {
-			if (String(args[1]).includes(`bot-cards:${bot.id}`) && (await harness.database.query("SELECT 1 FROM run_inputs WHERE request_id LIKE $1", [`routine:${routine.id}:%`])).rowCount && refused++ === 0)
+			if (unanswered > 0 && String(args[1]).includes(`bot-cards:${bot.id}`) && refused++ === 0)
 				throw new Error("the notice was not sent");
 			return ask.apply(this, args);
 		} as never);
 		const send = pg.Client.prototype.query as (...args: unknown[]) => Promise<unknown>;
 		const starting = new WeakSet<object>();
-		let unanswered = 0;
 		const replies = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
 			const text = String(args[0]);
 			if (text.startsWith("INSERT INTO run_inputs") && String((args[1] as unknown[])[0]).startsWith(`routine:${routine.id}:`)) starting.add(this);
@@ -854,6 +854,35 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; user: string }[] };
 		expect(requests.find((request) => request.bot === "Reporter")?.user).toMatch(/only tells the owner what it found/);
 	}, 60_000);
+
+	it("still asks for a tell-only routine that was handed into the owner's running work in Never ask", async () => {
+		sent.length = 0;
+		let now = Date.UTC(2026, 0, 5, 10, 58);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Handed");
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		await create(client, bot.id, { name: "Inbox check", prompt: "Check and report.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: noGrant, tellOnly: true, whenBusy: "wait" } as never);
+		await answering("Handed", [
+			{ tool: "set_status", args: { status: "Starting the long job" } },
+			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
+			{ tool: "send_email", args: { to: "routine@example.com", subject: "Hi", body: "Report" } },
+			"Asked.",
+		]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		now = Date.UTC(2026, 0, 5, 11, 0, 30);
+		await fireDue(routines, accountId, bot.id);
+		now += 5 * 60_000;
+		await fireDue(routines, accountId, bot.id);
+		const approvals = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
+		await expect.poll(async () => (await approvals()).map((approval) => approval.why?.kind), { timeout: 30_000 }).toEqual(["tell"]);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		expect(sent).toEqual([]);
+		socket.ws.close();
+	}, 90_000);
 
 	it("asks for the helper of a tell-only routine beside the chat, and not for the chat's own helper meanwhile", async () => {
 		sent.length = 0;

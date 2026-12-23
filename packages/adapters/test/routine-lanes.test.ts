@@ -4,7 +4,7 @@ import type { Database } from "@heygofer/ports";
 import type { Harness, ToolRegistration } from "@knightcode/durable";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ALONGSIDE, claimBeside, inItsConversation } from "../src/bots/lane.ts";
+import { ALONGSIDE, claimBeside, inItsConversation, keepBeside, runningBeside } from "../src/bots/lane.ts";
 import { runGrant } from "../src/bots/routines.ts";
 
 const ACCOUNT = "acct-lanes";
@@ -20,6 +20,7 @@ const harness = {
 				owner: startedBy[id] && { conversationId: startedBy[id], taskId: 0 },
 			}),
 		}),
+	submission: async (id: string) => ({ status: async () => ({ status: "placed", entry: `e${id}` }) }),
 } as unknown as Harness;
 
 describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
@@ -32,7 +33,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		const owner = new pg.Client({ connectionString: testDatabase.ownerUrl });
 		await owner.connect();
 		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [ACCOUNT]);
-		for (const id of ["lanes", "claims"])
+		for (const id of ["lanes", "claims", "handed"])
 			await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, $1, '', 0)", [
 				id,
 				ACCOUNT,
@@ -47,11 +48,11 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		await testDatabase?.drop();
 	});
 
-	const grantAt = async (conversationId: number) => {
+	const grantAt = async (conversationId: number, botId = "lanes") => {
 		let found: Awaited<ReturnType<typeof runGrant>>;
 		const tool = inItsConversation({
 			execute: async () => {
-				found = await runGrant(database, harness, ACCOUNT, "lanes");
+				found = await runGrant(database, harness, ACCOUNT, botId);
 				return { output: [] };
 			},
 		} as unknown as ToolRegistration);
@@ -82,6 +83,40 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			),
 		);
 		expect(await grantAt(6)).toEqual({ grant, since: 40 });
+	});
+
+	it("asks before everything once a routine that only tells was handed into the owner's work", async () => {
+		const place = (requestId: string, submission: string, kept: object | null) =>
+			database.account(ACCOUNT, (sql) =>
+				sql.query(
+					"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, 'handed', $3, $4, $5)",
+					[requestId, ACCOUNT, submission, kept && JSON.stringify(kept), 40 + Number(submission)],
+				),
+			);
+		await place("owner", "1", null);
+		expect(await grantAt(CHAT, "handed")).toBeUndefined();
+		await place("fares", "2", { ...grant, tellOnly: true });
+		expect(await grantAt(CHAT, "handed")).toEqual({
+			grant: { actions: [], targets: [], limits: {} },
+			since: 42,
+			tellOnly: true,
+		});
+		await database.account(ACCOUNT, (sql) => sql.query("DELETE FROM run_inputs WHERE request_id = 'owner'"));
+		expect(await grantAt(CHAT, "handed")).toEqual({ grant, since: 42, tellOnly: true });
+	});
+
+	it("keeps and clears the place beside the chat only for the run that holds it", async () => {
+		const place = (requestId: string, value: string) =>
+			database.account(ACCOUNT, (sql) => keepBeside(sql, ACCOUNT, "handed", { requestId }, value));
+		const held = () => database.account(ACCOUNT, (sql) => runningBeside(sql, "handed"));
+		const record = (requestId: string) => JSON.stringify({ requestId, routineId: "r", name: "R" });
+		expect(await place("one", record("one"))).toBe(true);
+		expect(await place("two", record("two"))).toBe(false);
+		expect(await place("two", "")).toBe(false);
+		expect((await held())?.requestId).toBe("one");
+		expect(await place("one", "")).toBe(true);
+		expect(await held()).toBeUndefined();
+		expect(await place("two", record("two"))).toBe(true);
 	});
 
 	it("lets one of two routines that come due at once run beside the chat", async () => {

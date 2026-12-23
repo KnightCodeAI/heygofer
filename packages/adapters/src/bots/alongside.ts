@@ -1,5 +1,4 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import { setMeta } from "@heygofer/core/bots";
 import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/routines";
 import { addHostEntry, hostEntry, isQuiet, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
@@ -10,7 +9,7 @@ import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
-import { ALONGSIDE, type RunningBeside, runningBeside } from "./lane.ts";
+import { keepBeside, type RunningBeside, runningBeside } from "./lane.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -83,7 +82,8 @@ export async function startAlongside(
 		startedAt: (kept && begun?.startedAt) || Date.now(),
 		conversationId: String(conversation.id),
 	};
-	await config.database.account(accountId, (sql) => setMeta(sql, accountId, botId, ALONGSIDE, JSON.stringify(running)));
+	const keep = (sql: Sql, record: RunningBeside) => keepBeside(sql, accountId, botId, record, JSON.stringify(record));
+	await config.database.account(accountId, (sql) => keep(sql, running));
 	const submission = await conversation.submit(
 		{ type: "input", content, requestId: input.requestId, whenBusy: "followUp" },
 		context,
@@ -100,13 +100,7 @@ export async function startAlongside(
 				running.startedAt!,
 			],
 		);
-		await setMeta(
-			sql,
-			accountId,
-			botId,
-			ALONGSIDE,
-			JSON.stringify({ ...running, submissionId: Number(submission.id) } satisfies RunningBeside),
-		);
+		await keep(sql, { ...running, submissionId: Number(submission.id) });
 		await sql.query("DELETE FROM bot_inputs WHERE id = $1", [input.requestId]);
 		await addHostEntry(sql, accountId, botId, {
 			kind: "routine-run",
@@ -118,13 +112,12 @@ export async function startAlongside(
 		} satisfies RoutineRunEntry);
 	});
 	await started.catch(async (error: unknown) => {
+		if ((error as { severity?: unknown }).severity !== undefined) throw error;
 		const recorded = await recordOnceAnswered(config.database, accountId, botId);
 		if (recorded?.requestId !== input.requestId || recorded.submissionId !== Number(submission.id)) throw error;
 		console.error(`bot ${botId}: routine beside the chat started, but the answer was lost`, error);
 	});
-	void settle(config, bot, { ...running, submissionId: Number(submission.id) }).catch((error: unknown) =>
-		console.error(`bot ${botId}: routine beside the chat`, error),
-	);
+	follow(config, bot, { ...running, submissionId: Number(submission.id) });
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
@@ -177,10 +170,18 @@ export async function stopAlongside(database: Database, bot: RunningBot): Promis
 
 export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot): Promise<void> {
 	const running = await config.database.account(bot.accountId, (sql) => runningBeside(sql, bot.botId));
-	if (running?.submissionId === undefined) return;
-	void settle(config, bot, running).catch((error: unknown) =>
-		console.error(`bot ${bot.botId}: routine beside the chat`, error),
-	);
+	if (running?.submissionId !== undefined) follow(config, bot, running);
+}
+
+const followed = new WeakMap<RunningBot["harness"], string>();
+
+function follow(config: AlongsideConfig, bot: RunningBot, running: RunningBeside): void {
+	if (followed.get(bot.harness) === running.requestId) return;
+	followed.set(bot.harness, running.requestId);
+	void settle(config, bot, running).catch((error: unknown) => {
+		console.error(`bot ${bot.botId}: routine beside the chat`, error);
+		if (followed.get(bot.harness) === running.requestId) followed.delete(bot.harness);
+	});
 }
 
 async function settle(config: AlongsideConfig, bot: RunningBot, running: RunningBeside): Promise<void> {
@@ -247,7 +248,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			else await store.markFailed(running.requestId);
 		}
 		await sql.query("DELETE FROM run_inputs WHERE request_id = $1", [running.requestId]);
-		await setMeta(sql, accountId, botId, ALONGSIDE, "");
+		await keepBeside(sql, accountId, botId, running, "");
 		const row = await hostEntry(sql, botId, runRowId(running.requestId));
 		const failed = !ok || (verdict !== undefined && "failed" in verdict);
 		if (row?.kind === "routine-run")

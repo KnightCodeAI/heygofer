@@ -21,6 +21,7 @@ import {
 	ComputerLink,
 	connectComputerLink,
 	handleExec,
+	type LinkSettings,
 	type LinkSocket,
 	LocalComputerPolicy,
 	runInShell,
@@ -145,11 +146,12 @@ test("a command asks once per session, then runs under Allow on this computer", 
 });
 
 test("computer access is off by default, needs the native confirmation, and closes the socket when revoked", async () => {
-	let settings = { enabled: false };
+	let settings: LinkSettings = {};
 	let confirm = false;
 	const sockets: { closed: boolean }[] = [];
 	const link = new ComputerLink({
 		settings: { read: () => settings, write: (next) => void (settings = next) },
+		account: () => "a1",
 		confirm: async (message) => (expect(message).toMatch(/full access/), confirm),
 		open: async () => {
 			const socket = { closed: false, close: () => void (socket.closed = true) };
@@ -169,11 +171,12 @@ test("computer access is off by default, needs the native confirmation, and clos
 });
 
 test("a link that drops connects again by itself while access is on, and not after it is revoked", async () => {
-	let settings = { enabled: true };
+	let settings: LinkSettings = { onFor: "a1" };
 	const drops: (() => void)[] = [];
 	let failNext = false;
 	const link = new ComputerLink({
 		settings: { read: () => settings, write: (next) => void (settings = next) },
+		account: () => "a1",
 		confirm: async () => true,
 		retryMs: 5,
 		open: async (dropped) => {
@@ -324,14 +327,14 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 	}
 });
 
-async function signedOutApp(answer: (url: string) => Response | Promise<Response>) {
+async function signedOutApp(answer: (url: string) => Response | Promise<Response>, keychain = true) {
 	const { DesktopBots } = await import("../src/main/desktop-bots.ts");
 	dir = mkdtempSync(join(tmpdir(), "kc-bots-desktop-"));
 	const states: string[] = [];
 	const calls: string[] = [];
 	const bots = new DesktopBots({
 		dir,
-		keychain: { isEncryptionAvailable: () => true, encryptString: Buffer.from, decryptString: String } as never,
+		keychain: { isEncryptionAvailable: () => keychain, encryptString: Buffer.from, decryptString: String } as never,
 		openExternal: async (url) => void states.push(new URL(url).searchParams.get("state") ?? url),
 		showCode: () => undefined,
 		fetch: (async (url: string | URL, init: RequestInit) => {
@@ -358,16 +361,76 @@ test("opening the browser again keeps the sign-in begun in the first tab", async
 	expect(states).toHaveLength(2);
 });
 
+test("a tab whose code expired leaves the wait to the other tabs, and the last one ends it", async () => {
+	const { bots, states, calls, link } = await signedOutApp((path) => {
+		if (path === "/auth/sign-out") return Response.json({ ok: true });
+		return calls.length === 2 ? exchanged("one", "acc-1") : Response.json({}, { status: 401 });
+	});
+	const presses = [bots.signIn(), bots.signIn()];
+	expect(await Promise.all([link("expired"), link("good")])).toEqual([false, true]);
+	expect(await Promise.all(presses)).toMatchObject([{ signedIn: true }, { signedIn: true }]);
+	await bots.signOut();
+	const again = bots.signIn();
+	const ended = expect(again).rejects.toThrow("That sign-in took too long");
+	await bots.complete(`heygofer://signin?code=expired&state=${states.at(-1)}`);
+	await ended;
+});
+
+test("a browser that does not open again ends only that press", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { bots, states, link } = await signedOutApp(() => exchanged("one", "acc-1"));
+		const first = bots.signIn();
+		const push = states.push;
+		states.push = () => {
+			throw new Error("no browser");
+		};
+		await expect(bots.signIn()).rejects.toThrow("Your browser could not be opened.");
+		states.push = push;
+		await link("good");
+		expect(await first).toMatchObject({ signedIn: true });
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test.each([
+	["a server that cannot be reached", () => Promise.reject(new TypeError("fetch failed")), "could not be reached"],
+	["an account being deleted", () => Response.json({ error: "closing" }, { status: 409 }), "is being deleted"],
+])("%s is told in plain words", async (_case, answer, said) => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { bots, link } = await signedOutApp(answer);
+		const told = expect(bots.signIn()).rejects.toThrow(said);
+		await link("good");
+		await told;
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("a session that cannot be kept is ended on the server", async () => {
+	const { bots, calls, link } = await signedOutApp(
+		(path) => (path === "/auth/desktop/exchange" ? exchanged("unkept", "acc-1") : Response.json({ ok: true })),
+		false,
+	);
+	const told = expect(bots.signIn()).rejects.toThrow("The system keychain is not available");
+	await link("good");
+	await told;
+	expect(calls).toEqual(["/auth/desktop/exchange null", "/auth/sign-out Bearer unkept"]);
+});
+
 test("signing out while the sign-in is being finished ends the session it would have opened", async () => {
 	const answer = Promise.withResolvers<Response>();
 	const { bots, calls, link } = await signedOutApp((path) =>
 		path === "/auth/desktop/exchange" ? answer.promise : Response.json({ ok: true }),
 	);
 	const signedIn = bots.signIn();
-	const finishing = link("good");
-	await Promise.all([expect(signedIn).rejects.toThrow("You signed out"), bots.signOut()]);
+	void link("good");
+	const left = bots.signOut();
+	await expect(signedIn).rejects.toThrow("You signed out");
 	answer.resolve(exchanged("late", "acc-1"));
-	await finishing;
+	await left;
 	expect(bots.status().signedIn).toBe(false);
 	expect(calls).toEqual(["/auth/desktop/exchange null", "/auth/sign-out Bearer late"]);
 });
@@ -396,7 +459,7 @@ test("a session ended on the server leaves as a sign-out does, and a late answer
 	const signedIn = bots.signIn();
 	await link("good");
 	await signedIn;
-	writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ enabled: true }));
+	writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ onFor: "acc-1" }));
 	const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
 	expect(computer.enabled).toBe(true);
 	status = 401;
@@ -411,12 +474,13 @@ test("a session ended on the server leaves as a sign-out does, and a late answer
 });
 
 test("access turned off while the link opens, or while the owner is asked, stays off", async () => {
-	let settings = { enabled: true };
+	let settings: LinkSettings = { onFor: "a1" };
 	const opening = Promise.withResolvers<{ close(): void }>();
 	const confirmed = Promise.withResolvers<boolean>();
 	const close = vi.fn();
 	const link = new ComputerLink({
 		settings: { read: () => settings, write: (next) => void (settings = next) },
+		account: () => "a1",
 		confirm: () => confirmed.promise,
 		open: () => opening.promise,
 	});
@@ -430,6 +494,113 @@ test("access turned off while the link opens, or while the owner is asked, stays
 	confirmed.resolve(true);
 	expect(await turnedOn).toBe(false);
 	expect(link.enabled).toBe(false);
+});
+
+test("turning access on twice at once opens one link, and turning it off closes it", async () => {
+	let settings: LinkSettings = {};
+	const closed: number[] = [];
+	let opened = 0;
+	const link = new ComputerLink({
+		settings: { read: () => settings, write: (next) => void (settings = next) },
+		account: () => "a1",
+		confirm: async () => true,
+		open: async () => {
+			const which = ++opened;
+			return { close: () => void closed.push(which) };
+		},
+	});
+	expect(await Promise.all([link.enable(), link.enable()])).toEqual([true, true]);
+	link.disable();
+	expect(opened).toBe(1);
+	expect(closed).toEqual([1]);
+});
+
+test("access cannot be turned on while signed out, so the next account never finds it on", async () => {
+	const confirm = vi.fn(async () => true);
+	const write = vi.fn();
+	const link = new ComputerLink({
+		settings: { read: () => ({}), write },
+		account: () => undefined,
+		confirm,
+		open: () => Promise.reject(new Error("never reached")),
+	});
+	await expect(link.enable()).rejects.toThrow("Sign in to HeyGofer first.");
+	expect(confirm).not.toHaveBeenCalled();
+	expect(write).not.toHaveBeenCalled();
+});
+
+test("access left on for one account, or by an older version, never connects for another", async () => {
+	const settings = [{ onFor: "a1" }, { enabled: true } as LinkSettings];
+	for (const left of settings) {
+		let account: string | undefined;
+		const open = vi.fn(async () => ({ close: () => {} }));
+		const link = new ComputerLink({
+			settings: { read: () => left, write: () => undefined },
+			account: () => account,
+			confirm: async () => true,
+			retryMs: 5,
+			open,
+		});
+		await link.start();
+		account = "a2";
+		await link.start();
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		expect(open).not.toHaveBeenCalled();
+		expect(link.enabled).toBe(false);
+	}
+});
+
+test("a link that could not open at first keeps trying, at launch and when it is turned on", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		let settings: LinkSettings = { onFor: "a1" };
+		let offline = true;
+		const close = vi.fn();
+		const link = new ComputerLink({
+			settings: { read: () => settings, write: (next) => void (settings = next) },
+			account: () => "a1",
+			confirm: async () => true,
+			retryMs: 5,
+			open: async () => {
+				if (offline) throw new Error("offline");
+				return { close };
+			},
+		});
+		const connects = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			offline = false;
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			link.disable();
+			offline = true;
+		};
+		await expect(link.start()).rejects.toThrow("offline");
+		await connects();
+		expect(close).toHaveBeenCalledTimes(1);
+		expect(await link.enable()).toBe(true);
+		await connects();
+		expect(close).toHaveBeenCalledTimes(2);
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("turning access off closes the question that asks to turn it on", async () => {
+	const signals: AbortSignal[] = [];
+	const link = new ComputerLink({
+		settings: { read: () => ({}), write: () => undefined },
+		account: () => "a1",
+		confirm: (_message, signal) =>
+			new Promise((resolve) => {
+				signals.push(signal);
+				signal.addEventListener("abort", () => resolve(false));
+			}),
+		open: () => Promise.reject(new Error("never reached")),
+	});
+	const asked = link.enable();
+	link.disable();
+	expect(await asked).toBe(false);
+	void link.enable();
+	expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
 });
 
 test("a command allowed after the link closed does not run, and its Allow is not kept", async () => {

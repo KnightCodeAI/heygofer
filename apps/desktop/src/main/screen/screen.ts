@@ -67,7 +67,7 @@ export interface Display {
 
 export interface ScreenDeps {
 	os: Os;
-	ask(input: { botId: string }): Promise<ExecAnswer>;
+	ask(input: { botId: string }, signal?: AbortSignal): Promise<ExecAnswer>;
 	ready(acting: boolean): Promise<string | undefined>;
 	display(): Display;
 	capture(width: number, height: number): Promise<{ image: string; width: number; height: number }>;
@@ -142,7 +142,7 @@ export async function handleScreen(
 		return failed(error);
 	}
 	if (policy.decide(frame) === "ask") {
-		const answer = await deps.ask(frame);
+		const answer = await deps.ask(frame, signal);
 		if (answer === "deny") return { ok: false, error: "The owner declined letting this bot use their screen." };
 		if (signal?.aborted) return cut;
 		policy.allow({ ...frame, onThisComputer: answer === "allow-on-this-computer" });

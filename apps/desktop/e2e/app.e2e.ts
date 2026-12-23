@@ -49,7 +49,7 @@ async function serve(): Promise<{ origin: string; heard: string[] }> {
 	return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, heard };
 }
 
-async function signInThroughBrowser(app: ElectronApplication): Promise<string[]> {
+async function startSignIn(app: ElectronApplication): Promise<{ urls: string[]; state: string }> {
 	const page = await app.firstWindow();
 	await app.evaluate(({ shell, safeStorage }) => {
 		const opened: string[] = [];
@@ -63,8 +63,16 @@ async function signInThroughBrowser(app: ElectronApplication): Promise<string[]>
 	await expect.poll(async () => (await opened()).length).toBe(2);
 	await expect(page.getByRole("alert")).toHaveCount(0);
 	const urls = await opened();
-	const state = new URL(urls[0]!).searchParams.get("state");
-	await app.evaluate(({ app: main }, url) => void main.emit("second-instance", {}, [url]), `heygofer://signin?code=good&state=${state}`);
+	return { urls, state: new URL(urls[0]!).searchParams.get("state")! };
+}
+
+const finishSignIn = (app: ElectronApplication, state: string) =>
+	app.evaluate(({ app: main }, url) => void main.emit("second-instance", {}, [url]), `heygofer://signin?code=good&state=${state}`);
+
+async function signInThroughBrowser(app: ElectronApplication): Promise<string[]> {
+	const page = await app.firstWindow();
+	const { urls, state } = await startSignIn(app);
+	await finishSignIn(app, state);
 	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 	return urls;
 }
@@ -148,6 +156,17 @@ test("signs in with the first of two browser tabs, and signs out on the server f
 	await chooseFromMenu(app, "Sign out");
 	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
 	expect(heard).toEqual([exchange, signedOut, exchange, signedOut]);
+});
+
+test("a window reloaded while the browser signs in opens signed in", async () => {
+	const { origin } = await serve();
+	const app = await launch({ HEYGOFER_ORIGIN: origin });
+	const page = await app.firstWindow();
+	const { state } = await startSignIn(app);
+	await page.reload();
+	await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+	await finishSignIn(app, state);
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 });
 
 test("changing the server ends the session on the one it leaves", async () => {

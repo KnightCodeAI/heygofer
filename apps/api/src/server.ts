@@ -11,6 +11,7 @@ import {
 	type BotNudgesConfig,
 	type BotRoutinesConfig,
 	dispatchEvent,
+	slackFields,
 	type BotRunner,
 	cardsChanged,
 	channelToBot,
@@ -331,14 +332,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			billingRoutes: { stripe: composition.stripe, appOrigin: composition.appOrigin, jobs: composition.jobs },
 			routines: {
 				dispatch: (event, perAccount) => dispatchEvent(routines, event, perAccount),
-				slackNames: (event) => async (accountId) => {
-					const { rows } = await database.system("slack: installer", (sql) =>
-						sql.query<{ owner_user_id: string | null }>("SELECT owner_user_id FROM slack_teams WHERE team_id = $1 AND account_id = $2", [event.routeKey, accountId]),
-					);
-					const channelName = event.fields.channel ? await channels.slack.channelName(accountId, `${event.routeKey}:${event.fields.channel}`) : undefined;
-					const userName = event.fields.user && !event.fields.fromBot ? await channels.slack.userName(accountId, event.routeKey, event.fields.user) : undefined;
-					return { owner: rows[0]?.owner_user_id ?? undefined, channelName, userName };
-				},
+				slackFields: (event) => (accountId) => slackFields({ database, slack: channels.slack }, event, accountId),
 				...(composition.events.githubApp ? { github: { webhookSecret: composition.events.githubApp.webhookSecret, appId: composition.events.githubApp.appId } } : {}),
 				...(composition.events.appEventsSecret ? { appEventsSecret: composition.events.appEventsSecret } : {}),
 				connectors: (accountId) => accountConnectors(connectors, composition.kek, accountId),
