@@ -52,7 +52,7 @@ import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
-import { callingLane, claimBeside, laneBusy, runningBeside } from "./lane.ts";
+import { callingLane, claimBeside, laneBusy, lockLane, runningBeside } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -181,6 +181,7 @@ async function fireIn(
 	admitted?: () => Promise<void>,
 ): Promise<Fired> {
 	const botId = routine.botId;
+	await lockLane(sql, botId);
 	const store = new RoutineStore(sql, accountId, botId);
 	const due =
 		!run.test && !run.event && !run.after && routine.nextRunAt !== undefined && routine.nextRunAt <= routineNow();
@@ -512,6 +513,7 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 	for (const row of watched)
 		readings.set(row.id, { watch: watchKey(row.watch), reading: await readWatch(config, row.watch) });
 	const fired = await config.database.account(accountId, async (sql) => {
+		await lockLane(sql, botId);
 		const store = new RoutineStore(sql, accountId, botId);
 		let count = 0;
 		const { rows: retries } = await sql.query<{ routine_id: string; failures: number; run: RoutineRunSpec }>(
@@ -656,6 +658,8 @@ export async function runGrant(
 	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
 		(row) => row.request_id !== beside?.requestId,
 	);
+	const telling = placed.find((row) => row.grant_json?.tellOnly);
+	if (telling && placed.length > 1) return grantOf({ ...NOTHING, tellOnly: true }, Number(telling.at));
 	if (placed.length === 0 || placed.some((row) => row.grant_json === null)) return undefined;
 	return grantOf(placed[0]!.grant_json!, Number(placed[0]!.at));
 }
@@ -682,14 +686,21 @@ export interface RunInputSettled {
 	answer?: string;
 }
 
+interface RunInputRow {
+	request_id: string;
+	submission_id: string | null;
+	grant_json: (Grant & { tellOnly?: boolean }) | null;
+	at: string;
+}
+
 export async function placedRunInputs(
 	database: Database,
 	harness: Harness,
 	accountId: string,
 	botId: string,
-): Promise<{ request_id: string; submission_id: string | null; grant_json: Grant | null; at: string }[]> {
+): Promise<RunInputRow[]> {
 	const { rows } = await database.account(accountId, (sql) =>
-		sql.query<{ request_id: string; submission_id: string | null; grant_json: Grant | null; at: string }>(
+		sql.query<RunInputRow>(
 			"SELECT request_id, submission_id, grant_json, at FROM run_inputs WHERE bot_id = $1 ORDER BY at",
 			[botId],
 		),
