@@ -100,6 +100,7 @@ export async function revokeSession(db: Database, cookieToken: string | undefine
 	const sessionId = await sha256(cookieToken);
 	await db.system("sign out", async (sql) => {
 		await sql.query("UPDATE sessions SET revoked_at = $1 WHERE id = $2", [Date.now(), sessionId]);
+		await sql.query("SELECT 1 FROM push_subscriptions WHERE session_id = $1 ORDER BY endpoint FOR UPDATE", [sessionId]);
 		await sql.query("DELETE FROM push_subscriptions WHERE session_id = $1", [sessionId]);
 	});
 }

@@ -24,19 +24,20 @@ the owner never heard that a bot waits for an approval.
   browser again, with a new subscription when the server's key changed. When it opens for another account the browser
   gives the subscription up: that person did not ask for notifications here. Signing out in the app gives up whatever
   subscription the browser holds, if the browser does so within 2 seconds.
-- What a browser still has to be told is kept in `owed_pushes`: for each bot its newest notification that it needs the
-  owner and its newest of the rest, as the bot, the kind and the time, without the words. A notification the browser's
-  push service took clears the rows it told, and no others. After 429, 5xx or no answer they stay, and the browser's one
-  `push-retry` job tries again after half a minute, 2, 10 and 30 minutes, or later if the service asks, up to an hour. A
-  browser the service no longer knows (404, 410) is removed; any other answer is logged and the rows go.
+- What a browser still has to be told is kept in `owed_pushes`: for each bot the newest notification of each kind and
+  topic, with its time and without the words. A notification the browser's push service took clears the rows it told,
+  and no others. After 429, 5xx or no answer they stay, and the browser's one `push-retry` job tries again after half a
+  minute, 2, 10 and 30 minutes, or later if the service asks, up to an hour. A browser the service no longer knows (404,
+  410) is removed; any other answer is logged and the rows go.
 - Each try after the first is built from the rows and today's settings. A row is dropped once the owner was in the app
   after it, or, with a line in the log, after five hours. It is left out, and stays, while its bot is archived, its kind
   is turned off, or it says that a bot needs the owner and the bot no longer does. Several rows make one notification,
   and a new notification takes the waiting rows with it, so a later one does not follow with older news.
-- Everything that reads or writes what an account's browsers are owed takes one lock first (`lockPushes`), so two sends
-  can neither deadlock nor put an older row over a newer one.
-- The push service keeps a notification for a phone that is off for a day when a bot needs the owner, as long as an
-  approval waits, and for four hours otherwise.
+- Every send, retry and settle takes one lock for the account first (`lockPushes`), so an older row never replaces a
+  newer one, and then locks the browsers it is about, in the order of their addresses. Whatever removes browsers takes
+  no such lock: it locks them in the same order before the rows they are owed go with them, so neither ends the other.
+- The push service keeps a notification for a phone that is off for a day when it says that a bot needs the owner, and
+  for four hours otherwise. On the phone the two have different tags, so later news does not replace it.
 
 ## Consequences
 

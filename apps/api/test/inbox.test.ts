@@ -18,7 +18,7 @@ const VAPID = {
 	subject: "mailto:support@knightcode.dev",
 };
 
-type Sent = { endpoint: string; authorization: string; ttl?: string | null; payload: { title: string; body?: string; path?: string } };
+type Sent = { endpoint: string; authorization: string; ttl?: string | null; payload: { title: string; body?: string; path?: string; tag?: string } };
 
 describe.skipIf(!testServerUrl)("inbox", () => {
 	let harness: ApiHarness;
@@ -153,7 +153,7 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		expect(sent).toEqual([]);
 		await flushPushes(config, accountId, now + ACTIVE_MS + 1);
 		expect(sent).toHaveLength(1);
-		expect(sent[0]!.payload).toEqual({ title: "HeyGofer", body: "2 updates from Scout", path: "/inbox", tag: "held" });
+		expect(sent[0]!.payload).toEqual({ title: "HeyGofer", body: "Scout needs your input, and 1 more update", path: "/inbox", tag: "held:input" });
 		const [, token, k] = /^vapid t=([\w-]+\.[\w-]+\.[\w-]+), k=([\w-]+)$/.exec(sent[0]!.authorization)!;
 		expect(k).toBe(VAPID.publicKey);
 		const [header, claims, signature] = token!.split(".");
@@ -258,7 +258,7 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
 		state.answer = () => undefined;
 		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
-		expect(bodies()).toEqual(["2 updates from Scout"]);
+		expect(bodies()).toEqual(["Scout needs your input, and 1 more update"]);
 		await retry();
 		expect(bodies()).toHaveLength(1);
 		await client.patch(`/api/bots/${bot.id}`, { needsYou: false });
@@ -280,7 +280,7 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		expect(new Set(puts.map(({ jobKey }) => jobKey)).size).toBe(1);
 		state.answer = () => undefined;
 		await retry();
-		expect(bodies()).toEqual(["Finished", "2 updates from 2 bots"]);
+		expect(bodies()).toEqual(["Finished", "Scout needs your input, and 1 more update"]);
 		await retry();
 		expect(bodies()).toHaveLength(2);
 	}, 60_000);
@@ -312,10 +312,47 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		await notifyOwner(config, accountId, bot.id, "finish", "All done.");
 		state.answer = () => undefined;
 		await retry();
-		expect(bodies()).toEqual(["2 updates from Scout"]);
 		await notifyOwner(config, accountId, bot.id, "finish", "Something else.");
-		expect(bodies()).toEqual(["2 updates from Scout", "Finished"]);
-		expect(sent.map((push) => push.ttl)).toEqual(["86400", "14400"]);
+		await notifyOwner(config, accountId, bot.id, "finish", "Its report.", "routines");
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		expect(bodies()).toEqual(["Scout needs your input, and 1 more update", "Finished", "Finished", "Needs your input"]);
+		expect(sent.map((push) => [push.ttl, push.payload.tag])).toEqual([["86400", "held:input"], ["14400", bot.id], ["14400", bot.id], ["86400", `${bot.id}:input`]]);
+	}, 60_000);
+
+	it("tells a prepared suggestion and an approval apart, and drops only the approval once it was answered elsewhere", async () => {
+		const { client, bot, accountId, config, state, bodies, retry } = await outage();
+		await notifyOwner(config, accountId, bot.id, "input", "A draft is ready.", "prepared");
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		await client.patch(`/api/bots/${bot.id}`, { needsYou: false });
+		state.answer = () => undefined;
+		await retry();
+		expect(bodies()).toEqual(["Needs your input"]);
+	}, 60_000);
+
+	it("clears a sent notification while its browser is being removed, and neither ends the other", async () => {
+		const { bot, accountId, config, endpoint, owed } = await outage();
+		await notifyOwner(config, accountId, bot.id, "input", "Approve it?");
+		const remover = new pg.Client({ connectionString: harness.database.ownerUrl });
+		await remover.connect();
+		let removed: Promise<unknown> | undefined;
+		setPushTransport((async (input: RequestInfo | URL, init?: RequestInit) => {
+			await remover.query("BEGIN");
+			await remover.query("SELECT 1 FROM push_subscriptions WHERE endpoint = $1 FOR UPDATE", [endpoint]);
+			await remover.query("SELECT 1 FROM owed_pushes WHERE endpoint = $1 AND kind = 'finish' FOR UPDATE", [endpoint]);
+			removed = new Promise((resolve) => setTimeout(resolve, 300)).then(async () => {
+				await remover.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [endpoint]);
+				await remover.query("COMMIT");
+			});
+			return record(input, init);
+		}) as typeof fetch);
+		try {
+			await notifyOwner(config, accountId, bot.id, "finish", "All done.");
+			await removed;
+		} finally {
+			await remover.end();
+		}
+		expect(sent).toHaveLength(1);
+		expect(await owed()).toBe(0);
 	}, 60_000);
 
 	it("keeps what a sent notification left out, takes the last one owed whatever the clock says, and logs what waited too long", async () => {
@@ -328,8 +365,8 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		await notifyOwner(config, accountId, other.id, "finish", "All done.");
 		expect(bodies()).toEqual(["Finished"]);
 		expect(await owed()).toBe(1);
-		const owes = (kind: "finish" | "input", ago: number) => db().account(accountId, (sql) => owe(sql, accountId, endpoint, [{ botId: bot.id, kind, ...(kind === "input" ? { topic: "prepared" as const } : {}) }], Date.now() - ago));
-		await owes("input", 60_000);
+		await client.patch("/api/settings/notifications", { needsYou: true });
+		await db().account(accountId, (sql) => owe(sql, accountId, endpoint, [{ botId: bot.id, kind: "input" }], Date.now() - 60_000));
 		await retry();
 		expect(bodies()).toEqual(["Finished", "Needs your input"]);
 		expect(await owed()).toBe(0);
@@ -337,7 +374,7 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		try {
 			await retry(2, Date.now() + 6 * 60 * 60_000);
-			expect(logged.mock.calls.flat().join(" ")).toContain("notifications push.example did not take in five hours are dropped: 1");
+			expect(logged.mock.calls.flat().join(" ")).toContain("notifications for push.example older than five hours are dropped: 1");
 		} finally {
 			logged.mockRestore();
 		}

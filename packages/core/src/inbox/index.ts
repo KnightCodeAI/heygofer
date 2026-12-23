@@ -26,6 +26,7 @@ export {
 	subscriptions,
 	takeFromOtherAccounts,
 	takeHeld,
+	type Told,
 } from "./presence.ts";
 export {
 	encryptPayload,

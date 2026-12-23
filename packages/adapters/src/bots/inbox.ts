@@ -25,6 +25,7 @@ import {
 	settleOwed,
 	subscriptions,
 	takeHeld,
+	type Told,
 } from "@heygofer/core/inbox";
 import { isQuietTime, preparationState } from "@heygofer/core/nudges";
 import { appendAccountEvent } from "@heygofer/db";
@@ -146,12 +147,13 @@ export async function flushPushes(config: BotInboxConfig, accountId: string, now
 			for (const subscription of await subscriptions(sql)) {
 				const reasons = held.map(({ reason }) => reason);
 				const owed = (await owedPushes(sql, accountId, subscription.endpoint, now)).filter(
-					({ reason: old }) => !reasons.some(({ botId, kind }) => botId === old.botId && kind === old.kind),
+					({ reason: old }) =>
+						!reasons.some(({ botId, kind, topic }) => botId === old.botId && kind === old.kind && topic === old.topic),
 				);
 				await owe(sql, accountId, subscription.endpoint, reasons, now);
 				sends.push({
 					subscription,
-					push: asOnePush([...owed, ...held].map(({ push }) => push))!,
+					push: asOnePush([...owed, ...held])!,
 					told: [...owed, ...reasons.map((reason) => ({ reason, at: now }))],
 				});
 			}
@@ -177,14 +179,9 @@ interface Send {
 	told: Owed[];
 }
 
-async function owedPushes(
-	sql: Sql,
-	accountId: string,
-	endpoint: string,
-	now: number,
-): Promise<(Owed & { push: PushPayload })[]> {
+async function owedPushes(sql: Sql, accountId: string, endpoint: string, now: number): Promise<(Owed & Told)[]> {
 	const waits = await waitingBots(sql, accountId);
-	const owed: (Owed & { push: PushPayload })[] = [];
+	const owed: (Owed & Told)[] = [];
 	for (const { reason, at } of await owedTo(sql, accountId, endpoint, now)) {
 		if (reason.kind === "input" && !reason.topic && !waits(reason.botId)) continue;
 		const push = await allowedPush(sql, accountId, reason);
@@ -214,6 +211,7 @@ async function pushTo(config: BotInboxConfig, accountId: string, send: Send, att
 	if (result.outcome === "sent" || wait === undefined)
 		return config.database.account(accountId, async (sql) => {
 			await lockPushes(sql, accountId);
+			await subscriptions(sql, endpoint);
 			await settleOwed(sql, endpoint, send.told);
 		});
 	const runAt = new Date(Date.now() + Math.min(Math.max(wait, result.waitMs ?? 0), RETRY_WAIT_MAX_MS));
@@ -236,7 +234,7 @@ export async function retryPush(
 		const [subscription] = await subscriptions(sql, endpoint);
 		if (!subscription) return undefined;
 		const told = await owedPushes(sql, accountId, endpoint, now);
-		const push = asOnePush(told.map((owed) => owed.push));
+		const push = asOnePush(told);
 		return push && { subscription, push, told };
 	});
 	if (send) await pushTo(config, accountId, send, attempt);
