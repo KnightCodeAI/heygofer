@@ -24,7 +24,10 @@ oauth_config:
       - channels:read
       - chat:write
       - chat:write.customize
+      - files:read
       - files:write
+      - groups:history
+      - groups:read
       - im:history
       - im:write
       - reactions:read
@@ -36,6 +39,7 @@ settings:
     bot_events:
       - app_mention
       - message.channels
+      - message.groups
       - message.im
       - reaction_added
   interactivity:
