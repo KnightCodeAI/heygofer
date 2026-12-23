@@ -79,7 +79,7 @@ describe("whether a mail is really from its sender", () => {
 	});
 
 	it("proves nothing for a mail with odd line ends in its head", () => {
-		const forged = `x\r${FIELD} dmarc=pass header.from=acme.test\rX-A: (192.0.2.1) by email.cloudflare.net`;
+		const forged = `x\r${FIELD} dmarc=pass header.from=acme.test; ${HELO}\rX-A: (192.0.2.1) by email.cloudflare.net`;
 		const real = `${FIELD} dmarc=fail header.from=acme.test`;
 		expect(genuine([`Received: from ${forged}`, real])).toBe(false);
 		const signed = `${FIELD} dmarc=pass header.from=gmail.com; ${HELO}`;
@@ -112,6 +112,9 @@ describe("whether a mail is really from its sender", () => {
 		failed("out.test", "\r\n\t; spf=pass smtp.mailfrom=boss@acme.test"),
 		failed("out.test", "\r\n\t; dmarc=pass header.from=acme.test"),
 		"spf=none smtp.helo=x;dmarc=pass header.from=acme.test; spf=none smtp.mailfrom=boss@acme.test",
+		'dkim=pass header.d=acme.test".attacker.test header.s="; dmarc=none header.from=acme.test',
+		"dkim=pass header.d=acme.test(x)policy.a=b.attacker.test; dmarc=none header.from=acme.test",
+		"dkim=pass header.i=a(b@attacker.test header.d=attacker.test header.s=c) header.d=acme.test; dmarc=none header.from=acme.test",
 	])("does not count %j", (result) => {
 		expect(genuine([`${FIELD} ${result}`])).toBe(false);
 		expect(genuine([`${FIELD} ${result}; ${HELO}`])).toBe(false);
@@ -121,13 +124,21 @@ describe("whether a mail is really from its sender", () => {
 		const copied = 'dkim=permerror header.d=(a"b); dmarc=fail header.from=acme.test; spf=none smtp.helo=y")';
 		const field = `${FIELD} ${copied}; dmarc=pass header.from=acme.test; spf=fail smtp.mailfrom=m@evil.test`;
 		expect(genuine([field], { envelope: "m@evil.test" })).toBe(false);
-		expect(genuine([`${FIELD} dmarc=pass (p="none") header.from=acme.test; ${HELO}`])).toBe(true);
+		expect(genuine([`${FIELD} dmarc=pass (p="x) header.from=acme.test; spf=none (a"b) smtp.helo=out.test`])).toBe(true);
 	});
 
-	it("proves nothing by domain when the receiving server gave no SPF result, as the end may be the sender's", () => {
+	it("proves nothing by domain without an SPF result, and rests on the receiving server always writing one", () => {
 		const field = `${FIELD} dmarc=none header.from=acme.test`;
 		expect(genuine([field, "\t; dkim=pass header.d=acme.test"])).toBe(false);
+		expect(genuine([field, `\t; dkim=pass header.d=acme.test; ${HELO}`])).toBe(true);
 		expect(genuine([`${FIELD} dkim=pass header.d=acme.test; dmarc=none header.from=acme.test; ${HELO}`])).toBe(true);
+	});
+
+	it("does not read a From or a result field too long to be real", () => {
+		const start = performance.now();
+		expect(genuine([PASS], { from: `From: "${'\\"'.repeat(150_000)}` })).toBe(false);
+		expect(genuine([`${FIELD} ${'\\"'.repeat(150_000)}`])).toBe(false);
+		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 
 	it("gives header values that cannot add a line to a mail answering them", () => {

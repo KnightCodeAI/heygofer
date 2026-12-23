@@ -9,8 +9,10 @@ interface Check {
 }
 
 const ASIDE = /"(?:\\.|[^"\\])*"|\([^()]*\)/g;
+const READ_MAX = 8_192;
 
 const withoutAsides = (value: string): string | undefined => {
+	if (value.length > READ_MAX) return undefined;
 	const bare = value.replace(ASIDE, (aside) => (aside.startsWith("(") ? " " : ""));
 	return /["()\\]/.test(bare) ? undefined : bare;
 };
@@ -20,9 +22,16 @@ const oddLineEnd = (raw: string): boolean => {
 	return /\r(?!\n)/.test(head) || (head.includes("\r\n") && /(?<!\r)\n/.test(head));
 };
 
+const standsAlone = ({ 0: aside, index, input }: RegExpExecArray): boolean => {
+	const [before = "", after = ";"] = [input[index - 1], input[index + aside.length]];
+	const placed = aside.startsWith('"') ? before === "=" : /\s/.test(before);
+	return placed && /[\s;]/.test(after) && !aside.includes(";");
+};
+
 function receiverChecks(field: string): Check[] {
-	if (field.match(ASIDE)?.some((aside) => aside.includes(";"))) return [];
-	const [server, ...results] = (withoutAsides(field) ?? "").toLowerCase().split(";");
+	const bare = withoutAsides(field);
+	if (bare === undefined || ![...field.matchAll(ASIDE)].every(standsAlone)) return [];
+	const [server, ...results] = bare.toLowerCase().split(";");
 	if (server?.trim().split(/\s/)[0] !== RECEIVER) return [];
 	const checks: Check[] = [];
 	for (const result of results) {

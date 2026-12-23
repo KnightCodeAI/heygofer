@@ -22,9 +22,11 @@ The raw mail comes from the email-ingress forwarder, so the field is read here. 
 whatever the sender wrote, so only the first one is read, and only when it is named `mx.cloudflare.net`. Cloudflare also
 copies words of the sender into it, such as the name their server gave itself. So a field proves nothing when it has a
 second DMARC result, a second SPF result for the envelope sender, a DMARC result after an SPF one, a property named
-twice, a `;` inside quotes or a comment, or a word that does not parse. Without any SPF result it proves nothing about
-the domain: Cloudflare writes that result last, so nobody can tell where its words end and the sender's begin. A mail with two From fields, or two addresses in
-one, has no sender. A mail whose head mixes line ends proves nothing, because two readers can split it differently.
+twice, a `;` inside quotes or a comment, quotes that are not a whole value, a comment stuck to a word, or a word that
+does not parse. Quotes and comments are read from left to right, so a bracket inside quotes inside a comment ends the
+comment, and such a field proves nothing. A mail with two From fields, or two addresses in one, has no sender. Neither
+has a mail whose From is longer than 8,192 characters, and so long a result field proves nothing. A mail whose head
+mixes line ends proves nothing, because two readers can split it differently.
 
 ## Consequences
 
@@ -41,4 +43,12 @@ A domain without DMARC whose mail goes out through a service that signs with the
 owner can let such a routine take unproven mail.
 
 This rests on Cloudflare adding its field to every mail, as its documentation says. Without it, the sender's own field
-would be the first one. Another receiving server in front of the hook needs its own name here, or no mail is proven.
+would be the first one.
+
+It also rests on Cloudflare ending the field with its two SPF results, one for the name the sending server gave and one
+for the envelope sender, also when there is no SPF record. The one real field we have seen does. A sender whose mail
+starts with a folded line can add words to the end of the field. Without any SPF result the field proves nothing about
+the domain. But if Cloudflare ever left its results out, a sender could write one as well, and prove any address. A test
+in `mail-sender.test.ts` shows it.
+
+Another receiving server in front of the hook needs its own name here, or no mail is proven.
