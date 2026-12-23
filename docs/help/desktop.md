@@ -20,5 +20,8 @@ release at github.com/KnightCodeAI/heygofer/releases.
 - Subscription sign-ins that open only on your own computer.
 - On Windows the app updates itself: it downloads a new version in the
   background and offers to restart (Account > Check for Updates… checks now).
-- A server of your own: Account > Change server… takes its address, then the
-  app restarts on it and you sign in there.
+- Sign out with Account > Sign out, or Settings > General. That ends the
+  session on the server and turns off "Let bots use this computer".
+- A server of your own: Account > Change server… takes its address and signs
+  you out of the one you leave, then the app restarts on the new one and you
+  sign in there.
