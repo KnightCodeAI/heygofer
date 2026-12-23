@@ -1,4 +1,7 @@
 import { applyBilling, balance, billingChanges, billingView, computerHoursCredits, PLAN, plan, recordUsage, reserveFor, type StripeEvent, usageReport, usageSummary, usageTool } from "@heygofer/core/billing";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { applyStripeEvent } from "@heygofer/adapters";
 import { hmacHex } from "@heygofer/core/auth";
 import { StripeBilling, TopUpTooSmall } from "@heygofer/adapters/providers/payment-wallet/stripe";
 import { scopedDatabase } from "@heygofer/db";
@@ -7,7 +10,7 @@ import type { Billing, UsageRow } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { createEmulator, type Emulator } from "emulate";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 const SECRET = "test-stripe-webhook-secret";
@@ -105,6 +108,71 @@ describe.skipIf(!testServerUrl)("billing", () => {
 		const found = await fetch(`${stripe.url}/v1/customers/${customer}`, { headers: { authorization: `Bearer ${STRIPE_KEY}` } });
 		expect(found.status === 404 || ((await found.json()) as { deleted?: boolean }).deleted).toBe(true);
 		expect(await inAccount(account, (sql) => plan(sql, account))).toBe("none");
+	}, 60_000);
+
+	it("takes back what was paid for an account that closed, also when it closes while the payment is written down", async () => {
+		const asked: string[] = [];
+		let answer = 200;
+		const payments = createServer((request, response) => {
+			let body = "";
+			request.on("data", (chunk) => (body += chunk)).on("end", () => {
+				asked.push(`${request.method} ${request.url} ${body}`.trim());
+				response.writeHead(answer, { "content-type": "application/json" }).end(answer === 200 ? "{}" : JSON.stringify({ error: { code: "charge_already_refunded" } }));
+			});
+		});
+		await new Promise<void>((resolve) => payments.listen(0, "127.0.0.1", resolve));
+		const settings = { secretKey: STRIPE_KEY, apiUrl: `http://127.0.0.1:${(payments.address() as AddressInfo).port}` };
+		const database = scopedDatabase(pool);
+		const close = (account: string, at: number) => harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, $2)", [account, at]);
+		const topUp = async (account: string, paidAt: number) =>
+			(await billingChanges(event("checkout.session.completed", { metadata: { account, kind: "topup" }, payment_status: "paid", amount_total: 500, payment_intent: "pi_late" }, paidAt), { fee: async () => 45, charge: noCharge }))!.changes;
+		try {
+			const { accountId: gone } = await accountWithBot(front, "Gone payer");
+			await close(gone, 1_000_500);
+			await applyStripeEvent(database, settings, gone, await topUp(gone, 999));
+			expect(asked).toEqual([]);
+			await applyStripeEvent(database, settings, gone, await topUp(gone, 1_000));
+			answer = 400;
+			await applyStripeEvent(database, settings, gone, await topUp(gone, 1_000));
+			expect(asked).toEqual(Array(2).fill("POST /v1/refunds payment_intent=pi_late"));
+			expect(await credits(gone)).toBe(0);
+			await expect(applyStripeEvent(database, {}, gone, await topUp(gone, 1_000))).rejects.toThrow("Stripe's key is needed");
+
+			answer = 200;
+			asked.length = 0;
+			const { accountId: closing } = await accountWithBot(front, "Closing payer");
+			const closesMeanwhile: typeof database = {
+				...database,
+				system: (label, work) => database.system(label, work),
+				account: async (id, work) => {
+					const result = await database.account(id, work);
+					await close(closing, Date.now());
+					return result;
+				},
+			};
+			await applyStripeEvent(closesMeanwhile, settings, closing, [{ type: "customer", id: "cus_meanwhile" }]);
+			expect(asked).toEqual(["DELETE /v1/customers/cus_meanwhile"]);
+		} finally {
+			await new Promise((resolve) => payments.close(resolve));
+		}
+	}, 60_000);
+
+	it("cancels every plan an account paid for, not only the last one", async () => {
+		const { client, accountId: account } = await accountWithBot(front, "Two tabs");
+		const customers: string[] = [];
+		for (const id of ["sub_tab1", "sub_tab2"]) {
+			const customer = ((await (await stripeCall("/v1/customers", { email: `${id}@example.com` })).json()) as { id: string }).id;
+			customers.push(customer);
+			await apply(account, event("customer.subscription.created", { id, status: "active", customer, metadata: { account } }));
+		}
+		const cancelled: string[] = [];
+		const cancel = vi.spyOn(StripeBilling.prototype, "cancelAtPeriodEnd").mockImplementation(async (customer) => void cancelled.push(customer));
+		try {
+			expect((await client.post("/api/billing/cancel", {})).status).toBe(200);
+		} finally {
+			cancel.mockRestore();
+		}
+		expect(cancelled.sort()).toEqual(customers.sort());
 	}, 60_000);
 
 	it("Composio overage is unavailable during the trial", async () => {

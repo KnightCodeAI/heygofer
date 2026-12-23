@@ -1,8 +1,10 @@
 import { WebSocket } from "ws";
 import { type BridgeSocket, BridgedComputerProvider } from "../../../computers/bridged.ts";
 import type { SnapshotHandle } from "@heygofer/core/computers";
+import { answerWithin } from "../../answer-within.ts";
 
 const READY_TIMEOUT_MS = 120_000;
+const REMOVED_WITHIN_S = 60;
 
 export interface DockerOptions {
 	supervisorUrl: string;
@@ -72,7 +74,9 @@ export class DockerComputerProvider extends BridgedComputerProvider {
 	}
 
 	async stop(_id: string): Promise<void> {
-		const answer = await this.#supervisor("", { method: "DELETE" });
+		const answer = await answerWithin("the computer supervisor", REMOVED_WITHIN_S, (signal) =>
+			this.#supervisor("", { method: "DELETE", signal }),
+		);
 		if (!answer.ok) throw new Error(`the computer did not stop: ${(await answer.text()).slice(0, 200)}`);
 	}
 

@@ -49,7 +49,8 @@ export async function deleteAccount(config: DeletionConfig, accountId: string): 
 				);
 			return report;
 		},
-		(error: unknown) => void console.error("a deletion stopped, and its job finishes it", error),
+		(error: unknown) =>
+			void console.error(`account ${accountId}: its deletion stopped, and its job finishes it`, error),
 	);
 	const late = Promise.withResolvers<undefined>();
 	const timer = setTimeout(late.resolve, config.answerWithinMs ?? ANSWER_WITHIN_MS);
@@ -60,7 +61,7 @@ export async function finishDeletion(config: DeletionConfig, accountId: string):
 	if (!(await config.database.system("delete: confirmed?", (sql) => isDeleted(sql, accountId)))) return;
 	await config.database.system("delete: close", (sql) => closeAccount(sql, accountId));
 	await tryDeletion(config, accountId).catch((error: unknown) => {
-		console.error("a deletion stopped, and is tried again later", error);
+		console.error(`account ${accountId}: its deletion stopped, and is tried again later`, error);
 		throw error;
 	});
 }

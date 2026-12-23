@@ -1,4 +1,7 @@
 import { MIN_TOP_UP_CENTS, PLAN } from "@heygofer/core/billing";
+import { answerWithin } from "../../answer-within.ts";
+
+const ANSWER_WAIT_S = 30;
 
 export interface StripeSettings {
 	secretKey?: string;
@@ -115,11 +118,28 @@ export class StripeBilling {
 	}
 
 	async deleteCustomer(id: string): Promise<boolean> {
-		const response = await fetch(`${this.#base}/v1/customers/${encodeURIComponent(id)}`, {
-			method: "DELETE",
-			headers: { authorization: `Bearer ${this.#key}` },
-		});
+		const response = await answerWithin("Stripe", ANSWER_WAIT_S, (signal) =>
+			fetch(`${this.#base}/v1/customers/${encodeURIComponent(id)}`, {
+				method: "DELETE",
+				headers: { authorization: `Bearer ${this.#key}` },
+				signal,
+			}),
+		);
 		return response.ok || response.status === 404;
+	}
+
+	async refund(paymentIntentId: string): Promise<boolean> {
+		const response = await answerWithin("Stripe", ANSWER_WAIT_S, (signal) =>
+			fetch(`${this.#base}/v1/refunds`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${this.#key}`, "idempotency-key": `refund:${paymentIntentId}` },
+				body: new URLSearchParams({ payment_intent: paymentIntentId }),
+				signal,
+			}),
+		);
+		if (response.ok) return true;
+		const { error } = (await response.json().catch(() => ({}))) as { error?: { code?: string } };
+		return error?.code === "charge_already_refunded";
 	}
 
 	async charge(chargeId: string): Promise<{ amount: number; paymentIntent?: string }> {

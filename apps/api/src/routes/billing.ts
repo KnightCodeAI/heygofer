@@ -1,3 +1,4 @@
+import { eachOf } from "@heygofer/core/account";
 import type { Principal } from "@heygofer/core/auth";
 import {
 	billingState,
@@ -6,6 +7,7 @@ import {
 	setAutoTopUp,
 	capStates,
 	setSpendingLimit,
+	stripeCustomers,
 	usageRows,
 } from "@heygofer/core/billing";
 import { budgetChanged } from "@heygofer/adapters";
@@ -44,9 +46,10 @@ export const BILLING_HANDLERS: Handlers = {
 			returnUrl: `${deps.billingRoutes.appOrigin}/settings/billing`,
 		}),
 	cancelSubscription: async (deps, principal) => {
-		const customer = (await inAccount(deps, principal, (sql) => billingState(sql, principal.accountId))).stripeCustomer;
-		if (!customer) throw new HttpError(409, "no_plan", "there is no plan to cancel");
-		await stripeFor(deps).cancelAtPeriodEnd(customer);
+		const customers = stripeCustomers(await inAccount(deps, principal, (sql) => billingState(sql, principal.accountId)));
+		if (!customers.length) throw new HttpError(409, "no_plan", "there is no plan to cancel");
+		const stripe = stripeFor(deps);
+		await eachOf(customers, (customer) => stripe.cancelAtPeriodEnd(customer));
 		await inAccount(deps, principal, (sql) => markCancelAtPeriodEnd(sql, principal.accountId));
 		return billingOf(deps, principal);
 	},

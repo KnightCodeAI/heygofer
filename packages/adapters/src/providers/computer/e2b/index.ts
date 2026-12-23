@@ -1,6 +1,7 @@
 import { WebSocket } from "ws";
 import { BRIDGE_PORT, type BridgeSocket, BridgedComputerProvider } from "../../../computers/bridged.ts";
 import type { SnapshotHandle } from "@heygofer/core/computers";
+import { answerWithin } from "../../answer-within.ts";
 export {
 	buildE2BTemplate,
 	computerImageFor,
@@ -13,6 +14,7 @@ const SANDBOX_TIMEOUT_S = 10 * 60;
 const KEEP_AWAKE_MS = 60_000;
 const READY_TIMEOUT_MS = 60_000;
 const RECHECK_MS = 30_000;
+const REMOVED_WITHIN_S = 60;
 
 export interface E2BHandle {
 	sandboxId: string;
@@ -252,7 +254,9 @@ export class E2BComputerProvider extends BridgedComputerProvider {
 	async destroy(_id: string): Promise<void> {
 		const handle = await this.#load();
 		if (!handle) return;
-		const response = await this.#api(`/sandboxes/${handle.sandboxId}`, { method: "DELETE" });
+		const response = await answerWithin("E2B", REMOVED_WITHIN_S, (signal) =>
+			this.#api(`/sandboxes/${handle.sandboxId}`, { method: "DELETE", signal }),
+		);
 		if (!response.ok && response.status !== 404) throw new Error(`the computer was not removed (${response.status})`);
 		await this.#forget(handle.sandboxId);
 	}

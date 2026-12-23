@@ -430,7 +430,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					}
 				: {}),
 			...(composition.webRoot ? { webRoot: composition.webRoot } : {}),
-			deleteAccount: (accountId) =>
+			deleteAccount: (accountId, answerWithinMs) =>
 				deleteAccount(
 					{
 						pool,
@@ -441,6 +441,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 						computer: computers.provider,
 						stripe: composition.stripe,
 						...(composition.connectors.integration ? { integration: composition.connectors.integration } : {}),
+						...(answerWithinMs === undefined ? {} : { answerWithinMs }),
 					},
 					accountId,
 				),

@@ -1,4 +1,5 @@
-import type { Database, IntegrationProvider, Sql } from "@heygofer/ports";
+import type { Database, IntegrationProvider, IntegrationTriggerInstance, Sql } from "@heygofer/ports";
+import { closedAt } from "../auth/accounts.ts";
 
 export interface DeletionReport {
 	bots: number;
@@ -115,27 +116,36 @@ export async function eachOf<T>(items: readonly T[], work: (item: T) => Promise<
 		);
 }
 
+const WAITS_FOR_EVENT_MS = 24 * 60 * 60_000;
+
 export async function revokeIntegrations(
 	database: Database,
 	provider: IntegrationProvider | undefined,
 	accountId: string,
 ): Promise<number> {
-	const { rows } = await database.system("delete: integration connections", (sql) =>
-		sql.query<{ id: string }>("SELECT connected_account_id AS id FROM integration_accounts WHERE account_id = $1", [
-			accountId,
-		]),
-	);
+	const { rows, closed } = await database.system("delete: integration connections", async (sql) => ({
+		...(await sql.query<{ id: string }>(
+			"SELECT connected_account_id AS id FROM integration_accounts WHERE account_id = $1",
+			[accountId],
+		)),
+		closed: await closedAt(sql, accountId),
+	}));
 	if (rows.length === 0) return 0;
 	if (!provider) throw new Error("Composio connections cannot be revoked without its key");
-	const events = new Set(await provider.triggerInstances(accountId));
-	const removeEvents = () =>
-		eachOf([...events], async (event) => {
+	const waitedEnough = closed !== undefined && Date.now() - closed >= WAITS_FOR_EVENT_MS;
+	let events: Set<IntegrationTriggerInstance> | undefined;
+	const removeEvents = async () => {
+		const listed = new Set(await provider.triggerInstances(accountId));
+		events = listed;
+		await eachOf([...listed], async (event) => {
 			if (!(await provider.deleteTrigger(event.id))) throw new Error(`Composio did not remove the event ${event.id}`);
-			events.delete(event);
+			listed.delete(event);
 		});
+	};
 	const revokeConnections = () =>
 		eachOf(rows, async ({ id }) => {
-			if ([...events].some((event) => event.connectedAccountId === id)) return;
+			const eventGone = events !== undefined && ![...events].some((event) => event.connectedAccountId === id);
+			if (!eventGone && !waitedEnough) return;
 			if (!(await provider.deleteConnection(id))) throw new Error(`Composio did not revoke ${id}`);
 		});
 	await eachOf([removeEvents, revokeConnections], (work) => work());
