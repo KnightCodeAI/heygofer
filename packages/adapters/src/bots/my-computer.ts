@@ -3,6 +3,9 @@ import type { ExecResult } from "@heygofer/core/desktop";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { obj, str } from "@knightcode/schema";
 
+const OUTPUT_MAX = 20_000;
+const OUTPUT_READ = 200_000;
+
 export function myComputerTool(exec: (session: string, command: string) => Promise<ExecResult>): ToolRegistration {
 	const session = crypto.randomUUID();
 	return defineTool({
@@ -14,7 +17,7 @@ export function myComputerTool(exec: (session: string, command: string) => Promi
 		execute: async (args) => {
 			const result = await exec(session, args.command);
 			const text = result.ok
-				? `exit ${result.exitCode}\n${redactSecrets(result.output).slice(0, 20_000)}`
+				? `exit ${result.exitCode}\n${redactSecrets(result.output.slice(0, OUTPUT_READ)).slice(0, OUTPUT_MAX)}`
 				: result.error;
 			return {
 				output: [{ type: "text" as const, text }],

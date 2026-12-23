@@ -68,9 +68,10 @@ Apply, publish, and replace the template code in the button above.
 
 Sign-in needs nothing more: without mail set up, the owner enters their address on the sign-in page and reads the code
 from the `api` service's Deploy Logs (the line starting "No mail service is set up"). To sign in with GitHub or Google
-instead, set an OAuth app (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, only the callback
-`<APP_ORIGIN>/auth/github/callback`, with wildcard matching off; `GOOGLE_*` likewise); to mail the codes, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `MAIL_DOMAIN`. Every
-other setting is optional and described in `infra/compose/.env.example`.
+instead, set an OAuth app: `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, with only the callback
+`<APP_ORIGIN>/auth/github/callback` and wildcard matching off; or `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, with
+only `<APP_ORIGIN>/auth/google/callback`. To mail the codes, set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN`
+and `MAIL_DOMAIN`. Every other setting is optional and described in `infra/compose/.env.example`.
 
 ## Backups
 

@@ -70,7 +70,8 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 
 			await expect(start(NEXT, btoa("w".repeat(32)))).rejects.toThrow(/Nothing was changed/);
 			await expect(start(NEXT, "not a key")).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY must be 32 bytes, base64");
-			await expect(start(NEXT)).rejects.toThrow(/opens none of the newest accounts' keys/);
+			const [next, before] = [NEXT, KEK].map((key) => createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 8));
+			await expect(start(NEXT)).rejects.toThrow(new RegExp(`\\(${next}\\) is not the key .*If you are not, set ENCRYPTION_KEY back`));
 			for (const same of [NEXT, NEXT.replace("=", "")])
 				await expect(start(NEXT, same)).rejects.toThrow("PREVIOUS_ENCRYPTION_KEY is the same as ENCRYPTION_KEY");
 			await expect(start("short")).rejects.toThrow("ENCRYPTION_KEY must be 32 bytes, base64");
@@ -78,7 +79,6 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 			expect(said).toEqual([]);
 
 			expect(await Promise.all([start(NEXT, KEK), start(NEXT, KEK)])).toEqual(Array(2).fill(["first", "second"]));
-			const [next, before] = [NEXT, KEK].map((key) => createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 8));
 			const line = (moved: number, already: number) => `Encryption key ${next}, before it ${before}: moved ${moved} account keys to ${next}, ${already} already used it.`;
 			expect(said.sort()).toEqual([line(0, 2), line(2, 0)]);
 			await expect(start(KEK)).rejects.toThrow(/opens none of the newest accounts' keys/);
@@ -93,6 +93,8 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 			expect(said).toEqual([line(1, 2), expect.stringMatching(`1 accounts open with neither key .* Accounts: ${held[3]!.accountId}$`)]);
 			await start(NEXT, KEK);
 			expect(said[0]).toBe(line(0, 3));
+			await own.database.query("DELETE FROM account_keys");
+			expect(await openKek({ ENCRYPTION_KEY: NEXT }, db)).toBeInstanceOf(CryptoKey);
 		} finally {
 			for (const spy of spies) spy.mockRestore();
 			await own.close();

@@ -1,3 +1,4 @@
+import { Unreadable } from "@heygofer/core/vault";
 import { neverConnected } from "@heygofer/core/web";
 import { DatabaseUnavailable } from "@heygofer/db";
 import { HttpError } from "./index.ts";
@@ -15,7 +16,7 @@ const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOME
 export function refusal(error: unknown, code: string, status = 400): unknown {
 	if (error instanceof HttpError) return error;
 	const chain = chainOf(error);
-	if (chain.some((one) => one.severity !== undefined || one instanceof DatabaseUnavailable)) return error;
+	if (chain.some((one) => one.severity !== undefined || one instanceof DatabaseUnavailable || one instanceof Unreadable)) return error;
 	if (chain[0]?.code === "ERR_INVALID_URL") return new HttpError(400, code, "That is not a web address.");
 	if (chain.some((one) => one.name === "TimeoutError" || NETWORK.test(String(one.code)))) {
 		console.error(`${code}: not reached`, error);

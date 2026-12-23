@@ -105,15 +105,15 @@ export async function startOAuth(
 
 const CODES_KEPT_AT_EACH_END = 8;
 
-const sameCodeText = (code: string) => code.replace(/[^a-z0-9]/gi, "").toLowerCase();
-
 async function codeHashes(codes: readonly string[]): Promise<string[]> {
 	const named = codes.filter(Boolean);
 	const ends =
 		named.length > 2 * CODES_KEPT_AT_EACH_END
 			? [...named.slice(0, CODES_KEPT_AT_EACH_END), ...named.slice(-CODES_KEPT_AT_EACH_END)]
 			: named;
-	const hashes = await Promise.all(ends.map((code) => sha256(`sign-in code:${sameCodeText(code)}`)));
+	const hashes = await Promise.all(
+		ends.map((code) => sha256(`sign-in code:${code.replace(/[^a-z0-9]/gi, "").toLowerCase()}`)),
+	);
 	return [...new Set(hashes)].sort();
 }
 

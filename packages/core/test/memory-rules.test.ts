@@ -51,6 +51,9 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["q=card+4242424242424242+exp", "q=card+[redacted]+exp"],
 		["1.4242 4242 4242 4242", "1.[redacted]"],
 		["\uff14\uff12\uff14\uff12 \uff14\uff12\uff14\uff12\u20144242\u202f4242", "[redacted]"],
+		["4242 4242 4242 4242sk-ant-abcdefghijklmnopqrstu", "[redacted][redacted]"],
+		["AKIAABCDEFGHIJKLMNOPsk-ant-abcdefghijklmnopqrstu", "[redacted][redacted]"],
+		["4242424242424242.4242424242424242", "[redacted].[redacted]"],
 		["4242 4242 4242 4242Dec 2027", "4242 4242 4242 4242Dec 2027"],
 	] as const)
 		expect(redactSecrets(written)).toBe(kept);

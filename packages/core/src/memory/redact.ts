@@ -68,11 +68,13 @@ function withoutCards(text: string): string {
 }
 
 export function redactSecrets(text: string): string {
-	let out = text;
-	for (const pattern of PATTERNS) out = out.replace(pattern, REDACTED);
-	out = out
-		.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
-		.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`);
-	out = withoutCards(out);
+	const pass = (from: string) =>
+		withoutCards(
+			PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED), from)
+				.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
+				.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`),
+		);
+	const once = pass(text);
+	const out = once === text ? once : pass(once);
 	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
 }
