@@ -78,6 +78,7 @@ export interface BotHostConfig {
 	adapters?: BotActionsConfig["adapters"];
 	jobs: BotActionsConfig["jobs"];
 	tellBot?: BotActionsConfig["tellBot"];
+	wakeBot?: BotActionsConfig["wakeBot"];
 	connectors?: Omit<ConnectorsConfig, "database" | "storage">;
 	channels?: BotChannelsConfig;
 	runner(): BotRunner;

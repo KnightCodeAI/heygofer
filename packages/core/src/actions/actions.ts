@@ -42,7 +42,7 @@ type Row = {
 	sending_until: string | null;
 };
 
-const SENDING_MS = 11 * 60_000;
+const SENDING_MS = 3 * 60_000;
 const SENDS_MAX = 10;
 
 const toRecord = (row: Row): ActionRecord => ({
@@ -105,51 +105,78 @@ export async function dispatch(
 	accountId: string,
 	actionId: string,
 	adapter: WriteAdapter,
-): Promise<{ state: ActionState; news: boolean }> {
+	tell?: (sql: Sql, ended: ActionRecord) => Promise<void>,
+): Promise<ActionState> {
 	const inAccount = <T>(work: (sql: Sql) => Promise<T>) => database.account(accountId, work);
 	const row = (await inAccount((sql) => sql.query<Row>("SELECT * FROM actions WHERE id = $1", [actionId]))).rows[0];
-	const old = (state: ActionState) => ({ state, news: false });
-	if (!row) return old("failed");
+	if (!row) return "failed";
 	const current = toRecord(row);
-	if (row.sending_until !== null && Number(row.sending_until) > Date.now()) return old("pending");
-	if (current.state === "sent" || current.state === "confirmed" || current.state === "failed")
-		return old(current.state);
+	if (row.sending_until !== null && Number(row.sending_until) > Date.now()) return "pending";
+	if (current.state === "sent" || current.state === "confirmed" || current.state === "failed") return current.state;
+	const end = (state: ActionState, attempts: number, error?: string) =>
+		inAccount(async (sql): Promise<ActionState> => {
+			const { rows } = await sql.query<Row>(
+				"UPDATE actions SET state = $1, error = $2, sending_until = NULL WHERE id = $3 AND state = 'unknown' AND attempts = $4 RETURNING *",
+				[state, error ?? null, actionId, attempts],
+			);
+			if (!rows[0]) return "pending";
+			if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither"))
+				await tell?.(sql, toRecord(rows[0]));
+			return state;
+		});
 	if (current.state === "unknown") {
-		if (adapter.kind === "neither") return { state: "unknown", news: row.sending_until !== null };
+		if (adapter.kind === "neither") {
+			if (row.sending_until === null) return "unknown";
+			return inAccount(async (sql) => {
+				const cutOff = await sql.query<Row>(
+					"UPDATE actions SET sending_until = NULL WHERE id = $1 AND state = 'unknown' AND sending_until <= $2 RETURNING *",
+					[actionId, Date.now()],
+				);
+				if (!cutOff.rows[0]) return "pending";
+				await tell?.(sql, toRecord(cutOff.rows[0]));
+				return "unknown";
+			});
+		}
 		if (adapter.kind === "reconcilable") {
 			const found = adapter.check ? await adapter.check(current).catch(() => "unknown" as const) : "unknown";
-			if (found === "done") {
-				await inAccount((sql) => setState(sql, current.id, "confirmed"));
-				return { state: "confirmed", news: true };
-			}
-			if (found === "unknown") return old("unknown");
+			if (found === "done") return end("confirmed", current.attempts);
+			if (found === "unknown") return "unknown";
 		}
 	}
+	const attempts = current.attempts + 1;
 	const claimed = await inAccount((sql) =>
 		sql.query(
-			"UPDATE actions SET state = 'unknown', attempts = attempts + 1, sending_until = $4 WHERE id = $1 AND state = $2 AND attempts = $3 AND (sending_until IS NULL OR sending_until <= $5)",
-			[current.id, current.state, current.attempts, Date.now() + SENDING_MS, Date.now()],
+			"UPDATE actions SET state = 'unknown', attempts = $4, sending_until = $5 WHERE id = $1 AND state = $2 AND attempts = $3 AND (sending_until IS NULL OR sending_until <= $6)",
+			[actionId, current.state, current.attempts, attempts, Date.now() + SENDING_MS, Date.now()],
 		),
 	);
-	if (!claimed.rowCount) return old("pending");
-	const last = current.attempts + 1 >= SENDS_MAX;
+	if (!claimed.rowCount) return "pending";
+	const last = attempts >= SENDS_MAX;
+	const holding = setInterval(
+		() =>
+			void inAccount((sql) =>
+				sql.query(
+					"UPDATE actions SET sending_until = $1 WHERE id = $2 AND state = 'unknown' AND attempts = $3 AND sending_until IS NOT NULL",
+					[Date.now() + SENDING_MS, actionId, attempts],
+				),
+			).catch((error: unknown) => console.error(`action ${actionId}: its claim was not renewed`, error)),
+		SENDING_MS / 6,
+	);
 	let result: DeliveryResult;
 	try {
-		result = await adapter.send({ ...current, state: "unknown", attempts: current.attempts + 1 });
+		result = await adapter.send({ ...current, state: "unknown", attempts });
 	} catch (error) {
-		const state = last && adapter.kind === "idempotent" ? "failed" : "unknown";
-		await inAccount((sql) => setState(sql, current.id, state, error instanceof Error ? error.message : String(error)));
-		return { state, news: true };
+		return await end(
+			last && adapter.kind === "idempotent" ? "failed" : "unknown",
+			attempts,
+			error instanceof Error ? error.message : String(error),
+		);
+	} finally {
+		clearInterval(holding);
 	}
-	if (result.ok) {
-		const state = result.confirmed ? "confirmed" : "sent";
-		await inAccount((sql) => setState(sql, current.id, state));
-		return { state, news: true };
-	}
+	if (result.ok) return end(result.confirmed ? "confirmed" : "sent", attempts);
 	const again = adapter.kind === "neither" ? result.retryable === true : result.retryable !== false;
-	const state = again && !last ? "pending" : "failed";
-	await inAccount((sql) => setState(sql, current.id, state, result.error));
-	return { state, news: true };
+	return end(again && !last ? "pending" : "failed", attempts, result.error);
 }
 
 export async function deliverWithRetries(
@@ -161,16 +188,8 @@ export async function deliverWithRetries(
 ): Promise<ActionState> {
 	let state: ActionState = "pending";
 	for (let attempt = 0; attempt < attempts; attempt++) {
-		({ state } = await dispatch(database, accountId, actionId, adapter));
+		state = await dispatch(database, accountId, actionId, adapter);
 		if (state !== "pending") return state;
 	}
 	return state;
-}
-
-async function setState(sql: Sql, id: string, state: ActionState, error?: string): Promise<void> {
-	await sql.query("UPDATE actions SET state = $1, error = $2, sending_until = NULL WHERE id = $3", [
-		state,
-		error ?? null,
-		id,
-	]);
 }
