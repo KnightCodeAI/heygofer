@@ -659,6 +659,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await signIn("client-3");
 			expect(await whileRenewing(() => disconnect().then(() => signIn("client-4")))).toEqual(["refresh-1 of client-3", "access-1 of client-3", "refresh-2 of client-3", "access-1 of client-3"]);
 			expect(await kept()).toBe("refresh-1");
+			expect((await catalog(client)).find((entry) => entry.id === hub)?.health?.status).toBe("ok");
 		} finally {
 			oauth.answerRegistration(0);
 		}
@@ -696,6 +697,73 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect(await (await client.delete(`/api/connections/${closed}`)).json()).toEqual({ ok: true });
 			expect(closedOauth.seen.revoked.map(({ token }) => token)).toEqual(["refresh-1", "access-1"]);
 		} finally {
+			logged.mockRestore();
+		}
+	}, 60_000);
+
+	it("leaves no half-added server, keeps a tool's answer and keeps a sign-in usable when the database fails for a moment", async () => {
+		const { client, accountId } = await accountWithBot(front, "Blip owner");
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		const failing = async (table: string, when: string, work: () => Promise<unknown>) => {
+			await query("CREATE FUNCTION blip() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+			await query(`CREATE TRIGGER blip BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW WHEN (NEW.account_id = '${accountId}' AND ${when}) EXECUTE FUNCTION blip()`);
+			try {
+				await work();
+			} finally {
+				await query(`DROP TRIGGER blip ON ${table}`);
+				await query("DROP FUNCTION blip()");
+			}
+		};
+		const healthWrite = "NEW.key = 'mcp-servers' AND NEW.value::text LIKE '%checkedAt%'";
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const add = (body: object) => client.post("/api/connections", body);
+		try {
+			const issues = { name: "Blip issues", url: mcp.url, auth: { kind: "token", token: MCP_TEST_TOKEN } };
+			await failing("account_docs", healthWrite, async () => expect((await add(issues)).status).toBe(500));
+			expect((await query("SELECT 1 FROM provider_credentials WHERE account_id = $1", [accountId])).rowCount).toBe(0);
+			expect((await query("SELECT value FROM account_docs WHERE account_id = $1 AND key = 'mcp-servers'", [accountId])).rows).toEqual([{ value: {} }]);
+
+			const { id } = (await (await add(issues)).json()) as CatalogEntry;
+			const account = connectorsOf(harness.processes[1]!, accountId);
+			const list = () => account.mcpCall(id, "list_issues", { repo: "owner/repo" }, "automatic");
+			mcp.setMode("revoked");
+			await expect(list()).rejects.toThrow();
+			mcp.setMode("ok");
+			await failing("account_docs", healthWrite, async () => expect((await list()).text).toContain("First issue"));
+
+			const hub = ((await (await add({ name: "Blip hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry).id;
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${hub}`, { skills: false })).json()) as { authorizeUrl: string };
+			await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-b`);
+			const check = () => client.post(`/api/connections/${hub}/check`, {});
+			oauth.expireUntil(Promise.resolve());
+			await failing("provider_credentials", "true", async () => expect((await check()).status).toBe(500));
+			oauth.expireUntil(undefined);
+			expect(((await (await check()).json()) as CatalogEntry).health?.status).toBe("ok");
+
+			oauth.accept("access-2");
+			const asked = Promise.withResolvers<void>();
+			oauth.expireUntil(asked.promise);
+			oauth.paths.length = 0;
+			const renewing = check();
+			await expect.poll(() => oauth.paths.filter((path) => path === "/token").length, { timeout: 10_000 }).toBe(1);
+			await query("ALTER TABLE provider_credentials RENAME TO provider_credentials_away");
+			try {
+				oauth.expireUntil(undefined);
+				asked.resolve();
+				expect((await check()).status).toBe(500);
+			} finally {
+				await query("ALTER TABLE provider_credentials_away RENAME TO provider_credentials");
+			}
+			const meanwhile = check();
+			for (const answer of [await renewing, await meanwhile]) expect(((await answer.json()) as CatalogEntry).health?.status).toBe("ok");
+			const { database, kek } = harness.processes[0]!.composition;
+			const { key } = (await accountCredentials(scopedDatabase(database.pool), kek, accountId).read(`app:${hub}`)) as { key: string };
+			expect(JSON.parse(key)).toMatchObject({ oauth: { tokens: { access_token: "access-2", refresh_token: "refresh-2" } } });
+			expect(oauth.paths.filter((path) => path === "/token")).toHaveLength(1);
+		} finally {
+			oauth.accept("access-1");
+			oauth.expireUntil(undefined);
+			mcp.setMode("ok");
 			logged.mockRestore();
 		}
 	}, 60_000);

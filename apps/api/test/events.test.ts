@@ -23,6 +23,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 	let harness: ApiHarness;
 	let composio: Awaited<ReturnType<typeof startComposio>>;
 	let slackApi: Server;
+	const slackAsked: string[] = [];
 	const slackCodes = new Map<string, { name: string; user: string }>();
 	let front = "";
 	let other = "";
@@ -39,8 +40,13 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 				if (!install || !slackCodes.delete(code)) return answer({ ok: false, error: "invalid_code" });
 				return answer({ ok: true, access_token: SLACK_TOKEN, team: { id: "T-INSTALL", name: install.name }, authed_user: { id: install.user } });
 			}
+			slackAsked.push(`${url.pathname} ${url.searchParams.get("channel")}`);
 			if (request.headers.authorization !== `Bearer ${SLACK_TOKEN}`) return answer({ ok: false, error: "invalid_auth" });
-			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "C7") return answer({ ok: true, channel: { name: "deploys" } });
+			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "C7") return answer({ ok: true, channel: { name: "deploys", is_private: false } });
+			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "CPLANS") return answer({ ok: true, channel: { name: "plans", is_private: false } });
+			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "CHR") return answer({ ok: true, channel: { name: "hr-cases", is_private: true } });
+			if (url.pathname === "/conversations.members" && url.searchParams.get("channel") === "CHR")
+				return answer(url.searchParams.get("cursor") ? { ok: true, members: ["U-IN"] } : { ok: true, members: ["U-ELSE"], response_metadata: { next_cursor: "more" } });
 			if (url.pathname === "/users.info" && url.searchParams.get("user") === "U7") return answer({ ok: true, user: { real_name: "Asha Rao", profile: { display_name: "asha" } } });
 			answer({ ok: false, error: "not_found" });
 		});
@@ -169,7 +175,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Deployer");
 		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('T1', $1, 'U1')", [accountId]);
 		const routine = await create(client, bot.id, { name: "Deploy", prompt: "Run the deploy checklist.", triggers: [{ kind: "slack", match: "keyword", keyword: "deploy" }] });
-		const message = (text: string, id?: string) => ({ type: "event_callback", team_id: "T1", ...(id ? { event_id: id } : {}), event: { type: "message", text, channel: "C1", user: "U2" } });
+		const message = (text: string, id?: string) => ({ type: "event_callback", team_id: "T1", ...(id ? { event_id: id } : {}), event: { type: "message", channel_type: "channel", text, channel: "C1", user: "U2" } });
 		expect((await postSlack(message("deploy"), false)).status).toBe(401);
 		expect(await (await postSlack(message("please deploy"))).json()).toMatchObject({ fired: 1 });
 		await postSlack(message("please deploy"), true, { "x-slack-retry-num": "1", "x-slack-retry-reason": "http_timeout" });
@@ -192,6 +198,43 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		await expect.poll(async () => (await seenBy()).some((text) => text.includes("message by asha in #deploys") && text.includes("shipping 2.4 now")), { timeout: 20_000 }).toBe(true);
 	}, 60_000);
 
+	it("fires on a private channel or a direct message only for an account that may read it, once for each post", async () => {
+		const { composition } = harness.processes[0]!;
+		const watcher = async (name: string, owner: string) => {
+			const made = await accountWithBot(front, name);
+			await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('T8', $1, $2)", [made.accountId, owner]);
+			await accountCredentials(scopedDatabase(composition.database.pool), composition.kek, made.accountId).modify("slack:T8", async () => ({ type: "api_key", key: SLACK_TOKEN }));
+			const routine = await create(made.client, made.bot.id, { name: "Watch all", prompt: "Watch Slack.", triggers: [{ kind: "slack", match: "any" }] });
+			await create(made.client, made.bot.id, { name: "Watch eyes", prompt: "Watch reactions.", triggers: [{ kind: "slack", match: "reaction", emoji: "eyes" }] });
+			return { ...made, titles: async () => (await runsOf(made.client, routine.id)).map((run) => run.title) };
+		};
+		const outsider = await watcher("Outsider", "U-OUT");
+		const member = await watcher("Member", "U-IN");
+		const linker = await watcher("Linker", "U-LINK");
+		await harness.database.query("INSERT INTO channel_links (channel, external_chat, account_id, bot_id, mode, created_at) VALUES ('slack', 'T8:CHR', $1, $2, 'mentions', 0)", [linker.accountId, linker.bot.id]);
+		const post = async (event: Record<string, unknown>) =>
+			((await (await postSlack({ type: "event_callback", team_id: "T8", event_id: crypto.randomUUID(), event })).json()) as { fired: number }).fired;
+		const inPrivate = { channel: "CHR", user: "U-ELSE", text: "<@UAPP> a complaint", ts: "17.1" };
+		expect(await post({ type: "message", channel_type: "group", ...inPrivate })).toBe(2);
+		const scans = (channel: string) => slackAsked.filter((asked) => asked === `/conversations.members ${channel}`).length;
+		expect(scans("CHR")).toBe(4);
+		expect(await post({ type: "app_mention", ...inPrivate })).toBe(0);
+		expect(await post({ type: "app_mention", ...inPrivate, ts: "17.2" })).toBe(2);
+		expect(await outsider.titles()).toEqual([]);
+		expect(await member.titles()).toEqual(["Slack mention in #hr-cases", "Slack message in #hr-cases"]);
+		expect(await linker.titles()).toHaveLength(2);
+		expect(await post({ type: "message", channel_type: "im", channel: "D1", user: "U-OUT", text: "hello", ts: "18.1" })).toBe(1);
+		expect(await outsider.titles()).toEqual(["Slack message in D1"]);
+		expect(await post({ type: "message", channel_type: "channel", channel: "C7", user: "U7", text: "to all", ts: "19.1" })).toBe(3);
+		const eyes = (user: string, channel?: string) => post({ type: "reaction_added", user, reaction: "eyes", item: { channel } });
+		expect([await eyes("U7", "CHR"), await eyes("U7", "C7"), await eyes("U-OUT", "CHR"), await eyes("U-OUT", "CUNREADABLE"), await eyes("U-OUT")]).toEqual([2, 3, 3, 1, 1]);
+		expect(scans("CHR")).toBe(4);
+		const plans = { type: "message", channel: "CPLANS", user: "U7" };
+		expect(await post({ ...plans, channel_type: "channel", text: "public", ts: "20.1" })).toBe(3);
+		expect(await post({ ...plans, channel_type: "group", text: "now private", ts: "20.2" })).toBe(0);
+		expect(scans("CPLANS"), "Slack did not answer, so nothing is kept: once per account, not per routine").toBe(3);
+	}, 60_000);
+
 	it("never fires on the app's own Slack posts, and treats other bots' posts as the routine says", async () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Listener");
 		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('T2', $1, 'U1')", [accountId]);
@@ -201,9 +244,10 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		const including = await make("Include bots", "include");
 		const acting = await make("Act on bots", "act");
 		const post = (event: Record<string, unknown>) =>
-			postSlack({ type: "event_callback", team_id: "T2", authorizations: [{ user_id: "UAPP" }], event: { type: "message", channel: "C9", ...event } });
+			postSlack({ type: "event_callback", team_id: "T2", api_app_id: "AAPP", authorizations: [{ user_id: "UAPP" }], event: { type: "message", channel_type: "channel", channel: "C9", ...event } });
 		const counts = async () => Promise.all([ignoring, including, acting].map(async (routine) => (await runsOf(client, routine.id)).length));
 		await post({ user: "UAPP", bot_id: "BAPP", text: "Done: deployed." });
+		await post({ subtype: "bot_message", bot_id: "BAPP", username: "Listener", bot_profile: { app_id: "AAPP" }, text: "Done, under its own name." });
 		expect(await counts()).toEqual([0, 0, 0]);
 		await post({ subtype: "bot_message", bot_id: "BSENTRY", username: "Sentry", text: "Error rate up 40%" });
 		expect(await counts()).toEqual([0, 0, 1]);

@@ -132,7 +132,7 @@ export function Channels() {
 							title={data.slackInstalled ? "Installed" : "Not installed"}
 							hint={
 								data.slackInstalled
-									? "Reinstall to add another workspace, or once to have each bot answer under its own name."
+									? "Reinstall to add another workspace, or once if your bots can't open files, hear private channels or answer under their own names."
 									: undefined
 							}
 							control={
