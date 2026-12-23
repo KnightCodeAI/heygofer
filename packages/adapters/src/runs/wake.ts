@@ -129,6 +129,7 @@ export interface InputHooks {
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
 	stopped?(bot: RunningBot): Promise<void>;
+	taken?(bot: RunningBot): Promise<void>;
 }
 
 const taking = new WeakMap<RunningBot["harness"], Promise<unknown>>();
@@ -190,6 +191,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		taken++;
 		await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
 	}
+	await hooks?.taken?.(bot);
 	return taken;
 }
 

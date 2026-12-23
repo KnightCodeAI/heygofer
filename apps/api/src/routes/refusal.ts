@@ -1,4 +1,5 @@
 import { neverConnected } from "@heygofer/core/web";
+import { Unreadable } from "@heygofer/core/vault";
 import { DatabaseUnavailable } from "@heygofer/db";
 import { HttpError } from "./index.ts";
 
@@ -10,7 +11,7 @@ const chainOf = (error: unknown): { code?: unknown; severity?: unknown; name?: u
 
 const NETWORK = /^(E(CONN\w*|HOSTUNREACH|NETUNREACH|AI_AGAIN|NOTFOUND|PIPE|TIMEDOUT)|UND_ERR_\w+)$/;
 
-const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOMException];
+const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOMException, Unreadable];
 
 export function refusal(error: unknown, code: string, status = 400): unknown {
 	if (error instanceof HttpError) return error;
