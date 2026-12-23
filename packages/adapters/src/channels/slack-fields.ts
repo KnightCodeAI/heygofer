@@ -15,11 +15,13 @@ export async function slackFields(
 		owner: (await slackInstaller(sql, team, accountId))?.ownerUserId,
 		linked: (await linkFor(sql, "slack", direct ? `${team}:${user}` : `${team}:${channel}`))?.accountId === accountId,
 	}));
-	const isPublic = async () => (channelType ? channelType === "channel" : !!chat && slack.isPublic(accountId, chat));
 	const heard =
 		linked ||
 		(owner !== undefined && owner === user && !fields.fromBot) ||
-		(!direct && ((await isPublic()) || (!!owner && !!chat && (await slack.isMember(accountId, chat, owner)))));
+		(!direct &&
+			!!chat &&
+			((channelType ? channelType === "channel" : await slack.isPublic(accountId, chat)) ||
+				(!!owner && (await slack.isMember(accountId, chat, owner)))));
 	if (!heard) return { hidden: "1" };
 	return {
 		owner,

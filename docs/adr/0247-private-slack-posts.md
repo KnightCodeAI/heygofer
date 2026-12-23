@@ -26,7 +26,12 @@ looked up with the account's own token. What cannot be looked up counts as priva
 ## Consequences
 
 An install without `groups:read` cannot look a private channel up, so someone else's mention or reaction there starts no
-routine until the app is installed again or the channel is linked. What Slack answered about a channel's kind, or that a
-person is in it, is kept for ten minutes. So a person who leaves a channel, and a mention or reaction in a channel that
-was just made private, can still start a routine for that long. A mention in a public channel is missed when Slack does
-not answer the lookup.
+routine until the app is installed again or the channel is linked. On any install the same goes for someone else's
+mention or reaction in a group message, someone else's reaction on a file, and a channel with more than 20,000 members.
+A mention or reaction is missed when Slack does not answer the lookup.
+
+Slack limits these lookups for the whole workspace, so each account asks once per event, and answers are kept: that a
+person is in a channel for ten minutes, that they are not, and the channel's kind, for one. So someone who left a
+channel can still start a routine for ten minutes. For a minute after a channel is made private, a mention or reaction
+there can reach other accounts' routines, a post that mentions the app included; for a minute after it is made public,
+or after the person joined, one can be missed.

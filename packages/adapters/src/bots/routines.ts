@@ -388,6 +388,12 @@ export async function dispatchEvent(
 	let why: string | undefined;
 	const failures: unknown[] = [];
 	const lost: EventLost[] = [];
+	const extras = new Map<string, Promise<Record<string, string | undefined>>>();
+	const extraFor = (accountId: string) => {
+		const extra = extras.get(accountId) ?? perAccount?.(accountId) ?? Promise.resolve({});
+		extras.set(accountId, extra);
+		return extra;
+	};
 	for (const route of routes) {
 		try {
 			if (
@@ -395,8 +401,7 @@ export async function dispatchEvent(
 				!(await holdsInstallation(config.database, route.accountId, event.fields.installation))
 			)
 				continue;
-			const extra = perAccount ? await perAccount(route.accountId) : {};
-			const fields = { ...event.fields, ...extra };
+			const fields = { ...event.fields, ...(await extraFor(route.accountId)) };
 			const result = await routineEvent(config, route.accountId, route.routineId, { ...event, fields });
 			answered++;
 			if (result.ran) fired++;

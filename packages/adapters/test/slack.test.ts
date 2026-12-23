@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type ChannelFilesConfig, receiveChannelFiles } from "../src/bots/channel-files.ts";
-import { SCOPES, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
+import { SCOPES, SLACK_BRIEF_TTL_MS, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
 
 let server: Server | undefined;
 const addressOf = (one: Server) => `http://127.0.0.1:${(one.address() as { port: number }).port}`;
@@ -100,6 +100,41 @@ describe("a Slack lookup that fails", () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(token).toHaveBeenCalledTimes(2);
 		expect(unhandled).not.toHaveBeenCalled();
+	});
+});
+
+describe("who can read a Slack channel", () => {
+	it("counts a channel as public only when Slack says so, and keeps a no and the kind for a minute", async () => {
+		const channel: { is_private?: boolean } = {};
+		let members = ["U-ELSE"];
+		const asked: string[] = [];
+		const answer = (async (input: string) => {
+			const { pathname } = new URL(input);
+			asked.push(pathname.split("/").at(-1)!);
+			return Response.json(pathname.endsWith("info") ? { ok: true, channel } : { ok: true, members });
+		}) as typeof fetch;
+		vi.stubGlobal("fetch", answer);
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+		onTestFinished(() => {
+			vi.unstubAllGlobals();
+			clock.mockRestore();
+		});
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token: async () => "xoxb" });
+		expect(await app.isPublic("a", "T1:C1")).toBe(false);
+		channel.is_private = false;
+		expect(await app.isPublic("a", "T1:C1")).toBe(true);
+		const isMember = () => app.isMember("a", "T1:C1", "U-IN");
+		expect([await isMember(), await isMember()]).toEqual([false, false]);
+		channel.is_private = true;
+		members = ["U-IN"];
+		expect([await app.isPublic("a", "T1:C1"), await isMember()]).toEqual([true, false]);
+		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS);
+		expect([await app.isPublic("a", "T1:C1"), await isMember()]).toEqual([false, true]);
+		members = [];
+		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS + SLACK_NAME_TTL_MS - 1);
+		expect(await isMember()).toBe(true);
+		expect(asked.filter((path) => path === "conversations.members")).toHaveLength(2);
 	});
 });
 

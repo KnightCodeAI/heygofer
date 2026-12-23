@@ -23,6 +23,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 	let harness: ApiHarness;
 	let composio: Awaited<ReturnType<typeof startComposio>>;
 	let slackApi: Server;
+	const slackAsked: string[] = [];
 	const slackCodes = new Map<string, { name: string; user: string }>();
 	let front = "";
 	let other = "";
@@ -39,6 +40,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 				if (!install || !slackCodes.delete(code)) return answer({ ok: false, error: "invalid_code" });
 				return answer({ ok: true, access_token: SLACK_TOKEN, team: { id: "T-INSTALL", name: install.name }, authed_user: { id: install.user } });
 			}
+			slackAsked.push(`${url.pathname} ${url.searchParams.get("channel")}`);
 			if (request.headers.authorization !== `Bearer ${SLACK_TOKEN}`) return answer({ ok: false, error: "invalid_auth" });
 			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "C7") return answer({ ok: true, channel: { name: "deploys", is_private: false } });
 			if (url.pathname === "/conversations.info" && url.searchParams.get("channel") === "CPLANS") return answer({ ok: true, channel: { name: "plans", is_private: false } });
@@ -214,6 +216,8 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 			((await (await postSlack({ type: "event_callback", team_id: "T8", event_id: crypto.randomUUID(), event })).json()) as { fired: number }).fired;
 		const inPrivate = { channel: "CHR", user: "U-ELSE", text: "<@UAPP> a complaint", ts: "17.1" };
 		expect(await post({ type: "message", channel_type: "group", ...inPrivate })).toBe(2);
+		const scans = (channel: string) => slackAsked.filter((asked) => asked === `/conversations.members ${channel}`).length;
+		expect(scans("CHR")).toBe(4);
 		expect(await post({ type: "app_mention", ...inPrivate })).toBe(0);
 		expect(await post({ type: "app_mention", ...inPrivate, ts: "17.2" })).toBe(2);
 		expect(await outsider.titles()).toEqual([]);
@@ -224,9 +228,11 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await post({ type: "message", channel_type: "channel", channel: "C7", user: "U7", text: "to all", ts: "19.1" })).toBe(3);
 		const eyes = (user: string, channel?: string) => post({ type: "reaction_added", user, reaction: "eyes", item: { channel } });
 		expect([await eyes("U7", "CHR"), await eyes("U7", "C7"), await eyes("U-OUT", "CHR"), await eyes("U-OUT", "CUNREADABLE"), await eyes("U-OUT")]).toEqual([2, 3, 3, 1, 1]);
+		expect(scans("CHR")).toBe(4);
 		const plans = { type: "message", channel: "CPLANS", user: "U7" };
 		expect(await post({ ...plans, channel_type: "channel", text: "public", ts: "20.1" })).toBe(3);
 		expect(await post({ ...plans, channel_type: "group", text: "now private", ts: "20.2" })).toBe(0);
+		expect(scans("CPLANS"), "Slack did not answer, so nothing is kept: once per account, not per routine").toBe(3);
 	}, 60_000);
 
 	it("never fires on the app's own Slack posts, and treats other bots' posts as the routine says", async () => {
