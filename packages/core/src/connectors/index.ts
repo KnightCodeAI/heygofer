@@ -27,7 +27,8 @@ export {
 	readPanelToken,
 	sandboxOrigin,
 } from "./mcp-apps.ts";
-export { cleanSchema, describeFailure, McpServers, type ServerTool } from "./mcp-servers.ts";
+export { describeFailure, failedOnOurSide, logOurFailure, toldFailure } from "./mcp-failures.ts";
+export { cleanSchema, McpServers, type ServerTool } from "./mcp-servers.ts";
 export { mcpServerTools, toolName } from "./mcp-tools.ts";
 export {
 	connectorGate,

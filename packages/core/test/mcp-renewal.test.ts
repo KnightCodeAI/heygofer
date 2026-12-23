@@ -1,6 +1,6 @@
 import type { McpOAuthState } from "@knightcode/mcp/oauth";
 import { expect, it } from "vitest";
-import { RotationSafeProvider } from "../src/connectors/mcp-servers.ts";
+import { RotationSafeProvider } from "../src/connectors/mcp-renewals.ts";
 
 function provider(state: { value: McpOAuthState }) {
 	return new RotationSafeProvider({
@@ -20,6 +20,16 @@ it("keeps tokens another renewal saved after this one read the old refresh token
 	const late = provider(state);
 	expect((await late.tokens())?.refresh_token).toBe("r1");
 	state.value = { serverUrl: SERVER, tokens: tokens("r2") };
+	await late.invalidateCredentials("tokens");
+	expect(state.value.tokens?.refresh_token).toBe("r2");
+});
+
+it("keeps tokens another renewal saved when another request read them while this one waited", async () => {
+	const state = { value: { serverUrl: SERVER, tokens: tokens("r1") } as McpOAuthState };
+	const late = provider(state);
+	await late.tokens();
+	state.value = { serverUrl: SERVER, tokens: tokens("r2") };
+	expect(await late.accessToken()).toBe("a-r2");
 	await late.invalidateCredentials("tokens");
 	expect(state.value.tokens?.refresh_token).toBe("r2");
 });

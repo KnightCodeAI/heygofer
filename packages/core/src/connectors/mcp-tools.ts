@@ -1,6 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
+import { toldFailure } from "./mcp-failures.ts";
 import { gateMessage, type GateResult, gateResult } from "../actions/action-tools.ts";
 import { cleanSchema, type ServerTool } from "./mcp-servers.ts";
 
@@ -74,7 +75,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							const response = deps.takeResult(result.actionId);
 							return response === undefined ? text(gateMessage(result).text, true) : text(response);
 						} catch (error) {
-							return text(error instanceof Error ? error.message : String(error), true);
+							return text(toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error), true);
 						}
 					},
 				}) as ToolRegistration,
