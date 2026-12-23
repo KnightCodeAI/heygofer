@@ -155,11 +155,13 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		await expect.poll(() => left.closes.length).toBe(1);
 		release();
 		await expect.poll(() => handled).toEqual(["submit", "stop"]);
+		expect(left.received.filter((text) => text.includes("error"))).toEqual([]);
 		await expect.poll(() => hub.topics()).toEqual([]);
 
 		const out = await behindASlowOne("good-out");
 		ended.add("good-out");
 		await expect.poll(() => out.closes).toEqual([4401]);
+		expect(out.received.slice(1).map((text) => JSON.parse(text))).toEqual([{ type: "error", code: "failed", message: "the request failed" }]);
 		release();
 		await expect.poll(() => handled).toEqual(["submit"]);
 		await new Promise((resolve) => setTimeout(resolve, 100));
