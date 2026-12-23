@@ -8,7 +8,8 @@ release at github.com/KnightCodeAI/heygofer/releases.
   computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). Commands run with your full
   access; there is no sandbox. The app asks before the first command and the
-  first look at the screen in each session.
+  first look at the screen in each session, and again for a routine that runs
+  beside your chat.
 - Apps bots stay out of: bots stop before acting in these and ask you to do
   that step. Terminals, system settings, password managers and the app itself
   are always on the list.
@@ -19,5 +20,8 @@ release at github.com/KnightCodeAI/heygofer/releases.
 - Subscription sign-ins that open only on your own computer.
 - On Windows the app updates itself: it downloads a new version in the
   background and offers to restart (Account > Check for Updates… checks now).
-- A server of your own: Account > Change server… takes its address, then the
-  app restarts on it and you sign in there.
+- Sign out with Account > Sign out, or Settings > General. That ends the
+  session on the server and turns off "Let bots use this computer".
+- A server of your own: Account > Change server… takes its address and signs
+  you out of the one you leave, then the app restarts on the new one and you
+  sign in there.

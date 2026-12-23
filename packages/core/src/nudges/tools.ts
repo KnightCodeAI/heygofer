@@ -1,5 +1,6 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { int, map, obj, oneOf, opt, str, unknown } from "@knightcode/schema";
+import { toldFailure } from "../connectors/index.ts";
 import type { NudgeEngine } from "./engine.ts";
 
 const text = (value: string, isError = false) => ({
@@ -7,7 +8,7 @@ const text = (value: string, isError = false) => ({
 	...(isError ? { isError } : {}),
 });
 const json = (value: unknown) => text(JSON.stringify(value));
-const failed = (error: unknown) => text(error instanceof Error ? error.message : String(error), true);
+const failed = (error: unknown) => text(toldFailure("a preparation tool", error), true);
 
 export interface ObserverToolDeps {
 	engine: NudgeEngine;

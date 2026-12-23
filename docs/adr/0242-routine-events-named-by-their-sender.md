@@ -19,8 +19,9 @@ always posts `{}`, or the same words in Slack a day later.
 - A retry adds how many failures came before it, and its own time: the count starts again whenever another run of the
   routine ends well or is stopped, so the count alone can repeat. A retry runs once because the pass that starts it
   takes the stored retry in the same transaction.
-- An event is named by the id its sender gives it: Slack's `event_id`, an app event's `webhook-id`, an email's
-  `Message-ID`, a webhook's delivery header. The same id again admits nothing.
+- An event is named by the id its sender gives it: a Slack post's channel and time, a Slack reaction's `event_id`, an
+  app event's `webhook-id`, an email's `Message-ID`, a webhook's delivery header. The same id again admits nothing.
+  Slack sends a post that mentions the app as two events with two ids, so `event_id` would run a routine twice.
 - A GitHub event is named by a digest of its signed body. GitHub's delivery id is a header it does not sign, so whoever
   holds one signed body could send it again under a new id. A redelivery has the same body. The digest is kept per
   routine, so a captured body can still run once on a routine that never stored it, and two events whose bodies match

@@ -6,7 +6,7 @@ import type {
 	ChannelSender,
 	SlackChoice,
 } from "@heygofer/core/channels";
-import { bareEmoji, speakerLine, splitMarkdown, toSlackMrkdwn } from "@heygofer/core/channels";
+import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, toSlackMrkdwn } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
 
 export interface SlackConfig {
@@ -22,10 +22,12 @@ export interface SlackConfig {
 }
 
 export const SCOPES =
-	"app_mentions:read,channels:history,channels:read,chat:write,chat:write.customize,files:write,im:history,im:write,reactions:read,reactions:write,users:read";
+	"app_mentions:read,channels:history,channels:read,chat:write,chat:write.customize,files:read,files:write,groups:history,groups:read,im:history,im:write,reactions:read,reactions:write,users:read";
 const STATE_TTL_MS = 10 * 60_000;
 export const SLACK_NAME_TTL_MS = 10 * 60_000;
+export const SLACK_BRIEF_TTL_MS = 60_000;
 const SLACK_NAMES_HELD = 5_000;
+const MEMBER_PAGES_MAX = 20;
 
 export type SlackInstall =
 	| {
@@ -59,9 +61,11 @@ export function slack(config: SlackConfig) {
 	const api = config.apiUrl ?? "https://slack.com/api";
 	const callbackUrl = `${config.appOrigin}/auth/slack/callback`;
 
-	const read = async (accountId: string, team: string | undefined, path: string): Promise<unknown> => {
+	const reader = async (accountId: string, team: string | undefined) => {
 		const token = team ? await config.token(accountId, team) : undefined;
-		if (!token) return undefined;
+		return token ? (path: string) => read(token, path) : undefined;
+	};
+	const read = async (token: string, path: string): Promise<unknown> => {
 		const response = await fetch(`${api}/${path}`, { headers: { authorization: `Bearer ${token}` } }).catch(
 			() => undefined,
 		);
@@ -69,19 +73,35 @@ export function slack(config: SlackConfig) {
 		return body?.ok ? body : undefined;
 	};
 
-	const names = new Map<string, { until: number; name: Promise<string | undefined> }>();
-	const named = (key: string, look: () => Promise<string | undefined>): Promise<string | undefined> => {
+	const answers = new Map<string, { until: number; answer: Promise<unknown> }>();
+	const kept = <T>(
+		key: string,
+		look: () => Promise<T | undefined>,
+		keepFor: (found: T) => number = () => SLACK_NAME_TTL_MS,
+	): Promise<T | undefined> => {
 		const now = Date.now();
-		const held = names.get(key);
-		if (held && held.until > now) return held.name;
-		if (names.size >= SLACK_NAMES_HELD) for (const [old, entry] of names) if (entry.until <= now) names.delete(old);
-		if (names.size >= SLACK_NAMES_HELD) names.clear();
-		const name = look();
-		names.set(key, { until: now + SLACK_NAME_TTL_MS, name });
-		void name.then((found) => {
-			if (found === undefined && names.get(key)?.name === name) names.delete(key);
-		});
-		return name;
+		const held = answers.get(key);
+		if (held && held.until > now) return held.answer as Promise<T | undefined>;
+		if (answers.size >= SLACK_NAMES_HELD)
+			for (const [old, entry] of answers) if (entry.until <= now) answers.delete(old);
+		if (answers.size >= SLACK_NAMES_HELD) answers.clear();
+		const answer = look();
+		const entry = { until: now + SLACK_NAME_TTL_MS, answer };
+		answers.set(key, entry);
+		const forget = () => void (answers.get(key) === entry && answers.delete(key));
+		answer.then((found) => {
+			if (found === undefined) forget();
+			else entry.until = now + keepFor(found);
+		}, forget);
+		return answer;
+	};
+	const conversation = async (accountId: string, externalChat: string) => {
+		const [team, channel] = externalChat.split(":");
+		if (!channel) return undefined;
+		const ask = await reader(accountId, team);
+		const body = (await ask?.(`conversations.info?channel=${encodeURIComponent(channel)}`)) as
+			{ channel?: { name?: string; is_private?: boolean } } | undefined;
+		return body?.channel;
 	};
 
 	const deliver = async (
@@ -191,20 +211,43 @@ export function slack(config: SlackConfig) {
 				signal: AbortSignal.timeout(60_000),
 			});
 			if (!response.ok) throw new Error(`Slack answered ${response.status}`);
+			const page = response.headers.get("content-type")?.startsWith("text/html");
+			if (page && response.redirected && new URL(response.url).origin !== new URL(url).origin)
+				throw new FileWithheld(
+					"Slack sent its sign-in page in place of the file. If the app was installed before it could open files, the owner can choose Reinstall under Slack in HeyGofer, Settings, Chat apps; then the file can be sent again",
+				);
 			return new Uint8Array(await response.arrayBuffer());
 		},
 		async channelName(accountId: string, externalChat: string): Promise<string | undefined> {
-			const [team, channel] = externalChat.split(":");
-			if (!team || !channel) return undefined;
-			return named(`${accountId}:${team}:channel:${channel}`, async () => {
-				const body = (await read(accountId, team, `conversations.info?channel=${encodeURIComponent(channel)}`)) as
-					{ channel?: { name?: string } } | undefined;
-				return body?.channel?.name;
-			});
+			return kept(`${accountId}:${externalChat}:name`, async () => (await conversation(accountId, externalChat))?.name);
+		},
+		async isPublic(accountId: string, externalChat: string): Promise<boolean> {
+			const look = async () => (await conversation(accountId, externalChat))?.is_private;
+			return (await kept(`${accountId}:${externalChat}:private`, look, () => SLACK_BRIEF_TTL_MS)) === false;
+		},
+		async isMember(accountId: string, externalChat: string, user: string): Promise<boolean> {
+			const [team, channel = ""] = externalChat.split(":");
+			const look = async () => {
+				const ask = await reader(accountId, team);
+				let cursor = "";
+				for (let page = 0; page < MEMBER_PAGES_MAX; page++) {
+					const query = new URLSearchParams({ channel, limit: "1000", ...(cursor ? { cursor } : {}) });
+					const body = (await ask?.(`conversations.members?${query}`)) as
+						{ members?: string[]; response_metadata?: { next_cursor?: string } } | undefined;
+					if (!body) return undefined;
+					if (body.members?.includes(user)) return true;
+					cursor = body.response_metadata?.next_cursor ?? "";
+					if (!cursor) break;
+				}
+				return false;
+			};
+			const keepFor = (member: boolean) => (member ? SLACK_NAME_TTL_MS : SLACK_BRIEF_TTL_MS);
+			return (await kept(`${accountId}:${externalChat}:member:${user}`, look, keepFor)) ?? false;
 		},
 		async userName(accountId: string, team: string, user: string): Promise<string | undefined> {
-			return named(`${accountId}:${team}:user:${user}`, async () => {
-				const body = (await read(accountId, team, `users.info?user=${encodeURIComponent(user)}`)) as
+			return kept(`${accountId}:${team}:user:${user}`, async () => {
+				const ask = await reader(accountId, team);
+				const body = (await ask?.(`users.info?user=${encodeURIComponent(user)}`)) as
 					{ user?: { real_name?: string; profile?: { display_name?: string } } } | undefined;
 				return body?.user?.profile?.display_name || body?.user?.real_name || undefined;
 			});

@@ -110,8 +110,8 @@ export function slackDirectMessages(raw: string, download?: SlackDownload): Inbo
 export function slackChannelMessages(raw: string, download?: SlackDownload): InboundMessage[] {
 	const body = JSON.parse(raw) as SlackEventBody;
 	const event = body.event;
-	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message" || event.channel_type !== "channel")
-		return [];
+	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message") return [];
+	if (event.channel_type !== "channel" && event.channel_type !== "group") return [];
 	if ((event.subtype && event.subtype !== "bot_message" && event.subtype !== "file_share") || !event.channel) return [];
 	const { files, shared } = slackContent(event, body.team_id, download);
 	if (!event.text && !files.length && !shared?.length) return [];

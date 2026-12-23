@@ -27,6 +27,7 @@ export {
 	type ChannelOutbound,
 	type ChannelSender,
 	type ChannelSenders,
+	FileWithheld,
 	type InboundAttachment,
 	type InboundMessage,
 	notSetUp,

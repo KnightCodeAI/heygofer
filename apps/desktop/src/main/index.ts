@@ -75,7 +75,7 @@ const bots = new DesktopBots({
 
 const computerLink = bots.computerLink({
 	home: app.getPath("home"),
-	confirm: async (message) =>
+	confirm: async (message, signal) =>
 		(
 			await dialog.showMessageBox({
 				type: "warning",
@@ -84,9 +84,10 @@ const computerLink = bots.computerLink({
 				cancelId: 1,
 				message: "Let bots use this computer?",
 				detail: message,
+				signal,
 			})
 		).response === 0,
-	ask: async ({ botId, command }) => {
+	ask: async ({ botId, command }, signal) => {
 		const { response } = await dialog.showMessageBox({
 			type: "question",
 			buttons: ["Allow", "Allow on this computer", "Deny"],
@@ -94,10 +95,11 @@ const computerLink = bots.computerLink({
 			cancelId: 2,
 			message: "A bot wants to run a command on this computer",
 			detail: `${botId}:\n\n${command}`,
+			signal,
 		});
 		return response === 0 ? "allow" : response === 1 ? "allow-on-this-computer" : "deny";
 	},
-	screen: electronScreen(async ({ botId }) => {
+	screen: electronScreen(async ({ botId }, signal) => {
 		const { response } = await dialog.showMessageBox({
 			type: "question",
 			buttons: ["Allow", "Allow on this computer", "Deny"],
@@ -107,13 +109,17 @@ const computerLink = bots.computerLink({
 			detail: `${botId}:
 
 It sees your main display and can click and type there. It stops before acting in terminals, system settings and security prompts, password managers, crypto wallets, this app and the apps you keep bots out of; in browsers and code editors it only looks and scrolls.`,
+			signal,
 		});
 		return response === 0 ? "allow" : response === 1 ? "allow-on-this-computer" : "deny";
 	}),
 });
 
 function openLink(url: string): void {
-	if (isBotsSignInLink(url)) void bots.complete(url);
+	if (isBotsSignInLink(url))
+		void bots.complete(url).then((signedIn) => {
+			if (signedIn) window?.webContents.reload();
+		});
 	if (window) {
 		if (window.isMinimized()) window.restore();
 		window.focus();

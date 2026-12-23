@@ -5,18 +5,22 @@ type SlackBody = {
 	type: string;
 	team_id?: string;
 	event_id?: string;
+	api_app_id?: string;
 	authorizations?: { user_id?: string }[];
 	event?: {
 		type: string;
 		text?: string;
 		channel?: string;
+		channel_type?: string;
+		ts?: string;
 		user?: string;
 		reaction?: string;
 		item?: { channel?: string };
 		bot_id?: string;
 		subtype?: string;
 		username?: string;
-		bot_profile?: { name?: string };
+		app_id?: string;
+		bot_profile?: { name?: string; app_id?: string };
 	};
 };
 
@@ -46,24 +50,29 @@ export function slackEvent(raw: string): TriggerEvent | undefined {
 	if (!kind) return undefined;
 	const ownUsers = new Set((body.authorizations ?? []).map((authorization) => authorization.user_id).filter(Boolean));
 	if (event.user && ownUsers.has(event.user)) return undefined;
+	const app = event.app_id ?? event.bot_profile?.app_id;
+	if (app && app === body.api_app_id) return undefined;
 	// Edits, joins and the like are not messages; a bot's post is (subtype bot_message, or a bot_id).
 	if (event.subtype && event.subtype !== "bot_message") return undefined;
 	const fromBot = !!event.bot_id || event.subtype === "bot_message";
 	const author = `the bot ${event.bot_profile?.name ?? event.username ?? event.bot_id ?? "unknown"}`;
+	const delivery = kind !== "reaction" && event.ts ? `${channel}:${event.ts}` : body.event_id;
 	const fields = {
 		type: kind,
 		channel,
+		...(event.channel_type ? { channelType: event.channel_type } : {}),
 		user: event.user,
 		text: event.text,
 		reaction: event.reaction,
-		...(body.event_id ? { delivery: body.event_id } : {}),
+		...(delivery ? { delivery } : {}),
 		...(fromBot ? { fromBot: "1", author } : {}),
 	};
 	return { kind: "slack", routeKey: body.team_id, ...slackDescribe(fields), fields };
 }
 
 export const slackMatches: TriggerMatch<"slack"> = (trigger: Extract<Trigger, { kind: "slack" }>, event) => {
-	const { type, channel, channelName, text, reaction, user, owner, fromBot } = event.fields;
+	const { type, channel, channelName, text, reaction, user, owner, fromBot, hidden } = event.fields;
+	if (hidden) return false;
 	const wanted = trigger.channel?.trim().replace(/^#/, "").toLowerCase();
 	if (wanted && wanted !== channel?.toLowerCase() && wanted !== channelName?.toLowerCase()) return false;
 	if (fromBot && (trigger.bots ?? "ignore") === "ignore") return false;

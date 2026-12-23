@@ -28,6 +28,8 @@ export interface InboundAttachment {
 	load(accountId: string): Promise<Uint8Array>;
 }
 
+export class FileWithheld extends Error {}
+
 export interface ChannelLink {
 	channel: ChannelId;
 	externalChat: string;

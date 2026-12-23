@@ -1,5 +1,4 @@
 import { desktopCapturer, dialog, screen, shell, systemPreferences } from "electron";
-import type { ExecAnswer } from "../computer-link.ts";
 import { linuxDriver } from "./linux.ts";
 import { macosDriver } from "./macos.ts";
 import type { Os, ScreenDeps } from "./screen.ts";
@@ -7,7 +6,7 @@ import { windowsDriver } from "./windows.ts";
 
 const SETTINGS = "x-apple.systempreferences:com.apple.preference.security";
 
-export function electronScreen(ask: (input: { botId: string }) => Promise<ExecAnswer>): ScreenDeps {
+export function electronScreen(ask: ScreenDeps["ask"]): ScreenDeps {
 	const os: Os = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
 	const explained = new Set<string>();
 	const explain = async (pane: string, title: string, detail: string) => {

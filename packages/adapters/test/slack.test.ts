@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { type ChannelFilesConfig, receiveChannelFiles } from "../src/bots/channel-files.ts";
+import { SCOPES, SLACK_BRIEF_TTL_MS, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
 
 let server: Server | undefined;
+const addressOf = (one: Server) => `http://127.0.0.1:${(one.address() as { port: number }).port}`;
 afterEach(async () => {
 	vi.restoreAllMocks();
 	await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
@@ -82,5 +85,97 @@ describe("Slack channel and user names", () => {
 		expect(asked).toHaveLength(2);
 		expect(await app.channelName("acct", "T1")).toBeUndefined();
 		expect(asked).toHaveLength(2);
+	});
+});
+
+describe("a Slack lookup that fails", () => {
+	it("tells its caller, is not kept, and leaves no unhandled rejection", async () => {
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		onTestFinished(() => void process.off("unhandledRejection", unhandled));
+		const token = vi.fn(() => Promise.reject(new Error("the database did not answer")));
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token });
+		for (let time = 0; time < 2; time++)
+			await expect(app.isPublic("a", "T1:C1")).rejects.toThrow("the database did not answer");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(token).toHaveBeenCalledTimes(2);
+		expect(unhandled).not.toHaveBeenCalled();
+	});
+});
+
+describe("who can read a Slack channel", () => {
+	it("counts a channel as public only when Slack says so, and keeps a no and the kind for a minute", async () => {
+		const channel: { is_private?: boolean } = {};
+		let members = ["U-ELSE"];
+		const asked: string[] = [];
+		const answer = (async (input: string) => {
+			const { pathname } = new URL(input);
+			asked.push(pathname.split("/").at(-1)!);
+			return Response.json(pathname.endsWith("info") ? { ok: true, channel } : { ok: true, members });
+		}) as typeof fetch;
+		vi.stubGlobal("fetch", answer);
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+		onTestFinished(() => {
+			vi.unstubAllGlobals();
+			clock.mockRestore();
+		});
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token: async () => "xoxb" });
+		expect(await app.isPublic("a", "T1:C1")).toBe(false);
+		channel.is_private = false;
+		expect(await app.isPublic("a", "T1:C1")).toBe(true);
+		const isMember = () => app.isMember("a", "T1:C1", "U-IN");
+		expect([await isMember(), await isMember()]).toEqual([false, false]);
+		channel.is_private = true;
+		members = ["U-IN"];
+		expect([await app.isPublic("a", "T1:C1"), await isMember()]).toEqual([true, false]);
+		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS);
+		expect([await app.isPublic("a", "T1:C1"), await isMember()]).toEqual([false, true]);
+		members = [];
+		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS + SLACK_NAME_TTL_MS - 1);
+		expect(await isMember()).toBe(true);
+		expect(asked.filter((path) => path === "conversations.members")).toHaveLength(2);
+	});
+});
+
+describe("files people send on Slack", () => {
+	it("keeps a file, and never the sign-in page Slack sends in its place, saying how to fix it", async () => {
+		const signIn = createServer((_request, response) =>
+			response
+				.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+				.end("<!DOCTYPE html><title>Slack</title>"),
+		);
+		server = createServer((request, response) => {
+			if (request.url!.startsWith("/api/locked/"))
+				return response.writeHead(302, { location: `${addressOf(signIn)}/?redir=x` }).end();
+			const page = request.url === "/api/own.html" || request.url === "/api/canvas";
+			response.writeHead(200, { "content-type": page ? "text/html" : "image/png" }).end(page ? "<h1>Mine</h1>" : "PNG");
+		});
+		for (const one of [signIn, server]) await new Promise<void>((resolve) => one.listen(0, "127.0.0.1", resolve));
+		onTestFinished(() => void signIn.close());
+		const apiUrl = `${addressOf(server)}/api`;
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", apiUrl, token: async () => "xoxb" });
+		const load = (path: string) => () => app.download("a", "T1", `${apiUrl}/${path}`);
+		expect(new TextDecoder().decode(await load("open/plan.png")())).toBe("PNG");
+		for (const mine of ["own.html", "canvas"])
+			expect(new TextDecoder().decode(await load(mine)())).toBe("<h1>Mine</h1>");
+		const { heard, kept } = await receiveChannelFiles({} as ChannelFilesConfig, { accountId: "a", botId: "b" }, [
+			{ name: "plan.png", mime: "image/png", load: load("locked/plan.png") },
+			{ name: "report.html", mime: "text/html", load: load("locked/report.html") },
+		]);
+		expect(kept).toEqual([]);
+		expect(heard).toEqual([
+			expect.stringMatching(
+				/^\(plan\.png could not be fetched\. Slack sent its sign-in page[^]*choose Reinstall under Slack/,
+			),
+			expect.stringMatching(/^\(report\.html could not be fetched\. Slack sent its sign-in page/),
+		]);
+	});
+
+	it("asks for what files and private channels need, and the app's manifest allows it", () => {
+		const manifest = readFileSync(new URL("../../../infra/slack-app.yml", import.meta.url), "utf8");
+		const allowed = [...manifest.matchAll(/^ {6}- ([a-z_.]+:[a-z_.]+)\r?$/gm)].map((match) => match[1]).sort();
+		expect(SCOPES.split(",").sort()).toEqual(allowed);
+		expect(manifest).toMatch(/- message\.groups/);
 	});
 });

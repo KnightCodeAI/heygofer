@@ -62,6 +62,10 @@ describe("files shared with the Slack app", () => {
 			download,
 		);
 		expect(post).toMatchObject({ text: "look", mentioned: true, attachments: [{ name: "a.png" }] });
+		const [inPrivate] = slackChannelMessages(
+			body({ channel_type: "group", channel: "C2", user: "U1", text: "<@UAPP> plan?" }),
+		);
+		expect(inPrivate).toMatchObject({ externalChat: "T1:C2", text: "plan?", mentioned: true });
 		expect(
 			slackDirectMessages(
 				body({
