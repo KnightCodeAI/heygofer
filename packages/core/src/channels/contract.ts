@@ -16,6 +16,7 @@ export interface InboundMessage {
 	title?: string;
 	movedTo?: string;
 	attachments?: InboundAttachment[];
+	acknowledged?(): boolean;
 }
 
 export interface InboundAttachment {

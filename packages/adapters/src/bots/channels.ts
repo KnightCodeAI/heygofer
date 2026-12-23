@@ -24,10 +24,12 @@ import {
 	channelRules,
 	channelTitle,
 	failedReplyText,
+	hearOnce,
 	type InboundMessage,
 	type OutboundAudio,
 	pendingReplies,
 	voiceNotesAnswering,
+	StillHearing,
 	stillLinked,
 	recordChannelReply,
 	replyAdmitted,
@@ -48,11 +50,11 @@ import { isArchived, isPaused, meta, restingText, SettingsStore } from "@heygofe
 import { botWaitingCount } from "@heygofer/core/inbox";
 import { NotesStore, OpenWork } from "@heygofer/core/memory";
 import { usageRows } from "@heygofer/core/billing";
-import type { Database } from "@heygofer/ports";
+import type { Database, Sql } from "@heygofer/ports";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, ownerSpoke, RUN_KEY } from "./actions.ts";
 import { MODEL_FAILURES } from "./backup-models.ts";
@@ -70,6 +72,8 @@ export interface BotChannelsConfig {
 	voiceNotes?: FileStore;
 }
 
+type HeardWith = Pick<BotChannelsConfig, "senders" | "appOrigin" | "approvals" | "questions" | "files">;
+
 export async function channelToBot(
 	pool: pg.Pool,
 	database: Database,
@@ -77,10 +81,56 @@ export async function channelToBot(
 	link: ChannelLink,
 	inbound: InboundMessage,
 	options: { outside: boolean },
-	commands?: Pick<BotChannelsConfig, "senders" | "appOrigin" | "approvals" | "questions" | "files">,
+	commands?: HeardWith,
+): Promise<void> {
+	const requestId = channelRequestId(link, inbound);
+	try {
+		await hearOnce(database, link.accountId, requestId, (heard) =>
+			takeMessage(pool, database, runner, link, inbound, { ...options, requestId, heard }, commands),
+		);
+	} catch (error) {
+		if (commands && inbound.acknowledged?.() && !(error instanceof StillHearing))
+			await askAgain(pool, database, commands, link);
+		throw error;
+	}
+}
+
+async function askAgain(pool: pg.Pool, database: Database, { senders }: HeardWith, link: ChannelLink): Promise<void> {
+	const { accountId, botId } = link;
+	if (link.mode !== "listen")
+		await senders[link.channel]
+			.send(link, { text: "I could not read that message. Please send it again.", purpose: "refused" })
+			.catch((error: unknown) => console.error(`bot ${botId}: asking for a message again`, error));
+	await database
+		.account(accountId, (sql) =>
+			addHostEntry(sql, accountId, botId, {
+				kind: "event",
+				id: `event-${crypto.randomUUID()}`,
+				text: `A message in ${CHANNEL_NAMES[link.channel] ?? link.channel} could not be read, so it got no answer.`,
+				createdAt: Date.now(),
+			}),
+		)
+		.then(() => cardsChanged(pool, botId))
+		.catch((error: unknown) => console.error(`bot ${botId}: a message that was not heard`, error));
+}
+
+interface Hearing {
+	outside: boolean;
+	requestId: string;
+	heard(sql: Sql): Promise<boolean>;
+}
+
+async function takeMessage(
+	pool: pg.Pool,
+	database: Database,
+	runner: BotRunner,
+	link: ChannelLink,
+	inbound: InboundMessage,
+	options: Hearing,
+	commands: HeardWith | undefined,
 ): Promise<void> {
 	const { accountId, botId } = link;
-	const answers = !options.outside && !inbound.forwarded;
+	const answers = !options.outside && !inbound.forwarded && !inbound.shared;
 	const command = commands && answers && inbound.channel !== "email" ? channelCommand(inbound.text) : undefined;
 	if (command) {
 		const text = await answerCommand(pool, database, runner, commands!.appOrigin, link, command);
@@ -156,22 +206,11 @@ export async function channelToBot(
 	if (looping !== "answer") return;
 	if (answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
 		await commands?.questions?.(link, inbound.text);
-	const requestId = channelRequestId(inbound);
-	const taken = await database.account(accountId, async (sql) => {
-		if (!(await recordChannelReply(sql, accountId, requestId, link, inbound))) return undefined;
+	const rules = await database.account(accountId, async (sql) => {
 		if (options.outside) await markFromOthers(sql, accountId, botId, inbound.channel === "email" ? "email" : "channel");
-		return {
-			rules:
-				link.mode === "direct" ? undefined : await channelRules(sql, accountId, `${link.channel}:${link.externalChat}`),
-		};
+		return link.mode === "direct" ? undefined : channelRules(sql, accountId, `${link.channel}:${link.externalChat}`);
 	});
-	if (!taken) return;
-	try {
-		await hearMessage(pool, database, runner, link, inbound, { ...options, ...taken, requestId }, commands?.files);
-	} catch (error) {
-		await database.account(accountId, (sql) => replyDone(sql, botId, requestId));
-		throw error;
-	}
+	await hearMessage(pool, database, runner, link, inbound, { ...options, rules }, commands?.files);
 }
 
 async function hearMessage(
@@ -180,7 +219,7 @@ async function hearMessage(
 	runner: BotRunner,
 	link: ChannelLink,
 	inbound: InboundMessage,
-	{ outside, rules, requestId }: { outside: boolean; rules: string | undefined; requestId: string },
+	{ outside, rules, requestId, heard }: Hearing & { rules: string | undefined },
 	files: ChannelFilesConfig | undefined,
 ): Promise<void> {
 	const { accountId, botId } = link;
@@ -196,7 +235,7 @@ async function hearMessage(
 		const named = kept.length
 			? [`Attached files (library ids): ${kept.map((file) => `${file.name} (${file.id})`).join(", ")}`]
 			: [];
-		return { heard, named, ids: kept.map((file) => file.id) };
+		return { words: heard, named, ids: kept.map((file) => file.id) };
 	};
 	const attachments = inbound.attachments ?? [];
 	const ownFiles = attachments.filter((file) => !file.shared);
@@ -207,8 +246,8 @@ async function hearMessage(
 	);
 	const said = {
 		...inbound,
-		text: [inbound.text, ...own.heard, ...(outside ? own.named : [])].filter(Boolean).join("\n\n"),
-		...(inbound.shared ? { shared: [...inbound.shared, ...passed.heard, ...passed.named] } : {}),
+		text: [inbound.text, ...own.words, ...(outside ? own.named : [])].filter(Boolean).join("\n\n"),
+		...(inbound.shared ? { shared: [...inbound.shared, ...passed.words, ...passed.named] } : {}),
 	};
 	if (!outside) {
 		await ownerSpoke(database, accountId, botId, said.text);
@@ -218,11 +257,17 @@ async function hearMessage(
 			});
 	}
 	const text = channelInputText(link, said, outside, rules);
-	await wakeRun(pool, runner, accountId, botId, {
+	const input: BotInput = {
 		requestId,
 		...(said.text.trim() && !outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
+	};
+	await database.account(accountId, async (sql) => {
+		if (!(await heard(sql))) return;
+		await recordChannelReply(sql, accountId, requestId, link, inbound);
+		await queueInput(sql, accountId, botId, input);
 	});
+	wakeBot(pool, runner, accountId, botId);
 }
 
 const CHANNEL_NAMES: Record<string, string> = { ...CHANNEL_TITLES, api: "work sent through the API" };

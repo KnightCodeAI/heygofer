@@ -12,8 +12,7 @@ import {
 	messageSource,
 	parseFinishVerdict,
 	ROUTINE_RUN_ENTRY,
-	typedPart,
-	withoutOutsideText,
+	withoutOthersWords,
 	worthChecking,
 } from "@heygofer/core/threads";
 import { stepLines } from "@heygofer/core/skills";
@@ -74,7 +73,7 @@ async function ownerRequest(
 		return source === "owner"
 			? {
 					id: String(entry.id),
-					text: withoutOutsideText(typedPart(text)).trim(),
+					text: withoutOthersWords(text).trim(),
 					steps: steps.reverse().flat(),
 					replies: replies.reverse().join("\n\n"),
 				}

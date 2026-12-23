@@ -172,11 +172,63 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await update({ text: "/status", forward_origin: { type: "user", sender_user: { id: 6161 } } });
 		await expect.poll(async () => (await userMessages("Forwardee")).at(-1) ?? "", { timeout: 20_000 }).toBe("/status");
 
-		await file("own-photo", "a picture");
-		const photo = { message_id: 77, photo: [{ file_id: "own-photo", width: 90, height: 90 }] };
-		expect((await Promise.all([update(photo), update(photo)])).map((response) => response.status)).toEqual([200, 200]);
-		const kept = await harness.database.query("SELECT name FROM files WHERE account_id = $1 AND mime = 'image/jpeg'", [accountId]);
-		expect(kept.rowCount).toBe(1);
+	}, 60_000);
+
+	it("hears a message once however often the app delivers it, and again only when it was not heard", async () => {
+		const { bot, accountId } = await owner("Onceler");
+		await setLink(accountId, bot.id, "telegram", "6262");
+		await answering("Onceler", ["A picture.", "Another one."]);
+		await fetch(`${telegram.url}/test/file`, { method: "POST", body: JSON.stringify({ id: "once-photo", base64: Buffer.from("a picture").toString("base64") }) });
+		const deliver = (message_id: number, base = front) =>
+			fetch(`${base}/hooks/telegram`, {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": TELEGRAM_TEST_SECRET },
+				body: JSON.stringify({ message: { message_id, chat: { id: 6262, type: "private" }, from: { id: 6262 }, caption: `photo ${message_id}`, photo: [{ file_id: "once-photo", width: 90, height: 90 }] } }),
+			});
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		const files = async () => (await query("SELECT 1 FROM files WHERE account_id = $1 AND mime = 'image/jpeg'", [accountId])).rowCount;
+		const said = async () => (await telegramSent(6262)).map((message) => message.text);
+
+		await query("CREATE FUNCTION no_files() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+		await query(`CREATE TRIGGER no_files BEFORE INSERT ON files FOR EACH ROW WHEN (NEW.account_id = '${accountId}') EXECUTE FUNCTION no_files()`);
+		try {
+			expect((await deliver(1)).status).toBe(500);
+		} finally {
+			await query("DROP TRIGGER no_files ON files");
+			await query("DROP FUNCTION no_files()");
+		}
+		const both = (await Promise.all([deliver(1), deliver(1, other)])).map((response) => response.status);
+		expect(both).toContain(200);
+		expect(both.every((status) => status === 200 || status === 503)).toBe(true);
+		await expect.poll(said, { timeout: 20_000 }).toEqual(["A picture."]);
+		expect((await deliver(1)).status).toBe(200);
+		expect(await files()).toBe(1);
+
+		const hearing = (until: number) =>
+			query("INSERT INTO chat_messages_heard (account_id, id, hearing_until, at) VALUES ($1, 'channel:telegram:6262:2', $2, $3) ON CONFLICT (account_id, id) DO UPDATE SET hearing_until = excluded.hearing_until", [accountId, until, Date.now()]);
+		await hearing(Date.now() + 60_000);
+		const busy = await deliver(2);
+		expect([busy.status, busy.headers.get("retry-after")]).toEqual([503, "20"]);
+		expect(await waitingOn(accountId, bot.id)).toEqual([]);
+		await hearing(Date.now() - 1);
+		expect((await deliver(2)).status).toBe(200);
+		await expect.poll(said, { timeout: 20_000 }).toEqual(["A picture.", "Another one."]);
+		expect(await files()).toBe(2);
+	}, 60_000);
+
+	it("takes a message shared in Slack with a comment as work, never as the answer to a waiting approval", async () => {
+		const { client, bot, accountId } = await owner("Sharer");
+		await withoutAddress(accountId);
+		await answering("Sharer", [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, "", "I will use that version."]);
+		await setLink(accountId, bot.id, "slack", "T62:U62");
+		const say = (ts: string, text: string, extra: Record<string, unknown> = {}) =>
+			postSlack(front, { type: "event_callback", team_id: "T62", event: { type: "message", channel_type: "im", channel: "D62", user: "U62", text, ts, ...extra } });
+		const pending = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.filter((one) => one.state === "pending");
+		await say("6.1", "Mail Dana");
+		await expect.poll(async () => (await pending()).length, { timeout: 20_000 }).toBe(1);
+		await say("6.2", "no, send this version", { attachments: [{ is_share: true, text: "Hello Dana, the draft is ready.", author_name: "Lee" }] });
+		await expect.poll(async () => (await userMessages("Sharer")).at(-1) ?? "", { timeout: 20_000 }).toMatch(/^no, send this version[\s\S]*the draft is ready/);
+		expect(await pending()).toHaveLength(1);
 	}, 60_000);
 
 	it("sends a voice note the bot made while answering to the chat as a voice message, even with no words beside it", async () => {
@@ -866,6 +918,18 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect(await (await postMail(front, { from: "jo@example.com", to: "nobody.nowhere@bots.knightcode.dev", raw: rawMail({ subject: "?", body: "?" }) })).json()).toEqual({ ok: true, delivered: false });
 	}, 60_000);
 
+	it("lets every bot a mail is sent to hear it, in one account and across accounts", async () => {
+		const { accountId, handle } = await twoBots("Cora", "Milo");
+		const elsewhere = await owner("Farah");
+		await wroteTo(accountId, "jo@example.com");
+		await wroteTo(elsewhere.accountId, "jo@example.com");
+		const raw = rawMail({ subject: "All of you", messageId: "<all@example.com>", body: "Who can take this?" });
+		for (const to of [`${handle}+cora`, `${handle}+milo`, elsewhere.handle, `${handle}+milo`])
+			expect(await (await postMail(front, { from: "Jo <jo@example.com>", to: `${to}@bots.knightcode.dev`, raw })).json()).toEqual({ ok: true, delivered: true });
+		for (const name of ["Cora", "Milo", "Farah"])
+			await expect.poll(async () => (await userMessages(name)).filter((text) => text.includes("Who can take this?")).length, { timeout: 20_000 }).toBe(1);
+	}, 60_000);
+
 	it("review 3.2: mail claiming the owner's own address is still outside text", async () => {
 		const { accountId, handle } = await owner("Forged");
 		const { rows } = await harness.database.query<{ email: string }>("SELECT email FROM accounts WHERE id = $1", [accountId]);
@@ -997,6 +1061,8 @@ describe.skipIf(!testServerUrl)("channels", () => {
 	async function wroteTo(accountId: string, address: string): Promise<void> {
 		await harness.database.query("INSERT INTO mail_sends (account_id, recipient, day, is_new, at) VALUES ($1, $2, '2026-01-01', true, 0)", [accountId, address]);
 	}
+
+	const waitingOn = (accountId: string, botId: string) => scopedDatabase(harness.processes[0]!.composition.database.pool).account(accountId, (sql) => waitingChats(sql, botId));
 
 	async function postTelegramUpdate(
 		base: string,

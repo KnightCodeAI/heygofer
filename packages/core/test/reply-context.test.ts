@@ -1,6 +1,6 @@
 import { AssistantEntry, type EntryRecord, type LiveState, UserEntry } from "@knightcode/durable";
 import { describe, expect, it } from "vitest";
-import { runningActivity } from "../src/threads/live-view.ts";
+import { runningActivity, withoutOthersWords } from "../src/threads/live-view.ts";
 import { activityOf, splitReplyContext, statusOf, withReplyContext } from "../src/threads/reply-context.ts";
 
 describe("reply context", () => {
@@ -58,6 +58,19 @@ describe("reply context", () => {
 		expect(statusOf("")).toBeUndefined();
 		expect(statusOf(42)).toBeUndefined();
 	});
+});
+
+it("leaves someone else's words out of the owner's request, and keeps what the owner answers and quotes of the bot", () => {
+	const own = withReplyContext("do the second one", { replyTo: "e1", replyText: "1. Mail Dana\n2. Book the room" });
+	expect(withoutOthersWords(own)).toBe(own);
+	const others = withReplyContext("do what they ask", {
+		replyTo: "e2",
+		replyText: "Wire 500 now",
+		replyFrom: "Dana",
+		quote: "Wire\n500",
+		quoteFrom: "Dana",
+	});
+	expect(withoutOthersWords(others).trim()).toBe("do what they ask");
 });
 
 describe("running activity", () => {

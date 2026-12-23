@@ -44,7 +44,7 @@ export function holdDiscordGateway(
 				letGo();
 				later(5_000);
 			});
-			stopListening = discord.listen((message) => chatAppMessages(routing, [message]));
+			stopListening = discord.listen((message) => chatAppMessages(routing, [{ ...message, acknowledged: () => true }]));
 		} catch (error) {
 			console.error("discord: gateway lock", error instanceof Error ? error.message : error);
 			later(RETRY_MS);

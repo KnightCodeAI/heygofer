@@ -5,6 +5,8 @@ import { markOnboarding } from "../account/account.ts";
 import { mailOwner } from "./mail-addresses.ts";
 import { type FileStore, putFile } from "../files/files.ts";
 import { isTextFile } from "../files/read-file.ts";
+import { hearOnce } from "./heard.ts";
+import { channelRequestId } from "./replies.ts";
 import { keepMail, mailKept, type MailFile, mayStartBot } from "./mail-inbox.ts";
 import {
 	type MailAttachment,
@@ -184,11 +186,29 @@ export async function receiveMail(
 				)
 			: undefined;
 	const earlier = owner.botId ?? routedBefore;
-	if (messageId && earlier && (await database.account(accountId, (sql) => mailKept(sql, earlier, messageId))))
-		return true;
+	const kept =
+		messageId && earlier ? await database.account(accountId, (sql) => mailKept(sql, earlier, messageId)) : undefined;
+	if (kept && !kept.started) return true;
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
+	const routed = !owner.botId;
+	const heardBy = (botId: string, files: MailFile[]): [ChannelLink, InboundMessage] => [
+		{ channel: "email", externalChat: from, accountId, botId, mode: "direct", ...(routed ? { routed: true } : {}) },
+		{
+			channel: "email",
+			externalChat: from,
+			externalUser: from,
+			text: withFileList(text, files),
+			...(messageId ? { messageId } : {}),
+			references,
+			subject,
+		},
+	];
+	if (kept && earlier) {
+		await routing.toBot(...heardBy(earlier, kept.files), { outside: true });
+		return true;
+	}
 	const known = await database.account(accountId, async (sql) => {
 		const known = await mayStartBot(sql, accountId, from);
 		await recordCorrespondent(sql, accountId, from);
@@ -215,12 +235,12 @@ export async function receiveMail(
 		talked?.id;
 	if (!botId) return false;
 	const bot = { accountId, botId };
-	const routed = !owner.botId;
 	if (routed && messageId)
 		await database.account(accountId, (sql) =>
 			recordMailRoute(sql, { messageId, accountId, botId, correspondent: from }),
 		);
 	const byRoutine = routing.mailRoutines ? (await routing.mailRoutines(bot.botId, mail)) > 0 : false;
+	if (byRoutine) await hearOnce(database, accountId, channelRequestId(...heardBy(botId, [])), async () => {});
 	const started = byRoutine || known;
 	const files = await keepAttachments(routing.files, bot, attachments, started);
 	await database.account(bot.accountId, (sql) =>
@@ -238,26 +258,7 @@ export async function receiveMail(
 		.mailArrived?.(bot.botId)
 		.catch((error: unknown) => console.error("mail arrived: a waiting read_email answers at its deadline", error));
 	if (!started || byRoutine) return true;
-	await routing.toBot(
-		{
-			channel: "email",
-			externalChat: from,
-			accountId: bot.accountId,
-			botId: bot.botId,
-			mode: "direct",
-			...(routed ? { routed: true } : {}),
-		},
-		{
-			channel: "email",
-			externalChat: from,
-			externalUser: from,
-			text: withFileList(text, files),
-			...(messageId ? { messageId } : {}),
-			references,
-			subject,
-		},
-		{ outside: true },
-	);
+	await routing.toBot(...heardBy(botId, files), { outside: true });
 	return true;
 }
 

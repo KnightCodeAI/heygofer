@@ -3,7 +3,14 @@ import type { Context } from "@knightcode/chord/context";
 import type { Op } from "@knightcode/chord/delta";
 import { diffRevisions } from "@knightcode/chord/delta";
 import type { ConversationView as ProtocolView, Entry, RoutineRunEntry } from "@heygofer/protocol";
-import { activityOf, splitAttachments, splitReplyContext, statusOf, type ToolCall } from "./reply-context.ts";
+import {
+	activityOf,
+	splitAttachments,
+	splitReplyContext,
+	statusOf,
+	type ToolCall,
+	withoutOthersReplies,
+} from "./reply-context.ts";
 import { withoutRepeatedLines } from "./repeat-bubbles.ts";
 import { ROUTINE_RUN_ENTRY, type RoutineRunData, routineRunShown } from "./routine-runs.ts";
 import {
@@ -66,6 +73,8 @@ export const withoutOutsideText = (text: string) =>
 		(block) => " ".repeat(block.length),
 	);
 export const typedPart = (text: string) => splitReplyContext(splitAttachments(text).text).text;
+export const withoutOthersWords = (text: string) =>
+	withoutOutsideText(withoutOthersReplies(splitAttachments(text).text));
 export const withoutRoomNotes = (text: string) => {
 	const typed = typedPart(text);
 	if (isHostNote(typed)) return text;

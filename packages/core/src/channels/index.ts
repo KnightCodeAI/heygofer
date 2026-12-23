@@ -83,6 +83,7 @@ export {
 	routerPrompt,
 	ROUTER_MIN_CONFIDENCE,
 } from "./router.ts";
+export { hearOnce, StillHearing } from "./heard.ts";
 export {
 	channelInputText,
 	channelRequestId,

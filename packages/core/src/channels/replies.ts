@@ -26,8 +26,14 @@ export interface WaitingReply {
 	createdAt?: number;
 }
 
-export const channelRequestId = (inbound: InboundMessage) =>
-	`channel:${inbound.channel}:${inbound.externalChat}:${inbound.messageId ?? crypto.randomUUID()}`;
+export const channelRequestId = (link: ChannelLink, inbound: InboundMessage) =>
+	[
+		"channel",
+		inbound.channel,
+		inbound.externalChat,
+		...(inbound.channel === "email" ? [link.botId] : []),
+		inbound.messageId ?? crypto.randomUUID(),
+	].join(":");
 
 export function channelInputText(
 	link: ChannelLink,
@@ -64,8 +70,8 @@ export async function recordChannelReply(
 	requestId: string,
 	link: ChannelLink,
 	inbound: InboundMessage,
-): Promise<boolean> {
-	const { rowCount } = await sql.query(
+): Promise<void> {
+	await sql.query(
 		"INSERT INTO channel_replies (request_id, account_id, bot_id, link, reply_to, refs, subject, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
 		[
 			requestId,
@@ -78,7 +84,6 @@ export async function recordChannelReply(
 			Date.now(),
 		],
 	);
-	return rowCount === 1;
 }
 
 export async function replyAdmitted(sql: Sql, botId: string, requestId: string, submissionId: string): Promise<void> {

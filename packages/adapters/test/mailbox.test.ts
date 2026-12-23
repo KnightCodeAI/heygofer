@@ -1,6 +1,10 @@
 import {
 	receiveMail,
 	admitSend,
+	type ChannelLink,
+	channelRequestId,
+	hearOnce,
+	type InboundMessage,
 	emailSender,
 	INBOX_DAILY_LIMIT,
 	inboxTools,
@@ -22,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const ACCOUNT = "acct-mailbox";
 const OWNER = "owner@example.com";
+const KEK = btoa("k".repeat(32));
 
 const raw = (from: string, subject: string, body: string, messageId = `<${crypto.randomUUID()}@example.com>`) =>
 	`From: ${from}\r\nSubject: ${subject}\r\nMessage-ID: ${messageId}\r\nContent-Type: text/plain\r\n\r\n${body}`;
@@ -33,11 +38,14 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 	let fanout: Fanout;
 	const woken: string[] = [];
 	let routinesTake = 0;
+	let chatFails = 0;
 	const routing = () => ({
 		database: db,
-		toBot: async (_link: unknown, inbound: { text: string }) => {
-			woken.push(inbound.text.trim());
-		},
+		toBot: (link: ChannelLink, inbound: InboundMessage) =>
+			hearOnce(db, link.accountId, channelRequestId(link, inbound), async () => {
+				if (chatFails-- > 0) throw new Error("the database went away");
+				woken.push(inbound.text.trim());
+			}),
 		mailRoutines: async () => routinesTake,
 		mailArrived: (botId: string) => publish(pool, { topic: topics.botMail(botId) }),
 	});
@@ -127,6 +135,58 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		routinesTake = 0;
 		expect(woken).toEqual([]);
 		expect(JSON.parse((await call("other", "read_email", { query: "order" })).text).mails).toHaveLength(1);
+	});
+
+	it("hands a kept mail to the bot when it is delivered again, if the bot did not get it the first time", async () => {
+		woken.length = 0;
+		for (const to of ["box+mb@bots.example", "box@bots.example"]) {
+			const mail = { from: OWNER, to, raw: raw(OWNER, "Try me", `for ${to}`) };
+			chatFails = 1;
+			await expect(receiveMail(routing(), mail)).rejects.toThrow("the database went away");
+			chatFails = 0;
+			expect(woken).not.toContain(`for ${to}`);
+			await receiveMail(routing(), mail);
+			await receiveMail(routing(), mail);
+			expect(woken.filter((text) => text === `for ${to}`)).toHaveLength(1);
+		}
+		const kept = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT 1 FROM bot_mail WHERE subject = 'Try me' AND started"),
+		);
+		expect(kept.rows).toHaveLength(2);
+	});
+
+	it("leaves a mail to its routine when keeping the mail failed and it is delivered again", async () => {
+		woken.length = 0;
+		const mail = {
+			from: OWNER,
+			to: "box+mb@bots.example",
+			raw: [
+				`From: ${OWNER}`,
+				"Subject: Invoice",
+				"Message-ID: <invoice@x>",
+				'Content-Type: multipart/mixed; boundary="b"',
+				"",
+				"--b",
+				"Content-Type: text/plain",
+				"",
+				"file this",
+				"--b",
+				'Content-Type: application/pdf; name="i.pdf"',
+				'Content-Disposition: attachment; filename="i.pdf"',
+				"Content-Transfer-Encoding: base64",
+				"",
+				btoa("%PDF-1.4"),
+				"--b--",
+			].join("\r\n"),
+		};
+		const storage = { ...memoryObjectStorage(), put: () => Promise.reject(new Error("storage is down")) };
+		const files = { database: db, storage, kek: await importKek(KEK) };
+		routinesTake = 1;
+		await expect(receiveMail({ ...routing(), files }, mail)).rejects.toThrow("storage is down");
+		routinesTake = 0;
+		await receiveMail(routing(), mail);
+		expect(woken).toEqual([]);
+		expect(JSON.parse((await call("mb", "read_email", { query: "invoice" })).text).mails).toHaveLength(1);
 	});
 
 	it("reads one mail whole, in parts when long, and lists by query, since and before", async () => {
@@ -307,7 +367,7 @@ Lunch?`,
 	});
 
 	it("keeps the files of mail that starts the bot as its library files, and only names a stranger's", async () => {
-		const kek = await importKek(btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))));
+		const kek = await importKek(KEK);
 		const files = { database: db, storage: memoryObjectStorage(), kek };
 		const withFile = (from: string, subject: string) =>
 			[

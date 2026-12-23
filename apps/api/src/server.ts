@@ -72,10 +72,13 @@ export interface ApiServer {
 	stop(): Promise<void>;
 }
 
+const HEARINGS_END_MS = 20_000;
+
 export interface ApiServerOptions {
 	idleMs?: number;
 	leaseTtlMs?: number;
 	sessionRecheckMs?: number;
+	imessageAnswerMs?: number;
 	observations?: BotNudgesConfig["observations"];
 }
 
@@ -87,6 +90,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
 	const judge: RouteJudge = (accountId, model, system, user, botId) =>
 		modelHelper(countedModels({ database, models: composition.models, kek: composition.kek }, accountId, botId, { helper: true, routineId: null }), model)(system, user);
+	const hearings = new Set<Promise<unknown>>();
 	const chatRouting: ChatAppRouting = {
 		database,
 		judge,
@@ -391,6 +395,8 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					...(channels.teams ? { teams: channels.teams } : {}),
 					...(channels.googleChat ? { googleChat: channels.googleChat } : {}),
 					imessage: channels.imessage,
+					...(options.imessageAnswerMs ? { imessageAnswerMs: options.imessageAnswerMs } : {}),
+					hearings,
 				},
 				completeSlackInstall: async (query) => {
 					if (!(await database.system("slack: use up an install code", (sql) => spendSlackCode(sql, query.code ?? "")))) return "failed";
@@ -539,6 +545,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			hub.close();
 			signIns.close();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
+			await Promise.race([Promise.all(hearings), new Promise((resolve) => setTimeout(resolve, HEARINGS_END_MS).unref())]);
 			await runner.drain();
 		},
 	};
