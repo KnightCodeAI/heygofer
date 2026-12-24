@@ -191,8 +191,8 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 			await expect.poll(() => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "routine-run" && entry.status === "done").length, { timeout: 15_000 }).toBe(count);
 		}
 		expect(socket.view(bot.id)?.running).toBe(true);
-		expect(sessions[0]).toContain(`:routine:${routine.id}`);
 		expect(sessions[1]).toBe(sessions[0]);
+		expect(sessions[0]).toContain(`:routine:${routine.id}`);
 		socket.ws.close();
 		desktop.socket.close(1000, "app closed");
 	}, 90_000);
