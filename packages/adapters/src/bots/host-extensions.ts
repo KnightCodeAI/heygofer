@@ -135,7 +135,7 @@ export function hostExtensions(ctx: HostContext) {
 				inherit: async () => {},
 				presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 				card: async (helperId, card) => {
-					const id = `helper-${helperId}`;
+					const id = `helper-${botId}-${helperId}`;
 					await database.account(accountId, async (sql) => {
 						if (!(await patchCard(sql, botId, id, () => ({ type: "helper", ...card }))))
 							await addCard(sql, accountId, botId, { type: "helper", ...card }, Date.now(), id);
