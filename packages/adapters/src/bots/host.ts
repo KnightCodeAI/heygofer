@@ -21,12 +21,12 @@ import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObse
 import {
 	rearmBot,
 	routineInputAdmitted,
-	placedRunInputs,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
+import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -147,7 +147,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				}
 				await offerFleet(actions, bot, input);
 				await recallBeforeInput(memoryConfig, bot, input);
+				await inputLimits(database, bot, input);
 			},
+			beforeRetry: (bot, input) => retryLimits(database, bot, input),
 			observe: async (bot, input) => {
 				if (!observers.has(bot.botId)) await extensionsOf(bot.botId, bot.accountId);
 				await startObserverCheck(nudges, bot, input, observers.get(bot.botId)!);
@@ -161,7 +163,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);
 				await Promise.all([stopAlongside(database, bot).catch(failed), stopObserver(nudges, bot).catch(failed)]);
 			},
-			taken: (bot) => resumeAlongside(alongsideFor(bot.accountId), bot),
+			taken: (bot) =>
+				resumeAlongside(alongsideFor(bot.accountId), bot).catch((error: unknown) =>
+					console.error(`bot ${bot.botId}: routine beside the chat`, error),
+				),
 			onAdmitted: async (bot, input, id) => {
 				await channelInputAdmitted(database, bot, input, id);
 				await routineInputAdmitted(database, bot, input, id);

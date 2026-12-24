@@ -53,7 +53,7 @@ import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
 import { cardsChanged, markFromOthers, ownerSpoke } from "./actions.ts";
-import { MODEL_FAILURES } from "./backup-models.ts";
+import { MODEL_FAILURES } from "./lane.ts";
 import { setPaused } from "./pause.ts";
 
 const context = BACKGROUND_CONTEXT;
