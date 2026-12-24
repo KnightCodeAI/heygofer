@@ -14,6 +14,14 @@ export function ThisComputer() {
 	const [chosen, setEnabled] = useState<boolean>();
 	const initial = usePromise(() => desktop!.computerAccess.enabled(), desktop ? [desktop] : null).data;
 	const enabled = chosen ?? initial;
+	const [refusal, setRefusal] = useState<string>();
+	const change = (next: boolean) => {
+		setRefusal(undefined);
+		desktop!.computerAccess
+			.set(next)
+			.then(setEnabled)
+			.catch((error: Error) => setRefusal(error.message));
+	};
 	return (
 		<>
 			{desktop && enabled !== undefined && (
@@ -23,14 +31,13 @@ export function ThisComputer() {
 							first
 							title="Let bots use this computer"
 							hint="Commands run with your full access. There is no sandbox."
-							control={
-								<Toggle
-									label="Let bots use this computer"
-									checked={enabled}
-									onCheckedChange={(next) => void desktop.computerAccess.set(next).then(setEnabled)}
-								/>
-							}
+							control={<Toggle label="Let bots use this computer" checked={enabled} onCheckedChange={change} />}
 						/>
+						{refusal && (
+							<div className="kb-set-pad kb-kept-out__problem" role="alert">
+								{refusal}
+							</div>
+						)}
 					</SettingsCard>
 				</SettingsSection>
 			)}

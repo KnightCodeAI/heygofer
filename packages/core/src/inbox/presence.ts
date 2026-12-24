@@ -74,6 +74,9 @@ export function pushFor(
 	return { title: notice.botName, body, path: `/bots/${encodeURIComponent(notice.botId)}`, tag: notice.botId };
 }
 
+export const lockPushes = (sql: Sql, accountId: string) =>
+	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`pushes:${accountId}`]);
+
 export async function hold(sql: Sql, accountId: string, push: PushPayload, reason: PushReason): Promise<void> {
 	await sql.query(
 		"INSERT INTO held_pushes (account_id, title, body, path, tag, kind, topic) VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -83,7 +86,7 @@ export async function hold(sql: Sql, accountId: string, push: PushPayload, reaso
 
 interface ReasonRow {
 	kind: PushReason["kind"];
-	topic: NotifyTopic | null;
+	topic: NotifyTopic | "" | null;
 }
 
 const reasonOf = (botId: string, { kind, topic }: ReasonRow): PushReason => ({
@@ -92,7 +95,7 @@ const reasonOf = (botId: string, { kind, topic }: ReasonRow): PushReason => ({
 	...(topic ? { topic } : {}),
 });
 
-export async function takeHeld(sql: Sql): Promise<{ push: PushPayload; reason: PushReason }[]> {
+export async function takeHeld(sql: Sql): Promise<Told[]> {
 	const { rows } = await sql.query<ReasonRow & { seq: string; title: string; body: string; path: string; tag: string }>(
 		"DELETE FROM held_pushes RETURNING seq, title, body, path, tag, kind, topic",
 	);
@@ -101,14 +104,27 @@ export async function takeHeld(sql: Sql): Promise<{ push: PushPayload; reason: P
 		.map(({ title, body, path, tag, ...row }) => ({ push: { title, body, path, tag }, reason: reasonOf(tag, row) }));
 }
 
-export function asOnePush(pushes: PushPayload[]): PushPayload | undefined {
-	if (pushes.length < 2) return pushes[0];
-	const bots = new Set(pushes.map((push) => push.tag));
+export interface Told {
+	push: PushPayload;
+	reason: PushReason;
+}
+
+export function asOnePush(told: Told[]): PushPayload | undefined {
+	const [first] = told;
+	if (!first) return undefined;
+	const asking = told.filter(({ reason }) => reason.kind === "input");
+	const tag = (name: string) => (asking.length ? `${name}:input` : name);
+	if (told.length === 1) return { ...first.push, tag: tag(first.push.tag) };
+	const bots = new Map((asking.length ? asking : told).map(({ push, reason }) => [reason.botId, push.title]));
+	const who = bots.size === 1 ? [...bots.values()][0]! : `${bots.size} bots`;
+	const rest = told.length - asking.length;
+	const needs = `${who} ${bots.size === 1 ? "needs" : "need"} your input`;
+	const more = rest ? `, and ${rest} more ${rest === 1 ? "update" : "updates"}` : "";
 	return {
 		title: "HeyGofer",
-		body: `${pushes.length} updates from ${bots.size === 1 ? pushes[0]!.title : `${bots.size} bots`}`,
+		body: asking.length ? `${needs}${more}` : `${told.length} updates from ${who}`,
 		path: "/inbox",
-		tag: "held",
+		tag: tag("held"),
 	};
 }
 
@@ -122,9 +138,8 @@ export async function owe(
 	for (const { botId, kind, topic } of reasons)
 		await sql.query(
 			`INSERT INTO owed_pushes (account_id, endpoint, bot_id, kind, topic, at) VALUES ($1, $2, $3, $4, $5, $6)
-			 ON CONFLICT (account_id, endpoint, bot_id) DO UPDATE SET kind = excluded.kind, topic = excluded.topic, at = excluded.at
-			 WHERE owed_pushes.at <= excluded.at`,
-			[accountId, endpoint, botId, kind, topic ?? null, at],
+			 ON CONFLICT (account_id, endpoint, bot_id, kind, topic) DO UPDATE SET at = excluded.at`,
+			[accountId, endpoint, botId, kind, topic ?? "", at],
 		);
 }
 
@@ -135,10 +150,15 @@ export interface Owed {
 
 export async function owedTo(sql: Sql, accountId: string, endpoint: string, now: number): Promise<Owed[]> {
 	const lastSeen = (await activeUntil(sql, accountId)) - ACTIVE_MS;
-	await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at < $2", [
+	await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at < $2", [endpoint, lastSeen]);
+	const { rowCount } = await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND at < $2", [
 		endpoint,
-		Math.max(lastSeen, now - OWED_MS),
+		now - OWED_MS,
 	]);
+	if (rowCount)
+		console.error(
+			`account ${accountId}: notifications for ${new URL(endpoint).host} older than five hours are dropped: ${rowCount}`,
+		);
 	const { rows } = await sql.query<ReasonRow & { bot_id: string; at: string }>(
 		"SELECT bot_id, kind, topic, at FROM owed_pushes WHERE endpoint = $1 ORDER BY at",
 		[endpoint],
@@ -148,11 +168,10 @@ export async function owedTo(sql: Sql, accountId: string, endpoint: string, now:
 
 export async function settleOwed(sql: Sql, endpoint: string, told: Owed[]): Promise<void> {
 	for (const { reason, at } of told)
-		await sql.query("DELETE FROM owed_pushes WHERE endpoint = $1 AND bot_id = $2 AND at = $3", [
-			endpoint,
-			reason.botId,
-			at,
-		]);
+		await sql.query(
+			"DELETE FROM owed_pushes WHERE endpoint = $1 AND bot_id = $2 AND kind = $3 AND topic = $4 AND at = $5",
+			[endpoint, reason.botId, reason.kind, reason.topic ?? "", at],
+		);
 }
 
 function byteLength(base64: unknown): number {
@@ -200,13 +219,11 @@ export const takeFromOtherAccounts = async (sql: Sql, accountId: string, { endpo
 export const removeSubscription = async (sql: Sql, endpoint: string) =>
 	void (await sql.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [endpoint]));
 
-export const subscriptionAt = async (sql: Sql, endpoint: string): Promise<PushSubscription | undefined> =>
-	(await subscriptions(sql)).find((one) => one.endpoint === endpoint);
-
-export const subscriptions = async (sql: Sql): Promise<PushSubscription[]> =>
+export const subscriptions = async (sql: Sql, endpoint?: string): Promise<PushSubscription[]> =>
 	(
 		await sql.query<{ endpoint: string; p256dh: string; auth: string }>(
-			"SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY endpoint FOR KEY SHARE",
+			"SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = COALESCE($1, endpoint) ORDER BY endpoint FOR KEY SHARE",
+			[endpoint ?? null],
 		)
 	).rows.map((row) => ({
 		endpoint: row.endpoint,
