@@ -24,6 +24,7 @@ routine that only tells, so in "Never ask" it sent mail with no card:
    failure is handled. The run that carries on, or an offered Retry, gets a row with the limits of all the failed run's
    inputs together, by the same rule as inputs that share a run.
 3. What cannot be found counts as only tells: a failed input with no limits kept, and a Retry with no row.
+   The card then says that the action always asks, because no routine that only tells is known to be in the work.
 4. In work with a routine that only tells, a command, click, key or typing on the owner's own computer is refused, with
    words that have the bot tell the owner. There is no card: an approved click would land on a screen that has changed
    since, and an approved command would hold the answer to the card open while the desktop app asks again.

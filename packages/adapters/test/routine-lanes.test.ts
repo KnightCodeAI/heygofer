@@ -79,7 +79,12 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 
 	it("takes the grant kept with the run when its record has none, and allows nothing when neither has one", async () => {
 		await beside({ startedAt: 40 });
-		expect(await grantAt(6)).toEqual({ grant: { actions: [], targets: [], limits: {} }, since: 40, tellOnly: true });
+		expect(await grantAt(6)).toEqual({
+			grant: { actions: [], targets: [], limits: {} },
+			since: 40,
+			tellOnly: true,
+			unsure: true,
+		});
 		await database.account(ACCOUNT, (sql) =>
 			sql.query(
 				"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ('run-1', $1, 'lanes', NULL, $2, 40)",

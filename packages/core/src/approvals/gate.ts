@@ -46,7 +46,7 @@ export interface GateContext {
 	accountId: string;
 	botId: string;
 	outside(): Promise<boolean>;
-	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean } | undefined>;
+	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined>;
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval): Promise<void>;
@@ -151,7 +151,7 @@ export async function gate(
 		const why: ApprovalWhy = intent.spend
 			? { kind: "spend" }
 			: run?.tellOnly
-				? { kind: "tell" }
+				? { kind: run.unsure ? "always" : "tell" }
 				: decided.decision === "ask" && (!mustShow || decided.why.kind === "outside" || decided.why.kind === "list")
 					? decided.why
 					: options.alwaysAsk === "app"
@@ -256,7 +256,9 @@ export async function explainAction(
 		return {
 			outcome: "asks",
 			because: run?.tellOnly
-				? "this routine only tells you what it finds"
+				? run.unsure
+					? "the limits of this work were not found"
+					: "this routine only tells you what it finds"
 				: options.alwaysAsk === "app"
 					? "this app's settings ask before this kind of tool, and no Always allow rule covers it"
 					: "this kind of change always shows you the whole change",

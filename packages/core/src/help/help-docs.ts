@@ -138,9 +138,9 @@ back when it wakes.
 - In the desktop app, "Let bots use this computer" lets bots run commands on
   your own computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). The app asks before the first
-  command and the first look at the screen in each session, and again for a
-  routine that runs beside your chat; typing after a bot has read outside text
-  is checked first. On a Mac, the app asks you to allow
+  command and the first look at the screen in each session, and once more
+  for each routine that runs beside your chat; typing after a bot has read
+  outside text is checked first. On a Mac, the app asks you to allow
   Screen Recording before a bot can see the screen, and Accessibility before it
   can click and type.
 `,
@@ -193,8 +193,8 @@ release at github.com/KnightCodeAI/heygofer/releases.
   computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). Commands run with your full
   access; there is no sandbox. The app asks before the first command and the
-  first look at the screen in each session, and again for a routine that runs
-  beside your chat.
+  first look at the screen in each session, and once more for each routine that
+  runs beside your chat.
 - Apps bots stay out of: bots stop before acting in these and ask you to do
   that step. Terminals, system settings, password managers and the app itself
   are always on the list.

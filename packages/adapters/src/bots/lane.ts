@@ -26,16 +26,18 @@ const callingConversation = new AsyncLocalStorage<string>();
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
 	const calling = callingConversation.getStore();
-	if (calling === undefined) return undefined;
-	return harness.commit(async (tx) => {
-		let id = Number(calling) as ConversationId;
+	return calling === undefined ? undefined : laneOf(harness, calling);
+}
+
+export const laneOf = (harness: Harness, conversationId: string): Promise<string> =>
+	harness.commit(async (tx) => {
+		let id = Number(conversationId) as ConversationId;
 		for (;;) {
 			const owner = (await tx.conversation(id))?.owner;
 			if (!owner) return String(id);
 			id = owner.conversationId;
 		}
 	}, BACKGROUND_CONTEXT);
-}
 
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
 	...tool,
@@ -79,7 +81,7 @@ export async function claimBeside(
 
 export const MODEL_FAILURES: ReadonlySet<string> = new Set(["model_error", "no_model"]);
 
-type RoutineLimits = Grant & { tellOnly?: boolean };
+type RoutineLimits = Grant & { tellOnly?: boolean; unsure?: boolean };
 
 export interface RunLimits {
 	grant: RoutineLimits | null;
@@ -88,7 +90,9 @@ export interface RunLimits {
 
 const NOTHING: Grant = { actions: [], targets: [], limits: {} };
 
-const onlyTells = (at: number): RunLimits => ({ grant: { ...NOTHING, tellOnly: true }, at });
+const UNSURE: RoutineLimits = { ...NOTHING, tellOnly: true, unsure: true };
+
+const notFound = (at: number): RunLimits => ({ grant: UNSURE, at });
 
 const UNUSED_MS = 7 * 24 * 60 * 60_000;
 
@@ -125,14 +129,16 @@ export const retryLimits = (
 	{ accountId, botId }: RunningBot,
 	input: { requestId: string },
 ): Promise<void> =>
-	database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, onlyTells(Date.now())));
+	database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, notFound(Date.now())));
 
 export const limitsAdmitted = (sql: Sql, requestId: string, submissionId: string) =>
 	sql.query("UPDATE run_inputs SET submission_id = $1 WHERE request_id = $2", [submissionId, requestId]);
 
 function together(runs: readonly RunLimits[]): RunLimits | undefined {
-	const telling = runs.find((run) => run.grant?.tellOnly);
-	if (telling && runs.length > 1) return onlyTells(telling.at);
+	const telling = runs.filter((run) => run.grant?.tellOnly);
+	const known = telling.find((run) => !run.grant?.unsure);
+	if (known && runs.length > 1) return { grant: { ...NOTHING, tellOnly: true }, at: known.at };
+	if (telling[0]) return telling[0];
 	return runs.find((run) => run.grant === null) ?? runs[0];
 }
 
@@ -141,11 +147,11 @@ export async function runGrant(
 	harness: Harness,
 	accountId: string,
 	botId: string,
-): Promise<{ grant: Grant; since: number; tellOnly?: boolean } | undefined> {
+): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined> {
 	const beside = await database.account(accountId, (sql) => runningBeside(sql, botId));
 	if (beside?.conversationId !== undefined && (await callingLane(harness)) === beside.conversationId) {
 		const grant = beside.grant ?? (await storedGrant(database, accountId, beside.requestId));
-		return grantOf(grant ?? { ...NOTHING, tellOnly: true }, beside.startedAt ?? Date.now());
+		return grantOf(grant ?? UNSURE, beside.startedAt ?? Date.now());
 	}
 	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
 		(row) => row.request_id !== beside?.requestId,
@@ -163,10 +169,11 @@ const storedGrant = (database: Database, accountId: string, requestId: string) =
 		return rows[0]?.grant_json;
 	});
 
-const grantOf = ({ tellOnly, ...grant }: RoutineLimits, since: number) => ({
+const grantOf = ({ tellOnly, unsure, ...grant }: RoutineLimits, since: number) => ({
 	grant,
 	since,
 	...(tellOnly ? { tellOnly: true } : {}),
+	...(unsure ? { unsure: true } : {}),
 });
 
 export interface RunInputSettled {
@@ -249,7 +256,7 @@ export async function failedRunLimits(
 	);
 	const kept = new Map(rows.map((row) => [row.key.slice(FAILED_RUN.length), JSON.parse(row.value) as RunLimits]));
 	const now = Date.now();
-	return together(inputs.map((id) => kept.get(String(id)) ?? onlyTells(now))) ?? onlyTells(now);
+	return together(inputs.map((id) => kept.get(String(id)) ?? notFound(now))) ?? notFound(now);
 }
 
 export const forgetFailedRuns = (sql: Sql, botId: string) =>
