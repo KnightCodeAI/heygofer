@@ -684,7 +684,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const raw = [
 			"Subject: =?UTF-8?Q?R=C3=A9union_?= =?UTF-8?B?8J+OiQA=?=",
 			"Message-ID: <nul@example.com>",
-			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com",
+			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com; spf=none smtp.helo=out.example",
 			"From: Jo <jo@example.com>",
 			"Content-Type: text/html; charset=utf-8",
 			"Content-Transfer-Encoding: quoted-printable",
@@ -1015,6 +1015,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0, after: { name: "Digest", hops: 1, runId: "run_digest" } };
 		expect(await fireRoutine(routines, accountId, routine, after)).toEqual({ ran: true });
 		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toEqual({ ran: true });
+		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
+		await expect.poll(running, { timeout: 20_000 }).toBe(0);
 		await harness.database.query("UPDATE routine_runs SET request_id = $1 WHERE request_id = $2", [
 			`routine:${routine.id}:${Date.UTC(2026, 0, 5, 9, 0)}`,
 			`routine:${routine.id}:after-run_digest`,
@@ -1023,9 +1025,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(3);
 		const { runId: _, ...before } = after.after;
-		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
 		for (const failed of [after, after, { ...after, after: before }, { ...after, after: before }]) {
-			await expect.poll(running, { timeout: 20_000 }).toBeLessThan(2);
+			await expect.poll(running, { timeout: 20_000 }).toBe(0);
 			await scopedDatabase(pool).account(accountId, (sql) =>
 				sql.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 1, $4, $5) ON CONFLICT (routine_id) DO UPDATE SET due_at = excluded.due_at, run = excluded.run", [routine.id, accountId, bot.id, now, JSON.stringify(failed)]),
 			);

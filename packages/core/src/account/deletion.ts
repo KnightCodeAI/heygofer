@@ -151,16 +151,10 @@ export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
 		accountId,
 		Date.now(),
 	]);
-	for (const table of [
-		"shared_pages",
-		"shared_teams",
-		"routine_feeds",
-		"link_codes",
-		"desktop_codes",
-		"push_subscriptions",
-		"held_pushes",
-	])
+	for (const table of ["shared_pages", "shared_teams", "routine_feeds", "link_codes", "desktop_codes", "held_pushes"])
 		await sql.query(`DELETE FROM ${table} WHERE account_id = $1`, [accountId]);
+	await sql.query("SELECT 1 FROM push_subscriptions WHERE account_id = $1 ORDER BY endpoint FOR UPDATE", [accountId]);
+	await sql.query("DELETE FROM push_subscriptions WHERE account_id = $1", [accountId]);
 }
 
 export async function unfinishedDeletions(sql: Sql, before: number): Promise<string[]> {
