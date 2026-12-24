@@ -18,17 +18,29 @@ const noCharge = async (): Promise<never> => {
 
 it("a $5 top-up with a $0.45 fee credits (5 - 0.45) / 1.1 dollars of cost, keyed by its payment", async () => {
 	expect(creditsForPayment(500, 45)).toBe(Math.floor(455 / 1.1));
-	const completed = event("checkout.session.completed", {
-		metadata: { account: "acct-topup", kind: "topup" },
-		payment_status: "paid",
-		amount_total: 500,
-		payment_intent: "pi_5",
-	});
+	const completed = event(
+		"checkout.session.completed",
+		{
+			metadata: { account: "acct-topup", kind: "topup" },
+			payment_status: "paid",
+			amount_total: 500,
+			payment_intent: "pi_5",
+		},
+		7,
+	);
 	expect(
 		await billingChanges(completed, { fee: async (intent) => (intent === "pi_5" ? 45 : 0), charge: noCharge }),
 	).toEqual({
 		accountId: "acct-topup",
-		changes: [{ type: "grant", cents: 413, key: "topup:pi_5", receipt: { amount: 500, fee: 45 } }],
+		changes: [
+			{
+				type: "grant",
+				cents: 413,
+				key: "topup:pi_5",
+				receipt: { amount: 500, fee: 45 },
+				payment: { intent: "pi_5", at: 7_000 },
+			},
+		],
 	});
 	const looked: string[] = [];
 	const refund = await billingChanges(
@@ -56,16 +68,26 @@ it("takes the account's country from the billing address Stripe reports at any c
 		accountId: "acct-country",
 		changes: [{ type: "country", country: "DE" }],
 	});
-	const topUp = event("checkout.session.completed", {
-		metadata: { account: "acct-country", kind: "topup" },
-		customer_details: { address: { country: "FR" } },
-		payment_status: "paid",
-		amount_total: 500,
-		payment_intent: "pi_c",
-	});
+	const topUp = event(
+		"checkout.session.completed",
+		{
+			metadata: { account: "acct-country", kind: "topup" },
+			customer_details: { address: { country: "FR" } },
+			payment_status: "paid",
+			amount_total: 500,
+			payment_intent: "pi_c",
+		},
+		7,
+	);
 	expect((await billingChanges(topUp, { fee: async () => 45, charge: noCharge }))!.changes).toEqual([
 		{ type: "country", country: "FR" },
-		{ type: "grant", cents: 413, key: "topup:pi_c", receipt: { amount: 500, fee: 45 } },
+		{
+			type: "grant",
+			cents: 413,
+			key: "topup:pi_c",
+			receipt: { amount: 500, fee: 45 },
+			payment: { intent: "pi_c", at: 7_000 },
+		},
 	]);
 	expect(
 		await billingChanges(event("checkout.session.completed", { metadata: { account: "acct-country" } }), {

@@ -7,13 +7,14 @@ import { type FakeSeed, PAGE_CSP, pageDocument, parse, ProtocolError, type Route
 import type { DeletionReport } from "@heygofer/core/account";
 import {
 	addInboxItem,
+	applyStripeEvent,
 	beginPasskey,
 	finishPasskey,
 	nudgeAppEvent,
 	publicOnlyFetch,
 } from "@heygofer/adapters";
 import { stripeBillingFor } from "@heygofer/adapters/providers/payment-wallet/stripe";
-import { applyBilling, billingChanges, type StripeEvent, verifyStripeSignature } from "@heygofer/core/billing";
+import { billingChanges, type StripeEvent, verifyStripeSignature } from "@heygofer/core/billing";
 import { BotError } from "@heygofer/core/bots";
 import { isDeleted } from "@heygofer/core/auth";
 import { appSignIn, isSandboxRequest, panelKey, panelResponse, readPanelToken } from "@heygofer/core/connectors";
@@ -99,7 +100,7 @@ export interface AppDependencies {
 		devRoutes: boolean;
 		devSeed?: (accountId: string, seed: FakeSeed) => Promise<{ bots: number }>;
 		webRoot?: string;
-		deleteAccount(accountId: string): Promise<DeletionReport | undefined>;
+		deleteAccount(accountId: string, answerWithinMs?: number): Promise<DeletionReport | undefined>;
 		panels: { storage: ObjectStorage; ancestors: readonly string[] };
 		signedIn(accountId: string, text: string): Promise<void>;
 		sendMail?: SendMail;
@@ -474,11 +475,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 			charge: (id) => (billing ? billing.charge(id) : Promise.reject(new Error("billing is not set up"))),
 		});
 		if (!result) return c.json({ ok: true });
-		if (await routes.database.system("stripe: deleted?", (sql) => isDeleted(sql, result.accountId))) {
-			for (const change of result.changes)
-				if (change.type === "customer" && !(await billing?.deleteCustomer(change.id)))
-					throw new Error(`Stripe did not remove ${change.id}, a customer of the deleted account ${result.accountId}`);
-		} else await routes.database.account(result.accountId, (sql) => applyBilling(sql, result.accountId, result.changes));
+		await applyStripeEvent(routes.database, stripe, result.accountId, result.changes);
 		return c.json({ ok: true });
 	});
 	const chatApps = channels.chatApps;
@@ -520,6 +517,8 @@ function redirect(c: Context, to: { location: string; cookies: string[] }, statu
 	return new Response(null, { status, headers });
 }
 
+const DEV_DELETE_WITHIN_MS = 80_000;
+
 function mountDev(app: Hono, routes: Routes): void {
 	app.post("/__dev/session", async (c) => {
 		const input = (await c.req.json().catch(() => ({}))) as { email?: string; name?: string };
@@ -544,7 +543,7 @@ ${error.stack ?? ""}` : String(error) }, 500);
 		const { accountId } = (await c.req.json().catch(() => ({}))) as { accountId?: string };
 		if (!accountId) return c.json({ error: "bad_request" }, 400);
 		try {
-			const report = await routes.deleteAccount(accountId);
+			const report = await routes.deleteAccount(accountId, DEV_DELETE_WITHIN_MS);
 			return report ? c.json(report) : c.json({ error: "delete_stopped" }, 500);
 		} catch (error) {
 			return c.json({ error: "delete_failed", message: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error) }, 500);

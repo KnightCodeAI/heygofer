@@ -117,7 +117,7 @@ describe.skipIf(!testServerUrl)("account", () => {
 		await json(await client.post("/api/account/passkeys", { name: "Laptop", response: await passkey.register(options.challenge, harness.origin) }));
 		await harness.database.query("INSERT INTO computer_meta (account_id, computer, key, value) VALUES ($1, $1, 'state', 'stopped')", [accountId]);
 		const inAccount = scopedDatabase(harness.processes[0]!.composition.database.pool);
-		await inAccount.account(accountId, (sql) => applyBilling(sql, accountId, [{ type: "customer", id: "cus_half" }]));
+		await inAccount.account(accountId, (sql) => applyBilling(sql, accountId, ["cus_first", "cus_half", "cus_first", "cus_half"].map((id) => ({ type: "customer" as const, id }))));
 		await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'gmail', $2, true)", [accountId, `ca_${accountId}`]);
 		const feed = (await inAccount.account(accountId, (sql) => mintFeed(sql, accountId, front))).url;
 		expect((await fetch(feed)).status).toBe(200);
@@ -155,7 +155,7 @@ describe.skipIf(!testServerUrl)("account", () => {
 				stripe: { secretKey: "sk_test_deletion", apiUrl: `http://127.0.0.1:${(stripe.address() as AddressInfo).port}` },
 			};
 			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("cannot be revoked without its key; the computer service did not answer");
-			expect(removed).toEqual(["DELETE /v1/customers/cus_half"]);
+			expect(removed).toEqual(["DELETE /v1/customers/cus_half", "DELETE /v1/customers/cus_first"]);
 			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
 			machine.destroy = destroy;
 			await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'slack', $2, true)", [accountId, `ca_refused_${accountId}`]);
@@ -166,6 +166,19 @@ describe.skipIf(!testServerUrl)("account", () => {
 			const silent = { triggerInstances: () => new Promise(() => undefined) } as unknown as typeof refusing;
 			expect(await deleteAccount({ ...deletion, integration: silent, answerWithinMs: 100 }, accountId)).toBeUndefined();
 			expect([await exists(), await queued(accountId)]).toEqual([1, 1]);
+			const closedDaysAgo = (days: number) => harness.database.query("UPDATE deleted_accounts SET deleted_at = $2 WHERE account_id = $1", [accountId, Date.now() - days * 24 * 60 * 60_000]);
+			await closedDaysAgo(2);
+			asked.length = 0;
+			await expect(finishDeletion({ ...deletion, integration: refusing }, accountId)).rejects.toThrow("did not remove the event ti_1");
+			expect(asked.sort()).toEqual([`ca_${accountId}`, `ca_refused_${accountId}`]);
+			const unlisted = { ...refusing, triggerInstances: () => Promise.reject(new Error("Composio answered 500")) };
+			asked.length = 0;
+			await expect(finishDeletion({ ...deletion, integration: unlisted }, accountId)).rejects.toThrow("Composio answered 500");
+			expect(asked).toHaveLength(2);
+			await closedDaysAgo(0);
+			asked.length = 0;
+			await expect(finishDeletion({ ...deletion, integration: unlisted }, accountId)).rejects.toThrow("Composio answered 500");
+			expect(asked).toEqual([]);
 			const events = ["ti_1"];
 			expect(machine.calls).toContain(`destroy:${accountId}`);
 			const integration = { triggerInstances: async () => events.map((id) => ({ id, connectedAccountId: `ca_${accountId}` })), deleteTrigger: async () => events.pop() !== undefined, deleteConnection: async () => true } as unknown as NonNullable<Parameters<typeof finishDeletion>[0]["integration"]>;
