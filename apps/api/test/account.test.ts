@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { deleteAccount, finishDeletion, sweepDeletions } from "@heygofer/adapters";
+import { accountConnectors, deleteAccount, finishDeletion, sweepDeletions } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { mintFeed } from "@heygofer/core/routines";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
@@ -152,6 +152,7 @@ describe.skipIf(!testServerUrl)("account", () => {
 				jobs: composition.jobs,
 				runner: () => api.runner,
 				computer: (computer: string) => machines.get(computer)!,
+				connectors: (id: string) => accountConnectors({ ...composition.connectors, database: scopedDatabase(composition.database.pool), storage: composition.storage, appOrigin: harness.origin }, composition.kek, id),
 				stripe: { secretKey: "sk_test_deletion", apiUrl: `http://127.0.0.1:${(stripe.address() as AddressInfo).port}` },
 			};
 			await expect(finishDeletion(deletion, accountId)).rejects.toThrow("cannot be revoked without its key; the computer service did not answer");

@@ -7,6 +7,7 @@ import {
 	type McpOAuthState,
 } from "@knightcode/mcp/oauth";
 import type { Database, Sql } from "@heygofer/ports";
+import { eachOf } from "../account/deletion.ts";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
@@ -383,6 +384,23 @@ export class McpServers {
 		if (!config || !taken?.clientSecret) await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
 		return { ended };
+	}
+
+	async signOutAll(): Promise<void> {
+		const stored = (await this.#deps.credentials().list()).filter(({ providerId }) => providerId.startsWith("app:"));
+		const ending: Promise<void>[] = [];
+		await eachOf(stored, async ({ providerId }) => {
+			const id = providerId.slice("app:".length);
+			const { ended } = await this.signOut(id);
+			ending.push(
+				ended.then((end) => {
+					if (end === "kept")
+						console.warn(
+							`account ${this.#deps.accountId}: the service of app ${id} may still list HeyGofer as allowed`,
+						);
+				}),
+			);
+		}).finally(() => Promise.all(ending));
 	}
 
 	async #takeSecret(id: string, leave: (secret: ServerSecret) => ServerSecret): Promise<ServerSecret | undefined> {

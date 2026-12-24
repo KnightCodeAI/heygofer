@@ -111,7 +111,7 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 		computers,
 		...(computerSettings.managedTemplate ? { computerTemplate: computerSettings.managedTemplate } : {}),
 		nudges: { pool: database.pool, database: scoped, models: modelsConfigFrom(env), kek, jobs, runner: () => runner.current!, connectors, ...(push ? { push } : {}) },
-		deletion: { pool: database.pool, database: scoped, storage, jobs, runner: () => runner.current!, computer: computers.provider, stripe: stripeSettingsFrom(env), ...(edges.integration ? { integration: edges.integration } : {}) },
+		deletion: { pool: database.pool, database: scoped, storage, jobs, runner: () => runner.current!, computer: computers.provider, stripe: stripeSettingsFrom(env), connectors: (accountId) => accountConnectors(connectors, kek, accountId), ...(edges.integration ? { integration: edges.integration } : {}) },
 		useRunner: (bots) => void (runner.current = bots),
 		inputs: inputHooks(database.pool, fanout, host.inputHooks),
 		async close() {

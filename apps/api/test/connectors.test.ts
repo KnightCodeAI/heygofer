@@ -1240,6 +1240,52 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(harness.storage.keys().some((key) => key.startsWith(`panels/${accountId}/`))).toBe(false);
 	}, 60_000);
 
+	it("ends every app's sign-in at its service when the account is deleted, whatever happens to one of them", async () => {
+		const { client, accountId } = await accountWithBot(front, "Closing owner");
+		const signedIn = async (name: string, origin: string, body: object = {}) => {
+			const { id } = (await (await client.post("/api/connections", { name, url: `${origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false, ...body })).json()) as { authorizeUrl: string };
+			await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-c`);
+			expect((await entryOf(client, id))!.connection?.status).toBe("connected");
+			return id;
+		};
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		const blocked = await signedIn("A blocked hub", oauth.origin);
+		const damaged = await signedIn("Closing damaged hub", oauth.origin);
+		const hub = await signedIn("Closing hub", oauth.origin);
+		const refusing = await signedIn("Closing refusing hub", closedOauth.origin, { client: { id: "issued-1", secret: "s3cret" } });
+		expect([refusing, hub, damaged, blocked].sort()[0]).toBe(blocked);
+		await query("UPDATE provider_credentials SET sealed = 'damaged' WHERE account_id = $1 AND provider = $2", [accountId, `app:${damaged}`]);
+		oauth.seen.revoked.length = 0;
+		closedOauth.seen.revoked.length = 0;
+		closedOauth.answerRevocation(503);
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const remove = async () => (await client.post("/__dev/delete", { accountId })).status;
+		const ended = () => [...oauth.seen.revoked, ...closedOauth.seen.revoked].map(({ token }) => token);
+		const left = async () => (await query("SELECT 1 FROM accounts WHERE id = $1", [accountId])).rowCount;
+		try {
+			await query("CREATE FUNCTION closing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+			await query(`CREATE TRIGGER closing BEFORE INSERT OR UPDATE ON provider_credentials FOR EACH ROW WHEN (NEW.account_id = '${accountId}' AND NEW.provider = 'app:${blocked}') EXECUTE FUNCTION closing()`);
+			try {
+				expect([await remove(), ended()]).toEqual([500, ["refresh-1", "access-1", "refresh-1"]]);
+			} finally {
+				await query("DROP TRIGGER closing ON provider_credentials");
+				await query("DROP FUNCTION closing()");
+			}
+			expect(await left()).toBe(1);
+			expect(await remove()).toBe(200);
+			expect(ended()).toEqual(["refresh-1", "access-1", "refresh-1", "access-1", "refresh-1"]);
+			expect(await left()).toBe(0);
+			const kept = warned.mock.calls.flatMap(([text]) => /the service of app (\S+) may still list HeyGofer/.exec(String(text))?.[1] ?? []);
+			expect(kept.sort()).toEqual([damaged, refusing].sort());
+		} finally {
+			warned.mockRestore();
+			logged.mockRestore();
+			closedOauth.answerRevocation(200);
+		}
+	}, 60_000);
+
 	function otherClient(client: Browser): Browser {
 		const copy = { ...client };
 		const headers = () => ({ cookie: client.cookie(), "content-type": "application/json", origin: other });
