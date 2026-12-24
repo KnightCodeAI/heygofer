@@ -22,6 +22,8 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 	])
 		expect(redactSecrets(id)).toBe(id);
 	for (const [written, kept] of [
+		["Paid with:\\n4242 4242 4242 4242\\nghp_abcdefghijklmnopqrstuvwxyz", "Paid with:\\n[redacted]\\n[redacted]"],
+		["C:\\temp\\task-management-overview-2026", "C:\\temp\\task-management-overview-2026"],
 		["card-4242424242424242", "card-[redacted]"],
 		["card_4242424242424242", "card_[redacted]"],
 		["4242 4242 4242 4242 12/27", "[redacted] 12/27"],
@@ -51,6 +53,9 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["q=card+4242424242424242+exp", "q=card+[redacted]+exp"],
 		["1.4242 4242 4242 4242", "1.[redacted]"],
 		["\uff14\uff12\uff14\uff12 \uff14\uff12\uff14\uff12\u20144242\u202f4242", "[redacted]"],
+		["4242 4242 4242 4242sk-ant-abcdefghijklmnopqrstu", "[redacted][redacted]"],
+		["AKIAABCDEFGHIJKLMNOPsk-ant-abcdefghijklmnopqrstu", "[redacted][redacted]"],
+		["4242424242424242.4242424242424242", "[redacted].[redacted]"],
 		["4242 4242 4242 4242Dec 2027", "4242 4242 4242 4242Dec 2027"],
 	] as const)
 		expect(redactSecrets(written)).toBe(kept);
@@ -70,12 +75,20 @@ const result = (i: number): Message => ({
 });
 const size = (message: Message) => JSON.stringify(message.content).length;
 
+it("keeps the lines between the two ends of a private key too far apart to be one", () => {
+	const lines = Array.from({ length: 9 }, (_, line) => `line ${line} sk-ant-${"x".repeat(2_000)}`);
+	const log = ["-----BEGIN PRIVATE KEY-----", ...lines, "-----END PRIVATE KEY-----"].join("\n");
+	expect(redactSecrets(log)).toBe(log.replace(/sk-ant-x+/g, "[redacted]"));
+});
+
 it("cuts secrets from 250,000 characters made to be slow in time that grows with their length", () => {
 	for (const unit of ["a-", "eyJ-", "-----BEGIN PRIVATE KEY-----", "4242 ", "4242-", "1.", "12345678 "]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
-		const start = performance.now();
-		redactSecrets(text);
-		expect(performance.now() - start, unit).toBeLessThan(10_000);
+		for (const once of ["", "?key=x "]) {
+			const start = performance.now();
+			redactSecrets(once + text);
+			expect(performance.now() - start, once + unit).toBeLessThan(10_000);
+		}
 	}
 });
 

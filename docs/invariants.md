@@ -128,8 +128,13 @@ redacting such a mix again changes nothing.
 
 Cards have two more rules, so that ids keep their digits. Hex digits up to the end of the word mean the number is part
 of an id, so `4242 4242 4242 4242Dec` is kept, because `Dec` is all hex. An unbroken number right after a digit and a
-dot reads like a decimal, so of two cards joined by a dot the second is only removed the next time the text is
-redacted.
+dot reads like a decimal, and a token right after another secret has no word boundary before it. Both are found once the
+secret before them is gone, so a text in which something was removed is read a second time. Of three such secrets in a
+row, the last can stay until the text is redacted again. A private key is looked for only in the first reading: in the
+second, two unrelated lines left close together could look like its two ends.
+
+In a text that is JSON, a line break is the two characters `\n`, so its `n` stood right before a secret at the start of
+a line and hid it. A token or a card may now start right after `\n`, `\r` or `\t`.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -241,12 +246,13 @@ The base32 decoder shifts 5 bits into a 32-bit buffer and takes a byte whenever 
 partial character (`length mod 8` in {0, 2, 4, 5, 7}). Check: random keys of every length from 10 to 160 bytes,
 encoded by a reference encoder, decode to the same bytes. The codes match RFC 6238's vectors (`authenticator.test.ts`).
 
-### P13. Redaction removes every known shape and is idempotent
+### P13. Redaction removes every known shape
 
 The order is fixed patterns, query values, URL passwords, card numbers (Luhn), then labelled values. Each replaces a
 match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password
-forms, which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them, every secret removed
-and `redact(redact(x)) = redact(x)`. A secret must start on a word boundary; text may follow it directly (C10).
+forms, which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between
+them, every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token must start on a word boundary
+and a card after anything but a letter or digit; text may follow both directly. C10 names what is kept.
 
 ### P14. Expired or malformed signed tokens are refused
 

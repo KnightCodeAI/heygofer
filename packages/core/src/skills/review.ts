@@ -1,4 +1,4 @@
-import { redactSecrets } from "../memory/redact.ts";
+import { redactedStart, redactSecrets } from "../memory/redact.ts";
 import { sameSkillName } from "./library.ts";
 
 export const REVIEW_STEPS = 10;
@@ -14,8 +14,8 @@ export function stepLines(responses: readonly { content?: unknown }[]): string[]
 		)
 			.filter((block) => block.type === "toolCall" && block.name)
 			.map((block) => {
-				const args = block.arguments === undefined ? "" : JSON.stringify(block.arguments);
-				return `- ${block.name}${args && args !== "{}" ? ` ${redactSecrets(args).slice(0, 200)}` : ""}`;
+				const args = JSON.stringify(block.arguments);
+				return `- ${block.name}${args && args !== "{}" ? ` ${redactedStart(args, 200)}` : ""}`;
 			}),
 	);
 }

@@ -265,25 +265,35 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
    `PREVIOUS_ENCRYPTION_KEY`. If you pinned a version, raise it: `BOTS_IMAGE`, or `newTag` in
    `kubernetes/kustomization.yaml`. In a panel, also take the current Compose file from the address in "From a server
    panel", since the older one does not pass the new setting on.
-2. Make a key with `openssl rand -base64 32`, and keep a copy of it somewhere other than this server.
+2. Make a key with `openssl rand -base64 32`. Keep a copy of it, and one of the key in use now, somewhere other than
+   this server, and note which is which.
 3. In the `.env`, the panel's variables or `kubernetes/secrets.env`, set `PREVIOUS_ENCRYPTION_KEY` to the value
    `ENCRYPTION_KEY` has now, and `ENCRYPTION_KEY` to the new key. In a panel where you never set one, the value it has
-   now is in the `api` container: `cat /run/heygofer/secrets.sh`. Each name may be there only once: a `.env` made from
-   the example already has an empty `PREVIOUS_ENCRYPTION_KEY=` line. On Railway, set both on `api` only, and
-   `PREVIOUS_ENCRYPTION_KEY` to `${{api.PREVIOUS_ENCRYPTION_KEY}}` on `worker`; its `ENCRYPTION_KEY` already follows
-   `api`.
+   now is in the `api` container: `grep ENCRYPTION_KEY /run/heygofer/secrets.sh`, between `:-` and `}`. Each name may be
+   there only once: a `.env` made from the example already has an empty `PREVIOUS_ENCRYPTION_KEY=` line. On Railway, set
+   both on `api` only, and `PREVIOUS_ENCRYPTION_KEY` to `${{api.PREVIOUS_ENCRYPTION_KEY}}` on `worker`; its
+   `ENCRYPTION_KEY` already follows `api`.
 4. Stop `api` and `worker`, then start them with the new settings: with the installer `$compose stop api worker`, then
    `install.sh`; on Kubernetes `kubectl apply -k infra/kubernetes`; on Railway or a panel, deploy the changed variables.
    A plain restart keeps the old ones. As they start, they wrap every account's own key again with the new one: all of
    them, or none if something goes wrong. Files and secrets are not touched, so it takes seconds.
-5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`: the first name must be the one of the
-   copy you keep, `echo '<the new key>' | base64 -d | sha256sum | cut -c1-8`. If it is the second one instead, the two
-   values are swapped; set them the other way round and start again. If there is no such line, the settings did not
-   reach the service. The first start says how many account keys it moved, and every later one says 0.
+5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`, and how many account keys it moved.
+   The first name must be the one of the new key in the copy you keep, and the second the one of the old key. For each
+   copy run `read -rs k; printf %s "$k" | base64 -d | sha256sum | cut -c1-8; unset k` in bash, paste the copy and press
+   Enter; on a Mac it is `shasum -a 256` in place of `sha256sum`.
+   - Your copies give the two names the other way round, and the first start of `api` or `worker` moved some keys: the
+     settings are right, and your copies are labelled the wrong way round. Change the labels and nothing else.
+   - They give them the other way round, and no start moved any: the two settings are swapped. Set them the other way
+     round and start again.
+   - A copy gives neither name: it is not the key in the settings. Keep the value from the settings as your copy before
+     you change anything.
+   - There is no such line and no error: the settings did not reach the service.
+
+   Later starts say "moved 0", once no old process is left.
 6. When no process with the old settings is left, restart both until both say "moved 0". On Kubernetes, on Railway and
    in a panel an old one may run on for a minute. If no line says that accounts open with neither key, remove
-   `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. Keep the old key as long
-   as you keep backups made with it.
+   `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. Keep your copy of the
+   old key as long as you keep backups made with it.
 
 A service that finds the wrong keys does not start, says why, and changes nothing. While an old process runs beside the
 new ones it cannot read what they moved, and an account it makes still gets the old key; the restart in step 6 moves it.

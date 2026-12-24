@@ -28,9 +28,9 @@ whether its cookie matches or not. `oauth_codes` keeps a hash of each for at lea
 refused. The hash is over the code's letters and digits in lower case, so the same code in capitals or with a space
 after it is still the same code. The state cannot do this job, since whoever writes the link can leave it out or change
 it. A code brought to any address below the callback counts as well: GitHub may send one there. An address that names
-two codes or two states is nobody's sign-in, and spends the first eight and the last eight codes in it: a provider adds
-its own at one end, and without a limit one request could store two thousand rows. The rows are written in one order,
-so two such requests wait for each other and neither is undone.
+two codes or two states, or a code with a space or anything but visible ASCII in it, is nobody's sign-in, and spends the
+first eight and the last eight codes in it: a provider adds its own at one end, and without a limit one request could
+store two thousand rows. The rows are written in one order, so two such requests wait for each other and neither is undone.
 
 A callback whose cookie does not match also deletes the stored state, and leaves the cookie. With two tabs, the last one
 started works.
@@ -38,8 +38,8 @@ started works.
 What is left, for somebody who starts a sign-in and gets another person to approve it:
 
 - A code that never reaches this server: the connection dropped, the link asked for it in the address's fragment, the
-  address was longer than the server reads, or it went to another registered callback or to a subdomain. So register
-  one callback address, with wildcard matching off.
+  address was longer than the server, or a proxy in front of it, takes, or it went to another registered callback or to
+  a subdomain. So register one callback address, with wildcard matching off.
 - A code that reaches the server while its database is down, so nothing is stored.
 - A starter who reads the address before it reaches the server, for example through a browser extension, and is first.
 

@@ -31,11 +31,11 @@ export async function openKek(env: Readonly<Record<string, string | undefined>>,
 		const closed = rows.filter((_, index) => !opened[index]).map((row) => row.account_id);
 		if (rows.length > 0 && closed.length === rows.length)
 			throw new Error(
-				"ENCRYPTION_KEY is not the key this database was used with: it opens none of the newest accounts' keys, and PREVIOUS_ENCRYPTION_KEY is not set in this process. Set it to the key from before.",
+				`ENCRYPTION_KEY (${await fingerprint(current, "ENCRYPTION_KEY")}) is not the key this database was used with: it opens none of the newest accounts' keys. If you are changing the key, set PREVIOUS_ENCRYPTION_KEY to the one from before; it is not set in this process. If you are not, set ENCRYPTION_KEY back to the key that was in use.`,
 			);
 		if (closed.length)
 			console.error(
-				`Encryption key: it does not open the keys of these accounts, which are damaged or were made with another key: ${closed.join(", ")}. If you changed ENCRYPTION_KEY, set PREVIOUS_ENCRYPTION_KEY to the one from before and start again.`,
+				`Encryption key: it does not open the keys of these accounts, which are damaged or were made with another key than ENCRYPTION_KEY (${await fingerprint(current, "ENCRYPTION_KEY")}): ${closed.join(", ")}. If you are changing the key, set PREVIOUS_ENCRYPTION_KEY to the one from before and start again. If you are not, ENCRYPTION_KEY may be an older key: set it to the newest one you have, and PREVIOUS_ENCRYPTION_KEY to this one.`,
 			);
 		return kek;
 	}
