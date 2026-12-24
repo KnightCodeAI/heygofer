@@ -108,6 +108,21 @@ describe.skipIf(!testServerUrl)("runtime primitives", () => {
 			}
 		});
 
+		it("keeps a newer subscriber when an older one of the same topic is taken off twice", async () => {
+			const fanout = await openFanout({ connectionString: database.runtimeUrl });
+			const seen: Signal[] = [];
+			try {
+				const takeOff = fanout.subscribe("desktop:a", () => undefined);
+				takeOff();
+				fanout.subscribe("desktop:a", (signal) => seen.push(signal));
+				takeOff();
+				await publish(runtime, { topic: "desktop:a", detail: "asked" });
+				await expect.poll(() => seen.map((signal) => signal.detail)).toEqual(["asked"]);
+			} finally {
+				await fanout.close();
+			}
+		});
+
 		it("sends a signal published inside a transaction only when it commits", async () => {
 			const fanout = await openFanout({ connectionString: database.runtimeUrl });
 			const seen: Signal[] = [];

@@ -366,3 +366,4 @@ The `/delete-comment` skill moves decision comments here.
 ### worker
 
 - [0228. The bot alarm fires due routines before waking the bot and re-arms after the wake](0228-bot-alarm-order.md)
+- [0249. The bot alarm ends first for a closed account, then fires due routines, wakes the bot and re-arms](0249-bot-alarm-order-and-closed-accounts.md)

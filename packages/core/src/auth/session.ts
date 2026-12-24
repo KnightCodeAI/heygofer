@@ -11,7 +11,7 @@ export type Principal = {
 	accountId: string;
 	workspaceId: string;
 	client: "web" | "desktop" | "cli";
-	sessionId?: string;
+	sessionId: string;
 };
 
 export class AccountClosing extends Error {

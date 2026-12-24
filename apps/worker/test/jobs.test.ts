@@ -62,11 +62,16 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		}
 	});
 
-	it("ends the alarm of a deleted account's bot without waking it", async () => {
+	it("ends the alarm of a deleted account's bot without waking it or firing its due routines", async () => {
 		const owner = new pg.Client({ connectionString: database.ownerUrl });
 		await owner.connect();
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-gone', 'acct-gone', 0)");
+		await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('bot-gone', 'acct-gone', 'Bot', '', 0)");
+		await owner.query(
+			"INSERT INTO routines (id, account_id, bot_id, name, prompt, triggers, grant_json, active, created_at, updated_at, color, next_at) VALUES ('rt-gone', 'acct-gone', 'bot-gone', 'Brief', 'Brief me.', $1, '{}', true, 0, 0, 'blue', 1)",
+			[JSON.stringify([{ kind: "schedule", cron: "0 9 * * *", timeZone: "UTC" }])],
+		);
 		await owner.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ('acct-gone', 1)");
-		await owner.end();
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 2 });
 		const seen: string[] = [];
 		const wake = vi.fn(async () => Promise.reject(new Error("acct-gone was deleted")));
@@ -75,7 +80,10 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			await jobHandlers({ ran: (name) => seen.push(name) }, { wake }, undefined, undefined, routines)["bot-alarm"]({ botId: "bot-gone", accountId: "acct-gone" });
 			expect(seen).toEqual(["bot-alarm"]);
 			expect(wake).not.toHaveBeenCalled();
+			const left = await owner.query("SELECT (SELECT count(*)::int FROM routine_runs) AS runs, (SELECT count(*)::int FROM bot_inputs) AS inputs, (SELECT count(*)::int FROM host_entries) AS notes, (SELECT next_at::int FROM routines WHERE id = 'rt-gone') AS next");
+			expect(left.rows).toEqual([{ runs: 0, inputs: 0, notes: 0, next: 1 }]);
 		} finally {
+			await owner.end();
 			await pool.end();
 		}
 	});

@@ -277,7 +277,7 @@ describe("signed tokens: one kind never verifies as another under the same secre
 
 	it("holds for every pair of the three kinds", async () => {
 		const tokens = {
-			screen: (await issueScreenToken(SECRET, { accountId: "a", botId: "b" } as never)).token,
+			screen: (await issueScreenToken(SECRET, { accountId: "a", botId: "b", sessionId: "s" } as never)).token,
 			panel: await panelToken(SECRET, "a", "f".repeat(64)),
 		};
 		expect(await verifyScreenToken(SECRET, tokens.screen)).toBeDefined();
