@@ -127,6 +127,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0090. After outside text, only calls that can send the owner's data somewhere are checked](0090-outside-text-checks-guard-exfiltration.md)
 - [0091. The reviewer model sees an action whole, in blocks text cannot escape, and anything unclear asks](0091-reviewer-input-shown-whole.md)
 - [0092. "Send it" from the owner lets Auto-Review decide a send even after outside text](0092-send-it-confirmation-goes-to-auto-review.md)
+- [0250. A routine's limits are kept before its run starts, and follow the run that carries it on](0250-routine-limits-follow-the-work.md)
 
 ### core/auth
 

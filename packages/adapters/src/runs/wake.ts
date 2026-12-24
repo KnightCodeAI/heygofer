@@ -125,6 +125,7 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
+	beforeRetry?(bot: RunningBot, input: Extract<BotInput, { kind: "retry" }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
@@ -168,11 +169,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") await root.reset(undefined, context);
-		else if (input.kind === "retry")
-			await root.submit({ type: "continue", requestId: input.requestId }, context).catch((error: unknown) => {
-				if (!(error instanceof ConversationBusy)) throw error;
-				return sayRetryDropped(pool, bot, input.requestId);
-			});
+		else if (input.kind === "retry") await retryRun(pool, bot, input, hooks);
 		else if (input.kind === "note")
 			await root.submit(
 				{
@@ -270,15 +267,34 @@ async function sayUnread(
 	if (said) await publish(pool, { topic: topics.botCards(botId) });
 }
 
+async function retryRun(
+	pool: pg.Pool,
+	bot: RunningBot,
+	input: Extract<BotInput, { kind: "retry" }>,
+	hooks?: InputHooks,
+): Promise<void> {
+	const root = await bot.harness.root(context);
+	await hooks?.beforeRetry?.(bot, input);
+	const submission = await root
+		.submit({ type: "continue", requestId: input.requestId }, context)
+		.catch((error: unknown) => {
+			if (error instanceof ConversationBusy) return undefined;
+			throw error;
+		});
+	if (submission) await hooks?.onAdmitted?.(bot, input, String(submission.id));
+	else await sayRetryDropped(pool, bot, input.requestId);
+}
+
 async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {
-	await inAccount(pool, accountId, (db) =>
-		addHostEntry(db as Sql, accountId, botId, {
+	await inAccount(pool, accountId, async (db) => {
+		await db.query("DELETE FROM run_inputs WHERE request_id = $1", [requestId]);
+		await addHostEntry(db as Sql, accountId, botId, {
 			kind: "event",
 			id: `dropped-${requestId}`,
 			text: "Retry did not run, because newer work had already started. If that does not cover your earlier request, send it again.",
 			createdAt: Date.now(),
-		}),
-	);
+		});
+	});
 	await publish(pool, { topic: topics.botCards(botId) });
 }
 
@@ -330,18 +346,39 @@ export function inputHooks(pool: pg.Pool, fanout: Pick<Fanout, "subscribe">, hoo
 	return {
 		async onOpen(bot: RunningBot): Promise<void> {
 			let taking = Promise.resolve();
+			let again: NodeJS.Timeout | undefined;
+			let failures = 0;
+			let closed = false;
+			const failed = (error: unknown) => {
+				if (closed) return;
+				console.error(`bot ${bot.botId}: taking new work failed`, error);
+				const wait = WAKE_AGAIN_MS[failures++];
+				if (wait === undefined) return;
+				clearTimeout(again);
+				again = setTimeout(() => void take(), wait).unref();
+			};
 			const take = () => {
 				taking = taking
-					.then(() => takeInputs(pool, bot, hooks))
-					.then(() => bot.harness.resume())
-					.catch((error: unknown) => console.error(`bot ${bot.botId}: taking new work failed`, error));
+					.then(async () => {
+						if (closed) return;
+						await takeInputs(pool, bot, hooks);
+						failures = 0;
+						clearTimeout(again);
+						bot.harness.resume();
+					})
+					.catch(failed);
 				return taking;
 			};
 			listening.get(bot.botId)?.();
-			listening.set(
-				bot.botId,
-				fanout.subscribe(topics.botWork(bot.botId), () => void take()),
-			);
+			const stop = fanout.subscribe(topics.botWork(bot.botId), () => {
+				failures = 0;
+				void take();
+			});
+			listening.set(bot.botId, () => {
+				closed = true;
+				clearTimeout(again);
+				stop();
+			});
 			await take();
 		},
 		onClose(bot: RunningBot): void {

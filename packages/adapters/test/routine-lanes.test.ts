@@ -3,9 +3,9 @@ import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/
 import type { Database } from "@heygofer/ports";
 import type { Harness, ToolRegistration } from "@knightcode/durable";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ALONGSIDE, claimBeside, inItsConversation, keepBeside, runningBeside } from "../src/bots/lane.ts";
-import { runGrant } from "../src/bots/routines.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ALONGSIDE, claimBeside, inItsConversation, keepBeside, runGrant, runningBeside } from "../src/bots/lane.ts";
+import { startAlongside } from "../src/bots/alongside.ts";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -19,7 +19,11 @@ const harness = {
 				id,
 				owner: startedBy[id] && { conversationId: startedBy[id], taskId: 0 },
 			}),
+			submissionByRequest: async (_conversation: number, requestId: string) =>
+				requestId === "unrecorded" ? { id: 9 } : undefined,
 		}),
+	root: async () => ({ id: CHAT }),
+	createConversation: async () => ({ id: BESIDE }),
 	submission: async (id: string) => ({ status: async () => ({ status: "placed", entry: `e${id}` }) }),
 } as unknown as Harness;
 
@@ -33,7 +37,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		const owner = new pg.Client({ connectionString: testDatabase.ownerUrl });
 		await owner.connect();
 		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [ACCOUNT]);
-		for (const id of ["lanes", "claims", "handed"])
+		for (const id of ["lanes", "claims", "handed", "unsaid", "taken"])
 			await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, $1, '', 0)", [
 				id,
 				ACCOUNT,
@@ -103,6 +107,40 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		});
 		await database.account(ACCOUNT, (sql) => sql.query("DELETE FROM run_inputs WHERE request_id = 'owner'"));
 		expect(await grantAt(CHAT, "handed")).toEqual({ grant, since: 42, tellOnly: true });
+	});
+
+	it("finds the run of an input whose submission was not recorded, and leaves out one that never started", async () => {
+		await database.account(ACCOUNT, async (sql) => {
+			for (const requestId of ["unrecorded", "never-started"])
+				await sql.query(
+					"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, 'unsaid', NULL, $3, 40)",
+					[requestId, ACCOUNT, JSON.stringify(requestId === "unrecorded" ? { ...grant, tellOnly: true } : null)],
+				);
+		});
+		expect(await grantAt(CHAT, "unsaid")).toEqual({ grant, since: 40, tellOnly: true });
+	});
+
+	it("does not start a routine beside the chat while another one holds the place", async () => {
+		const held = { requestId: "first", routineId: "r1", name: "First" };
+		await database.account(ACCOUNT, async (sql) => {
+			await claimBeside(sql, ACCOUNT, "taken", held);
+			await sql.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('second', $1, 'taken', '{}')", [
+				ACCOUNT,
+			]);
+		});
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		await startAlongside(
+			{ pool, database, runner: () => ({}) as never },
+			{ botId: "taken", accountId: ACCOUNT, harness, lease: {} as never },
+			{ kind: "alongside", requestId: "second", routineId: "r2", name: "Second", prompt: "Go", shown: {} as never },
+			[],
+		);
+		expect(logged).toHaveBeenCalledOnce();
+		logged.mockRestore();
+		await database.account(ACCOUNT, async (sql) => {
+			expect(await runningBeside(sql, "taken")).toEqual(held);
+			expect((await sql.query("SELECT 1 FROM bot_inputs WHERE bot_id = 'taken'")).rowCount).toBe(0);
+		});
 	});
 
 	it("keeps and clears the place beside the chat only for the run that holds it", async () => {

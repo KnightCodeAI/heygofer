@@ -884,6 +884,108 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 90_000);
 
+	const tellingRoutine = async (name: string) => {
+		sent.length = 0;
+		const made = await owner(name);
+		await made.client.patch(`/api/bots/${made.bot.id}`, { approvals: "never" });
+		const routine = await create(made.client, made.bot.id, { name: "Inbox check", prompt: "Check and report.", triggers: [{ kind: "schedule", cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant, tellOnly: true } as never);
+		const why = async () => ((await (await made.client.post("/api/approvals", { botId: made.bot.id })).json()) as { approvals: Approval[] }).approvals.map((approval) => approval.why?.kind);
+		const limitsKept = async () => (await harness.database.query("SELECT 1 FROM run_inputs WHERE bot_id = $1 UNION ALL SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'failed_run:%'", [made.bot.id])).rowCount;
+		return { ...made, routine, why, limitsKept };
+	};
+	const routineMail = { tool: "send_email", args: { to: "routine@example.com", subject: "Hi", body: "Report" } };
+	const refusedKey = { error: "401 Unauthorized: invalid api key" };
+
+	it("still asks for a tell-only routine that a backup model carries on, in Never ask", async () => {
+		const { client, routine, why, limitsKept } = await tellingRoutine("Relayed");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		await harness.models.script({ forBot: { Relayed: [refusedKey, routineMail, "Asked."] } });
+		await client.post(`/api/routines/${routine.id}/test`, {});
+		await expect.poll(async () => [...(await why()), ...sent], { timeout: 30_000 }).toEqual(["tell"]);
+		await expect.poll(limitsKept, { timeout: 15_000 }).toBe(0);
+		expect(sent).toEqual([]);
+	}, 60_000);
+
+	it("still asks for a tell-only routine that the owner tries again, and not for their own message tried again, in Never ask", async () => {
+		const { client, bot, routine, why } = await tellingRoutine("Retried");
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const offered = async () => (await harness.database.query<{ id: string }>("SELECT id FROM host_entries WHERE bot_id = $1 AND entry->>'retry' = 'true' ORDER BY created_at DESC", [bot.id])).rows[0]?.id;
+		const again = async () => {
+			await expect.poll(offered, { timeout: 30_000 }).toBeDefined();
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
+			socket.send({ type: "retry", botId: bot.id, entryId: (await offered())! });
+		};
+		await harness.models.script({ forBot: { Retried: [refusedKey, routineMail, "Asked."] } });
+		await client.post(`/api/routines/${routine.id}/test`, {});
+		await again();
+		await expect.poll(async () => [...(await why()), ...sent], { timeout: 30_000 }).toEqual(["tell"]);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
+		await expect.poll(offered, { timeout: 15_000 }).toBeUndefined();
+		await harness.models.script({ reset: true, forBot: { Retried: [refusedKey, { tool: "send_email", args: { to: "owner@example.com", subject: "Hi", body: "Mine" } }, "Sent."] } });
+		socket.send({ type: "submit", botId: bot.id, text: "Mail owner@example.com", requestId: `r-${crypto.randomUUID()}` });
+		await again();
+		await expect.poll(() => sent, { timeout: 30_000 }).toEqual(["owner@example.com"]);
+		expect(await why()).toEqual(["tell"]);
+		socket.ws.close();
+	}, 120_000);
+
+	it("still asks for a tell-only routine whose start could not be recorded, in Never ask", async () => {
+		const { client, bot, routine, why } = await tellingRoutine("Unrecorded");
+		await harness.database.query(`
+			CREATE FUNCTION fail_admission() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				IF NEW.bot_id = '${bot.id}' AND NEW.submission_id IS NOT NULL THEN RAISE EXCEPTION 'the admission is not recorded'; END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER fail_admission BEFORE INSERT OR UPDATE ON run_inputs FOR EACH ROW EXECUTE FUNCTION fail_admission();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await harness.models.script({ forBot: { Unrecorded: [routineMail, "Asked."] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(async () => [...(await why()), ...sent], { timeout: 30_000 }).toEqual(["tell"]);
+		} finally {
+			logged.mockRestore();
+			await harness.database.query("DROP TRIGGER fail_admission ON run_inputs; DROP FUNCTION fail_admission");
+		}
+	}, 60_000);
+
+	it("ends a routine beside the chat although its end could not be recorded the first time", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 58);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Besideend");
+		const routine = await create(client, bot.id, { name: "Fare check", prompt: "Check the fare.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: noGrant });
+		const longJob = [
+			{ tool: "set_status", args: { status: "Starting the long job" } },
+			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 25_000 },
+			"Finished the long job.",
+		];
+		await harness.models.script({ reset: true, forBot: { Besideend: longJob }, forText: { 'Routine "Fare check" is running now': "The fare is $90." } });
+		await harness.database.query(`
+			CREATE SEQUENCE end_tries;
+			CREATE FUNCTION fail_first_end() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				IF NEW.routine_id = '${routine.id}' AND NEW.ended_at IS NOT NULL AND nextval('end_tries') = 1 THEN RAISE EXCEPTION 'the first end is not recorded'; END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER fail_first_end BEFORE UPDATE ON routine_runs FOR EACH ROW EXECUTE FUNCTION fail_first_end();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			const socket = await uiSocket(front, await socketTicket(client));
+			socket.send({ type: "subscribe", botId: bot.id });
+			socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+			now = Date.UTC(2026, 0, 5, 11, 0, 30);
+			await fireDue(routines, accountId, bot.id);
+			await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 20_000 }).toBeDefined();
+			expect(socket.view(bot.id)?.running).toBe(true);
+			expect(Number((await harness.database.query<{ n: string }>("SELECT last_value AS n FROM end_tries")).rows[0]!.n)).toBeGreaterThan(1);
+			socket.ws.close();
+		} finally {
+			logged.mockRestore();
+			await harness.database.query("DROP TRIGGER fail_first_end ON routine_runs; DROP FUNCTION fail_first_end; DROP SEQUENCE end_tries");
+		}
+	}, 60_000);
+
 	it("asks for the helper of a tell-only routine beside the chat, and not for the chat's own helper meanwhile", async () => {
 		sent.length = 0;
 		let now = Date.UTC(2026, 0, 5, 10, 58);

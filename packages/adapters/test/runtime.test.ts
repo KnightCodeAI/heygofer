@@ -477,6 +477,28 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(failures).toBe(-1);
 	}, 30_000);
 
+	it("tries again to take the inputs another process announced", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("seen")])]);
+		let failures = 0;
+		const { pool, runner } = await startProcess(world, {
+			idleMs: 60_000,
+			withInputs: true,
+			hooks: {
+				beforeSubmit: async () => {
+					if (failures++ === 0) throw new Error("no database");
+				},
+			},
+		});
+		await runner.wake("announced", ACCOUNT);
+		const elsewhere = await startProcess(world);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		await wakeRun(elsewhere.pool, elsewhere.runner, ACCOUNT, "announced", { requestId: "a-1", content: "hello" });
+		await expect.poll(() => stored(pool, "a-1"), { timeout: 10_000 }).toBe(0);
+		logged.mockRestore();
+		expect(failures).toBe(2);
+	}, 30_000);
+
 	it("says that a Retry did not run when other work came first, and takes what was stored after it", async () => {
 		const world = botWorld();
 		let release!: () => void;

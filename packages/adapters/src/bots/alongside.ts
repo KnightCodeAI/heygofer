@@ -83,7 +83,16 @@ export async function startAlongside(
 		conversationId: String(conversation.id),
 	};
 	const keep = (sql: Sql, record: RunningBeside) => keepBeside(sql, accountId, botId, record, JSON.stringify(record));
-	await config.database.account(accountId, (sql) => keep(sql, running));
+	if (!(await config.database.account(accountId, (sql) => keep(sql, running)))) {
+		console.error(`bot ${botId}: another routine runs beside the chat, so ${input.requestId} did not start`);
+		await config.database.account(accountId, async (sql) => {
+			const store = new RoutineStore(sql, accountId, botId);
+			await store.markEnded(input.requestId, false);
+			await store.markFailed(input.requestId, "another routine was running beside the chat");
+			await sql.query("DELETE FROM bot_inputs WHERE id = $1", [input.requestId]);
+		});
+		return;
+	}
 	const submission = await conversation.submit(
 		{ type: "input", content, requestId: input.requestId, whenBusy: "followUp" },
 		context,
@@ -174,14 +183,29 @@ export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot):
 }
 
 const followed = new WeakMap<RunningBot["harness"], string>();
+const FOLLOW_AGAIN_MS = 5_000;
 
 function follow(config: AlongsideConfig, bot: RunningBot, running: RunningBeside): void {
 	if (followed.get(bot.harness) === running.requestId) return;
 	followed.set(bot.harness, running.requestId);
-	void settle(config, bot, running).catch((error: unknown) => {
-		console.error(`bot ${bot.botId}: routine beside the chat`, error);
-		if (followed.get(bot.harness) === running.requestId) followed.delete(bot.harness);
-	});
+	void settle(config, bot, running)
+		.catch((error: unknown) => {
+			console.error(`bot ${bot.botId}: routine beside the chat`, error);
+			followAgain(config, bot);
+		})
+		.finally(() => {
+			if (followed.get(bot.harness) === running.requestId) followed.delete(bot.harness);
+		});
+}
+
+function followAgain(config: AlongsideConfig, bot: RunningBot): void {
+	setTimeout(() => {
+		if (config.runner().held(bot.botId)?.harness !== bot.harness) return;
+		void resumeAlongside(config, bot).catch((error: unknown) => {
+			console.error(`bot ${bot.botId}: routine beside the chat`, error);
+			followAgain(config, bot);
+		});
+	}, FOLLOW_AGAIN_MS).unref();
 }
 
 async function settle(config: AlongsideConfig, bot: RunningBot, running: RunningBeside): Promise<void> {
