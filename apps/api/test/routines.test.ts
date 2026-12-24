@@ -911,11 +911,11 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
-		const offered = () => socket.view(bot.id)?.entries.findLast((entry) => entry.kind === "event" && entry.retry)?.id;
+		const offered = async () => (await harness.database.query<{ id: string }>("SELECT id FROM host_entries WHERE bot_id = $1 AND entry->>'retry' = 'true' ORDER BY created_at DESC", [bot.id])).rows[0]?.id;
 		const again = async () => {
 			await expect.poll(offered, { timeout: 30_000 }).toBeDefined();
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
-			socket.send({ type: "retry", botId: bot.id, entryId: offered()! });
+			socket.send({ type: "retry", botId: bot.id, entryId: (await offered())! });
 		};
 		await harness.models.script({ forBot: { Retried: [refusedKey, routineMail, "Asked."] } });
 		await client.post(`/api/routines/${routine.id}/test`, {});
@@ -955,12 +955,12 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Besideend");
 		const routine = await create(client, bot.id, { name: "Fare check", prompt: "Check the fare.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: noGrant });
-		await answering("Besideend", [
+		const longJob = [
 			{ tool: "set_status", args: { status: "Starting the long job" } },
 			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 25_000 },
 			"Finished the long job.",
-		]);
-		await harness.models.script({ forText: { 'Routine "Fare check" is running now': "The fare is $90." } });
+		];
+		await harness.models.script({ reset: true, forBot: { Besideend: longJob }, forText: { 'Routine "Fare check" is running now': "The fare is $90." } });
 		await harness.database.query(`
 			CREATE SEQUENCE end_tries;
 			CREATE FUNCTION fail_first_end() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
