@@ -127,6 +127,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0090. After outside text, only calls that can send the owner's data somewhere are checked](0090-outside-text-checks-guard-exfiltration.md)
 - [0091. The reviewer model sees an action whole, in blocks text cannot escape, and anything unclear asks](0091-reviewer-input-shown-whole.md)
 - [0092. "Send it" from the owner lets Auto-Review decide a send even after outside text](0092-send-it-confirmation-goes-to-auto-review.md)
+- [0250. A routine's limits are kept before its run starts, and follow the run that carries it on](0250-routine-limits-follow-the-work.md)
 
 ### core/auth
 
@@ -272,6 +273,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
 - [0247. A private Slack post reaches only the routines of accounts that may read it](0247-private-slack-posts.md)
 - [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
+- [0252. A retry belongs to the run that failed, not to its routine](0252-a-retry-belongs-to-its-failed-run.md)
 
 ### core/runs
 

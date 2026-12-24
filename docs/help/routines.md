@@ -9,7 +9,8 @@ are combined into one catch-up run.
 A routine can stop on its own: give it a last day, or an outcome it runs until
 ("until the parcel is delivered"); the bot ends it once that happens and says so
 in the chat. Turn on "Only tell me what it finds" for a routine that should only
-report: every action it tries asks you first.
+report: every action it tries asks you first, and it runs, clicks and types
+nothing on your own computer until you tell the bot to in the chat.
 
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes

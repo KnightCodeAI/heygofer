@@ -15,6 +15,7 @@ import {
 	decide,
 	deliverAction,
 	digestOf,
+	gate,
 	type GateContext,
 	getApproval,
 	inherit,
@@ -111,6 +112,20 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		]);
 		expect(results.sort()).toEqual(["ok", "used"]);
 		expect(sent.filter((to) => to === "a@b.c")).toHaveLength(1);
+	});
+
+	it("gives the routine as the reason on a card only when a routine that only tells is known to be in the work", async () => {
+		const grant = { actions: [], targets: [], limits: {} };
+		const why = async (to: string, run: { unsure?: boolean }) => {
+			const asked = await gate(
+				{ ...context(undefined), runGrant: async () => ({ grant, since: 0, tellOnly: true, ...run }) },
+				sendEmail(to),
+			);
+			if (asked.decision !== "ask") throw new Error(asked.decision);
+			return withSql(async (sql) => (await getApproval(sql, asked.approvalId))?.why?.kind);
+		};
+		expect(await why("tells@b.c", {})).toBe("tell");
+		expect(await why("unsure@b.c", { unsure: true })).toBe("always");
 	});
 
 	it("refuses a card made before the owner changed the bot's approval settings or permissions", async () => {

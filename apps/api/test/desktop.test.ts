@@ -147,6 +147,56 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		expect(await exec("ls")).toEqual({ ok: false, error: OFFLINE });
 	}, 60_000);
 
+	it("runs nothing on the owner's computer for a routine that only tells, and runs it for the owner's own message", async () => {
+		const { client, accountId, bot } = await accountWithBot(front, "Onlooker");
+		const commands: string[] = [];
+		const desktop = await linkDesktop(accountId, await ticket(client), (command) => (commands.push(command), { output: "ok", exitCode: 0 }));
+		const run = (command: string) => [{ tool: "tool_search", args: { query: "run_on_my_computer" } }, { tool: "run_on_my_computer", args: { command } }, `Ended ${command}`];
+		const routine = await json<{ id: string }>(await client.post("/api/routines", { botId: bot.id, active: true, name: "Disk check", prompt: "Check the disk.", triggers: [], grant: { actions: [], targets: [], limits: {} }, tellOnly: true }));
+		const replies = async () => (await json<{ requests: { bot?: string; tool?: string }[] }>(await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`))).requests.filter((request) => request.bot === "Onlooker").map((request) => request.tool ?? "");
+		await harness.models.script({ forBot: { Onlooker: run("rm old.log") } });
+		await client.post(`/api/routines/${routine.id}/test`, {});
+		await expect.poll(async () => (await replies()).some((text) => text.startsWith("Not done: a routine that only tells")), { timeout: 30_000 }).toBe(true);
+		expect(commands).toEqual([]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
+		await harness.models.script({ forBot: { Onlooker: run("dir") } });
+		socket.send({ type: "submit", botId: bot.id, text: "List my files", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => commands, { timeout: 30_000 }).toEqual(["dir"]);
+		socket.ws.close();
+		desktop.socket.close(1000, "app closed");
+	}, 90_000);
+
+	it("names every run of a routine beside the chat the same to the desktop app, so it asks the owner once", async () => {
+		const { client, accountId, bot } = await accountWithBot(front, "Sideliner");
+		const desktop = await linkDesktop(accountId, await ticket(client), () => ({ output: "ok", exitCode: 0 }));
+		const sessions: string[] = [];
+		desktop.socket.on("message", (data) => {
+			const frame = JSON.parse(data.toString()) as { kind: string; session: string };
+			if (frame.kind === "exec") sessions.push(frame.session);
+		});
+		const command = [{ tool: "tool_search", args: { query: "run_on_my_computer" } }, { tool: "run_on_my_computer", args: { command: "dir" } }];
+		const routine = await json<{ id: string }>(await client.post("/api/routines", { botId: bot.id, active: true, name: "Disk check", prompt: "Check the disk.", triggers: [], grant: { actions: [], targets: [], limits: {} } }));
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await harness.models.script({ byBot: { Sideliner: "Done." }, forText: { "Do the long job": { text: "Finished the long job.", delayMs: 30_000 } } as never });
+		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		for (const count of [1, 2]) {
+			await harness.models.script({ forBot: { Sideliner: command } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(() => sessions.length, { timeout: 15_000 }).toBe(count);
+			await expect.poll(() => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "routine-run" && entry.status === "done").length, { timeout: 15_000 }).toBe(count);
+		}
+		expect(socket.view(bot.id)?.running).toBe(true);
+		expect(sessions[1]).toBe(sessions[0]);
+		expect(sessions[0]).toContain(`:routine:${routine.id}`);
+		socket.ws.close();
+		desktop.socket.close(1000, "app closed");
+	}, 90_000);
+
 	it("review 3.15: a linked desktop whose session is revoked stops receiving commands", async () => {
 		const { accountId } = await accountWithBot(front, "Revoked");
 		let live = true;

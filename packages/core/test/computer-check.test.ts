@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OwnerWords } from "../src/bots/bots.ts";
 import {
+	actsOnOwnersComputer,
 	computerActionShown,
 	computerCheckInput,
 	decideComputerAction,
@@ -25,6 +26,16 @@ const decide = (
 ) => decideComputerAction(tool, args, { outside: true, words: async () => words, passed: new Set(), ...extra });
 
 describe("what is checked", () => {
+	it("counts commands, clicks, typing and keys as acting on the owner's computer, and looking or scrolling not", () => {
+		const act = (...kinds: string[]) =>
+			actsOnOwnersComputer("my_screen_act", { actions: kinds.map((kind) => ({ kind })) });
+		expect(actsOnOwnersComputer("run_on_my_computer", { command: "dir" })).toBe(true);
+		for (const kind of ["click", "type", "key"]) expect(act("scroll", kind)).toBe(true);
+		expect(act("scroll", "wait")).toBe(false);
+		expect(actsOnOwnersComputer("my_screen", {})).toBe(false);
+		expect(actsOnOwnersComputer("bash", { command: "ls" })).toBe(false);
+	});
+
 	it("shows commands, page typing and desktop typing and keys, and nothing for clicks, scrolls or vault fills", () => {
 		expect(computerActionShown("bash", { command: "ls" })).toEqual({
 			on: "the bot's own cloud computer",

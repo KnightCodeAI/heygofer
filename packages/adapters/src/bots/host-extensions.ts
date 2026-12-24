@@ -6,7 +6,7 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { ALONGSIDE, callingLane, inItsConversation } from "./lane.ts";
+import { ALONGSIDE, callingLane, inItsConversation, runGrant, runningBeside } from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -20,7 +20,7 @@ import { myComputerTool } from "./my-computer.ts";
 import { myScreenTools } from "./my-screen.ts";
 import { botPreparedTools, observerExtension } from "./nudges.ts";
 import { ownerCards } from "./owner-cards.ts";
-import { rearmBot, routinesChanged, runGrant } from "./routines.ts";
+import { rearmBot, routinesChanged } from "./routines.ts";
 import { updateOwnSettings } from "./self-settings.ts";
 import { botVaultTools } from "./vault.ts";
 import { AccountState, readAccount } from "@heygofer/core/account";
@@ -125,7 +125,9 @@ export function hostExtensions(ctx: HostContext) {
 		let ownTools: readonly ToolRegistration[] = [];
 		const laneSession = async (session: string) => {
 			const harness = config.runner().held(botId)?.harness;
-			return `${session}:${harness ? await callingLane(harness) : ""}`;
+			const lane = harness && (await callingLane(harness));
+			const beside = lane && (await database.account(accountId, (sql) => runningBeside(sql, botId)));
+			return `${session}:${beside && beside.conversationId === lane ? `routine:${beside.routineId}` : lane}`;
 		};
 		const helper = {
 			...startHelperTool({
@@ -133,7 +135,7 @@ export function hostExtensions(ctx: HostContext) {
 				inherit: async () => {},
 				presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 				card: async (helperId, card) => {
-					const id = `helper-${helperId}`;
+					const id = `helper-${botId}-${helperId}`;
 					await database.account(accountId, async (sql) => {
 						if (!(await patchCard(sql, botId, id, () => ({ type: "helper", ...card }))))
 							await addCard(sql, accountId, botId, { type: "helper", ...card }, Date.now(), id);
@@ -453,18 +455,20 @@ export function hostExtensions(ctx: HostContext) {
 				}
 				const entry = hosted.get(botId);
 				if (!entry) return;
-				const routineId =
-					conversationId === entry.root
+				const harness = config.runner().held(botId)?.harness;
+				const side =
+					conversationId === entry.root || !harness
 						? undefined
-						: await database
-								.account(accountId, (sql) => sideRoutine(sql, botId, conversationId))
-								.catch(() => undefined);
-				if (routineId) entry.counted.add(message);
+						: await sideRoutine(database, harness, accountId, botId, conversationId).catch(() => undefined);
+				if (side) entry.counted.add(message);
 				entry.responses.push(message);
-				if (!routineId) return;
-				const helper = entry.sideRun === conversationId;
-				entry.sideRun = conversationId;
-				await countUsage({ database, kek: config.kek }, accountId, botId, [message], { helper, routineId });
+				if (!side) return;
+				const helper = entry.sideRun === side.lane;
+				entry.sideRun = side.lane;
+				await countUsage({ database, kek: config.kek }, accountId, botId, [message], {
+					helper,
+					routineId: side.routineId,
+				});
 			},
 		};
 		choices.set(

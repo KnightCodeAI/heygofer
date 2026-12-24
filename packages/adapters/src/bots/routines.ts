@@ -16,6 +16,7 @@ import {
 	HANDOVER_MS,
 	indexRoutine,
 	latestReports,
+	mayRetry,
 	outsideSourceOf,
 	readingOf,
 	ROUTINE_MAX_FAILURES,
@@ -42,7 +43,7 @@ import { Inbox } from "@heygofer/core/inbox";
 import { addHostEntry, routineRunShown } from "@heygofer/core/threads";
 import { type Grant, jsonbText, type Routine, type RoutineWatch, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
-import { type Harness, LiveDoc, type Wake } from "@knightcode/durable";
+import { LiveDoc, type Wake } from "@knightcode/durable";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
 import { addGroupMessage, groupOf } from "@heygofer/core/groups";
 import type pg from "pg";
@@ -52,7 +53,7 @@ import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
-import { callingLane, claimBeside, laneBusy, lockLane, runningBeside } from "./lane.ts";
+import { claimBeside, laneBusy, limitsAdmitted, lockLane } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -127,7 +128,7 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 
 type PendingRoutine = { requestId: string; submission?: string; routineId: string; run: RoutineRunSpec };
 
-export type Fired = { ran: true } | { ran: false; why?: string; noted?: boolean };
+export type Fired = { ran: true } | { ran: false; why?: string; noted?: boolean; tooOften?: true };
 
 const RATE_WAIT_MS = 60_000;
 
@@ -178,7 +179,7 @@ async function fireIn(
 	routine: Routine,
 	run: RoutineRunSpec,
 	attempt: number,
-	admitted?: () => Promise<void>,
+	admitted?: (requestId: string) => Promise<unknown>,
 ): Promise<Fired> {
 	const botId = routine.botId;
 	await lockLane(sql, botId);
@@ -213,7 +214,7 @@ async function fireIn(
 	}
 	if (!(await store.underRate(routine.id, routineNow(), TRIGGERS_PER_MINUTE))) {
 		if (due) await store.skipRun(routine, routineNow() + RATE_WAIT_MS);
-		return { ran: false, why: "it ran too often in the last minute" };
+		return { ran: false, why: "it ran too often in the last minute", tooOften: true };
 	}
 	const readFrom = routine.chain?.readFrom?.filter((id) => id !== routine.id) ?? [];
 	const reads = readFrom.length ? chainReadBlock(await latestReports(sql, accountId, readFrom)) : "";
@@ -231,7 +232,7 @@ async function fireIn(
 			grant: routine.tellOnly ? ({ ...routine.grant, tellOnly: true } as Grant) : routine.grant,
 			shown: routineRunShown(input.entry.data),
 		});
-		await admitted?.();
+		await admitted?.(input.requestId);
 		await store.recordRun(
 			routine,
 			{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
@@ -260,7 +261,7 @@ async function fireIn(
 		grant: routine.tellOnly ? ({ ...routine.grant, tellOnly: true } as Grant) : routine.grant,
 		routine: { routineId: routine.id, run, ownerRequest: input.ownerRequest, outside },
 	});
-	await admitted?.();
+	await admitted?.(input.requestId);
 	await store.recordRun(
 		routine,
 		{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
@@ -524,15 +525,35 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 		await lockLane(sql, botId);
 		const store = new RoutineStore(sql, accountId, botId);
 		let count = 0;
-		const { rows: retries } = await sql.query<{ routine_id: string; failures: number; run: RoutineRunSpec }>(
-			"UPDATE routine_retries SET due_at = NULL WHERE routine_id IN (SELECT routine_id FROM routine_retries WHERE bot_id = $1 AND due_at IS NOT NULL AND due_at <= $2 FOR UPDATE SKIP LOCKED) RETURNING routine_id, failures, run",
+		const { rows: retries } = await sql.query<{
+			routine_id: string;
+			request_id: string;
+			failures: number;
+			run: RoutineRunSpec;
+		}>(
+			"SELECT routine_id, request_id, failures, run FROM routine_retries WHERE bot_id = $1 AND due_at IS NOT NULL AND due_at <= $2 ORDER BY due_at, request_id FOR UPDATE SKIP LOCKED",
 			[botId, now],
 		);
 		for (const retry of retries) {
 			const routine = await store.get(retry.routine_id);
-			const again = { ...retry.run, firedAt: now, title: `Retry of ${routine?.name}` };
-			if (routine?.active && (await fireIn(sql, accountId, routine, again, retry.failures)).ran) count++;
-			else await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [retry.routine_id]);
+			const again = { ...retry.run, firedAt: now, title: `Retry of ${routine?.name}`, retryOf: retry.request_id };
+			const row = [retry.routine_id, retry.request_id];
+			const move = (requestId: string) =>
+				sql.query(
+					"UPDATE routine_retries SET request_id = $3, due_at = NULL WHERE routine_id = $1 AND request_id = $2",
+					[...row, requestId],
+				);
+			const fired: Fired =
+				routine && mayRetry(routine)
+					? await fireIn(sql, accountId, routine, again, retry.failures, move)
+					: { ran: false };
+			if (fired.ran) count++;
+			else if (fired.tooOften)
+				await sql.query("UPDATE routine_retries SET due_at = $3 WHERE routine_id = $1 AND request_id = $2", [
+					...row,
+					now + RATE_WAIT_MS,
+				]);
+			else await sql.query("DELETE FROM routine_retries WHERE routine_id = $1 AND request_id = $2", row);
 		}
 		const handoverAt = Number((await meta(sql, botId, HANDOVER_AT)) || 0);
 		if (handoverAt && handoverAt <= now) {
@@ -599,20 +620,10 @@ export async function routineInputAdmitted(
 	input: BotInput,
 	submissionId: string,
 ): Promise<void> {
-	if (input.kind && input.kind !== "input") return;
+	if (input.kind && input.kind !== "input" && input.kind !== "retry") return;
 	await database.account(bot.accountId, async (sql) => {
-		await sql.query(
-			"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (request_id) DO UPDATE SET submission_id = excluded.submission_id",
-			[
-				input.requestId,
-				bot.accountId,
-				bot.botId,
-				submissionId,
-				input.grant ? JSON.stringify(input.grant) : null,
-				Date.now(),
-			],
-		);
-		if (input.routine)
+		await limitsAdmitted(sql, input.requestId, submissionId);
+		if ("routine" in input && input.routine)
 			await setMeta(
 				sql,
 				bot.accountId,
@@ -652,87 +663,6 @@ export async function routineStarting(
 	});
 }
 
-export async function runGrant(
-	database: Database,
-	harness: Harness,
-	accountId: string,
-	botId: string,
-): Promise<{ grant: Grant; since: number; tellOnly?: boolean } | undefined> {
-	const beside = await database.account(accountId, (sql) => runningBeside(sql, botId));
-	if (beside?.conversationId !== undefined && (await callingLane(harness)) === beside.conversationId) {
-		const grant = beside.grant ?? (await storedGrant(database, accountId, beside.requestId));
-		return grantOf(grant ?? { ...NOTHING, tellOnly: true }, beside.startedAt ?? Date.now());
-	}
-	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
-		(row) => row.request_id !== beside?.requestId,
-	);
-	const telling = placed.find((row) => row.grant_json?.tellOnly);
-	if (telling && placed.length > 1) return grantOf({ ...NOTHING, tellOnly: true }, Number(telling.at));
-	if (placed.length === 0 || placed.some((row) => row.grant_json === null)) return undefined;
-	return grantOf(placed[0]!.grant_json!, Number(placed[0]!.at));
-}
-
-const NOTHING: Grant = { actions: [], targets: [], limits: {} };
-
-const storedGrant = (database: Database, accountId: string, requestId: string) =>
-	database.account(accountId, async (sql) => {
-		const { rows } = await sql.query<{ grant_json: Grant | null }>(
-			"SELECT grant_json FROM run_inputs WHERE request_id = $1",
-			[requestId],
-		);
-		return rows[0]?.grant_json;
-	});
-
-const grantOf = ({ tellOnly, ...grant }: Grant & { tellOnly?: boolean }, since: number) => ({
-	grant,
-	since,
-	...(tellOnly ? { tellOnly: true } : {}),
-});
-
-export interface RunInputSettled {
-	entry?: string;
-	answer?: string;
-}
-
-interface RunInputRow {
-	request_id: string;
-	submission_id: string | null;
-	grant_json: (Grant & { tellOnly?: boolean }) | null;
-	at: string;
-}
-
-export async function placedRunInputs(
-	database: Database,
-	harness: Harness,
-	accountId: string,
-	botId: string,
-): Promise<RunInputRow[]> {
-	const { rows } = await database.account(accountId, (sql) =>
-		sql.query<RunInputRow>(
-			"SELECT request_id, submission_id, grant_json, at FROM run_inputs WHERE bot_id = $1 ORDER BY at",
-			[botId],
-		),
-	);
-	const placed: typeof rows = [];
-	for (const row of rows) {
-		if (!row.submission_id) continue;
-		const submission = await harness.submission(row.submission_id as never, context);
-		const record = submission ? await submission.status(context) : undefined;
-		const status = record?.status ?? "done";
-		if (status === "done" || status === "unanswered") {
-			const settled: RunInputSettled = {
-				...(record && "entry" in record && record.entry !== undefined ? { entry: String(record.entry) } : {}),
-				...(record?.status === "done" ? { answer: String(record.answer) } : {}),
-			};
-			await database.account(accountId, async (sql) => {
-				await sql.query("DELETE FROM run_inputs WHERE request_id = $1", [row.request_id]);
-				await publish(sql, { topic: topics.runInput(row.request_id), detail: JSON.stringify(settled) });
-			});
-		} else if (status === "placed") placed.push(row);
-	}
-	return placed;
-}
-
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
@@ -763,7 +693,6 @@ export async function routineOutcome(
 	const retryAt = await database.account(accountId, async (sql) => {
 		const store = new RoutineStore(sql, accountId, botId);
 		await setMeta(sql, accountId, botId, "routine_input", "");
-		const clear = () => sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [pending.routineId]);
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId);
 		const stopped = record?.status !== "done" && ours && failure?.reason === "aborted";
 		const quiet = verdict !== undefined && "quiet" in verdict;
@@ -780,14 +709,10 @@ export async function routineOutcome(
 			chained = await chainAfterReport(sql, accountId, store, pending, reply);
 		await store.closeLegacy();
 		if (!failed && verdict && "failed" in verdict) await store.markFailed(pending.requestId, verdict.failed);
+		const failures = (await store.endRetry(pending.routineId, pending.requestId)) + 1;
 		const routine = failed ? await store.get(pending.routineId) : undefined;
-		if (!routine) return void (await clear());
+		if (!routine) return undefined;
 		await store.markFailed(pending.requestId);
-		const { rows } = await sql.query<{ failures: number }>(
-			"SELECT failures FROM routine_retries WHERE routine_id = $1",
-			[routine.id],
-		);
-		const failures = (rows[0]?.failures ?? 0) + 1;
 		const why = failure!.detail ? ` (${failure!.detail.replace(/\s+/g, " ").slice(0, 160)})` : "";
 		const say = (text: string) =>
 			addHostEntry(sql, accountId, botId, {
@@ -796,8 +721,9 @@ export async function routineOutcome(
 				text,
 				createdAt: Date.now(),
 			});
+		if (!mayRetry(routine)) return void (await say(`Routine "${routine.name}" failed${why}.`));
 		if (failures >= ROUTINE_MAX_FAILURES) {
-			await clear();
+			await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [routine.id]);
 			appEvents = await indexRoutine(sql, await store.update(routine.id, { active: false }), accountId);
 			await say(
 				`Routine "${routine.name}" failed ${failures} times in a row${why} and is paused. Turn it on again in its settings once the cause is fixed.`,
@@ -813,8 +739,8 @@ export async function routineOutcome(
 		}
 		const wait = ROUTINE_RETRY_MS[failures - 1]!;
 		await sql.query(
-			"INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (routine_id) DO UPDATE SET failures = excluded.failures, due_at = excluded.due_at, run = excluded.run",
-			[routine.id, accountId, botId, failures, routineNow() + wait, jsonbText(pending.run)],
+			"INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (routine_id, request_id) DO UPDATE SET failures = excluded.failures, due_at = excluded.due_at, run = excluded.run",
+			[routine.id, pending.requestId, accountId, botId, failures, routineNow() + wait, jsonbText(pending.run)],
 		);
 		await say(
 			`Routine "${routine.name}" failed${why}. Trying again in ${Math.round(wait / 60_000)} ${wait === 60_000 ? "minute" : "minutes"}.`,

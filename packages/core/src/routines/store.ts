@@ -297,6 +297,14 @@ export class RoutineStore {
 		]);
 	}
 
+	async endRetry(routineId: string, requestId: string): Promise<number> {
+		const { rows } = await this.#sql.query<{ failures: number }>(
+			"DELETE FROM routine_retries WHERE routine_id = $1 AND (request_id = $2 OR (request_id = '' AND due_at IS NULL)) RETURNING failures",
+			[routineId, requestId],
+		);
+		return Math.max(0, ...rows.map((row) => row.failures));
+	}
+
 	async delete(id: string): Promise<void> {
 		await this.#sql.query("DELETE FROM routines WHERE id = $1 AND bot_id = $2", [id, this.#botId]);
 	}

@@ -138,9 +138,9 @@ back when it wakes.
 - In the desktop app, "Let bots use this computer" lets bots run commands on
   your own computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). The app asks before the first
-  command and the first look at the screen in each session, and again for a
-  routine that runs beside your chat; typing after a bot has read outside text
-  is checked first. On a Mac, the app asks you to allow
+  command and the first look at the screen in each session, and once more
+  for each routine that runs beside your chat; typing after a bot has read
+  outside text is checked first. On a Mac, the app asks you to allow
   Screen Recording before a bot can see the screen, and Accessibility before it
   can click and type.
 `,
@@ -193,8 +193,8 @@ release at github.com/KnightCodeAI/heygofer/releases.
   computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). Commands run with your full
   access; there is no sandbox. The app asks before the first command and the
-  first look at the screen in each session, and again for a routine that runs
-  beside your chat.
+  first look at the screen in each session, and once more for each routine that
+  runs beside your chat.
 - Apps bots stay out of: bots stop before acting in these and ask you to do
   that step. Terminals, system settings, password managers and the app itself
   are always on the list.
@@ -360,7 +360,8 @@ are combined into one catch-up run.
 A routine can stop on its own: give it a last day, or an outcome it runs until
 ("until the parcel is delivered"); the bot ends it once that happens and says so
 in the chat. Turn on "Only tell me what it finds" for a routine that should only
-report: every action it tries asks you first.
+report: every action it tries asks you first, and it runs, clicks and types
+nothing on your own computer until you tell the bot to in the chat.
 
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes

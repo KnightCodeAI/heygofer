@@ -19,6 +19,9 @@ export const ROUTINE_RETRY_MS = [60_000, 5 * 60_000];
 export const ROUTINE_MAX_FAILURES = ROUTINE_RETRY_MS.length + 1;
 export const TRIGGERS_PER_MINUTE = 30;
 
+export const mayRetry = (routine: Pick<Routine, "active" | "ended" | "triggers">): boolean =>
+	routine.active || routine.ended !== undefined || isReminder(routine.triggers);
+
 export interface RoutineRunSpec {
 	firedAt: number;
 	title: string;
@@ -28,6 +31,7 @@ export interface RoutineRunSpec {
 	test?: boolean;
 	after?: { name: string; hops: number; runId?: string };
 	watched?: { title: string; change: string; url: string };
+	retryOf?: string;
 }
 
 const MATCHERS: { [K in Trigger["kind"]]?: TriggerMatch<K> } = {
@@ -165,7 +169,8 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 	const watched = run.watched
 		? `\n\nThis run's watch saw a change:\n${asOutsideText(run.watched.url, run.watched.change)}\nIf the change does not matter for these instructions, say so in one short line.`
 		: "";
-	const requestId = `routine:${routine.id}:${digest}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
+	const firstRun = run.retryOf?.replace(/:retry\d+-\d+$/, "") || `routine:${routine.id}:${digest}`;
+	const requestId = `${firstRun}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
 	return {
 		requestId,
 		content: `Routine "${routine.name}" is running now: ${routine.prompt}${late}${run.event ? `\n\n${run.event.text}` : ""}${watched}${reads ? `\n\n${reads}` : ""}${name}${tell}${report}${until}${checked}${items}${last}${unattended}`,

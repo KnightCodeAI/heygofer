@@ -12,6 +12,7 @@ import type { RunningBot } from "../runs/runner.ts";
 import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import { cardsChanged } from "./actions.ts";
+import { failedRunLimits, forgetFailedRuns, keepLimits, limitsAdmitted, MODEL_FAILURES } from "./lane.ts";
 
 export const BACKUP_MODELS = "backup-models";
 
@@ -97,11 +98,13 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	const setBotMeta = (key: string, value: string) =>
 		database.account(accountId, (sql) => setMeta(sql, accountId, botId, key, value));
 	if (!fresh || !failure) {
+		await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
 		if (state.tried.length === 0 && primary && failure === undefined)
 			await rested(database, accountId, `${primary.provider}/${primary.modelId}`);
 		await backToOwn();
 		return false;
 	}
+	const limits = await failedRunLimits(database, bot, failure.inputs);
 	await setBotMeta("failure_seen", String(failure.taskId));
 	const models = await accountModelsWithLocal(config, accountId);
 	const key = (model: { provider: string; modelId: string }) => `${model.provider}/${model.modelId}`;
@@ -120,21 +123,24 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	const why = failure.reason === "no_model" ? "is not available" : "did not answer";
 	const detail = typeof failure.detail === "string" && failure.detail ? ` (${failureDetail(failure.detail)})` : "";
 	const say = (text: string, retry = false) =>
-		database.account(accountId, (sql) =>
-			addHostEntry(sql, accountId, botId, {
+		database.account(accountId, async (sql) => {
+			const id = `event-${crypto.randomUUID()}`;
+			if (retry) await keepLimits(sql, accountId, botId, `retry:${id}`, limits);
+			await addHostEntry(sql, accountId, botId, {
 				kind: "event",
-				id: `event-${crypto.randomUUID()}`,
+				id,
 				text,
 				createdAt: Date.now(),
 				...(retry ? { retry: true } : {}),
-			}),
-		);
+			});
+		});
 	if (!next) {
 		const refused = typeof failure.detail === "string" && REFUSED.test(failure.detail);
 		await say(
 			`${failedName} ${why}${detail}. ${state.backups.length === 0 ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : "The backup models were tried too."}`,
 			!refused,
 		);
+		await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
 		await backToOwn(true);
 		await cardsChanged(config.pool, botId);
 		return false;
@@ -150,12 +156,16 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	);
 	await cardsChanged(config.pool, botId);
 	const waiting = await unansweredReplies(database, bot);
-	const resumed = await root.submit({ type: "continue", requestId: `backup:${String(failure.taskId)}` }, context);
-	await database.account(accountId, (sql) => moveReplies(sql, botId, waiting, String(resumed.id)));
+	const requestId = `backup:${String(failure.taskId)}`;
+	await database.account(accountId, (sql) => keepLimits(sql, accountId, botId, requestId, limits));
+	const resumed = await root.submit({ type: "continue", requestId }, context);
+	await database.account(accountId, async (sql) => {
+		await limitsAdmitted(sql, requestId, String(resumed.id));
+		await forgetFailedRuns(sql, botId);
+		await moveReplies(sql, botId, waiting, String(resumed.id));
+	});
 	return true;
 }
-
-export const MODEL_FAILURES: ReadonlySet<string> = new Set(["model_error", "no_model"]);
 
 async function unansweredReplies(database: Database, bot: RunningBot): Promise<string[]> {
 	const rows = await database.account(bot.accountId, (sql) => pendingReplies(sql, bot.botId));
@@ -185,10 +195,7 @@ async function lastRun(config: FallBackConfig, bot: RunningBot) {
 	});
 	const primary = state.settings.model;
 	const ownThinking = (state.settings.thinking ?? "off") as never;
-	const fresh =
-		failure !== undefined &&
-		String(failure.taskId) !== state.seen &&
-		(failure.reason === "model_error" || failure.reason === "no_model");
+	const fresh = failure !== undefined && String(failure.taskId) !== state.seen && MODEL_FAILURES.has(failure.reason);
 	const backToOwn = async (anyway = false) => {
 		if (state.tried.length === 0 || !primary) return;
 		if (!anyway && (await resting(database, accountId, `${primary.provider}/${primary.modelId}`))) return;

@@ -29,7 +29,13 @@ import {
 	getApproval,
 	pendingApprovalFor,
 } from "./approvals.ts";
-import { COMPUTER_CHECK_INSTRUCTIONS, computerActionShown, decideComputerAction } from "./computer-check.ts";
+import {
+	actsOnOwnersComputer,
+	COMPUTER_CHECK_INSTRUCTIONS,
+	computerActionShown,
+	decideComputerAction,
+	ONLY_TELLS_REFUSAL,
+} from "./computer-check.ts";
 import { decideWhy, modelReviewer, modelRulesCheck, reviewerCall, ruleMatches, sendConfirmed } from "./policy.ts";
 import { decideSite, modelSiteReview } from "./site-check.ts";
 import { siteRuleRefusal } from "./site-rules.ts";
@@ -40,7 +46,7 @@ export interface GateContext {
 	accountId: string;
 	botId: string;
 	outside(): Promise<boolean>;
-	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean } | undefined>;
+	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined>;
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval): Promise<void>;
@@ -145,7 +151,7 @@ export async function gate(
 		const why: ApprovalWhy = intent.spend
 			? { kind: "spend" }
 			: run?.tellOnly
-				? { kind: "tell" }
+				? { kind: run.unsure ? "always" : "tell" }
 				: decided.decision === "ask" && (!mustShow || decided.why.kind === "outside" || decided.why.kind === "list")
 					? decided.why
 					: options.alwaysAsk === "app"
@@ -250,7 +256,9 @@ export async function explainAction(
 		return {
 			outcome: "asks",
 			because: run?.tellOnly
-				? "this routine only tells you what it finds"
+				? run.unsure
+					? "the limits of this work were not found"
+					: "this routine only tells you what it finds"
 				: options.alwaysAsk === "app"
 					? "this app's settings ask before this kind of tool, and no Always allow rule covers it"
 					: "this kind of change always shows you the whole change",
@@ -440,6 +448,7 @@ export function computerChecker(
 ): (tool: string, args: Record<string, unknown>, page?: string) => Promise<string | undefined> {
 	const passed = new Set<string>();
 	return async (tool, args, page) => {
+		if (actsOnOwnersComputer(tool, args) && (await context.runGrant())?.tellOnly) return ONLY_TELLS_REFUSAL;
 		if (!computerActionShown(tool, args)) return undefined;
 		const outside = await context.outside();
 		if (!outside) return undefined;
