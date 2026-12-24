@@ -434,6 +434,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 						runner: () => runner,
 						computer: computers.provider,
 						stripe: composition.stripe,
+						connectors: (id) => accountConnectors(connectors, composition.kek, id),
 						...(composition.connectors.integration ? { integration: composition.connectors.integration } : {}),
 						...(answerWithinMs === undefined ? {} : { answerWithinMs }),
 					},
