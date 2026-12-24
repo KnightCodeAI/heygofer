@@ -7,7 +7,7 @@ export interface ScreenGrant {
 	botId: string;
 	mode: ScreenMode;
 	computer?: string;
-	sessionId?: string;
+	sessionId: string;
 	expiresAt: number;
 	nonce: string;
 }
@@ -37,7 +37,7 @@ export async function verifyScreenToken(
 	if (!(await hmacVerify(secret, `screen:${payload}`, signature))) return undefined;
 	try {
 		const grant = JSON.parse(decoder.decode(fromBase64url(payload))) as ScreenGrant;
-		return grant.expiresAt > now ? grant : undefined;
+		return grant.sessionId && grant.expiresAt > now ? grant : undefined;
 	} catch {
 		return undefined;
 	}

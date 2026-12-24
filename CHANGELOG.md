@@ -24,6 +24,9 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ### Security
 
+- Signing a device out, or deleting the account, also ends what that sign-in has open, within about 30 seconds: chats,
+  bot screens, calls and the desktop app's link. Before, these went on until the tab or the app was closed. A bot
+  screen that is open during the upgrade says that its access expired: open it again.
 - An app connected through Composio counts only when the sign-in is finished in a browser signed in to the account that
   started it. Before, whoever opened a connect link connected their own app to the sender's account. Stop the
   worker before you upgrade, or deploy it right after the API: until then, an older worker can use a sign-in that nobody
