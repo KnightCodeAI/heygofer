@@ -2,12 +2,16 @@ import { safeEqual } from "@heygofer/core/auth";
 import {
 	type ChannelDelivery,
 	bareEmoji,
+	contactText,
 	type ChannelLink,
 	type ChannelOutbound,
 	type ChannelSender,
 	type InboundAttachment,
 	type InboundMessage,
+	placeText,
+	pollText,
 	splitMarkdown,
+	stickerText,
 	toTelegramHtml,
 } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
@@ -23,6 +27,7 @@ const MARKDOWN_LIMIT = 3_500;
 
 type Entity = { type: string; offset: number; length: number };
 type TelegramFile = { file_id: string; file_size?: number; file_name?: string; mime_type?: string };
+type Place = { latitude: number; longitude: number };
 type Message = {
 	message_id: number;
 	chat: { id: number; type: string; title?: string };
@@ -36,6 +41,14 @@ type Message = {
 	audio?: TelegramFile;
 	photo?: (TelegramFile & { width: number; height: number })[];
 	document?: TelegramFile;
+	video?: TelegramFile;
+	video_note?: TelegramFile;
+	sticker?: TelegramFile & { emoji?: string };
+	location?: Place;
+	venue?: { location: Place; title: string; address: string };
+	contact?: { phone_number: string; first_name: string; last_name?: string };
+	poll?: { question: string; options: { text: string }[] };
+	forward_origin?: { type: string; sender_user?: { id: number } };
 	reply_to_message?: { from?: { id: number } };
 	migrate_to_chat_id?: number;
 };
@@ -46,6 +59,22 @@ type CallbackQuery = {
 	message?: Pick<Message, "message_id" | "chat">;
 };
 type Update = { message?: Message; callback_query?: CallbackQuery };
+
+function described(message: Message): string {
+	if (message.venue)
+		return placeText({ ...message.venue.location, name: message.venue.title, address: message.venue.address });
+	if (message.location) return placeText(message.location);
+	if (message.contact)
+		return contactText([message.contact.first_name, message.contact.last_name].filter(Boolean).join(" "), [
+			message.contact.phone_number,
+		]);
+	if (message.poll)
+		return pollText(
+			message.poll.question,
+			message.poll.options.map((option) => option.text),
+		);
+	return message.sticker ? stickerText(message.sticker.emoji) : "";
+}
 
 const CALLBACK_BYTES = 64;
 
@@ -119,6 +148,16 @@ export function telegram(config: TelegramConfig) {
 					message.document.mime_type ?? "application/octet-stream",
 				),
 			);
+		if (message.video)
+			files.push(
+				attachment(
+					message.video,
+					message.video.file_name ?? `Video ${message.message_id}.mp4`,
+					message.video.mime_type ?? "video/mp4",
+				),
+			);
+		if (message.video_note)
+			files.push(attachment(message.video_note, `Video message ${message.message_id}.mp4`, "video/mp4"));
 		return files;
 	};
 
@@ -251,8 +290,9 @@ export function telegram(config: TelegramConfig) {
 					},
 				];
 			if (!message?.from) return [];
-			const files = attachments(message);
-			const text = message.text ?? message.caption ?? "";
+			const shared = message.forward_origin !== undefined && message.forward_origin.sender_user?.id !== message.from.id;
+			const files = attachments(message).map((file) => (shared ? { ...file, shared } : file));
+			const text = message.text ?? message.caption ?? described(message);
 			if (!text && !files.length) return [];
 			return [
 				{
@@ -260,12 +300,17 @@ export function telegram(config: TelegramConfig) {
 					externalChat: String(message.chat.id),
 					externalUser: String(message.from.id),
 					...(message.from.is_bot && !message.sender_chat ? { fromBot: true } : {}),
-					text,
+					text: shared ? "" : text,
+					...(shared ? { shared: text ? [text] : [] } : {}),
+					...(message.forward_origin ? { forwarded: true } : {}),
 					...(files.length ? { attachments: files } : {}),
 					messageId: String(message.message_id),
 					...(message.chat.type === "private"
 						? {}
-						: { mentioned: await addressed(message), ...(message.chat.title ? { title: message.chat.title } : {}) }),
+						: {
+								mentioned: !message.forward_origin && (await addressed(message)),
+								...(message.chat.title ? { title: message.chat.title } : {}),
+							}),
 				},
 			];
 		},

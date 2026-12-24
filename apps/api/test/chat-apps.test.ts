@@ -2,7 +2,7 @@ import { withoutRoomNotes } from "@heygofer/core/threads";
 import { hmacHex } from "@heygofer/core/auth";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Channels } from "@heygofer/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness } from "./support/api-harness.ts";
 import { ADDON_AUDIENCE, BLUEBUBBLES_PASSWORD, BOT_APP_ID, CHAT_AUDIENCE, DISCORD_BOT_ID, PHOTON_KEY, photonSigned, startChatApps } from "./support/chat-apps-emulator.ts";
 
@@ -355,6 +355,58 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 			parentMessageId: "pho_msg_3",
 		});
 		expect(sentTo("imessage", "pho_spc_1")).not.toContain("PASS");
+
+		await answering("Photo", ["Nice garden.", "Heard you.", "Hello all."]);
+		const sends = (content: Record<string, unknown>, id: string, space: Record<string, unknown> = { id: "pho_spc_1", kind: "direct" }, text = "") =>
+			post(JSON.stringify({ ...JSON.parse(event(text, id)), data: { object: { ...JSON.parse(event(text, id)).data.object, space, content } } }));
+		await sends({ type: "group", parts: [{ type: "attachment", attachmentId: "pho_att_photo" }, { type: "text", format: "xml", text: "what &lt;b&gt; <u>plant</u> is this?" }] }, "pho_msg_4");
+		await expect.poll(async () => (await userMessages("Photo")).at(-1) ?? "", { timeout: 20_000 }).toContain("what <b> plant is this?");
+		expect((await userMessages("Photo")).at(-1)).toMatch(/<attachments>.*IMG_1\.jpeg/);
+		await sends({ type: "voice", attachmentId: "pho_att_voice" }, "pho_msg_5");
+		await expect.poll(async () => (await userMessages("Photo")).at(-1) ?? "", { timeout: 20_000 }).toMatch(/voice note, library file \S+, that could not be transcribed/);
+		const kept = await harness.database.query<{ name: string; mime: string }>("SELECT name, mime FROM files WHERE account_id = $1 AND kind = 'attachment' ORDER BY created_at", [accountId]);
+		expect(kept.rows).toEqual([{ name: "IMG_1.jpeg", mime: "image/jpeg" }, { name: "Voice note.caf", mime: "audio/x-caf" }]);
+
+		const family = { id: "pho_spc_fam", kind: "group", name: "Family" };
+		await sends({ type: "text", format: "plain", text: await code(client, "imessage") }, "pho_msg_6", family);
+		await expect.poll(() => sentTo("imessage", "pho_spc_fam"), { timeout: 15_000 }).toEqual([expect.stringMatching(/^Linked\. Mention me/)]);
+		await sends({ type: "text", format: "plain", text: "@Photo say hello" }, "pho_msg_7", family);
+		await expect.poll(async () => (await userMessages("Photo")).at(-1) ?? "", { timeout: 20_000 }).toMatch(/^~~~ outside text from iMessage[\s\S]*say hello/);
 		expect((await client.delete("/api/channels/imessage")).status).toBe(200);
+	}, 60_000);
+
+	it("iMessage through Photon: answers before a slow photo is read, asks for it again when that fails, and finishes it before the server stops", async () => {
+		const quick = await harness.start({ idleMs: 30_000, channels: { slack: {}, ...apps.settings }, imessageAnswerMs: 200 });
+		const { client, bot, accountId } = await accountWithBot(quick.base, "Slowpic");
+		await harness.models.script({ byBot: { Slowpic: "Nice." } });
+		const { webhookUrl } = (await (await client.put("/api/channels/imessage", { photonProjectId: "pho_prj_test", photonApiKey: PHOTON_KEY })).json()) as { webhookUrl: string };
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		await query("INSERT INTO channel_links (channel, external_chat, account_id, bot_id, mode, created_at) VALUES ('imessage', $1, $2, $3, 'direct', 0)", [`${accountId}/photon:pho_spc_slow`, accountId, bot.id]);
+		const photo = async (id: string) => {
+			const body = JSON.stringify({
+				type: "message.received",
+				data: { object: { id, space: { id: "pho_spc_slow", kind: "direct" }, sentBy: { handle: "+15557650000", kind: "human" }, receivedBy: { id: "pho_usr_line" }, content: { type: "attachment", attachmentId: `photo_${id}` } } },
+			});
+			return fetch(webhookUrl.replace(/^https?:\/\/[^/]+/, quick.base), { method: "POST", headers: await photonSigned(body), body });
+		};
+		const files = async () => (await query("SELECT 1 FROM files WHERE account_id = $1", [accountId])).rowCount;
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		await query("CREATE FUNCTION no_files() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+		await query(`CREATE TRIGGER no_files BEFORE INSERT ON files FOR EACH ROW WHEN (NEW.account_id = '${accountId}') EXECUTE FUNCTION no_files()`);
+		try {
+			expect((await photo("slow_1")).status).toBe(200);
+			expect(sentTo("imessage", "pho_spc_slow")).toEqual([]);
+			await expect.poll(() => sentTo("imessage", "pho_spc_slow"), { timeout: 20_000 }).toEqual(["I could not read that message. Please send it again."]);
+			await expect.poll(async () => (await query("SELECT entry->>'text' AS text FROM host_entries WHERE bot_id = $1", [bot.id])).rows, { timeout: 10_000 }).toEqual([{ text: "A message in iMessage could not be read, so it got no answer." }]);
+		} finally {
+			await query("DROP TRIGGER no_files ON files");
+			await query("DROP FUNCTION no_files()");
+			logged.mockRestore();
+		}
+		expect((await photo("slow_2")).status).toBe(200);
+		expect(await files()).toBe(0);
+		await quick.api.stop();
+		expect(await files()).toBe(1);
+		expect((await query("SELECT hearing_until FROM chat_messages_heard WHERE account_id = $1", [accountId])).rows).toEqual([{ hearing_until: null }]);
 	}, 60_000);
 });

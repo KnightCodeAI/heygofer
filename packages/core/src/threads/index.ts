@@ -20,6 +20,9 @@ export {
 	type ViewExtras,
 	ROUTINE_NOTE,
 	TEXTING_NOTE,
+	withForwards,
+	typedPart,
+	withoutOthersWords,
 	withoutOutsideText,
 	withoutRoomNotes,
 } from "./live-view.ts";

@@ -20,9 +20,16 @@ export interface MailFile {
 	notKept?: string;
 }
 
-export async function mailKept(sql: Sql, botId: string, messageId: string): Promise<boolean> {
-	const { rows } = await sql.query("SELECT 1 FROM bot_mail WHERE bot_id = $1 AND message_id = $2", [botId, messageId]);
-	return rows.length > 0;
+export async function mailKept(
+	sql: Sql,
+	botId: string,
+	messageId: string,
+): Promise<{ started: boolean; files: MailFile[] } | undefined> {
+	const { rows } = await sql.query<{ started: boolean; files: MailFile[] }>(
+		"SELECT started, files FROM bot_mail WHERE bot_id = $1 AND message_id = $2",
+		[botId, messageId],
+	);
+	return rows[0];
 }
 
 export const INBOX_DAILY_LIMIT = 500;

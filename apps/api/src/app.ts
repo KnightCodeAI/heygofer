@@ -59,6 +59,7 @@ import {
 	type SlackChoice,
 	slackDirect,
 	slackDirectMessages,
+	StillHearing,
 	type SlackDownload,
 	telegramMessages,
 	verifySlack,
@@ -124,6 +125,8 @@ export interface AppDependencies {
 				teams?: { verify(request: Request): Promise<ChatAppMessage[] | undefined> };
 				googleChat?: { verify(request: Request): Promise<ChatAppMessage[] | undefined> };
 				imessage: { verify(accountId: string, secret: string, request: Request): Promise<ChatAppMessage[] | undefined> };
+				imessageAnswerMs?: number;
+				hearings: Set<Promise<unknown>>;
 			};
 		};
 	};
@@ -365,10 +368,14 @@ function mountHooks(app: Hono, routes: Routes): void {
 	app.post("/hooks/telegram", async (c) => {
 		const messages = await channels.telegram?.verify(c.req.raw);
 		if (messages === undefined) return c.json({ error: "unauthorized" }, 401);
-		await telegramMessages(channels.routing, messages);
-		return c.json({ ok: true });
+		return heardOrBusy(c, async () => {
+			await telegramMessages(channels.routing, messages);
+			return c.json({ ok: true });
+		});
 	});
 	app.post("/hooks/slack", async (c) => {
+		const since = Date.now();
+		const acknowledged = () => Date.now() - since > SLACK_WAITS_MS;
 		const body = await verifySlack(c.req.raw, channels.slackSigningSecret);
 		if (body === undefined) return c.json({ error: "unauthorized" }, 401);
 		if (body.startsWith("payload=")) {
@@ -383,10 +390,15 @@ function mountHooks(app: Hono, routes: Routes): void {
 		if (parsed.type === "url_verification") return c.json({ challenge: parsed.challenge });
 		// Slack resends an event it did not hear back about within 3 s; the first delivery is still being handled.
 		if (c.req.header("x-slack-retry-reason") === "http_timeout") return c.json({ ok: true, fired: 0 });
-		await slackDirect(channels.routing, slackDirectMessages(body, channels.slackDownload));
-		for (const message of slackChannelMessages(body, channels.slackDownload)) await slackChannelPost(channels.routing, message);
-		const event = slackEvent(body);
-		return c.json({ ok: true, fired: event ? (await routes.routines.dispatch(event, routes.routines.slackFields(event))).fired : 0 });
+		return heardOrBusy(c, async () => {
+			await slackDirect(
+				channels.routing,
+				slackDirectMessages(body, channels.slackDownload).map((message) => ({ ...message, acknowledged })),
+			);
+			for (const message of slackChannelMessages(body, channels.slackDownload)) await slackChannelPost(channels.routing, { ...message, acknowledged });
+			const event = slackEvent(body);
+			return c.json({ ok: true, fired: event ? (await routes.routines.dispatch(event, routes.routines.slackFields(event))).fired : 0 });
+		});
 	});
 	app.post("/hooks/github", async (c) => {
 		const github = routes.routines.github;
@@ -490,23 +502,47 @@ function mountHooks(app: Hono, routes: Routes): void {
 		app.post(path, async (c) => {
 			const messages = verify ? await verify(c.req.raw) : undefined;
 			if (messages === undefined) return c.json({ error: "unauthorized" }, 401);
-			await chatAppMessages(chatApps.routing, messages);
-			return c.json({});
+			return heardOrBusy(c, async () => {
+				await chatAppMessages(chatApps.routing, messages);
+				return c.json({});
+			});
 		});
 	chatHook("/hooks/whatsapp", chatApps.whatsapp && ((request) => chatApps.whatsapp!.verify(request)));
 	chatHook("/hooks/teams", chatApps.teams && ((request) => chatApps.teams!.verify(request)));
 	chatHook("/hooks/googlechat", chatApps.googleChat && ((request) => chatApps.googleChat!.verify(request)));
 	app.post("/hooks/imessage/:account/:secret", async (c) => {
 		const { account, secret } = c.req.param();
-		const messages = await chatApps.imessage.verify(account, secret, c.req.raw);
-		if (messages === undefined) return c.json({ error: "unauthorized" }, 401);
-		await chatAppMessages(chatApps.routing, messages, account);
-		return c.json({});
+		let answered = false;
+		const hearing = (async () => {
+			const messages = await chatApps.imessage.verify(account, secret, c.req.raw);
+			if (messages)
+				await chatAppMessages(
+					chatApps.routing,
+					messages.map((message) => ({ ...message, acknowledged: () => answered })),
+					account,
+				);
+			return messages !== undefined;
+		})();
+		const late = Promise.withResolvers<"late">();
+		const timer = setTimeout(() => {
+			answered = true;
+			late.resolve("late");
+		}, chatApps.imessageAnswerMs ?? IMESSAGE_ANSWER_MS);
+		return heardOrBusy(c, async () => {
+			const known = await Promise.race([hearing, late.promise]).finally(() => clearTimeout(timer));
+			if (known === "late") {
+				const left = hearing
+					.catch((error: unknown) => console.error("imessage: a message was not heard", error))
+					.finally(() => chatApps.hearings.delete(left));
+				chatApps.hearings.add(left);
+			}
+			return known ? c.json({}) : c.json({ error: "unauthorized" }, 401);
+		});
 	});
 	app.post("/hooks/email", async (c) => {
 		const mail = await verifyInboundMail(c.req.raw, channels.inboundMailSecret);
 		if (!mail) return c.json({ error: "unauthorized" }, 401);
-		return c.json({ ok: true, delivered: await receiveMail(channels.routing, mail) });
+		return heardOrBusy(c, async () => c.json({ ok: true, delivered: await receiveMail(channels.routing, mail) }));
 	});
 }
 
@@ -552,6 +588,14 @@ ${error.stack ?? ""}` : String(error) }, 500);
 	});
 }
 
+const IMESSAGE_ANSWER_MS = 12_000;
+const SLACK_WAITS_MS = 3_000;
+
+const heardOrBusy = (c: Context, hear: () => Promise<Response>): Promise<Response> =>
+	hear().catch((error: unknown) => {
+		if (error instanceof StillHearing) return c.json({ error: "still_reading" }, 503, { "retry-after": "20" });
+		throw error;
+	});
 const ICON_TYPES = /^image\/(png|x-icon|vnd\.microsoft\.icon|gif|jpeg|webp)$/;
 
 async function siteIcon(c: Context, routes: Routes, host: string): Promise<Response> {

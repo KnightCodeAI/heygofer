@@ -12,6 +12,7 @@ import {
 	messageSource,
 	parseFinishVerdict,
 	ROUTINE_RUN_ENTRY,
+	withoutOthersWords,
 	worthChecking,
 } from "@heygofer/core/threads";
 import { stepLines } from "@heygofer/core/skills";
@@ -70,7 +71,12 @@ async function ownerRequest(
 		const source = messageSource(text);
 		if (source === "note") continue;
 		return source === "owner"
-			? { id: String(entry.id), text, steps: steps.reverse().flat(), replies: replies.reverse().join("\n\n") }
+			? {
+					id: String(entry.id),
+					text: withoutOthersWords(text).trim(),
+					steps: steps.reverse().flat(),
+					replies: replies.reverse().join("\n\n"),
+				}
 			: undefined;
 	}
 	return undefined;

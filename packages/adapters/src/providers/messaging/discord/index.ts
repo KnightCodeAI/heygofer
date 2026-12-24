@@ -6,7 +6,9 @@ import {
 	type ChatAppMessage,
 	chatAddress,
 	type InboundAttachment,
+	pollText,
 	splitMarkdown,
+	stickerText,
 } from "@heygofer/core/channels";
 import type { Database } from "@heygofer/ports";
 import WebSocket from "ws";
@@ -32,13 +34,30 @@ type DiscordMessage = {
 	author: { id: string; bot?: boolean; username?: string };
 	webhook_id?: string;
 	content: string;
+	sticker_items?: { name: string }[];
+	poll?: { question?: { text?: string }; answers?: { poll_media?: { text?: string } }[] };
+	message_snapshots?: { message?: DiscordContent }[];
 	mentions?: { id: string }[];
 	referenced_message?: { author?: { id: string } } | null;
+} & Pick<DiscordContent, "attachments" | "flags">;
+
+type DiscordContent = {
+	content?: string;
 	attachments?: { filename: string; url: string; size?: number; content_type?: string }[];
 	flags?: number;
 };
 
-function discordFiles(message: DiscordMessage, apiOrigin?: string): InboundAttachment[] {
+function described(message: DiscordMessage): string {
+	const { poll } = message;
+	if (poll)
+		return pollText(
+			poll.question?.text,
+			(poll.answers ?? []).map((answer) => answer.poll_media?.text),
+		);
+	return (message.sticker_items ?? []).map((sticker) => stickerText(sticker.name)).join("\n");
+}
+
+function discordFiles(message: DiscordContent, apiOrigin?: string): InboundAttachment[] {
 	const voice = ((message.flags ?? 0) & IS_VOICE_MESSAGE) !== 0;
 	return (message.attachments ?? [])
 		.filter(
@@ -141,8 +160,15 @@ export function discord(config: DiscordConfig, database: Database) {
 	};
 
 	const inbound = (message: DiscordMessage): ChatAppMessage | undefined => {
-		const files = discordFiles(message, config.apiUrl ? new URL(config.apiUrl).origin : undefined);
-		if ((!message.content && !files.length) || message.author.id === self) return undefined;
+		const forwards = (message.message_snapshots ?? []).flatMap((snapshot) => snapshot.message ?? []);
+		const origin = config.apiUrl ? new URL(config.apiUrl).origin : undefined;
+		const files = [
+			...discordFiles(message, origin),
+			...forwards.flatMap((one) => discordFiles(one, origin)).map((file) => ({ ...file, shared: true })),
+		];
+		const shared = forwards.flatMap((one) => (one.content?.trim() ? [one.content] : []));
+		const said = message.content || described(message);
+		if ((!said && !files.length && !shared.length) || message.author.id === self) return undefined;
 		const group = Boolean(message.guild_id);
 		const mentioned =
 			(message.mentions ?? []).some((user) => user.id === self) || message.referenced_message?.author?.id === self;
@@ -154,7 +180,8 @@ export function discord(config: DiscordConfig, database: Database) {
 			externalChat: group ? message.channel_id : dm,
 			externalUser: message.author.id,
 			...(fromBot ? { fromBot } : {}),
-			text: self ? message.content.replaceAll(`<@${self}>`, "").replaceAll(`<@!${self}>`, "").trim() : message.content,
+			text: self ? said.replaceAll(`<@${self}>`, "").replaceAll(`<@!${self}>`, "").trim() : said,
+			...(forwards.length ? { shared } : {}),
 			messageId: message.id,
 			...(files.length ? { attachments: files } : {}),
 			group,

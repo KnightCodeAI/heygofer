@@ -7,6 +7,8 @@ export interface InboundMessage {
 	externalUser: string;
 	fromBot?: boolean;
 	text: string;
+	shared?: string[];
+	forwarded?: boolean;
 	messageId?: string;
 	references?: string[];
 	subject?: string;
@@ -14,6 +16,7 @@ export interface InboundMessage {
 	title?: string;
 	movedTo?: string;
 	attachments?: InboundAttachment[];
+	acknowledged?(): boolean;
 }
 
 export interface InboundAttachment {
@@ -21,6 +24,7 @@ export interface InboundAttachment {
 	mime: string;
 	size?: number;
 	voice?: boolean;
+	shared?: boolean;
 	load(accountId: string): Promise<Uint8Array>;
 }
 

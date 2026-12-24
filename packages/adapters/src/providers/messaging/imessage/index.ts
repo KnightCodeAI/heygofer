@@ -223,7 +223,8 @@ export function imessage(edges: {
 			if ("photon" in stored) {
 				const body = await request.text();
 				if (!(await photonSigned(stored.photon.signingSecret, request.headers, body))) return undefined;
-				const inbound = photonInbound(accountId, body);
+				const { photon: project } = stored;
+				const inbound = await photonInbound(accountId, body, (content) => photonApi.attachment(project, content));
 				if (inbound.agentId && inbound.agentId !== stored.photon.agentId)
 					await keep(accountId, { ...stored, photon: { ...stored.photon, agentId: inbound.agentId } });
 				return inbound.messages;
