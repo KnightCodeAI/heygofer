@@ -618,6 +618,46 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		}
 	}, 60_000);
 
+	it("gives an event to an account's next routine when what it asked for the first one failed", async () => {
+		const { client, bot, accountId } = await owner("Asks");
+		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('TASKS', $1, 'U1')", [accountId]);
+		for (const name of ["First", "Second"]) await create(client, bot.id, { name, prompt: "Watch.", triggers: [{ kind: "slack", match: "any" }], grant: noGrant });
+		const perAccount = vi.fn(async () => ({})).mockRejectedValueOnce(new Error("connection lost"));
+		const event = { kind: "slack" as const, routeKey: "TASKS", title: "Slack message", text: "hello", fields: { type: "message", channel: "C1", user: "U2", text: "hello" } };
+		expect(await dispatchEvent(routines, event, perAccount)).toMatchObject({ fired: 1 });
+		perAccount.mockClear();
+		expect(await dispatchEvent(routines, event, perAccount)).toMatchObject({ fired: 2 });
+		expect(perAccount).toHaveBeenCalledTimes(1);
+	}, 60_000);
+
+	it("tells what other bots posted in the run that starts, when Slack sends one post twice at once", async () => {
+		const { client, bot, accountId } = await owner("Holds");
+		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('THOLD', $1, 'U1')", [accountId]);
+		await create(client, bot.id, { name: "Watch", prompt: "Watch.", triggers: [{ kind: "slack", match: "any", bots: "include" }], grant: noGrant });
+		const post = (fields: Record<string, string>) => ({ kind: "slack" as const, routeKey: "THOLD", title: "Slack message", text: "", fields: { type: "message", channel: "C1", ...fields } });
+		const bots = ["Sentry", "CI"].map((name) => dispatchEvent(routines, post({ fromBot: "1", author: `the bot ${name}`, text: `${name} is red` })));
+		expect(await Promise.all(bots)).toMatchObject([{ fired: 1 }, { fired: 1 }]);
+		const { database } = routines;
+		const [crossed, letGo] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		let asked = 0;
+		const account: typeof database.account = async (id, work) => {
+			if (++asked === 2) {
+				crossed.resolve();
+				await letGo.promise;
+			}
+			return database.account(id, work);
+		};
+		const human = { user: "U2", text: "what is red?", delivery: "C1:1.1" };
+		const slow = dispatchEvent({ ...routines, database: { ...database, account } }, post(human));
+		await crossed.promise;
+		expect(await dispatchEvent(routines, post({ ...human, type: "mention" }))).toMatchObject({ fired: 1 });
+		letGo.resolve();
+		expect(await slow).toMatchObject({ fired: 0 });
+		const { rows } = await harness.database.query<{ content: string }>("SELECT input::json->>'content' AS content FROM bot_inputs WHERE bot_id = $1", [bot.id]);
+		const said = [...rows.map((row) => row.content), ...(await harness.database.query<{ frame: string }>("SELECT frame::text AS frame FROM bot_frames WHERE bot_id = $1", [bot.id])).rows.map((row) => row.frame)].join("\n");
+		for (const name of ["Sentry", "CI"]) expect(said).toContain(`the bot ${name}: ${name} is red`);
+	}, 60_000);
+
 	it("puts a notice from an event in the chat of a bot nobody has open, once", async () => {
 		const { client, bot, accountId } = await owner("Closed");
 		const routine = await create(client, bot.id, { name: "Orders", prompt: "Look.", triggers: [{ kind: "webhook" }], grant: noGrant });

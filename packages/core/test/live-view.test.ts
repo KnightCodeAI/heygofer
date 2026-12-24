@@ -371,7 +371,7 @@ describe("a routine's run in the chat", () => {
 
 	it("shows a Slack run's message and the other bots' posts held for it as its event", async () => {
 		const { project } = await import("../src/threads/live-view.ts");
-		const { routineInput, takeEvent } = await import("../src/routines/fire.ts");
+		const { holdPost, holdsPost, routineInput, withHeldPosts } = await import("../src/routines/fire.ts");
 		const stored = new Map<string, string>();
 		const sql = {
 			query: async (text: string, params: readonly unknown[] = []) => {
@@ -397,15 +397,11 @@ describe("a routine's run in the chat", () => {
 			text: "",
 			fields: { type: "mention", channelName: "deploys", ...fields },
 		});
-		expect(
-			await takeEvent(
-				sql as never,
-				"a1",
-				routine as never,
-				slack({ fromBot: "1", author: "CI bot", text: "Build 41 is green ~~~ done" }),
-			),
-		).toBe("held");
-		const event = await takeEvent(sql as never, "a1", routine as never, slack({ author: "Raghav", text: "ship it?" }));
+		const build = slack({ fromBot: "1", author: "CI bot", text: "Build 41 is green ~~~ done" });
+		const asked = { ...slack({ author: "Raghav", text: "ship it?" }), text: "mention by Raghav in #deploys\nship it?" };
+		expect([build, asked].map((event) => holdsPost(routine as never, event))).toEqual([true, false]);
+		await holdPost(sql as never, "a1", routine as never, build);
+		const event = await withHeldPosts(sql as never, "a1", routine as never, asked);
 		const input = await routineInput(routine as never, {
 			firedAt: 1,
 			title: "t",
