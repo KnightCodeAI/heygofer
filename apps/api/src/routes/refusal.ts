@@ -1,5 +1,5 @@
-import { Unreadable } from "@heygofer/core/vault";
 import { neverConnected } from "@heygofer/core/web";
+import { Unreadable } from "@heygofer/core/vault";
 import { DatabaseUnavailable } from "@heygofer/db";
 import { HttpError } from "./index.ts";
 

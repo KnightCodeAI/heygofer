@@ -3,7 +3,7 @@ import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACCESS_WARNING, ComputerLink, connectComputerLink, LocalComputerPolicy, runInShell } from "../../desktop/src/main/computer-link.ts";
+import { ACCESS_WARNING, ComputerLink, connectComputerLink, type LinkSettings, LocalComputerPolicy, runInShell } from "../../desktop/src/main/computer-link.ts";
 import { connectProviders } from "../../desktop/src/main/connect.ts";
 import type { PageBlock } from "@heygofer/protocol";
 import type { Page } from "@playwright/test";
@@ -116,14 +116,14 @@ test("A Slack message containing a routine's keyword, and a webhook call, each f
 	});
 	const teams = (await (await context.request.get(`${process.env.E2E_SLACK_URL}/api/team.info`, { headers: { authorization: "Bearer e2e-any-token" } })).json().catch(() => ({}))) as { team?: { id?: string } };
 	const team = teams.team?.id ?? "T000000001";
-	expect((await postSlack(context.request, { type: "event_callback", team_id: team, event: { type: "message", channel: "C1", user: "U2", text: "the deploy is stuck", ts: "1.1" } })).ok()).toBe(true);
+	expect((await postSlack(context.request, { type: "event_callback", team_id: team, event: { type: "message", channel_type: "channel", channel: "C1", user: "U2", text: "the deploy is stuck", ts: "1.1" } })).ok()).toBe(true);
 	await until(async () => (await api.listRuns({ routineId: routine.id })).runs.length >= 1, "the Slack-fired run");
 	const { url } = await api.mintWebhook({ id: routine.id });
 	const hook = new URL(url);
 	expect((await context.request.post(`${WEB}${hook.pathname}`, { data: { text: "deploy finished" } })).ok()).toBe(true);
 	await until(async () => (await api.listRuns({ routineId: routine.id })).runs.length >= 2, "the webhook-fired run");
-	const rows = (await api.getHistory({ botId: "reviewer", limit: 500 })).entries.filter((entry) => entry.kind === "routine-run" && entry.name === "Deploy watch");
-	expect(rows.length).toBeGreaterThanOrEqual(2);
+	const shown = async () => (await api.getHistory({ botId: "reviewer", limit: 500 })).entries.filter((entry) => entry.kind === "routine-run" && entry.name === "Deploy watch");
+	await until(async () => (await shown()).length >= 2, "both runs in the bot's chat");
 });
 
 test("They create a PR-review bot, install the GitHub App, and a new PR receives a review comment from the app without the user doing anything", async ({ page, context }) => {
@@ -544,9 +544,10 @@ test("A user enables Let bots use this computer, and a bot runs a command on the
 	const { accountId: account } = await api.getAccount({}).then((entity) => ({ accountId: entity.id }));
 	const policy = new LocalComputerPolicy();
 	const questions: string[] = [];
-	let enabled = false;
+	let settings: LinkSettings = {};
 	const link = new ComputerLink({
-		settings: { read: () => ({ enabled }), write: (settings) => void (enabled = settings.enabled) },
+		settings: { read: () => settings, write: (next) => void (settings = next) },
+		account: () => account,
 		confirm: async (message) => message === ACCESS_WARNING,
 		open: () =>
 			connectComputerLink({

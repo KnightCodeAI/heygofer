@@ -45,6 +45,23 @@ export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {
 	return (await meta(sql, botId, "status")) === "working" || Boolean(await meta(sql, botId, ALONGSIDE));
 }
 
+export const lockLane = (sql: Sql, botId: string) =>
+	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`lane:${botId}`]);
+
+export async function keepBeside(
+	sql: Sql,
+	accountId: string,
+	botId: string,
+	run: Pick<RunningBeside, "requestId">,
+	value: string,
+): Promise<boolean> {
+	const { rowCount } = await sql.query(
+		"INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4) ON CONFLICT (bot_id, key) DO UPDATE SET value = excluded.value WHERE COALESCE(NULLIF(bot_meta.value, '')::jsonb->>'requestId', $5) = $5",
+		[accountId, botId, ALONGSIDE, value, run.requestId],
+	);
+	return rowCount === 1;
+}
+
 export async function claimBeside(
 	sql: Sql,
 	accountId: string,

@@ -87,7 +87,12 @@ desktop apps.
 - Slack: Add to Slack installs the app in your workspace; Link DMs sends your
   direct messages with it to your bots, in every workspace you have installed it
   in so far. Reinstall adds another workspace: choose it on Slack's page, then
-  press Link DMs again. Choose one bot for a workspace in its row.
+  press Link DMs again. Choose one bot for a workspace in its row. To link a
+  channel, public or private, invite the app to it, get a code in Settings and
+  mention the app there with it; group direct messages cannot be linked. If your
+  bots can't open files sent on Slack or hear a private channel, the app was
+  installed before it could: Reinstall once in each workspace. A routine on
+  Slack hears a private channel only if you are in it or linked it.
 - Discord, WhatsApp, Microsoft Teams and Google Chat link the same way: in
   Settings, Chat apps, pick a bot, get a code and send it from the chat (a
   direct message, or mention the app with it in a server channel, team or
@@ -133,8 +138,9 @@ back when it wakes.
 - In the desktop app, "Let bots use this computer" lets bots run commands on
   your own computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). The app asks before the first
-  command and the first look at the screen in each session; typing after a bot
-  has read outside text is checked first. On a Mac, the app asks you to allow
+  command and the first look at the screen in each session, and again for a
+  routine that runs beside your chat; typing after a bot has read outside text
+  is checked first. On a Mac, the app asks you to allow
   Screen Recording before a bot can see the screen, and Accessibility before it
   can click and type.
 `,
@@ -187,7 +193,8 @@ release at github.com/KnightCodeAI/heygofer/releases.
   computer, see your main screen and click, type and press keys on it
   (Windows, macOS, and Linux in an X11 session). Commands run with your full
   access; there is no sandbox. The app asks before the first command and the
-  first look at the screen in each session.
+  first look at the screen in each session, and again for a routine that runs
+  beside your chat.
 - Apps bots stay out of: bots stop before acting in these and ask you to do
   that step. Terminals, system settings, password managers and the app itself
   are always on the list.
@@ -198,8 +205,11 @@ release at github.com/KnightCodeAI/heygofer/releases.
 - Subscription sign-ins that open only on your own computer.
 - On Windows the app updates itself: it downloads a new version in the
   background and offers to restart (Account > Check for Updates… checks now).
-- A server of your own: Account > Change server… takes its address, then the
-  app restarts on it and you sign in there.
+- Sign out with Account > Sign out, or Settings > General. That ends the
+  session on the server and turns off "Let bots use this computer".
+- A server of your own: Account > Change server… takes its address and signs
+  you out of the one you leave, then the app restarts on the new one and you
+  sign in there.
 `,
 	"getting-started": `# Getting started
 
