@@ -2,6 +2,8 @@ export { addressOf, emailMatches, mailEvent } from "./email-trigger.ts";
 export {
 	clientRuns,
 	HELD_BOT_POSTS,
+	holdPost,
+	holdsPost,
 	LATE_MS,
 	outsideSourceOf,
 	ROUTINE_MAX_FAILURES,
@@ -10,8 +12,8 @@ export {
 	routineMatches,
 	type RoutineRunSpec,
 	startedByOf,
-	takeEvent,
 	TRIGGERS_PER_MINUTE,
+	withHeldPosts,
 } from "./fire.ts";
 export { missedSince, nextFire, parseCron } from "./schedule.ts";
 export {

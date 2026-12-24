@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { slackDescribe, slackMatches, type TriggerEvent } from "../src/routines/index.ts";
+import { slackDescribe, slackEvent, slackMatches, type TriggerEvent } from "../src/routines/index.ts";
 
 const event = (fields: Record<string, string>): TriggerEvent => ({
 	kind: "slack",
@@ -40,4 +40,22 @@ it("names the channel and the person in a Slack run once they are known", () => 
 	expect(slackDescribe({ type: "message", channel: "C1", author: "the bot CI", fromBot: "1" }).text).toContain(
 		"message by the bot CI in C1",
 	);
+});
+
+it("hears a post with a file, a reply also sent to the channel and a /me line, and no edit or join", () => {
+	const post = (event: Record<string, unknown>) =>
+		slackEvent(
+			JSON.stringify({
+				type: "event_callback",
+				team_id: "T1",
+				event: { type: "message", channel_type: "channel", channel: "C1", user: "U2", ts: "1.1", ...event },
+			}),
+		);
+	for (const subtype of ["thread_broadcast", "me_message"])
+		expect(slackMatches(trigger(""), post({ subtype, text: "t-deploy failed" })!)).toBe(true);
+	const file = post({ subtype: "file_share", text: "", files: [{ name: "invoice.pdf" }, {}] })!;
+	expect(slackMatches({ kind: "slack", match: "any" }, file)).toBe(true);
+	expect(file.text).toContain("message by U2 in C1\n(files: invoice.pdf, a file)");
+	for (const subtype of ["message_changed", "message_deleted", "channel_join"])
+		expect(post({ subtype, text: "t-deploy" })).toBeUndefined();
 });

@@ -25,13 +25,18 @@ looked up with the account's own token. What cannot be looked up counts as priva
 
 ## Consequences
 
-An install without `groups:read` cannot look a private channel up, so someone else's mention or reaction there starts no
-routine until the app is installed again or the channel is linked. On any install the same goes for someone else's
-mention or reaction in a group message, someone else's reaction on a file, and a channel with more than 20,000 members.
-A mention or reaction is missed when Slack does not answer the lookup.
+An install without `groups:read` cannot look a private channel up, so what someone else writes there starts no routine
+until the app is installed again or the channel is linked. Without `channels:read` the same goes for someone else's
+mentions and reactions in public channels. On any install it goes for someone else's mention or reaction in a group
+message, someone else's reaction on a file, and everything someone else does in a private channel with more than 20,000
+members. When Slack does not answer a lookup within five seconds, that event is missed too: every event in a private
+channel, and mentions and reactions in a public one.
 
-Slack limits these lookups for the whole workspace, so each account asks once per event, and answers are kept: that a
-person is in a channel for ten minutes, that they are not, and the channel's kind, for one. So someone who left a
-channel can still start a routine for ten minutes. For a minute after a channel is made private, a mention or reaction
-there can reach other accounts' routines, a post that mentions the app included; for a minute after it is made public,
-or after the person joined, one can be missed.
+Slack limits these lookups for the whole workspace, at about 50 a minute for a channel's kind. So an answer is kept and
+serves every account: it is a fact about the workspace, and every account's token is the same app's. Example: six
+accounts, and ten channels with a reaction every minute. Kept for each account that was 60 lookups a minute, and past
+the limit every account missed events; kept once it is 10. That a person is in a channel is kept for ten minutes, that
+they are not, and the channel's kind, for one. So an account whose person left a channel still hears what is written
+there for up to ten minutes. For a minute after a channel is made private, a mention or reaction there can reach other
+accounts' routines, a post that mentions the app included. For a minute after it is made public, or after the person
+joined, what others do there can be missed.

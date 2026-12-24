@@ -8,8 +8,8 @@ import { githubTitle, ROUTINE_RUN_ENTRY, type RoutineRunData, slackTitle } from 
 import { appEventMatches } from "./app-events.ts";
 import { emailMatches } from "./email-trigger.ts";
 import { githubMatches } from "./github.ts";
-import { slackDescribe, slackMatches } from "./slack-trigger.ts";
 import { nextRunBefore, type RoutineRun } from "./store.ts";
+import { slackMatches } from "./slack-trigger.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 import { webhookMatches } from "./webhook.ts";
 
@@ -71,32 +71,30 @@ export const startedByOf = (event: TriggerEvent): RoutineRun["startedBy"] =>
 export const outsideSourceOf = (event: TriggerEvent): OutsideSource =>
 	event.kind === "email" ? "email" : event.kind === "slack" ? "channel" : "webhook";
 
-export async function takeEvent(
+const heldPostsKey = (routine: Routine) => `bot_posts:${routine.id}`;
+const heldPosts = async (sql: Sql, routine: Routine) =>
+	JSON.parse((await meta(sql, routine.botId, heldPostsKey(routine))) || "[]") as string[];
+
+export const holdsPost = (routine: Routine, { fields }: TriggerEvent): boolean =>
+	fields.fromBot === "1" &&
+	routine.triggers.find((trigger): trigger is Extract<Trigger, { kind: "slack" }> => trigger.kind === "slack")?.bots ===
+		"include";
+
+export async function holdPost(sql: Sql, accountId: string, routine: Routine, { fields }: TriggerEvent): Promise<void> {
+	const post = `${fields.author}: ${String(fields.text ?? "").slice(0, 600)}`;
+	const held = [...(await heldPosts(sql, routine)), post].slice(-HELD_BOT_POSTS);
+	await setMeta(sql, accountId, routine.botId, heldPostsKey(routine), JSON.stringify(held));
+}
+
+export async function withHeldPosts(
 	sql: Sql,
 	accountId: string,
 	routine: Routine,
-	taken: TriggerEvent,
-): Promise<TriggerEvent | "held"> {
-	const event = taken.kind === "slack" ? { ...taken, ...slackDescribe(taken.fields) } : taken;
-	const fromBot = event.fields.fromBot === "1";
-	const slack = routine.triggers.find(
-		(trigger): trigger is Extract<Trigger, { kind: "slack" }> => trigger.kind === "slack",
-	);
-	const key = `bot_posts:${routine.id}`;
-	const held = JSON.parse((await meta(sql, routine.botId, key)) || "[]") as string[];
-	if (fromBot && slack?.bots === "include") {
-		const post = String(event.fields.text ?? "").slice(0, 600);
-		await setMeta(
-			sql,
-			accountId,
-			routine.botId,
-			key,
-			JSON.stringify([...held, `${event.fields.author}: ${post}`].slice(-HELD_BOT_POSTS)),
-		);
-		return "held";
-	}
-	if (held.length === 0 || fromBot) return event;
-	await setMeta(sql, accountId, routine.botId, key, "");
+	event: TriggerEvent,
+): Promise<TriggerEvent> {
+	const held = event.kind === "slack" && event.fields.fromBot !== "1" ? await heldPosts(sql, routine) : [];
+	if (!held.length) return event;
+	await setMeta(sql, accountId, routine.botId, heldPostsKey(routine), "");
 	return {
 		...event,
 		text: `${event.text}\n\nPosts by other bots since the last message:\n${asOutsideText("other bots in the channel", held.map((line) => `- ${line}`).join("\n"))}`,

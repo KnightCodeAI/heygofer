@@ -225,6 +225,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await linker.titles()).toHaveLength(2);
 		expect(await post({ type: "message", channel_type: "im", channel: "D1", user: "U-OUT", text: "hello", ts: "18.1" })).toBe(1);
 		expect(await outsider.titles()).toEqual(["Slack message in D1"]);
+		expect(slackAsked).not.toContain("/conversations.info D1");
 		expect(await post({ type: "message", channel_type: "channel", channel: "C7", user: "U7", text: "to all", ts: "19.1" })).toBe(3);
 		const eyes = (user: string, channel?: string) => post({ type: "reaction_added", user, reaction: "eyes", item: { channel } });
 		expect([await eyes("U7", "CHR"), await eyes("U7", "C7"), await eyes("U-OUT", "CHR"), await eyes("U-OUT", "CUNREADABLE"), await eyes("U-OUT")]).toEqual([2, 3, 3, 1, 1]);
