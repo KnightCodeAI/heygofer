@@ -35,7 +35,7 @@ export async function openKek(env: Readonly<Record<string, string | undefined>>,
 			);
 		if (closed.length)
 			console.error(
-				`Encryption key: it does not open the keys of these accounts, which are damaged or were made with another key: ${closed.join(", ")}. If you changed ENCRYPTION_KEY, set PREVIOUS_ENCRYPTION_KEY to the one from before and start again.`,
+				`Encryption key: it does not open the keys of these accounts, which are damaged or were made with another key than ENCRYPTION_KEY (${await fingerprint(current, "ENCRYPTION_KEY")}): ${closed.join(", ")}. If you are changing the key, set PREVIOUS_ENCRYPTION_KEY to the one from before and start again. If you are not, ENCRYPTION_KEY may be an older key: set it to the newest one you have, and PREVIOUS_ENCRYPTION_KEY to this one.`,
 			);
 		return kek;
 	}

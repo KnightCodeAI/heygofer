@@ -1,4 +1,4 @@
-import { redactSecrets } from "@heygofer/core/memory";
+import { redactedStart } from "@heygofer/core/memory";
 import type { ExecResult } from "@heygofer/core/desktop";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { obj, str } from "@knightcode/schema";
@@ -16,9 +16,9 @@ export function myComputerTool(exec: (session: string, command: string) => Promi
 		parameters: obj({ command: str() }),
 		execute: async (args) => {
 			const result = await exec(session, args.command);
-			const text = result.ok
-				? `exit ${result.exitCode}\n${redactSecrets(result.output.slice(0, OUTPUT_READ)).slice(0, OUTPUT_MAX)}`
-				: result.error;
+			const output = result.ok ? redactedStart(result.output, OUTPUT_MAX, OUTPUT_READ) : "";
+			const cut = result.ok && result.output.length > OUTPUT_MAX ? "\n(Only the start of a long output is shown.)" : "";
+			const text = result.ok ? `exit ${result.exitCode}\n${output}${cut}` : result.error;
 			return {
 				output: [{ type: "text" as const, text }],
 				...(result.ok && result.exitCode === 0 ? {} : { isError: true }),

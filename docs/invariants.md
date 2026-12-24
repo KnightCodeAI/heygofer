@@ -130,7 +130,11 @@ Cards have two more rules, so that ids keep their digits. Hex digits up to the e
 of an id, so `4242 4242 4242 4242Dec` is kept, because `Dec` is all hex. An unbroken number right after a digit and a
 dot reads like a decimal, and a token right after another secret has no word boundary before it. Both are found once the
 secret before them is gone, so a text in which something was removed is read a second time. Of three such secrets in a
-row, the last can stay until the text is redacted again.
+row, the last can stay until the text is redacted again. A private key is looked for only in the first reading: in the
+second, two unrelated lines left close together could look like its two ends.
+
+In a text that is JSON, a line break is the two characters `\n`, so its `n` stood right before a secret at the start of
+a line and hid it. A token or a card may now start right after `\n`, `\r` or `\t`.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 

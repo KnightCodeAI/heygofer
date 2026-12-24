@@ -1,15 +1,18 @@
-const PATTERNS: RegExp[] = [
-	/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-	/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/g,
-	/\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/g,
-	/\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-	/\bxox[abposr]-[A-Za-z0-9-]{10,}/g,
-	/\bAKIA[0-9A-Z]{16}/g,
-	/\bAIza[0-9A-Za-z_-]{35}/g,
-	/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
-	/\beyJ[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-	/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/g,
-];
+const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const SECRET_MAX = 17_000;
+
+const ESCAPED_BREAK = "(?<=\\\\[nrt])";
+const TOKENS = [
+	/sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/,
+	/(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/,
+	/github_pat_[A-Za-z0-9_]{20,}/,
+	/xox[abposr]-[A-Za-z0-9-]{10,}/,
+	/AKIA[0-9A-Z]{16}/,
+	/AIza[0-9A-Za-z_-]{35}/,
+	/(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/,
+	/eyJ[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
+	/Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/,
+].map(({ source }) => new RegExp(`(?:\\b|${ESCAPED_BREAK})${source}`, "g"));
 
 const LABELLED =
 	/\b(password|passwd|passcode|pwd|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)(\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi;
@@ -21,7 +24,7 @@ const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
 const GAP = "[ \\t\\u00a0\\u2007\\u2009\\u202f\\u3000\\u2010-\\u2014\\u2212\\uff0d.-]";
 const CARD = new RegExp(
 	[
-		"(?<![0-9a-z])(?:",
+		`(?:(?<![0-9a-z])|${ESCAPED_BREAK})(?:`,
 		[
 			"(?<!\\d\\.)\\d{14,19}",
 			`\\d{4}(?:${GAP}\\d{4}){2}(?:${GAP}\\d{5,7}|(?:${GAP}\\d{4})?(?:${GAP}\\d{1,3}(?![/\\d]))?)`,
@@ -70,11 +73,16 @@ function withoutCards(text: string): string {
 export function redactSecrets(text: string): string {
 	const pass = (from: string) =>
 		withoutCards(
-			PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED), from)
+			TOKENS.reduce((out, token) => out.replace(token, REDACTED), from)
 				.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
 				.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`),
 		);
-	const once = pass(text);
+	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
 	const out = once === text ? once : pass(once);
 	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
+}
+
+export function redactedStart(text: string, max: number, read = max + SECRET_MAX): string {
+	const start = text.length > read ? redactSecrets(text.slice(0, read)).slice(0, -SECRET_MAX) : redactSecrets(text);
+	return start.slice(0, max);
 }

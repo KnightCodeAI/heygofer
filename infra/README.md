@@ -269,7 +269,7 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
    this server, and note which is which.
 3. In the `.env`, the panel's variables or `kubernetes/secrets.env`, set `PREVIOUS_ENCRYPTION_KEY` to the value
    `ENCRYPTION_KEY` has now, and `ENCRYPTION_KEY` to the new key. In a panel where you never set one, the value it has
-   now is in the `api` container: `grep ENCRYPTION_KEY /run/heygofer/secrets.sh`, the part after `:-`. Each name may be
+   now is in the `api` container: `grep ENCRYPTION_KEY /run/heygofer/secrets.sh`, between `:-` and `}`. Each name may be
    there only once: a `.env` made from the example already has an empty `PREVIOUS_ENCRYPTION_KEY=` line. On Railway, set
    both on `api` only, and `PREVIOUS_ENCRYPTION_KEY` to `${{api.PREVIOUS_ENCRYPTION_KEY}}` on `worker`; its
    `ENCRYPTION_KEY` already follows `api`.
@@ -277,12 +277,19 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
    `install.sh`; on Kubernetes `kubectl apply -k infra/kubernetes`; on Railway or a panel, deploy the changed variables.
    A plain restart keeps the old ones. As they start, they wrap every account's own key again with the new one: all of
    them, or none if something goes wrong. Files and secrets are not touched, so it takes seconds.
-5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`. The first name must be the one of the
-   new key in the copy you keep: run `read -rs k; printf %s "$k" | base64 -d | sha256sum | cut -c1-8` in bash, paste the
-   copy and press Enter. If it is the second name instead, the two values are swapped: set them the other way round and
-   start again. If it is neither, your copy is not the key in the settings: keep the value from the settings as your
-   copy before you change anything. If there is no such line and no error, the settings did not reach the service. The
-   first start says how many account keys it moved; later ones say 0 once no old process is left.
+5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`, and how many account keys it moved.
+   The first name must be the one of the new key in the copy you keep, and the second the one of the old key. For each
+   copy run `read -rs k; printf %s "$k" | base64 -d | sha256sum | cut -c1-8; unset k` in bash, paste the copy and press
+   Enter; on a Mac it is `shasum -a 256` in place of `sha256sum`.
+   - Your copies give the two names the other way round, and the first start of `api` or `worker` moved some keys: the
+     settings are right, and your copies are labelled the wrong way round. Change the labels and nothing else.
+   - They give them the other way round, and no start moved any: the two settings are swapped. Set them the other way
+     round and start again.
+   - A copy gives neither name: it is not the key in the settings. Keep the value from the settings as your copy before
+     you change anything.
+   - There is no such line and no error: the settings did not reach the service.
+
+   Later starts say "moved 0", once no old process is left.
 6. When no process with the old settings is left, restart both until both say "moved 0". On Kubernetes, on Railway and
    in a panel an old one may run on for a minute. If no line says that accounts open with neither key, remove
    `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. Keep your copy of the
