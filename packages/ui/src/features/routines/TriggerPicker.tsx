@@ -295,7 +295,7 @@ function TriggerFields({
 							checked={trigger.allowUnauthenticated ?? false}
 							onCheckedChange={(checked) => onChange({ ...trigger, allowUnauthenticated: checked })}
 						/>
-						<span>Also fire on mail that fails SPF and DKIM</span>
+						<span>Also fire on mail whose sender is not proven</span>
 					</label>
 				</div>
 			);
