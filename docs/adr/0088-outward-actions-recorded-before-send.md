@@ -18,7 +18,8 @@ delivery job, a retry after a crash). Two failure traces:
 - Before a send, one conditional `UPDATE` claims the action: it sets the state to `unknown`, bumps `attempts` and sets
   `sending_until`, and matches only the state and attempt count the deliverer read and no live claim. Only one
   deliverer's claim lands; the others leave the action alone until that claim settles or lapses.
-- `SENDING_MS` (11 minutes) is longer than a send should take, so an expired claim means the sender is gone.
+- The claim lasts `SENDING_MS` (3 minutes), and the sender pushes it on every 30 seconds while the send runs, so an
+  expired claim means the sender is gone.
 - A crash mid-send leaves `unknown`, resolved by the adapter's kind: `reconcilable` checks the destination first,
   `idempotent` sends again with the same id, `neither` is never sent again; the card says "May have run" and the bot
   tells the owner.
@@ -31,5 +32,5 @@ connections for the length of a slow send).
 
 An action is sent at most once unless its destination deduplicates. The cost is an `unknown` outcome the owner may have
 to resolve for `neither` adapters. Moving the `unknown` write after the send, dropping the attempt-count match, or
-shortening `SENDING_MS` below a real send time brings back double sends. `packages/adapters/test/runtime.test.ts`
+no longer pushing the claim on during a send brings back double sends. `packages/adapters/test/runtime.test.ts`
 covers the crash mid-send.

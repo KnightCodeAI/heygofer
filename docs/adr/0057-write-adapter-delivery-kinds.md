@@ -38,11 +38,18 @@ answered, the page it led to was not) is `OutcomeUnknown` for `vault.call` and `
 call. The one exception is the 307 or 308 GitHub gives for a renamed repository: it says the comment was not taken, so
 the comment is posted once more at the new address, on the same host, and that answer decides. While a send still holds
 its lease, a second delivery is `pending`, so the backup job comes back for it; once the lease has passed the outcome is
-`unknown`, and `deliverAction` tells the bot, whichever process finds out. The lease is 11 minutes, because an app call
-has 5 minutes to connect and 5 to answer. A try that takes longer still is told twice: first that it was cut off, then
-what came of it. After a crash the next try waits for the lease too. `dispatch` itself says whether there is something
-to tell (it made a try, or it found a lease that ran out). Read before or after it, the row may have changed in between,
-and the bot hears it twice or not at all. The backup job is queued before the action is marked approved, and drops an
+`unknown`, and `deliverAction` tells the bot, whichever process finds out. The lease is 3 minutes, and the try pushes it
+on every 30 seconds for as long as it runs. So a slow app call of 13 minutes is not taken for cut off, and after a crash
+the next delivery comes within minutes. Only when the pushes fail for 3 minutes, because the database is gone for that
+one process, is a try told twice: first that it was cut off, then what came of it.
+
+The bot hears an outcome through a note that is stored in the same transaction as the outcome (`GateContext.tell`), and
+the one delivery whose write changes the row stores it. Example: the process is killed right after GitHub took the
+comment. Either both the outcome and its note are there, and the recovery scan opens the bot for the note, or neither
+is, and the next delivery finds the lease that ran out. A write that went through has a note only
+when a chat app waits for an answer. The try inside the tool call answers the call itself, so its unknown outcome has
+none. When the owner stopped the run meanwhile, that answer reaches nobody, and we leave it so: a note would start the
+bot again right after the owner stopped it. The backup job is queued before the action is marked approved, and drops an
 action that never was: queued after, a crash between the two left an approved action that nothing sent and nobody heard
 about.
 
@@ -76,5 +83,5 @@ The rejected alternative is a blanket retry policy; it double-sends anything not
 ## Consequences
 
 Retries are safe where declared. An action of kind `neither` whose response is lost stays unknown and the owner sees
-that instead of a duplicate. Changing a `neither` adapter to `idempotent` to "fix" unknown outcomes would send emails,
-servers, runs and pull requests twice.
+that instead of a duplicate. Changing a `neither` adapter to `idempotent` to "fix" unknown outcomes would send emails
+and app writes twice, and add a server twice.

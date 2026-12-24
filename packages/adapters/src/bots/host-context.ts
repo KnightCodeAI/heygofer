@@ -40,6 +40,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		jobs: config.jobs,
 		...(config.adapters ? { adapters: config.adapters } : {}),
 		...(config.tellBot ? { tellBot: config.tellBot } : {}),
+		...(config.wakeBot ? { wakeBot: config.wakeBot } : {}),
 		...(connectors ? { connectors } : {}),
 		...(config.channels ? { channels: config.channels } : {}),
 		harnessOf: (botId) => config.runner().held(botId)?.harness,

@@ -3,6 +3,7 @@ import type { Approval, ApprovalSettings, ApprovalWhy, Grant, ModelRef } from "@
 import type { Database, Sql } from "@heygofer/ports";
 import {
 	type ActionIntent,
+	type ActionRecord,
 	type ActionState,
 	approvedSince,
 	dispatch,
@@ -44,8 +45,8 @@ export interface GateContext {
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval): Promise<void>;
-	failed?(intent: ActionIntent, error: string, outcome?: "unknown", actionId?: string): Promise<void>;
-	done?(intent: ActionIntent): Promise<void>;
+	tell?(sql: Sql, ended: ActionRecord): Promise<void>;
+	told?(): void;
 	queueDelivery?(actionId: string): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 }
@@ -375,7 +376,14 @@ export async function deliverAction(
 	if (!before) return "failed";
 	const adapter = context.adapterFor(before.intent.tool);
 	if (!adapter) return before.state;
-	const { state, news } = await dispatch(context.database, context.accountId, actionId, adapter);
+	let told = false;
+	const state = await dispatch(context.database, context.accountId, actionId, adapter, async (sql, ended) => {
+		if (ended.state === "unknown" && options.answersCall) return;
+		if (ended.state === "failed" && !ended.approvalId && adapter.answersCall) return;
+		await context.tell?.(sql, ended);
+		told = true;
+	});
+	if (told) context.told?.();
 	if (state === "pending" || state === "failed" || (state === "unknown" && adapter.kind === "neither")) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
 		if (error)
@@ -384,21 +392,6 @@ export async function deliverAction(
 			);
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
-	if ((state === "sent" || state === "confirmed") && news)
-		await context.done?.(before.intent).catch((failure: unknown) => console.error("action done note", failure));
-	if (state === "failed" && news && (before.approvalId || !adapter.answersCall)) {
-		const error =
-			(await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error ?? "it failed";
-		await context
-			.failed?.(before.intent, error, undefined, actionId)
-			.catch((failure: unknown) => console.error("action failed note", failure));
-	}
-	if (state === "unknown" && adapter.kind === "neither" && (before.approvalId || news) && !options.answersCall) {
-		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
-		await context
-			.failed?.(before.intent, error ?? "the send was cut off", "unknown", actionId)
-			.catch((failure: unknown) => console.error("action outcome note", failure));
-	}
 	return state;
 }
 
