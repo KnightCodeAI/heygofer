@@ -97,6 +97,24 @@ describe.skipIf(!testServerUrl)("fleet", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("runs the first helper of two bots of one account and of a bot of another, each with its own card", async () => {
+		const [mine, theirs] = [await account("Seeker"), await account("Searcher")];
+		const second = (await (await mine.client.post("/api/bots", { name: "Scout" })).json()) as Bot;
+		const bots = [
+			{ ...mine, name: "Seeker" },
+			{ ...mine, bot: second, name: "Scout" },
+			{ ...theirs, name: "Searcher" },
+		];
+		for (const { client, bot, name } of bots) {
+			await script({ forBot: { [name]: [{ tool: "tool_search", args: { query: "helper" } }, { tool: "start_helper", args: { task: `Look for ${name}.` } }, `Found ${name}.`, "Done."] } });
+			const socket = await say(client, bot.id, "find it with a helper", `r-${crypto.randomUUID()}`);
+			await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: Done.");
+			socket.ws.close();
+		}
+		for (const { accountId, bot, name } of bots)
+			expect((await cards(accountId, bot.id)).filter((card) => card.type === "helper")).toEqual([expect.objectContaining({ title: `Look for ${name}.`, state: "completed", result: `Found ${name}.` })]);
+	}, 90_000);
+
 	it("offers the management tools in the owner's runs and takes them away in an email-started run", async () => {
 		const { client, accountId } = await account("Owner");
 		await script({ byBot: { Chief: "ok" }, forBot: { Chief: [{ tool: "tool_search", args: { query: "list_bots" } }, "ok", { tool: "tool_search", args: { query: "list_bots" } }, "noted"] } });
