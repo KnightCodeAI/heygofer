@@ -92,13 +92,21 @@ export class ComputerLink {
 	}
 
 	get enabled(): boolean {
-		if (this.#offUnsaved) return false;
+		return !this.#offUnsaved && this.#savedOn();
+	}
+
+	get onAtNextStart(): boolean {
+		this.saveOff();
+		return this.#savedOn();
+	}
+
+	#savedOn(): boolean {
 		try {
 			const { onFor } = this.#deps.settings.read();
 			return onFor !== undefined && onFor === this.#deps.account();
 		} catch (error) {
-			console.error("computer link: taken as off, since its setting could not be read", error);
-			return false;
+			console.error("computer link: its setting, or the account it is for, could not be read", error);
+			return this.#offUnsaved;
 		}
 	}
 
@@ -150,7 +158,18 @@ export class ComputerLink {
 		this.#offUnsaved = false;
 	}
 
+	saveOff(): void {
+		if (!this.#offUnsaved) return;
+		try {
+			this.#deps.settings.write({});
+			this.#offUnsaved = false;
+		} catch (error) {
+			console.error("computer link: that it is off is still not saved", error);
+		}
+	}
+
 	async start(): Promise<void> {
+		this.saveOff();
 		if (this.enabled && !this.#socket) await this.#open();
 	}
 }

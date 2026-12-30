@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -86,6 +86,23 @@ async function startSignIn(app: ElectronApplication, presses = 2): Promise<{ url
 const finishSignIn = (app: ElectronApplication, state: string) =>
 	app.evaluate(({ app: main }, url) => void main.emit("second-instance", {}, [url]), `heygofer://signin?code=good&state=${state}`);
 
+async function hold(files: string[]): Promise<() => Promise<void>> {
+	const holder = spawn(
+		"powershell",
+		[
+			"-NoProfile",
+			"-Command",
+			"$held = $env:HELD_FILES -split '\\|' | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'Read') }; 'held'; [Console]::In.ReadLine()",
+		],
+		{ env: { ...process.env, HELD_FILES: files.join("|") } },
+	);
+	await once(holder.stdout, "data");
+	return async () => {
+		holder.kill();
+		await once(holder, "exit");
+	};
+}
+
 async function signInThroughBrowser(app: ElectronApplication): Promise<string[]> {
 	const page = await app.firstWindow();
 	const { urls, state } = await startSignIn(app);
@@ -99,6 +116,16 @@ const chooseFromMenu = (app: ElectronApplication, label: string) =>
 		const account = Menu.getApplicationMenu()?.items.find((item) => item.label === "Account");
 		account?.submenu?.items.find((item) => item.label === wanted)?.click();
 	}, label);
+
+async function useHostedServer(app: ElectronApplication): Promise<void> {
+	const asking = app.waitForEvent("window");
+	await chooseFromMenu(app, "Change server…");
+	await asking;
+	await app.evaluate(({ BrowserWindow }) => {
+		const dialog = BrowserWindow.getAllWindows().find((window) => window.getParentWindow());
+		dialog?.webContents.emit("will-navigate", { preventDefault: () => undefined }, "https://choose-server.invalid/?use=hosted");
+	});
+}
 
 async function launch(env: Record<string, string>, server?: string): Promise<ElectronApplication> {
 	const profile = mkdtempSync(join(tmpdir(), "bots-desktop-"));
@@ -182,13 +209,8 @@ test("signs out while another program holds the stored session, and stays signed
 	const page = await app.firstWindow();
 	await signInThroughBrowser(app);
 	const session = join(profiles.at(-1)!, "bots-session");
-	const holder = spawn("powershell", [
-		"-NoProfile",
-		"-Command",
-		`$held = [IO.File]::Open('${session}', 'Open', 'Read', 'Read'); 'held'; [Console]::In.ReadLine()`,
-	]);
+	const release = await hold([session]);
 	try {
-		await once(holder.stdout, "data");
 		await page.keyboard.press("Control+k");
 		await page.keyboard.type("Settings: General");
 		await page.keyboard.press("Enter");
@@ -198,9 +220,40 @@ test("signs out while another program holds the stored session, and stays signed
 		expect(heard.at(-1)).toBe("/auth/sign-out Bearer desktop-session");
 		expect(existsSync(session)).toBe(true);
 	} finally {
-		holder.kill();
-		await once(holder, "exit");
+		await release();
 	}
+});
+
+test("keeps the server while another program holds both files of the sign-in, and changes it once they are free", async () => {
+	test.skip(process.platform !== "win32", "only Windows keeps a held file from being removed");
+	const { origin, heard } = await serve();
+	const app = await launch({}, origin);
+	const page = await app.firstWindow();
+	await signInThroughBrowser(app);
+	const profile = profiles.at(-1)!;
+	await app.evaluate(({ app: main, dialog }) => {
+		main.relaunch = () => undefined;
+		const said: string[] = [];
+		(globalThis as unknown as { said: string[] }).said = said;
+		dialog.showErrorBox = (title, content) => void said.push(`${title}: ${content}`);
+	});
+	const release = await hold([join(profile, "bots-session"), join(profile, "bots-account")]);
+	try {
+		await useHostedServer(app);
+		await expect
+			.poll(() => app.evaluate(() => (globalThis as unknown as { said: string[] }).said))
+			.toEqual([expect.stringMatching(/^The server was not changed: Another program is using the files of your sign-in/)]);
+		await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+		expect(heard.at(-1)).toBe("/auth/sign-out Bearer desktop-session");
+		expect(readFileSync(join(profile, "server"), "utf8")).toBe(origin);
+	} finally {
+		await release();
+	}
+	const closed = app.waitForEvent("close");
+	await useHostedServer(app);
+	await closed;
+	running = undefined;
+	expect(["bots-session", "bots-account", "server"].filter((name) => existsSync(join(profile, name)))).toEqual([]);
 });
 
 test("a sign-in that fails while a newer press waits on its own tab does not say to start again", async () => {
@@ -238,13 +291,7 @@ test("changing the server ends the session on the one it leaves", async () => {
 	await signInThroughBrowser(app);
 	const closed = app.waitForEvent("close");
 	await app.evaluate(({ app: main }) => void (main.relaunch = () => undefined));
-	const asking = app.waitForEvent("window");
-	await chooseFromMenu(app, "Change server…");
-	await asking;
-	await app.evaluate(({ BrowserWindow }) => {
-		const dialog = BrowserWindow.getAllWindows().find((window) => window.getParentWindow());
-		dialog?.webContents.emit("will-navigate", { preventDefault: () => undefined }, "https://choose-server.invalid/?use=hosted");
-	});
+	await useHostedServer(app);
 	await closed;
 	running = undefined;
 	expect(heard.at(-1)).toBe("/auth/sign-out Bearer desktop-session");

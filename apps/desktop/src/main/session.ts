@@ -9,6 +9,11 @@ export interface Keychain {
 	decryptString(data: Buffer): string;
 }
 
+interface StoredSession {
+	origin: string;
+	token: string;
+}
+
 export class BotsSession {
 	readonly #path: string;
 	readonly #keychain: Keychain;
@@ -35,17 +40,48 @@ export class BotsSession {
 		if (!this.#keychain.isEncryptionAvailable())
 			throw new Error("The system keychain is not available, so the session is not kept.");
 		mkdirSync(dirname(this.#path), { recursive: true });
-		writeFileSync(this.#path, this.#keychain.encryptString(token), { mode: 0o600 });
+		this.#write({ origin: this.#origin, token });
 		this.#left = undefined;
 	}
 
-	#token(): string | undefined {
+	#write(session: StoredSession): void {
+		writeFileSync(this.#path, this.#keychain.encryptString(JSON.stringify(session)), { mode: 0o600 });
+	}
+
+	#stored(): StoredSession | undefined {
 		if (!existsSync(this.#path)) return undefined;
 		try {
-			const token = this.#keychain.decryptString(readFileSync(this.#path));
-			return token === this.#left ? undefined : token;
+			const text = this.#keychain.decryptString(readFileSync(this.#path));
+			return text.startsWith("{") ? (JSON.parse(text) as StoredSession) : this.#adopt(text);
 		} catch {
 			return undefined;
+		}
+	}
+
+	#adopt(token: string): StoredSession {
+		const session = { origin: this.#origin, token };
+		try {
+			this.#write(session);
+		} catch (error) {
+			console.error("session: the server of a session from an earlier version was not saved", error);
+		}
+		return session;
+	}
+
+	#token(): string | undefined {
+		const stored = this.#stored();
+		if (!stored || stored.token === this.#left) return undefined;
+		if (stored.origin === this.#origin) return stored.token;
+		this.#remove(stored.token);
+		return undefined;
+	}
+
+	#remove(token: string | undefined): void {
+		this.#left = token;
+		try {
+			rmSync(this.#path, { force: true });
+		} catch (error) {
+			console.error("session: the stored session was not removed", error);
 		}
 	}
 
@@ -54,12 +90,7 @@ export class BotsSession {
 	}
 
 	signOut(): void {
-		this.#left = this.#token() ?? this.#left;
-		try {
-			rmSync(this.#path, { force: true });
-		} catch (error) {
-			console.error("sign-out: the stored session was not removed", error);
-		}
+		this.#remove(this.#token() ?? this.#left);
 	}
 
 	async end(): Promise<void> {
