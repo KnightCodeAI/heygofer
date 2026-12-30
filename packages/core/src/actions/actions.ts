@@ -43,6 +43,7 @@ type Row = {
 };
 
 const SENDING_MS = 3 * 60_000;
+const SEND_MAX_MS = 20 * 60_000;
 const SENDS_MAX = 10;
 
 const toRecord = (row: Row): ActionRecord => ({
@@ -115,14 +116,20 @@ export async function dispatch(
 	if (current.state === "sent" || current.state === "confirmed" || current.state === "failed") return current.state;
 	const end = (state: ActionState, attempts: number, error?: string) =>
 		inAccount(async (sql): Promise<ActionState> => {
-			const { rows } = await sql.query<Row>(
-				"UPDATE actions SET state = $1, error = $2, sending_until = NULL WHERE id = $3 AND state = 'unknown' AND attempts = $4 RETURNING *",
-				[state, error ?? null, actionId, attempts],
+			const held = await sql.query<Pick<Row, "sending_until">>(
+				"SELECT sending_until FROM actions WHERE id = $1 AND state = 'unknown' AND attempts = $2 FOR UPDATE",
+				[actionId, attempts],
 			);
-			if (!rows[0]) return "pending";
-			if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither"))
-				await tell?.(sql, toRecord(rows[0]));
-			return state;
+			if (!held.rows[0]) return "pending";
+			const cutOff = held.rows[0].sending_until === null;
+			const ended = cutOff && state === "pending" ? "failed" : state;
+			const { rows } = await sql.query<Row>(
+				"UPDATE actions SET state = $1, error = $2, sending_until = NULL WHERE id = $3 RETURNING *",
+				[ended, error ?? null, actionId],
+			);
+			if (ended !== "pending" && (ended !== "unknown" || (adapter.kind === "neither" && !cutOff)))
+				await tell?.(sql, toRecord(rows[0]!));
+			return ended;
 		});
 	if (current.state === "unknown") {
 		if (adapter.kind === "neither") {
@@ -144,24 +151,24 @@ export async function dispatch(
 		}
 	}
 	const attempts = current.attempts + 1;
+	const claimedAt = Date.now();
 	const claimed = await inAccount((sql) =>
 		sql.query(
-			"UPDATE actions SET state = 'unknown', attempts = $4, sending_until = $5 WHERE id = $1 AND state = $2 AND attempts = $3 AND (sending_until IS NULL OR sending_until <= $6)",
-			[actionId, current.state, current.attempts, attempts, Date.now() + SENDING_MS, Date.now()],
+			"UPDATE actions SET state = 'unknown', error = NULL, attempts = $4, sending_until = $5 WHERE id = $1 AND state = $2 AND attempts = $3 AND (sending_until IS NULL OR sending_until <= $6)",
+			[actionId, current.state, current.attempts, attempts, claimedAt + SENDING_MS, claimedAt],
 		),
 	);
 	if (!claimed.rowCount) return "pending";
 	const last = attempts >= SENDS_MAX;
-	const holding = setInterval(
-		() =>
-			void inAccount((sql) =>
-				sql.query(
-					"UPDATE actions SET sending_until = $1 WHERE id = $2 AND state = 'unknown' AND attempts = $3 AND sending_until IS NOT NULL",
-					[Date.now() + SENDING_MS, actionId, attempts],
-				),
-			).catch((error: unknown) => console.error(`action ${actionId}: its claim was not renewed`, error)),
-		SENDING_MS / 6,
-	);
+	const holding = setInterval(() => {
+		if (Date.now() - claimedAt > SEND_MAX_MS) return clearInterval(holding);
+		void inAccount((sql) =>
+			sql.query(
+				"UPDATE actions SET sending_until = $1 WHERE id = $2 AND state = 'unknown' AND attempts = $3 AND sending_until IS NOT NULL",
+				[Date.now() + SENDING_MS, actionId, attempts],
+			),
+		).catch((error: unknown) => console.error(`action ${actionId}: its claim was not renewed`, error));
+	}, SENDING_MS / 6);
 	let result: DeliveryResult;
 	try {
 		result = await adapter.send({ ...current, state: "unknown", attempts });

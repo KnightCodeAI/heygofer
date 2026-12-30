@@ -39,9 +39,16 @@ call. The one exception is the 307 or 308 GitHub gives for a renamed repository:
 the comment is posted once more at the new address, on the same host, and that answer decides. While a send still holds
 its lease, a second delivery is `pending`, so the backup job comes back for it; once the lease has passed the outcome is
 `unknown`, and `deliverAction` tells the bot, whichever process finds out. The lease is 3 minutes, and the try pushes it
-on every 30 seconds for as long as it runs. So a slow app call of 13 minutes is not taken for cut off, and after a crash
-the next delivery comes within minutes. Only when the pushes fail for 3 minutes, because the database is gone for that
-one process, is a try told twice: first that it was cut off, then what came of it.
+on every 30 seconds while it runs, for 20 minutes at most. So a slow app call of 13 minutes is not taken for cut off,
+and after a crash the next delivery comes within minutes. The limit is there because not every send has a deadline.
+Example: a server answers a credentialed POST one byte a minute and never ends. Without the limit the lease would live
+as long as the process, and nobody would hear that the write may have run. 20 minutes is more than the longest send that
+has a deadline takes: an app call with a panel, about 15.
+
+A try that is cut off, by the limit or because the database was gone for 3 minutes for that one process, can still end
+later. It is then told twice: first that it was cut off, then what came of it. The bot has heard by then that the write
+is not sent again on its own, so a late "not taken, try later" is stored as `failed`, not `pending`, and a late unknown
+outcome is not told again.
 
 The bot hears an outcome through a note that is stored in the same transaction as the outcome (`GateContext.tell`), and
 the one delivery whose write changes the row stores it. Example: the process is killed right after GitHub took the

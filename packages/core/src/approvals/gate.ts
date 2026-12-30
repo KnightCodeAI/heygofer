@@ -45,7 +45,7 @@ export interface GateContext {
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval): Promise<void>;
-	tell?(sql: Sql, ended: ActionRecord): Promise<void>;
+	tell?(sql: Sql, ended: ActionRecord): Promise<boolean>;
 	told?(): void;
 	queueDelivery?(actionId: string): Promise<void>;
 	settled?(actionId: string): Promise<void>;
@@ -380,8 +380,7 @@ export async function deliverAction(
 	const state = await dispatch(context.database, context.accountId, actionId, adapter, async (sql, ended) => {
 		if (ended.state === "unknown" && options.answersCall) return;
 		if (ended.state === "failed" && !ended.approvalId && adapter.answersCall) return;
-		await context.tell?.(sql, ended);
-		told = true;
+		told = (await context.tell?.(sql, ended)) ?? false;
 	});
 	if (told) context.told?.();
 	if (state === "pending" || state === "failed" || (state === "unknown" && adapter.kind === "neither")) {
