@@ -4,7 +4,8 @@ import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
 import type { InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
-import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, viewExtras } from "./actions.ts";
+import { waitsForOtherChat } from "../channels/turn-chats.ts";
+import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, noteWhoSpeaks, viewExtras } from "./actions.ts";
 import { resumeAlongside, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
@@ -127,9 +128,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			return (choices.get(botId) ?? []).map((tool) => ({ ...tool, enabled: !off.has(tool.name) }));
 		},
 		inputHooks: {
-			waits: (bot, input) => routineWaits(database, bot, input),
+			waits: async (bot, input, behind) =>
+				(await routineWaits(database, bot, input)) || (await waitsForOtherChat(database, bot, input, behind)),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
+				if (input.outside !== undefined) await noteWhoSpeaks(database, bot, input.outside);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
 					const root = await bot.harness.root(context);
 					await root.submit(

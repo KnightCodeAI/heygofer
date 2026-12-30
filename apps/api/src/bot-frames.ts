@@ -89,6 +89,7 @@ export async function botFrame(
 			content,
 			recall: frame.text,
 			typed: true,
+			outside: null,
 			...(frame.later ? { whenBusy: "followUp" as const } : {}),
 		});
 	} else if (frame.type === "stop") await wakeRun(work.pool, work.runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID() });

@@ -345,11 +345,11 @@ async function chainAfterReport(
 		!(await isArchived(sql, accountId, to))
 	) {
 		const from = names.rows.find((row) => row.id === routine.botId)?.name ?? "another bot";
-		await markFromOthers(sql, accountId, to, "bot");
 		await queueInput(sql, accountId, to, {
 			requestId: `routine-hand:${run.id}`,
 			content: handPrompt({ routine: routine.name, bot: from, at: run.endedAt ?? Date.now(), report }),
 			whenBusy: "followUp",
+			outside: "bot",
 		});
 		handedTo = to;
 	}

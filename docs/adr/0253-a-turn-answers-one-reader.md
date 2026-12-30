@@ -1,0 +1,41 @@
+# 0253. A turn of the chat answers one reader
+
+- Status: accepted
+- Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `chatsOfTurn`),
+  `packages/core/src/channels/replies.ts` (`readerOf`, `readersOf`, `waitingChats`),
+  `packages/adapters/src/runs/wake.ts` (`submitInput`), `packages/adapters/src/bots/actions.ts` (`noteWhoSpeaks`)
+
+## Context
+
+All of a bot's chats share one conversation, and the engine puts a message that arrives during a turn into that turn.
+The turn has one answer, and every chat whose message is in it gets that answer. Example: the owner asks "When is my
+dentist?" in a private chat, and somebody writes "When is lunch?" in a room a moment later. The room was sent "Your
+dentist is at three." The lines the bot says between its steps went to every chat that waited for anything, too.
+
+## Decision
+
+A turn has one reader. The app and the owner's own direct chats are one reader, "owner", because only the owner sees
+them. Every room is a reader of its own, and so is each mail address and each task sent through the API.
+
+1. An input whose reader is not the running turn's waits in `bot_inputs`, as a routine does (ADR 0231), and starts a
+   turn of its own when the bot goes idle. An input of the same reader still joins the turn.
+2. Input of a reader that is not the owner also waits when an earlier input already waits, so a busy room cannot keep
+   the others out.
+3. Whether the bot is idle is decided once. An input that was judged to start a turn is submitted with `whenBusy:
+   "reject"`. When a turn began in between, it is judged again.
+4. A message that a failed run left in the engine's inbox would join the next turn, whoever's that is. When the next
+   input has another reader, the kept messages get a turn first.
+5. Lines between steps go only to the chats whose messages are in the turn, and only for the chat's own turn, not for a
+   helper's.
+6. The outside marks are set when an input is submitted, not when it arrives. Otherwise a stranger's message that waits
+   would mark the owner's running turn, and the owner's message that waited behind a room's would run under the room's
+   marks.
+
+## Consequences
+
+The owner waits for a room's turn to end before their own message is answered, and a room waits for the owner's. Both
+can take longer than before. Mails and API tasks get a turn each. `/stop` ends the running turn, and the chat messages
+that waited run after it; words typed in the app that waited are listed as "Stopped before reading", as before.
+
+Joining turns again for speed, or sending a turn's text to every waiting chat, brings the leak back.
+`apps/api/test/channels.test.ts` ("each only its own answer and progress") catches it.

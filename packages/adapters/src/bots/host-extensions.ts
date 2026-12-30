@@ -9,6 +9,7 @@ import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./act
 import { callingLane, inItsConversation, lockSettling, routineRunIn, runGrant, runningBeside } from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
+import { chatsOfTurn } from "../channels/turn-chats.ts";
 import { followComputerUse } from "./computer-model.ts";
 import { accountConnectors, botApps, checkBotTool } from "./connectors.ts";
 import { fleetDeps } from "./fleet.ts";
@@ -436,13 +437,16 @@ export function hostExtensions(ctx: HostContext) {
 				}
 				const line = progressLine(message);
 				const channels = config.channels;
-				if (line && channels && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
-					progressAt.set(botId, Date.now());
-					void sendProgress(database, channels, accountId, botId, line).catch((error: unknown) =>
-						console.error(`bot ${botId}: progress`, error),
-					);
-				}
 				const entry = hosted.get(botId);
+				const bot = conversationId === entry?.root ? config.runner().held(botId) : undefined;
+				if (line && channels && bot && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
+					progressAt.set(botId, Date.now());
+					const chats = await chatsOfTurn(database, bot).catch((error: unknown) => {
+						console.error(`bot ${botId}: progress`, error);
+						return [];
+					});
+					void sendProgress(channels, botId, chats, line);
+				}
 				if (!entry) return;
 				const harness = config.runner().held(botId)?.harness;
 				const side =

@@ -46,6 +46,17 @@ export async function markFromOthers(sql: Sql, accountId: string, botId: string,
 	await markOutside(sql, accountId, botId, OTHERS_KEY, source);
 }
 
+export async function noteWhoSpeaks(
+	database: Database,
+	{ accountId, botId }: { accountId: string; botId: string },
+	outside: OutsideSource | null,
+): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		if (outside) await markFromOthers(sql, accountId, botId, outside);
+		else if (!(await laneBusy(sql, botId))) await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
+	});
+}
+
 export interface BotActionsConfig {
 	pool: pg.Pool;
 	database: Database;

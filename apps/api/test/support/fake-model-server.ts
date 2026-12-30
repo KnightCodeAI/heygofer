@@ -4,7 +4,7 @@ export const FAKE_MODELS = ["fake-model", "fake-fast"];
 const WORD_MS = 40;
 
 type ToolReply = { tool: string; args: Record<string, unknown>; say?: string ; delayMs?: number };
-export type Reply = string | ToolReply | { calls: ToolReply[] } | { error: string; status?: number } | { text: string; delayMs: number };
+export type Reply = string | ToolReply | { calls: ToolReply[] } | { error: string; status?: number; delayMs?: number } | { text: string; delayMs: number };
 
 export type FakeScript = {
 	replies?: Reply[];
@@ -184,7 +184,11 @@ export async function startFakeModelServer(port = 0): Promise<{
 		else reply = scripted.shift() ?? (bot && byBot.has(bot) ? byBot.get(bot)! : `You said: ${textOf(lastUser).slice(0, 300)}`);
 		const id = `chatcmpl-${Date.now()}`;
 		const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
-		if (typeof reply !== "string" && "error" in reply) return json(reply.status ?? 401, { error: { message: reply.error } });
+		if (typeof reply !== "string" && "error" in reply) {
+			const { error, status = 401, delayMs = 0 } = reply;
+			await new Promise((resolve) => setTimeout(resolve, delayMs));
+			return json(status, { error: { message: error } });
+		}
 		if (typeof reply !== "string" && "text" in reply) {
 			const { text, delayMs } = reply;
 			await new Promise((resolve) => setTimeout(resolve, delayMs));

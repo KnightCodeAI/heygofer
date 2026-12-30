@@ -29,6 +29,7 @@ export type BotInput =
 			content: UserInput;
 			whenBusy?: "steer" | "followUp" | "idle";
 			afterCard?: string;
+			outside?: OutsideSource | null;
 			grant?: Grant;
 			recall?: string;
 			entry?: InputEntry;
@@ -142,7 +143,7 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 }
 
 export interface InputHooks {
-	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
+	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>, behind: boolean): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
 	beforeRetry?(bot: RunningBot, input: Extract<BotInput, { kind: "retry" }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
@@ -179,6 +180,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const [before, after] = [inputs.slice(0, Math.max(tried, 0)), inputs.slice(Math.max(tried, 0))];
 	const held = before.flatMap(({ input }) => heldWords(input));
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
+	let behind = false;
 	for (const { row, input } of [...after, ...waiting]) {
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
@@ -200,7 +202,8 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 			);
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
-		else if (!(await submitInput(pool, bot, input, hooks))) {
+		else if (!(await submitInput(pool, bot, input, behind, hooks))) {
+			behind = true;
 			held.push(...heldWords(input));
 			continue;
 		}
@@ -321,11 +324,12 @@ async function submitInput(
 	pool: pg.Pool,
 	bot: RunningBot,
 	input: Extract<BotInput, { content: unknown }>,
+	behind: boolean,
 	hooks?: InputHooks,
 ): Promise<boolean> {
-	if (await hooks?.waits?.(bot, input)) return false;
 	const root = await bot.harness.root(context);
 	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
+	if (await hooks?.waits?.(bot, input, behind)) return false;
 	if (busy && input.whenBusy === "idle") return false;
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
@@ -334,7 +338,7 @@ async function submitInput(
 				type: "input",
 				content: input.content,
 				requestId: input.requestId,
-				whenBusy: input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
+				whenBusy: !busy || input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
 				entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
 			},
 			context,
@@ -343,7 +347,7 @@ async function submitInput(
 			if (error instanceof ConversationBusy) return undefined;
 			throw error;
 		});
-	if (!submission) return false;
+	if (!submission) return input.whenBusy !== "idle" && submitInput(pool, bot, input, behind, hooks);
 	await hooks?.onAdmitted?.(bot, input, String(submission.id));
 	const handover = input.handover;
 	if (busy && handover) {

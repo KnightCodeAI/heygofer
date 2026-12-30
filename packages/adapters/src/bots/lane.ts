@@ -304,7 +304,7 @@ export async function failedRoutine(
 	return pending && record && inputs.map(String).includes(String(record.id)) ? pending : undefined;
 }
 
-async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
+export async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
 	if (requestIds.length === 0) return new Map();
 	const { id } = await harness.root(BACKGROUND_CONTEXT);
 	return harness.commit(async (tx) => {

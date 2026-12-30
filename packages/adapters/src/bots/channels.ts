@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { WriteAdapter } from "@heygofer/core/actions";
 import { apiTaskStarted } from "@heygofer/core/api";
-import { markOutside } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
@@ -35,7 +34,6 @@ import {
 	replyAdmitted,
 	replyAfterCard,
 	replyDone,
-	waitingChats,
 	waitingNotice,
 	mailThread,
 	moveToCardRun,
@@ -56,7 +54,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, noteInput, queueInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
-import { cardsChanged, markFromOthers, OTHERS_KEY, ownerSpoke, RUN_KEY } from "./actions.ts";
+import { cardsChanged, ownerSpoke } from "./actions.ts";
 import { MODEL_FAILURES } from "./lane.ts";
 import { setPaused } from "./pause.ts";
 
@@ -206,10 +204,12 @@ async function takeMessage(
 	if (looping !== "answer") return;
 	if (answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
 		await commands?.questions?.(link, inbound.text);
-	const rules = await database.account(accountId, async (sql) => {
-		if (options.outside) await markFromOthers(sql, accountId, botId, inbound.channel === "email" ? "email" : "channel");
-		return link.mode === "direct" ? undefined : channelRules(sql, accountId, `${link.channel}:${link.externalChat}`);
-	});
+	const rules =
+		link.mode === "direct"
+			? undefined
+			: await database.account(accountId, (sql) =>
+					channelRules(sql, accountId, `${link.channel}:${link.externalChat}`),
+				);
 	await hearMessage(pool, database, runner, link, inbound, { ...options, rules }, commands?.files);
 }
 
@@ -249,16 +249,11 @@ async function hearMessage(
 		text: [inbound.text, ...own.words, ...(outside ? own.named : [])].filter(Boolean).join("\n\n"),
 		...(inbound.shared ? { shared: [...inbound.shared, ...passed.words, ...passed.named] } : {}),
 	};
-	if (!outside) {
-		await ownerSpoke(database, accountId, botId, said.text);
-		if (inbound.shared)
-			await database.account(accountId, async (sql) => {
-				for (const key of [RUN_KEY, OTHERS_KEY]) await markOutside(sql, accountId, botId, key, "channel");
-			});
-	}
+	if (!outside) await ownerSpoke(database, accountId, botId, said.text);
 	const text = channelInputText(link, said, outside, rules);
 	const input: BotInput = {
 		requestId,
+		outside: !outside && !inbound.shared ? null : inbound.channel === "email" ? "email" : "channel",
 		...(said.text.trim() && !outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
 	};
@@ -596,13 +591,12 @@ export async function tellWaitingChats(
 }
 
 export async function sendProgress(
-	database: Database,
 	config: BotChannelsConfig,
-	accountId: string,
 	botId: string,
+	chats: readonly ChannelLink[],
 	line: string,
 ): Promise<void> {
-	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId)))
+	for (const link of chats)
 		if (link.mode !== "listen")
 			await config.senders[link.channel]
 				.send(link, { text: line, purpose: "progress" })

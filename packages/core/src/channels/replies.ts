@@ -150,6 +150,24 @@ export async function replyAfterCard(
 	return answered.length < waiting.length ? "others wait" : "answered";
 }
 
+export async function readersOf(sql: Sql, botId: string, submissionIds: readonly string[]): Promise<string[]> {
+	const { rows } = await sql.query<{ submission_id: string; card_run: string | null; link: ChannelLink }>(
+		`SELECT submission_id, card_run, link FROM channel_replies WHERE bot_id = $1 AND ${inTurn("$2")}`,
+		[botId, JSON.stringify(submissionIds)],
+	);
+	const inChats = new Set(rows.flatMap((row) => [row.submission_id, row.card_run]));
+	return [...rows.map((row) => readerOf(row.link)), ...(submissionIds.some((id) => !inChats.has(id)) ? ["owner"] : [])];
+}
+
+export async function readerOfInput(sql: Sql, botId: string, requestId: string, card?: string): Promise<string> {
+	const { rows } = await sql.query<{ link: ChannelLink | null }>(
+		"SELECT link FROM channel_replies WHERE bot_id = $1 AND request_id = $2",
+		[botId, requestId],
+	);
+	const [first] = rows.length || !card ? rows : await waitingOnCard(sql, botId, card);
+	return readerOf(first?.link ?? null);
+}
+
 export async function moveToCardRun(
 	sql: Sql,
 	table: (typeof WAITING_TABLES)[number],
@@ -228,10 +246,10 @@ export async function chatMessages(
 	return rows.map((row) => ({ submissionId: row.submission_id, link: row.link, messageId: row.reply_to }));
 }
 
-export async function waitingChats(sql: Sql, botId: string, turn?: readonly string[]): Promise<ChannelLink[]> {
+export async function waitingChats(sql: Sql, botId: string, turn: readonly string[]): Promise<ChannelLink[]> {
 	const { rows } = await sql.query<{ link: ChannelLink }>(
-		`SELECT link FROM channel_replies r WHERE bot_id = $1 AND ($2::jsonb IS NULL OR ${inTurn("$2")}) AND (link ->> 'channel' = 'api' OR ${LINKED}) ORDER BY created_at`,
-		[botId, turn ? JSON.stringify(turn) : null],
+		`SELECT link FROM channel_replies r WHERE bot_id = $1 AND ${inTurn("$2")} AND (link ->> 'channel' = 'api' OR ${LINKED}) ORDER BY created_at`,
+		[botId, JSON.stringify(turn)],
 	);
 	const links = new Map<string, ChannelLink>();
 	for (const { link } of rows) links.set(`${link.channel}:${link.externalChat}`, link);
