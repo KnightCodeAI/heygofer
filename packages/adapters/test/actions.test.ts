@@ -3,6 +3,7 @@ import {
 	getAction,
 	isApproved,
 	recordAction,
+	type ActionRecord,
 	type DeliveryResult,
 	type WriteAdapter,
 	deliverWithRetries,
@@ -37,8 +38,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { callWithSecret } from "@heygofer/core/vault";
-import { adapterFor, type BotActionsConfig } from "../src/bots/actions.ts";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { adapterFor, type BotActionsConfig, gateContext } from "../src/bots/actions.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const ACCOUNT = "acct-actions";
 const BOT = "b1";
@@ -217,7 +218,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			const told: string[] = [];
 			const withNote = {
 				...context(adapter),
-				failed: async (_intent: ActionIntent, error: string) => void told.push(error),
+				tell: async (_sql: Sql, { error }: ActionRecord) => told.push(String(error)) > 0,
 			};
 			const approval = await createTestApproval({ tool: adapter.id, title: "Set it", target: "x", args: {} });
 			await answerApproval(withNote, approval.id, "allow");
@@ -345,8 +346,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		const adapter: WriteAdapter = { id: "github.comment", kind: "neither", send: () => answers.shift()!() };
 		const withNote: GateContext = {
 			...context(adapter),
-			failed: async (_intent, error, outcome) => void told.push(`${outcome}: ${error}`),
-			done: async () => void told.push("done"),
+			tell: async (_sql, { state, error }) => told.push(error ? `${state}: ${error}` : state) > 0,
 		};
 		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
 		expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
@@ -393,13 +393,175 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			return [ended, ...told];
 		};
 		expect(await whileTheJobReads("unknown", null)).toEqual(["unknown"]);
-		expect(await whileTheJobReads("unknown", 1)).toEqual(["unknown", "unknown: the send was cut off"]);
+		expect(await whileTheJobReads("unknown", 1)).toEqual(["unknown", "unknown"]);
 		answers.push(() => Promise.reject(new Error("reset")));
 		expect(await whileTheJobReads("pending", null)).toEqual(["unknown", "unknown: reset"]);
 		expect(await whileTheJobReads("confirmed", null)).toEqual(["confirmed"]);
 		expect(await whileTheJobReads("failed", null)).toEqual(["failed"]);
 		answers.push(async () => ({ ok: true }));
-		expect(await whileTheJobReads("pending", null)).toEqual(["sent", "done"]);
+		expect(await whileTheJobReads("pending", null)).toEqual(["sent", "sent"]);
+	});
+
+	it("keeps its claim while a send is slow, so no other delivery takes it for cut off", async () => {
+		const told: string[] = [];
+		let answer = (_result: DeliveryResult) => {};
+		const adapter: WriteAdapter = {
+			id: "github.comment",
+			kind: "neither",
+			send: () => new Promise((resolve) => (answer = resolve)),
+		};
+		const withNote: GateContext = { ...context(adapter), tell: async (_sql, { state }) => told.push(state) > 0 };
+		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		const heldUntil = () =>
+			withSql(async (sql) =>
+				Number(
+					(await sql.query<{ sending_until: string }>("SELECT sending_until FROM actions WHERE id = $1", [id])).rows[0]!
+						.sending_until,
+				),
+			);
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			const sending = deliverAction(withNote, id);
+			await vi.waitFor(async () => expect(await heldUntil()).toBeGreaterThan(Date.now()));
+			await withSql((sql) => sql.query("UPDATE actions SET sending_until = 1 WHERE id = $1", [id]));
+			vi.advanceTimersByTime(30_000);
+			await vi.waitFor(async () => expect(await heldUntil()).toBeGreaterThan(Date.now()));
+			expect([await deliverAction(withNote, id), told]).toEqual(["pending", []]);
+			answer({ ok: true });
+			expect([await sending, told]).toEqual(["sent", ["sent"]]);
+			vi.advanceTimersByTime(30_000);
+			expect(await heldUntil()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("cuts off a send that never ends after 20 minutes, and never opens it again for a late answer", async () => {
+		const told: string[] = [];
+		const answers: ((result: DeliveryResult | Error) => void)[] = [];
+		const adapter: WriteAdapter = {
+			id: "github.comment",
+			kind: "neither",
+			send: () =>
+				new Promise((resolve, reject) =>
+					answers.push((result) => (result instanceof Error ? reject(result) : resolve(result))),
+				),
+		};
+		const withNote: GateContext = {
+			...context(adapter),
+			tell: async (_sql, { state, error }) => told.push(error ? `${state}: ${error}` : state) > 0,
+		};
+		const heldUntil = async (id: string) =>
+			Number(
+				(
+					await withSql((sql) =>
+						sql.query<{ sending_until: string }>("SELECT sending_until FROM actions WHERE id = $1", [id]),
+					)
+				).rows[0]!.sending_until,
+			);
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+		try {
+			const hung = async (late: DeliveryResult | Error) => {
+				told.length = 0;
+				const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+				const tries = answers.length;
+				const sending = deliverAction(withNote, id);
+				await vi.waitFor(() => expect(answers.length).toBe(tries + 1));
+				for (let minute = 2; minute <= 18; minute += 2) {
+					vi.advanceTimersByTime(2 * 60_000);
+					await vi.waitFor(async () => expect(await heldUntil(id)).toBeGreaterThan(Date.now() + 2 * 60_000));
+					expect(await deliverAction(withNote, id)).toBe("pending");
+				}
+				for (let more = 0; more < 7; more++) {
+					vi.advanceTimersByTime(60_000);
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+				expect([await deliverAction(withNote, id), told]).toEqual(["unknown", ["unknown"]]);
+				answers.at(-1)!(late);
+				const ended = await sending;
+				expect(await deliverAction(withNote, id)).toBe(ended);
+				return [ended, ...told.slice(1)];
+			};
+			expect(await hung({ ok: true })).toEqual(["sent", "sent"]);
+			expect(await hung({ ok: false, error: "GitHub is busy", retryable: true })).toEqual([
+				"failed",
+				"failed: GitHub is busy",
+			]);
+			expect(await hung(new Error("reset"))).toEqual(["unknown"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not give an earlier try's error as the reason a later one was cut off", async () => {
+		const told: (string | undefined)[] = [];
+		let tries = 0;
+		const adapter: WriteAdapter = {
+			id: "github.comment",
+			kind: "neither",
+			send: async () => {
+				if (tries++ === 0) return { ok: false, error: "GitHub is busy", retryable: true };
+				return new Promise(() => {});
+			},
+		};
+		const withNote: GateContext = { ...context(adapter), tell: async (_sql, { error }) => told.push(error) > 0 };
+		const { id } = await withSql((sql) => recordAction(sql, ACCOUNT, BOT, commentOnPr("mine/app")));
+		expect(await deliverAction(withNote, id)).toBe("pending");
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			void deliverAction(withNote, id);
+			await vi.waitFor(() => expect(tries).toBe(2));
+			await withSql((sql) => sql.query("UPDATE actions SET sending_until = 1 WHERE id = $1", [id]));
+			expect([await deliverAction(withNote, id), told]).toEqual(["unknown", [undefined]]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stores the note about an outcome with the outcome, so a stop between them loses neither", async () => {
+		const woken: string[] = [];
+		let answer: DeliveryResult = { ok: false, error: "no such page" };
+		const config = {
+			database: first,
+			jobs: { add: async () => undefined, remove: async () => undefined },
+			adapters: new Map<string, WriteAdapter>([
+				["test.refused", { id: "test.refused", kind: "neither", send: async () => answer }],
+			]),
+			wakeBot: (_accountId: string, botId: string) => void woken.push(botId),
+		} as unknown as BotActionsConfig;
+		const deliver = gateContext(config, ACCOUNT, BOT);
+		const refused = () =>
+			withSql((sql) =>
+				recordAction(sql, ACCOUNT, BOT, { tool: "test.refused", title: "Post the page", target: "x", args: {} }),
+			);
+		const notes = async (id: string) =>
+			(
+				await withSql((sql) =>
+					sql.query<{ input: string }>("SELECT input FROM bot_inputs WHERE id LIKE $1", [`%:${id}`]),
+				)
+			).rows;
+
+		const stopped = await refused();
+		const lost = { ...deliver, tell: () => Promise.reject(new Error("the process stopped")) };
+		await expect(deliverAction(lost, stopped.id)).rejects.toThrow("the process stopped");
+		expect(await actionState(stopped.id)).toBe("unknown");
+		await withSql((sql) => sql.query("UPDATE actions SET sending_until = 1 WHERE id = $1", [stopped.id]));
+		expect([await deliverAction(deliver, stopped.id), await deliverAction(deliver, stopped.id)]).toEqual([
+			"unknown",
+			"unknown",
+		]);
+		expect(await notes(stopped.id)).toHaveLength(1);
+		expect((await notes(stopped.id))[0]!.input).toContain("the send was cut off");
+
+		const answered = await refused();
+		expect(await deliverAction(deliver, answered.id)).toBe("failed");
+		expect((await notes(answered.id))[0]!.input).toContain("no such page");
+		expect(woken).toEqual([BOT, BOT]);
+
+		answer = { ok: true };
+		const done = await refused();
+		expect(await deliverAction(deliver, done.id)).toBe("sent");
+		expect([await notes(done.id), woken.length]).toEqual([[], 2]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {
@@ -478,8 +640,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		const told: { title: string; outcome?: string }[] = [];
 		const withNote: GateContext = {
 			...context(adapter),
-			failed: async (intent, _error, outcome) =>
-				void told.push({ title: intent.title, ...(outcome ? { outcome } : {}) }),
+			tell: async (_sql, { intent, state }) => told.push({ title: intent.title, outcome: state }) > 0,
 		};
 		const approval = await createTestApproval({
 			tool: "test.cutoff",
@@ -507,7 +668,10 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		await holding(Date.now() + 60_000);
 		expect(await deliverAction(withNote, cut.actionId)).toBe("pending");
 		expect(told).toEqual([]);
+		await withSql((sql) => sql.query("UPDATE approvals SET state = 'allowed' WHERE id = $1", [cut.id]));
+		expect((await withSql((sql) => getApproval(sql, cut.id)))?.outcome).toBe("sending");
 		await holding(Date.now() - 1);
+		expect((await withSql((sql) => getApproval(sql, cut.id)))?.outcome).toBe("unknown");
 		expect(await deliverAction(withNote, cut.actionId)).toBe("unknown");
 		expect(told).toEqual([{ title: "Post it", outcome: "unknown" }]);
 		expect(adapter.sends).toBe(1);

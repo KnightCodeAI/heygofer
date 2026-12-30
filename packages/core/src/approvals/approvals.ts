@@ -38,7 +38,7 @@ type Row = {
 };
 
 const WITH_STATE =
-	"SELECT approvals.*, actions.state AS action_state FROM approvals LEFT JOIN actions ON actions.id = approvals.action_id";
+	"SELECT approvals.*, CASE WHEN actions.state = 'unknown' AND actions.sending_until > EXTRACT(EPOCH FROM now()) * 1000 THEN 'pending' ELSE actions.state END AS action_state FROM approvals LEFT JOIN actions ON actions.id = approvals.action_id";
 
 const OUTCOMES = { pending: "sending", sent: "done", confirmed: "done", failed: "failed", unknown: "unknown" } as const;
 

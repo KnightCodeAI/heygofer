@@ -17,6 +17,12 @@ one. Services log in as a runtime login that is a member of `bots_app` only: no 
 tables' owner (an owner is exempt from its tables' policies); migrations run as the owner. A service warns when its
 login is not bound.
 
+One lookup uses the system scope although the account is known: the check of an open bot screen
+(`packages/adapters/src/bots/computer-screens.ts`). It asks whether the screen is revoked, which belongs to the account,
+and whether the session is still live, which is read in the system scope. One transaction answers both, since the check
+runs for every file and connection of the viewer. The account comes from the signed token, and the query names it
+(`account_id = $3`).
+
 ## Consequences
 
 Forgetting a `WHERE account_id` cannot leak data. Running services as the owner, or one login for both, silently

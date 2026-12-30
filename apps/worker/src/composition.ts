@@ -15,9 +15,11 @@ import {
 	createBotHost,
 	createDesktopRelay,
 	inputHooks,
+	noteInput,
 	objectStorageFrom,
 	openChannels,
 	pushKeysFrom,
+	wakeBot,
 	wakeRun,
 } from "@heygofer/adapters";
 import type { ManagedTemplate } from "@heygofer/adapters/providers/computer/e2b";
@@ -26,7 +28,6 @@ import { stripeSettingsFrom } from "@heygofer/adapters/providers/payment-wallet/
 import { modelsConfigFrom } from "@heygofer/core/bots";
 import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { jobKeys } from "@heygofer/ports";
-import { hostNote } from "@heygofer/core/threads";
 import { openKek } from "@heygofer/core/vault";
 import { databaseUrls, type Fanout, openDatabase, openFanout, scopedDatabase, type Database } from "@heygofer/db";
 import type pg from "pg";
@@ -61,7 +62,8 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 	const jobs = await openJobAdder(urls.url);
 	const runner: { current?: BotRunner } = {};
 	const tellBot = (accountId: string, botId: string, note: string, requestId: string) =>
-		wakeRun(database.pool, runner.current!, accountId, botId, { requestId, content: hostNote(note), whenBusy: "followUp", afterCard: true });
+		wakeRun(database.pool, runner.current!, accountId, botId, noteInput(note, requestId));
+	const wake = (accountId: string, botId: string) => wakeBot(database.pool, runner.current!, accountId, botId);
 	const appOrigin = env.APP_ORIGIN?.trim() || "https://bots.knightcode.dev";
 	const channelSettings = channelSettingsFrom(env);
 	const channels = openChannels(channelSettings, { database: scoped, kek, sessionSecret: env.SESSION_SECRET?.trim() ?? "", appOrigin });
@@ -96,7 +98,7 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 		home: { pool: database.pool, database: scoped, kek, models: modelsConfigFrom(env), relay: desktop },
 		...(computerSettings.idleMs ? { idleMs: computerSettings.idleMs } : {}),
 	};
-	const host = createBotHost(database.pool, { desktop, models: modelsConfigFrom(env), storage, kek, fanout, jobs, tellBot, connectors: connectorConfig, channels: botChannels, runner: () => runner.current!, ...(events.githubApp ? { githubApp: events.githubApp } : {}), ...(push ? { push } : {}), computers, ...(env.EXA_API_KEY?.trim() ? { searchKey: env.EXA_API_KEY.trim() } : {}), ...(env.TRANSCRIBE_API_URL?.trim() ? { transcribeUrl: env.TRANSCRIBE_API_URL.trim() } : {}) });
+	const host = createBotHost(database.pool, { desktop, models: modelsConfigFrom(env), storage, kek, fanout, jobs, tellBot, wakeBot: wake, connectors: connectorConfig, channels: botChannels, runner: () => runner.current!, ...(events.githubApp ? { githubApp: events.githubApp } : {}), ...(push ? { push } : {}), computers, ...(env.EXA_API_KEY?.trim() ? { searchKey: env.EXA_API_KEY.trim() } : {}), ...(env.TRANSCRIBE_API_URL?.trim() ? { transcribeUrl: env.TRANSCRIBE_API_URL.trim() } : {}) });
 	return {
 		host,
 		connectionString: urls.url,
@@ -105,7 +107,7 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 		pool: database.pool,
 		fanout,
 		jobs,
-		actions: { pool: database.pool, database: scoped, models: modelsConfigFrom(env), kek, jobs, tellBot, connectors, channels: botChannels, harnessOf: (botId) => runner.current?.held(botId)?.harness, ...(events.githubApp ? { githubApp: events.githubApp } : {}), ...(push ? { push } : {}) },
+		actions: { pool: database.pool, database: scoped, models: modelsConfigFrom(env), kek, jobs, tellBot, wakeBot: wake, connectors, channels: botChannels, harnessOf: (botId) => runner.current?.held(botId)?.harness, ...(events.githubApp ? { githubApp: events.githubApp } : {}), ...(push ? { push } : {}) },
 		routines: { pool: database.pool, database: scoped, runner: () => runner.current!, jobs, ...(push ? { push } : {}) },
 		connectors: (accountId) => accountConnectors(connectors, kek, accountId),
 		computers,
