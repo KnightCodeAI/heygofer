@@ -8,6 +8,8 @@ import { accountCredentials } from "@heygofer/core/vault";
 import pg from "pg";
 import { OutcomeUnknown } from "@heygofer/core/actions";
 import { fireRoutine } from "@heygofer/adapters";
+import { setPreviewsAllowed } from "@heygofer/core/inbox";
+import { PageStore } from "@heygofer/core/pages";
 import { RoutineStore } from "@heygofer/core/routines";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
@@ -1038,6 +1040,10 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const database = scopedDatabase(pool);
 		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
 		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: [], targets: [], limits: {} } } as never));
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await database.account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const widget = { type: "widget", id: "w1", title: "Inbox", source: { kind: "routine", ref: `${bot.id}/${routine.id}` }, view: "list" };
+		const page = await database.account(accountId, (sql) => new PageStore(sql, accountId).create(bot.id, "Mail", [widget as never], bot.id));
 		const socket = await uiSocket(front, await socketTicket(client));
 		try {
 			socket.send({ type: "subscribe", botId: bot.id });
@@ -1058,13 +1064,16 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			const silent = await run(read("nobody"), "PASS");
 			expect(silent).toMatchObject({ failed: true, failReason: expect.stringMatching(/^Could not check everything\. Gmail: .*Requested entity was not found/) });
 			expect(await store((routines) => routines.health(routine.id))).toMatch(/failed \(Could not check everything\.\)/);
-			const pushed = async () => (await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
-			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", topic: "routines" }]);
+			const pushed = async () => (await harness.database.query("SELECT kind, body FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
+			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", body: expect.stringContaining("could not check everything") }]);
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
 			expect(told()).toEqual([expect.stringMatching(/^Routine "Inbox check" could not check everything\. Gmail: .*not found/)]);
 
 			await run(read("nobody"), nothingNew, "I could not read your mail.");
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "done", messages: [{ text: "Let me check your inbox." }, { text: "I could not read your mail." }] });
+			await expect.poll(async () => (await pushed()).slice(1), { timeout: 10_000 }).toEqual([{ kind: "finish", body: "I could not read your mail." }]);
+			const shown = await database.account(accountId, (sql) => new PageStore(sql, accountId).get(page.id));
+			expect([shown!.version - page.version, JSON.stringify(shown!.blocks)]).toEqual([1, expect.stringContaining("I could not read your mail.")]);
 			const asked = ((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests;
 			expect(asked.findLast((request) => request.bot === "Checker")?.tool).toMatch(/This run could not read Gmail, so it cannot say that nothing is new\./);
 

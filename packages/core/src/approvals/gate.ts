@@ -58,9 +58,9 @@ export interface GateContext {
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval): Promise<void>;
-	tell?(sql: Sql, ended: ActionRecord): Promise<boolean>;
+	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
 	told?(): void;
-	queueDelivery?(actionId: string): Promise<void>;
+	queueDelivery?(actionId: string, failures?: number): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 }
 
@@ -392,13 +392,23 @@ export async function deliverAction(
 	const before = await context.database.account(context.accountId, (sql) => getAction(sql, actionId));
 	if (!before) return "failed";
 	const adapter = context.adapterFor(before.intent.tool);
-	if (!adapter) return before.state;
+	if (!adapter) {
+		if (before.state !== "pending") await context.settled?.(actionId);
+		return before.state;
+	}
 	let told = false;
-	const state = await dispatch(context.database, context.accountId, actionId, adapter, async (sql, ended) => {
-		if (ended.state === "unknown" && options.answersCall) return;
-		if (ended.state === "failed" && !ended.approvalId && adapter.answersCall) return;
-		told = (await context.tell?.(sql, ended)) ?? false;
-	});
+	const tellsDone = adapter.tellsDone || (adapter.answersCall && before.approvalId !== undefined);
+	const state = await dispatch(
+		context.database,
+		context.accountId,
+		actionId,
+		adapter,
+		async (sql, ended, afterCutOff) => {
+			if (ended.state === "unknown" && options.answersCall) return;
+			if (ended.state === "failed" && !ended.approvalId && adapter.answersCall && !afterCutOff) return;
+			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
+		},
+	);
 	if (told) context.told?.();
 	if (state === "pending" || state === "failed" || (state === "unknown" && adapter.kind === "neither")) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;

@@ -2,6 +2,7 @@ import {
 	type ActionIntent,
 	getAction,
 	isApproved,
+	recentActions,
 	recordAction,
 	type ActionRecord,
 	type DeliveryResult,
@@ -491,6 +492,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			...context(adapter),
 			tell: async (_sql, { state, error }) => told.push(error ? `${state}: ${error}` : state) > 0,
 		};
+		const history = async () => (await withSql((sql) => recentActions(sql, BOT, 0, 1)))[0]!.outcome;
 		const heldUntil = async (id: string) =>
 			Number(
 				(
@@ -512,11 +514,13 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 					await vi.waitFor(async () => expect(await heldUntil(id)).toBeGreaterThan(Date.now() + 2 * 60_000));
 					expect(await deliverAction(withNote, id)).toBe("pending");
 				}
+				expect(await history()).toBe("sending");
 				for (let more = 0; more < 7; more++) {
 					vi.advanceTimersByTime(60_000);
 					await new Promise((resolve) => setTimeout(resolve, 50));
 				}
 				expect([await deliverAction(withNote, id), told]).toEqual(["unknown", ["unknown"]]);
+				expect(await history()).toBe("unknown");
 				answers.at(-1)!(late);
 				const ended = await sending;
 				expect(await deliverAction(withNote, id)).toBe(ended);
@@ -602,6 +606,49 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		const done = await refused();
 		expect(await deliverAction(deliver, done.id)).toBe("sent");
 		expect([await notes(done.id), woken.length]).toEqual([[], 2]);
+	});
+
+	it("tells what came of a write it called cut off, unless its adapter tells that itself", async () => {
+		const late = async (
+			tells: Pick<WriteAdapter, "answersCall" | "tellsDone"> = {},
+			options: { inCall?: true; approved?: true; answer?: DeliveryResult } = {},
+		) => {
+			const sending = Promise.withResolvers<DeliveryResult>();
+			const send = vi.fn(() => sending.promise);
+			const adapter: WriteAdapter = { id: "test.late", kind: "neither", send, ...tells };
+			const deliver = gateContext(
+				{
+					database: first,
+					jobs: { add: async () => undefined, remove: async () => undefined },
+					adapters: new Map([["test.late", adapter]]),
+					wakeBot: () => undefined,
+				} as unknown as BotActionsConfig,
+				ACCOUNT,
+				BOT,
+			);
+			const { id } = await withSql((sql) =>
+				recordAction(sql, ACCOUNT, BOT, { tool: "test.late", title: "Post it", target: "x", args: {} }),
+			);
+			if (options.approved)
+				await withSql((sql) => sql.query("UPDATE actions SET approval_id = 'ap-late' WHERE id = $1", [id]));
+			const ended = deliverAction(deliver, id, options.inCall ? { answersCall: true } : {});
+			await vi.waitFor(() => expect(send).toHaveBeenCalled());
+			await withSql((sql) => sql.query("UPDATE actions SET sending_until = 1 WHERE id = $1", [id]));
+			expect(await deliverAction(deliver, id)).toBe("unknown");
+			sending.resolve(options.answer ?? { ok: true });
+			expect(await ended).toBe(options.answer ? "failed" : "sent");
+			const { rows } = await withSql((sql) =>
+				sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE id LIKE $1", [`%:${id}`]),
+			);
+			return rows.map((row) => row.id.replace(`:${id}`, "").replace(/^.*action-/, "")).sort();
+		};
+		const refused = { ok: false, error: "no such page", retryable: false } as const;
+		expect(await late()).toEqual(["done", "unknown"]);
+		expect(await late({}, { inCall: true })).toEqual(["done", "unknown"]);
+		expect(await late({ answersCall: true }, { inCall: true })).toEqual(["done", "unknown"]);
+		expect(await late({ answersCall: true }, { inCall: true, answer: refused })).toEqual(["failed", "unknown"]);
+		expect(await late({ answersCall: true }, { approved: true })).toEqual(["unknown"]);
+		expect(await late({ tellsDone: true })).toEqual(["unknown"]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

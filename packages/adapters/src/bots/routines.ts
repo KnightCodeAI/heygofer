@@ -707,7 +707,10 @@ export async function routineStarting(
 
 const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 
-export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot): Promise<string | undefined> {
+export async function routineOutcome(
+	config: BotRoutinesConfig,
+	bot: RunningBot,
+): Promise<{ routineId: string; report: string } | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -722,6 +725,7 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
 	const report = record ? await answerText(harness, record) : "";
+	let said = "";
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
 	let givenUp: string | undefined;
@@ -734,6 +738,7 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 		await setMeta(sql, accountId, botId, ROUTINE_INPUT, "");
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
+		if (!quiet) said = report;
 		await settleRunItems(
 			sql,
 			accountId,
@@ -803,7 +808,8 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 		await cardsChanged(config.pool, botId);
 		await notifyOwner(config, accountId, botId, "input", unread, "routines");
 	}
-	if (!failed) return pending.routineId;
+	const outcome = { routineId: pending.routineId, report: said };
+	if (!failed) return outcome;
 	await cardsChanged(config.pool, botId);
 	if (paused) {
 		await needsYouChanged(config, accountId, [botId]);
@@ -819,7 +825,7 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 	if (givenUp) await notifyOwner(config, accountId, botId, "input", givenUp, "routines");
 	if (appEvents) await config.appEventsChanged?.(accountId);
 	if (retryAt !== undefined) await rearmBot(config, accountId, botId);
-	return pending.routineId;
+	return outcome;
 }
 
 export async function storeWake(database: Database, accountId: string, botId: string, wake: Wake): Promise<void> {
