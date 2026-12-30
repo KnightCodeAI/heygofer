@@ -83,9 +83,24 @@ it("looks in messages for a word and its plural, not for another word that start
 	expect(looked("plan")).toBe("plan | plans");
 	expect(looked("box")).toBe("box | boxes");
 	expect(looked("John")).toBe("john | johns");
-	expect(looked("invoices")).toBe("invoices:* | invoice:*");
+	expect(looked("invoices")).toBe("invoices:* | invoice");
 	expect(looked("uses")).toBe("uses | use");
+	expect(looked("passes")).toBe("passes:* | pass | passe");
+	for (const word of ["ly", "ty", "ha", "hi", "wa", "doe"]) expect(looked(word)).toBe(word);
 	expect(searchTerms("us uses").map((term) => term.word)).toEqual(["us", "uses"]);
+});
+
+it("keeps every word of the question beside common words and other forms of the same word", () => {
+	const asked = (query: string) => askedTerms(query).map((term) => term.word);
+	expect(asked("What does Jane Doe owe?")).toEqual(["jane", "doe", "owe"]);
+	expect(asked("How many cans can we take?")).toEqual(["many", "cans", "take"]);
+	expect(asked("to be or not to be")).toEqual(["to", "be", "or", "not"]);
+	expect(searchTerms("Los Angeles loses; will it lose again?")[0]!.forms).toEqual(["los", "loses", "lose"]);
+});
+
+it("finds a note for a plural, not for another word that starts like its guessed singular", () => {
+	const notes = [note("passes", "The boarding passes"), note("list", "The passenger list"), note("pass", "A bus pass")];
+	expect(noteMatcher(notes)(searchTerms("passes")).map((match) => match.note.name)).toEqual(["passes", "pass"]);
 });
 
 it("puts the parts of an address after the other words", () => {
@@ -115,6 +130,8 @@ it("finds an address, a date or an id written against text without spaces or bef
 	expect(first("发票寄到billing@acme.example吗")).toBe("billing@acme.example");
 	expect(first("2026-03-14の便は何時？")).toBe("2026-03-14");
 	expect(first("LH-441の出発時刻")).toBe("lh-441");
+	const korean = wholeFirst(askedTerms("2026-03-14에 서울에서 부산으로 가는 열차")).map((term) => term.word);
+	expect([korean[0], korean.slice(-3)]).toEqual(["2026-03-14", ["2026", "03", "14에"]]);
 	expect(first("2026-03-14에 출발하는 비행기")).toBe("2026-03-14");
 	expect(first("https://acme.example/a_b-c")).toBe("acme.example/a_b-c");
 });

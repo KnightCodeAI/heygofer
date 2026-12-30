@@ -20,11 +20,15 @@ matched any word of two letters or more, whole words only.
 - Words such as "the" and "what" are dropped, unless the query has no others.
 - A word counts more the fewer notes or messages have it, and a result's score is the sum over its words. Equal ones
   come newest first.
-- A word matches its singular and plural, and from five letters on also as a beginning. The plural that is added to a
-  search of the messages is matched whole: "John" must not find "Johnson" through "johns".
+- A word matches its singular and plural, and from five letters on also as a beginning. Only the word as written is
+  matched as a beginning, not the forms made from it: "John" must not find "Johnson" through "johns", nor "passes" find
+  "passenger" through a wrong singular. A plural is added only when it leads back to the word and is no common word:
+  "WA" must not find "was".
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
-  are looked for anywhere in the text. The query is only put into the usual composed form (NFC): the stored messages
-  are not normalized, and a stronger form would split a Thai word they hold whole.
+  are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
+  those are written right against an address. An address that has such letters before its @ is looked for by its domain
+  and by the name. The query is only put into the usual composed form (NFC): the stored messages are not normalized, and
+  a stronger form would split a Thai word they hold whole.
 - For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the
   two lists take turns.
 - A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up

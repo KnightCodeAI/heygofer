@@ -574,10 +574,19 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "Зустріч о п\u02bcятій", at: 4_000 },
 			{ role: "user", text: "John called about the lease.", at: 5_000 },
 			{ role: "user", text: "Johnson and Johnston wait for the van.", at: 6_000 },
+			{ role: "user", text: "The WA office opens Monday.", at: 7_000 },
+			{ role: "user", text: "It was late.", at: 8_000 },
+			{
+				role: "user",
+				text: `Both cities want a permit. ${"The rest is about the van and its papers. ".repeat(30)}`,
+				at: 9_000,
+			},
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
 			["John", "John called about the lease."],
+			["WA", "The WA office opens Monday."],
+			["city", expect.stringContaining("Both cities want a permit.")],
 			["м\u02bcясо", "Купити м\u02bcясо на ринку"],
 		])
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
