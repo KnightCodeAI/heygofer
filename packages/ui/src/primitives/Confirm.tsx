@@ -2,6 +2,29 @@ import { type ReactNode, useRef, useState } from "react";
 import { Button } from "./Button.tsx";
 import { Dialog } from "./Dialog.tsx";
 
+export function DiscardChanges({
+	children,
+	onDiscard,
+	onClose,
+}: {
+	children: ReactNode;
+	onDiscard: () => void;
+	onClose: () => void;
+}) {
+	return (
+		<Confirm
+			title="Discard your changes?"
+			action="Discard"
+			pending="Closing…"
+			danger
+			onConfirm={async () => onDiscard()}
+			onClose={onClose}
+		>
+			{children}
+		</Confirm>
+	);
+}
+
 export function Confirm({
 	title,
 	action,

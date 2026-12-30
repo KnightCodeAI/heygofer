@@ -8,7 +8,7 @@ import { Input, Textarea } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { navigate } from "../../framework/routes.ts";
-import { BOTS, type BotList, useBots, useResource, useStore } from "../../client/store.ts";
+import { BOTS, type BotList, useBots, useResource, useStore, useTyped } from "../../client/store.ts";
 import { useToast } from "../../primitives/Toast.tsx";
 import { giveAllBots } from "../../shared/models/all-bots-model.ts";
 import { ExportBot } from "./ExportBot.tsx";
@@ -17,7 +17,7 @@ import { KnowledgeFiles } from "./KnowledgeFiles.tsx";
 import { ManagedBots } from "./ManagedBots.tsx";
 import { ModelPicker } from "../../shared/models/ModelPicker.tsx";
 import { CapFields } from "../../shared/UsageCaps.tsx";
-import { useDerivedState } from "../../framework/hooks.ts";
+import { useLeave } from "../../framework/hooks.ts";
 
 type Patch = Partial<
 	Pick<
@@ -53,7 +53,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 	const connectedApps = (catalog?.entries ?? []).filter((entry) => entry.connection?.status === "connected");
 	const [name, setName] = useState(bot.name);
 	const [purpose, setPurpose] = useState(bot.purpose);
-	const [instructions, setInstructions] = useDerivedState(bot.instructions);
+	const [instructions, setInstructions] = useTyped(`instructions:${bot.id}`, bot.instructions);
 	const [starters, setStarters] = useState((bot.starters ?? []).join("\n"));
 	const [history, setHistory] = useState(false);
 	const [computerError, setComputerError] = useState<string>();
@@ -63,6 +63,12 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 		const next = await store.api.updateBot({ botId: bot.id, ...patch });
 		store.set<BotList>(BOTS, (list) => list && { ...list, bots: list.bots.map((b) => (b.id === next.id ? next : b)) });
 	};
+	const change = (patch: Patch) =>
+		store.save<BotList>(
+			BOTS,
+			(list) => ({ ...list, bots: list.bots.map((b) => (b.id === bot.id ? { ...b, ...patch } : b)) }),
+			() => store.api.updateBot({ botId: bot.id, ...patch }),
+		);
 	const saveText = (field: "name" | "purpose", value: string) => {
 		const trimmed = value.trim();
 		if (field === "name" && !trimmed) return setName(bot.name);
@@ -74,6 +80,17 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 				setNameError(error.message);
 			});
 	};
+	const leaveName = useLeave<HTMLInputElement>(() => saveText("name", name));
+	const leavePurpose = useLeave<HTMLInputElement>(() => saveText("purpose", purpose));
+	const leaveStarters = useLeave<HTMLTextAreaElement>(() => {
+		const next = starters
+			.split("\n")
+			.map((line) => line.trim())
+			.filter(Boolean)
+			.slice(0, 3);
+		if (next.join("\n") !== (bot.starters ?? []).join("\n"))
+			void update({ starters: next }).then(() => setStarters(next.join("\n")));
+	});
 	return (
 		<Frame bot={bot} page={page} onClose={onClose}>
 			{show("about") && (
@@ -84,7 +101,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 							value={name}
 							maxLength={60}
 							onChange={(e) => setName(e.target.value)}
-							onBlur={() => saveText("name", name)}
+							{...leaveName}
 						/>
 						{nameError && (
 							<p className="kb-settings__hint" role="alert">
@@ -98,7 +115,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 							value={purpose}
 							maxLength={160}
 							onChange={(e) => setPurpose(e.target.value)}
-							onBlur={() => saveText("purpose", purpose)}
+							{...leavePurpose}
 						/>
 					</Field>
 					<Field
@@ -111,15 +128,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 							value={starters}
 							placeholder={"Summarise my unread mail\nWhat is on my calendar today?"}
 							onChange={(e) => setStarters(e.target.value)}
-							onBlur={() => {
-								const next = starters
-									.split("\n")
-									.map((line) => line.trim())
-									.filter(Boolean)
-									.slice(0, 3);
-								if (next.join("\n") !== (bot.starters ?? []).join("\n"))
-									void update({ starters: next }).then(() => setStarters(next.join("\n")));
-							}}
+							{...leaveStarters}
 						/>
 					</Field>
 				</>
@@ -185,7 +194,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 									label={`Use ${entry.name}`}
 									checked={bot.appIds.includes(entry.id)}
 									onCheckedChange={(enabled) =>
-										void update({
+										void change({
 											appIds: enabled ? [...bot.appIds, entry.id] : bot.appIds.filter((id) => id !== entry.id),
 										})
 									}
@@ -200,7 +209,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 			)}
 			{show("tools") && (
 				<Field label="Tools" hint="Turn off what this bot should never use. Connected apps have their own permissions.">
-					<BotTools bot={bot} open={page === "tools"} onChange={(disabledTools) => void update({ disabledTools })} />
+					<BotTools bot={bot} open={page === "tools"} onChange={(disabledTools) => void change({ disabledTools })} />
 				</Field>
 			)}
 			{show("sites") && (
@@ -208,7 +217,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 					label="Sites"
 					hint="The sites it may open and read, on the web and in its browser. A site includes its subdomains. Commands it runs on its computer are not limited by this."
 				>
-					<BotSites bot={bot} onChange={(sites) => update({ sites })} />
+					<BotSites bot={bot} onChange={(sites) => change({ sites })} />
 				</Field>
 			)}
 			{show("caps") && (
@@ -445,7 +454,11 @@ function SiteList({
 }) {
 	const [draft, setDraft] = useState("");
 	const [problem, setProblem] = useState<string>();
-	const saved = (next: string[]) => void onChange(next).catch(() => setProblem("That did not save. Try again."));
+	const saved = (next: string[], typed = "") =>
+		void onChange(next).catch(() => {
+			setDraft((draft) => draft || typed);
+			setProblem("That did not save. Try again.");
+		});
 	const add = () => {
 		const site = siteName(draft);
 		if (!site) return setProblem("Write a site like trainline.com, or paste its address.");
@@ -453,7 +466,7 @@ function SiteList({
 		setDraft("");
 		if (sites.includes(site)) return;
 		if (sites.length >= SITE_RULES_MAX) return setProblem(`A list holds up to ${SITE_RULES_MAX} sites.`);
-		saved([...sites, site]);
+		saved([...sites, site], draft);
 	};
 	return (
 		<div className="kb-sites__list">

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
-import { useResource, useStore } from "../../client/store.ts";
+import { useResource, useStore, useTyped } from "../../client/store.ts";
 import {
 	NotLoaded,
 	SettingsCard,
@@ -17,10 +17,14 @@ const RESOURCE = "preparation-settings";
 export function Preparation() {
 	const store = useStore();
 	const { data, error, reload } = useResource(RESOURCE, (api) => api.getPreparationSettings({}));
-	const [rule, setRule] = useState<string>();
+	const [rule, setRule] = useTyped("preparation-rule", data?.settings.rule ?? "");
 	const [allowance, setAllowance] = useState<string>();
 	const save = (patch: Partial<PreparationSettings>) =>
-		void store.api.updatePreparationSettings(patch).then(() => store.reload(RESOURCE));
+		void store.save<NonNullable<typeof data>>(
+			RESOURCE,
+			(now) => ({ ...now, settings: { ...now.settings, ...patch } }),
+			() => store.api.updatePreparationSettings(patch),
+		);
 	if (!data) return <NotLoaded error={error} onRetry={reload} />;
 	const { settings, spentUsd } = data;
 	const quiet = settings.quietHours;
@@ -51,10 +55,10 @@ export function Preparation() {
 					rows={3}
 					maxLength={2000}
 					placeholder="Flag any invoice that is overdue. Tell me when a client asks for a meeting."
-					value={rule ?? settings.rule}
+					value={rule}
 					saved={settings.rule}
 					onChange={setRule}
-					onSave={() => save({ rule: (rule ?? "").trim() })}
+					onSave={() => save({ rule: rule.trim() })}
 				/>
 			</SettingsSection>
 			<SettingsSection

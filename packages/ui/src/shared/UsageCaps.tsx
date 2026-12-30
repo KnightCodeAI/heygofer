@@ -1,7 +1,7 @@
 import type { CapLimits } from "@heygofer/protocol";
 import { useState } from "react";
 import { Input } from "../primitives/Input.tsx";
-import { useDerivedState } from "../framework/hooks.ts";
+import { useDerivedState, useLeave } from "../framework/hooks.ts";
 
 const FIELDS = [
 	{ field: "dailyUsd", label: "Per day", unit: "usd" },
@@ -45,6 +45,7 @@ export function CapFields({
 		setProblem(undefined);
 		if (JSON.stringify(next) !== saved) void onSave(next).catch(() => setProblem("That did not save. Try again."));
 	};
+	const leave = useLeave<HTMLInputElement>(save);
 	return (
 		<div className="kb-caps__editor">
 			<div className="kb-caps__fields" role="group" aria-label={label}>
@@ -62,7 +63,7 @@ export function CapFields({
 									setDraft((current) => ({ ...current, [field]: event.target.value }));
 									setProblem(undefined);
 								}}
-								onBlur={save}
+								{...leave}
 								onKeyDown={(event) => {
 									if (event.key === "Enter") save();
 								}}

@@ -11,8 +11,14 @@ export function ManagedBots({ bot }: { bot: Bot }) {
 	const managed = new Set((data?.bots ?? []).map((b) => b.id));
 	const others = (all?.bots ?? []).filter((b) => b.id !== bot.id && !b.archived);
 	const set = (id: string, on: boolean) => {
-		const next = on ? [...managed, id] : [...managed].filter((m) => m !== id);
-		void store.api.setManagedBots({ botId: bot.id, botIds: next }).then(() => store.reload(key));
+		const next = (all?.bots ?? []).filter((b) => (b.id === id ? on : managed.has(b.id)));
+		const hidden = (data?.bots ?? []).filter((b) => b.id !== id && !next.some((shown) => shown.id === b.id));
+		const bots = [...hidden, ...next];
+		void store.save<{ bots: Bot[] }>(
+			key,
+			() => ({ bots }),
+			() => store.api.setManagedBots({ botId: bot.id, botIds: bots.map((b) => b.id) }),
+		);
 	};
 	return (
 		<div className="kb-settings__field" role="group" aria-label="Manages">

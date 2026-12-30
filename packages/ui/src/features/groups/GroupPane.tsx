@@ -11,7 +11,8 @@ import { type GroupPaneView, navigate } from "../../framework/routes.ts";
 import { BOTS, type BotList, useBots, useConversation, useResource, useStore } from "../../client/store.ts";
 import { GroupAvatar } from "./GroupAvatar.tsx";
 import { MAX_MEMBERS, MIN_MEMBERS } from "./CreateGroup.tsx";
-import { useDerivedState } from "../../framework/hooks.ts";
+import { useDerivedState, useLeave } from "../../framework/hooks.ts";
+import { useCopy } from "../../primitives/use-copy.ts";
 
 type GroupPatch = Partial<Pick<Group, "name" | "leadId" | "turnBudget" | "memberIds" | "autoAnswer">>;
 
@@ -71,6 +72,7 @@ function GroupName({ group }: { group: Group }) {
 		if (!trimmed || trimmed === group.name) return setName(group.name);
 		void update({ name: trimmed });
 	};
+	const leave = useLeave<HTMLInputElement>(save);
 	return (
 		<>
 			<input
@@ -79,7 +81,7 @@ function GroupName({ group }: { group: Group }) {
 				value={name}
 				disabled={saving}
 				onChange={(event) => setName(event.target.value)}
-				onBlur={save}
+				{...leave}
 				onKeyDown={(event) => {
 					if (event.key === "Enter") event.currentTarget.blur();
 					if (event.key === "Escape") setName(group.name);
@@ -98,6 +100,7 @@ function GroupDetails({ group }: { group: Group }) {
 	const { data } = useBots();
 	const { update, saving, error } = useGroupUpdate(group);
 	const store = useStore();
+	const copyText = useCopy();
 	const [shared, setShared] = useState<string>();
 	const linkKey = `team-link:${group.id}`;
 	const { data: link } = useResource(linkKey, (api) => api.getTeamLink({ groupId: group.id }));
@@ -107,9 +110,9 @@ function GroupDetails({ group }: { group: Group }) {
 		try {
 			const { url, replaced } = await store.api.shareTeamLink({ groupId: group.id });
 			store.reload(linkKey);
-			await navigator.clipboard?.writeText(url).catch(() => undefined);
+			const copied = await copyText(url, url);
 			setShared(
-				`Link copied. Anyone with it can add ${group.name}'s bots; it has no chats, memory or keys${replaced ? `, and ${replaced} ${replaced === 1 ? "value that looked secret was" : "values that looked secret were"} taken out` : ""}.`,
+				`${copied ? "Link copied." : `The link is ${url}.`} Anyone with it can add ${group.name}'s bots; it has no chats, memory or keys${replaced ? `, and ${replaced} ${replaced === 1 ? "value that looked secret was" : "values that looked secret were"} taken out` : ""}.`,
 			);
 		} catch {
 			setShared("The link could not be made. Try again.");

@@ -1,4 +1,4 @@
-import { KEPT_OUT_MAX, keptOutAppName } from "@heygofer/protocol";
+import { type Account, KEPT_OUT_MAX, keptOutAppName } from "@heygofer/protocol";
 import { useState } from "react";
 import { X } from "../../primitives/icons/index.ts";
 import { useDesktopHost } from "../../framework/platform.ts";
@@ -53,11 +53,17 @@ function KeptOutApps() {
 	const [problem, setProblem] = useState<string>();
 	if (!account) return null;
 	const apps = account.keptOutApps ?? [];
-	const save = (next: string[]) =>
-		store.api
-			.updateAccount({ keptOutApps: next })
-			.then(() => store.reload("account"))
-			.catch(() => setProblem("That did not save. Try again."));
+	const save = (next: string[], typed = "") =>
+		store
+			.save<Account>(
+				"account",
+				(now) => ({ ...now, keptOutApps: next }),
+				() => store.api.updateAccount({ keptOutApps: next }),
+			)
+			.catch(() => {
+				setDraft((draft) => draft || typed);
+				setProblem("That did not save. Try again.");
+			});
 	const add = () => {
 		const name = keptOutAppName(draft);
 		if (!name) {
@@ -71,7 +77,7 @@ function KeptOutApps() {
 			setProblem(`You can list up to ${KEPT_OUT_MAX} apps. Remove one first.`);
 			return;
 		}
-		void save([...apps, name]);
+		void save([...apps, name], draft);
 	};
 	return (
 		<SettingsSection

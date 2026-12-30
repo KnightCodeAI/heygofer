@@ -31,6 +31,7 @@ import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { useCopy } from "../../primitives/use-copy.ts";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
 import { runDuration } from "../../shared/routines/RunHistory.tsx";
@@ -795,6 +796,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 
 function CalendarFeed() {
 	const store = useStore();
 	const toast = useToast();
+	const copyText = useCopy();
 	const { data: state, reload } = useResource("routine-feed", (api) => api.routineFeed({}));
 	const [url, setUrl] = useState<string>();
 	const [busy, setBusy] = useState(false);
@@ -821,8 +823,7 @@ function CalendarFeed() {
 	};
 	const copy = async () => {
 		if (!url) return;
-		await navigator.clipboard?.writeText(url).catch(() => undefined);
-		toast({ text: "Copied the calendar link", tone: "success" });
+		if (await copyText(url)) toast({ text: "Copied the calendar link", tone: "success" });
 	};
 	return (
 		<Popover

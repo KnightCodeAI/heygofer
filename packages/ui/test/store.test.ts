@@ -126,3 +126,50 @@ it("reloads a bot's open work, saved steps and the shared memory when the bot ha
 	emit({ kind: "bot-activity", botId: "b1", preview: "Done", at: 1 } as ServerEvent);
 	expect(loads.sort()).toEqual(["memory:shared", "open-work:b1", "saved-steps:b1"]);
 });
+
+it("shows a change at once, sends quick changes in order, and reads the list again only after the last", async () => {
+	const socket = { onEvent: () => () => {} } as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	let server = ["a", "b", "c"];
+	let reads = 0;
+	store.read("rules", async () => (reads++, server));
+	await vi.waitFor(() => expect(store.peek("rules")).toEqual(["a", "b", "c"]));
+	const answers: (() => void)[] = [];
+	const without = (rule: string) => {
+		const next = store.peek<string[]>("rules")!.filter((one) => one !== rule);
+		return store.save<string[]>(
+			"rules",
+			() => next,
+			() => new Promise<void>((resolve) => answers.push(() => ((server = next), resolve()))),
+		);
+	};
+	store.reload("rules");
+	const saves = Promise.all([without("a"), without("b")]);
+	expect(store.peek("rules")).toEqual(["c"]);
+	await vi.waitFor(() => expect(answers).toHaveLength(1));
+	store.reload("rules");
+	expect(reads).toBe(2);
+	expect(store.peek("rules")).toEqual(["c"]);
+	answers[0]!();
+	await vi.waitFor(() => expect(answers).toHaveLength(2));
+	answers[1]!();
+	await saves;
+	expect(server).toEqual(["c"]);
+	expect(reads).toBe(3);
+	expect(store.peek("rules")).toEqual(["c"]);
+});
+
+it("goes back to what the server has when it refuses a change", async () => {
+	const socket = { onEvent: () => () => {} } as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	store.read("rules", async () => ["a"]);
+	await vi.waitFor(() => expect(store.peek("rules")).toEqual(["a"]));
+	await expect(
+		store.save<string[]>(
+			"rules",
+			() => [],
+			() => Promise.reject(new Error("refused")),
+		),
+	).rejects.toThrow("refused");
+	await vi.waitFor(() => expect(store.peek("rules")).toEqual(["a"]));
+});

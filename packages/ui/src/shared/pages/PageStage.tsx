@@ -9,6 +9,7 @@ import { useResource, useStore } from "../../client/store.ts";
 import { PageBlocks } from "./blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "./PageFrame.tsx";
 import { useEventListener, pageWindow } from "../../framework/hooks.ts";
+import { useCopy } from "../../primitives/use-copy.ts";
 
 export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => void }) {
 	const { data: page, error } = useResource(`page:${pageId}`, (api) => api.getPage({ id: pageId }));
@@ -116,6 +117,7 @@ export function SharePopover({
 }) {
 	const store = useStore();
 	const toast = useToast();
+	const copyText = useCopy();
 	const { data: account } = useResource("account", (api) => api.getAccount({}));
 	const key = `page-share:${page.id}`;
 	const { data: share } = useResource(key, (api) => api.getPageShare({ id: page.id }));
@@ -168,7 +170,7 @@ export function SharePopover({
 				<Button
 					variant="secondary"
 					onClick={() =>
-						void navigator.clipboard.writeText(link).then(() => toast({ text: "Link copied", tone: "success" }))
+						void copyText(link, link).then((copied) => copied && toast({ text: "Link copied", tone: "success" }))
 					}
 				>
 					<Copy size={14} /> Copy link

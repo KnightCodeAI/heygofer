@@ -22,7 +22,7 @@ import { useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
 import { GrantEditor } from "./GrantEditor.tsx";
 import { RunHistory } from "../../shared/routines/RunHistory.tsx";
 import { AddTrigger, TriggerCard } from "./TriggerPicker.tsx";
-import { Confirm } from "../../primitives/Confirm.tsx";
+import { Confirm, DiscardChanges } from "../../primitives/Confirm.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { ChevronRight } from "../../primitives/icons/index.ts";
 import { mainSchedule, WhenPicker } from "./WhenPicker.tsx";
@@ -114,16 +114,9 @@ export function RoutineEditor({ bot, routineId, onClose }: { bot: Bot; routineId
 				/>
 			)}
 			{leaving && (
-				<Confirm
-					title="Discard your changes?"
-					action="Discard"
-					pending="Closing…"
-					danger
-					onConfirm={async () => onClose()}
-					onClose={() => setLeaving(false)}
-				>
+				<DiscardChanges onDiscard={onClose} onClose={() => setLeaving(false)}>
 					What you changed in this routine has not been saved.
-				</Confirm>
+				</DiscardChanges>
 			)}
 		</Sheet>
 	);

@@ -17,7 +17,14 @@ import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, 
 import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
 import { ThreadSocket, type ThreadTarget } from "./socket.ts";
 
-type Entry = { data?: unknown; error?: Error; pending?: Promise<void>; loader?: () => Promise<unknown> };
+type Entry = {
+	data?: unknown;
+	error?: Error;
+	pending?: Promise<void>;
+	loader?: () => Promise<unknown>;
+	asked?: number;
+	shown?: number;
+};
 
 const LOAD_RETRIES = 3;
 
@@ -30,6 +37,7 @@ export class BotsStore {
 	readonly socket: ThreadSocket;
 	readonly desks = new ChatDesks();
 	private readonly entries = new Map<string, Entry>();
+	private readonly saves = new Map<string, Promise<unknown>>();
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
 
@@ -92,17 +100,39 @@ export class BotsStore {
 		this.changed();
 	}
 
+	async save<T>(key: string, change: (current: T) => T, send: () => Promise<unknown>): Promise<void> {
+		const entry = this.entries.get(key);
+		if (entry?.data === undefined) return;
+		entry.shown = entry.asked;
+		this.set<T>(key, () => change(entry.data as T));
+		const before = this.saves.get(key) ?? Promise.resolve();
+		const turn = before.catch(() => undefined).then(send);
+		this.saves.set(key, turn);
+		try {
+			await turn;
+		} finally {
+			if (this.saves.get(key) === turn) {
+				this.saves.delete(key);
+				this.reload(key);
+			}
+		}
+	}
+
 	private load(key: string, entry: Entry, attempt = 0): void {
 		const loader = entry.loader;
-		if (!loader) return;
+		if (!loader || this.saves.has(key)) return;
+		const asked = (entry.asked = (entry.asked ?? 0) + 1);
 		entry.pending = loader().then(
 			(data) => {
+				if (asked <= (entry.shown ?? 0)) return;
+				entry.shown = asked;
 				entry.data = data;
 				entry.error = undefined;
 				entry.pending = undefined;
 				this.changed();
 			},
 			(error: unknown) => {
+				if (asked <= (entry.shown ?? 0)) return;
 				entry.error = error instanceof Error ? error : new Error(String(error));
 				entry.pending = undefined;
 				this.changed();
@@ -348,6 +378,13 @@ export function useSignedOut(listener: () => void): void {
 export interface BotsClient {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+}
+
+export function useTyped(key: string, saved: string): [text: string, type: (text: string) => void] {
+	const store = useStore();
+	const typed = useLive<{ text: string; over: string }>(`typed:${key}`);
+	const type = (text: string) => store.set(`typed:${key}`, () => (text === saved ? undefined : { text, over: saved }));
+	return [typed?.over === saved ? typed.text : saved, type];
 }
 
 export function useLive<T>(key: string): T | undefined {
