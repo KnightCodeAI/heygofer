@@ -9,8 +9,11 @@ export interface WorkspaceStore {
 	kek: CryptoKey;
 }
 
+const homeOf = (accountId: string, botId?: string) =>
+	`computers/${accountId}/${botId ? `bots/${encodeURIComponent(botId)}/` : ""}`;
+
 const prefixOf = (accountId: string, generation: number, botId?: string) =>
-	`computers/${accountId}/${botId ? `bots/${encodeURIComponent(botId)}/` : ""}${String(generation).padStart(8, "0")}/`;
+	`${homeOf(accountId, botId)}${String(generation).padStart(8, "0")}/`;
 
 const storageIdOf = (accountId: string, botId?: string) => `workspace:${accountId}${botId ? `:${botId}` : ""}`;
 
@@ -86,6 +89,26 @@ export async function* openWorkspace(
 	}
 }
 
+export async function checkWorkspace(
+	store: WorkspaceStore,
+	accountId: string,
+	generation: number,
+	botId?: string,
+): Promise<void> {
+	const pieces = openWorkspace(store, accountId, generation, botId)[Symbol.asyncIterator]();
+	while (!(await pieces.next()).done);
+}
+
+export async function storesWorkspace(
+	store: Pick<WorkspaceStore, "storage">,
+	accountId: string,
+	botId?: string,
+): Promise<boolean> {
+	const home = homeOf(accountId, botId);
+	for await (const key of store.storage.list(home)) if (/^\d{8}\//.test(key.slice(home.length))) return true;
+	return false;
+}
+
 export async function restoreWorkspace(
 	store: WorkspaceStore,
 	provider: Pick<ComputerProvider, "importWorkspace">,
@@ -105,6 +128,7 @@ export async function restoreWorkspace(
 	}
 	try {
 		await provider.importWorkspace(computer, files());
+		if (unreadable) throw unreadable;
 	} catch (error) {
 		throw unreadable ?? error;
 	}
