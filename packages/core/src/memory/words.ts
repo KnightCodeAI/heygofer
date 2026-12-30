@@ -1,8 +1,7 @@
-const UNSPACED = ["Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar"]
-	.map((script) => `\\p{Script_Extensions=${script}}`)
-	.join("");
-const RUNS = new RegExp(`[${UNSPACED}]+|(?:(?![${UNSPACED}])[\\p{L}\\p{M}\\p{N}])+`, "gu");
-const WITHOUT_SPACES = new RegExp(`^[${UNSPACED}]`, "u");
+const usedIn = (...scripts: string[]) => `[${scripts.map((script) => `\\p{Script_Extensions=${script}}`).join("")}]`;
+const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
+const RUNS = new RegExp(`${UNSPACED}+|(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`, "gv");
+const WITHOUT_SPACES = new RegExp(`^${UNSPACED}`, "v");
 const JOINED = /(?<![\p{L}\p{N}])[\p{L}\p{N}]+(?:[@._:/-][\p{L}\p{N}]+)+/gu;
 const PARTICLE = /^[\p{Script=Hiragana}]$/u;
 const LETTER = /[\p{L}\p{N}]/u;
@@ -28,7 +27,7 @@ const normal = (text: string) => text.normalize("NFC").toLowerCase();
 function formsOf(word: string): string[] {
 	if (word === "news") return [word];
 	if (word.length > 4 && /[^aeiou]ies$/.test(word)) return [word, `${word.slice(0, -3)}y`, word.slice(0, -1)];
-	if (/(?:[sxz]|[cs]h)es$/.test(word)) return [word, word.slice(0, -2), word.slice(0, -1)];
+	if (/..(?:[sxz]|[cs]h)es$/.test(word)) return [word, word.slice(0, -2), word.slice(0, -1)];
 	return word.length > 3 && /[^sui]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
 }
 
@@ -59,6 +58,12 @@ export function askedTerms(query: string): SearchTerm[] {
 	const all = searchTerms(query);
 	const words = telling(all);
 	return words.length > 0 ? words : all;
+}
+
+export function wholeFirst(terms: readonly SearchTerm[]): SearchTerm[] {
+	const joined = terms.filter((term) => term.within);
+	const isPart = (term: SearchTerm) => joined.some((one) => one !== term && one.word.includes(term.word));
+	return [...terms.filter((term) => !isPart(term)), ...terms.filter(isPart)];
 }
 
 function addTo<Key, Item>(map: Map<Key, Set<Item>>, key: Key, item: Item): void {
@@ -99,8 +104,10 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 
 export function tsqueryOf({ forms }: SearchTerm): string {
 	const base = shortest(forms);
-	const plurals = /[^aeiou]y$/.test(base) ? [`${base.slice(0, -1)}ies`] : [`${base}s`, `${base}es`];
-	const all = [...forms, ...plurals].map((form) => (form.length >= PREFIX_FROM ? `${form}:*` : form));
+	const plural = /[^aeiou]y$/.test(base)
+		? `${base.slice(0, -1)}ies`
+		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
+	const all = [...forms, plural].map((form) => (form.length >= PREFIX_FROM ? `${form}:*` : form));
 	return [...new Set(all)].join(" | ");
 }
 
@@ -108,5 +115,5 @@ export function mainPoint(message: string): string | undefined {
 	if (message.length <= LONG_MESSAGE) return undefined;
 	const sentences = message.split(/(?<=[。！？])|(?<=[.!?؟])\s+|\n+/).map((sentence) => sentence.trim());
 	const asked = sentences.findLast((sentence) => /[?？؟]$/.test(sentence));
-	return (asked ?? sentences.findLast((sentence) => LETTER.test(sentence)))?.slice(-LONG_MESSAGE);
+	return (asked ?? sentences.findLast((sentence) => LETTER.test(sentence)))?.slice(-LONG_MESSAGE).toWellFormed();
 }

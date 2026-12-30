@@ -22,8 +22,8 @@ matched any word of two letters or more, whole words only.
   come newest first.
 - A word matches its singular and plural, and from five letters on also as a beginning.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
-  are looked for anywhere in the text. The query is not normalized further than the stored messages are, or a Thai word
-  would not be found in them.
+  are looked for anywhere in the text. The query is only put into the usual composed form (NFC): the stored messages
+  are not normalized, and a stronger form would split a Thai word they hold whole.
 - For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the
   two lists take turns.
 - A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up
@@ -40,7 +40,8 @@ Notes are ranked in the process: a bot has at most a few thousand.
 Results no longer come newest first, so the tool says that a later message can correct an earlier one.
 
 The account rules of the database keep Postgres from using the text index, so every search reads all of the bot's
-messages, as before. On 50,000 messages a search takes 0.4 to 0.7 seconds. Ranking 2,000 notes takes under 0.1.
+messages, as before. On 50,000 messages a search takes 0.1 to 0.7 seconds, and up to 1.6 when many are long.
+Ranking 2,000 notes takes under 0.1 seconds, and up to 0.2 for a long Chinese message.
 
 Stop words are English only. In another language common words stay, and weigh little because they are everywhere.
 

@@ -60,6 +60,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"forgetter",
 			"historian",
 			"polyglot",
+			"namesake",
 			"rambler",
 			"eval-100",
 			"eval-1000",
@@ -566,6 +567,19 @@ ${TEXTING_NOTE}`,
 		]);
 		expect(await texts("牙医")).toEqual(["我的牙医是王医生，诊所在南京路。"]);
 		expect(await texts("น้ำ")).toEqual(["พรุ่งนี้ต้องซื้อน้ำสองขวด"]);
+		await seedMessages("namesake", [
+			{ role: "user", text: "Tim sent the budget for the Lisbon office.", at: 1_000 },
+			{ role: "user", text: "Remind me three times a day.", at: 2_000 },
+			{ role: "user", text: "Купити м\u02bcясо на ринку", at: 3_000 },
+			{ role: "user", text: "Зустріч о п\u02bcятій", at: 4_000 },
+		]);
+		for (const [query, text] of [
+			["Tim", "Tim sent the budget for the Lisbon office."],
+			["м\u02bcясо", "Купити м\u02bcясо на ринку"],
+		])
+			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
+				expect.objectContaining({ excerpt: text }),
+			]);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");

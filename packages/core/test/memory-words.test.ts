@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
-import { askedTerms, mainPoint, noteMatcher, searchTerms, telling, tsqueryOf } from "../src/memory/words.ts";
+import {
+	askedTerms,
+	mainPoint,
+	noteMatcher,
+	searchTerms,
+	telling,
+	tsqueryOf,
+	wholeFirst,
+} from "../src/memory/words.ts";
 
 const note = (name: string, body: string) => ({ name, description: "", body });
 const NOTES = [
@@ -67,6 +75,35 @@ it("matches the plural of a word and not another word that starts alike", () => 
 	expect(found("news")).toEqual(["news"]);
 	expect(searchTerms("invoice invoices").length).toBe(1);
 	expect(tsqueryOf(searchTerms("city")[0]!)).toBe("city | cities:*");
+});
+
+it("looks in messages for a word and its plural, not for another word that starts alike", () => {
+	const looked = (query: string) => tsqueryOf(searchTerms(query)[0]!);
+	expect(looked("Tim")).toBe("tim | tims");
+	expect(looked("plan")).toBe("plan | plans:*");
+	expect(looked("box")).toBe("box | boxes:*");
+	expect(looked("uses")).toBe("uses | use");
+	expect(searchTerms("us uses").map((term) => term.word)).toEqual(["us", "uses"]);
+});
+
+it("puts the parts of an address after the other words", () => {
+	const asked = "Send the invoices to billing@acme.example and ops@acme.example for flight LH-441";
+	const words = wholeFirst(askedTerms(asked)).map((term) => term.word);
+	expect(words.slice(0, 6)).toEqual([
+		"billing@acme.example",
+		"ops@acme.example",
+		"lh-441",
+		"send",
+		"invoices",
+		"flight",
+	]);
+	expect(words).toContain("acme");
+});
+
+it("keeps a word with an apostrophe letter or a combining mark whole", () => {
+	for (const word of ["м\u02bcясо", "комп\u02bcютер", "ta\u02bclim", "x\u0331aat"])
+		expect(searchTerms(word).map((term) => term.word)).toEqual([word]);
+	expect(searchTerms("ジョン・スミス ｺｰﾋｰ").map((term) => term.word)).toContain("ｺｰﾋｰ");
 });
 
 it("keeps Japanese and Thai words whole", () => {

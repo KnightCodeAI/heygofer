@@ -6,7 +6,7 @@ import type { Database } from "@heygofer/ports";
 import { withoutRoomNotes } from "../threads/live-view.ts";
 import { fenceSafe } from "../web/outside-fence.ts";
 import { ROUTINE_RUN_ENTRY } from "../threads/routine-runs.ts";
-import { askedTerms, tsqueryOf } from "./words.ts";
+import { askedTerms, tsqueryOf, wholeFirst } from "./words.ts";
 import { redactSecrets } from "./redact.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -128,7 +128,7 @@ export class HistoryIndex {
 		const [, skipped, until] = /^(\d{1,6}):(\d{1,15})$/.exec(args.cursor ?? "") ?? [];
 		const offset = Number(skipped ?? 0);
 		if (until === undefined) await this.sync();
-		const terms = askedTerms(args.query).slice(0, TERMS_MAX);
+		const terms = wholeFirst(askedTerms(args.query)).slice(0, TERMS_MAX);
 		if (terms.length === 0) return { hits: [] };
 		const time = (value: number | undefined, otherwise: number) =>
 			Math.trunc(Math.max(0, Math.min(value ?? otherwise, Number.MAX_SAFE_INTEGER)));
