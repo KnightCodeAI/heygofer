@@ -602,11 +602,6 @@
 .kb-settings-panel .kb-input:disabled {
 	opacity: 0.6;
 }
-@media (width <= 639px) and (pointer: coarse) {
-	.kb-textarea.kb-set-note__field {
-		line-height: 22px;
-	}
-}
 
 .kb-account-card {
 	display: flex;
@@ -1194,7 +1189,11 @@
 	}
 
 	.kb-set-row:has(.kb-set-row__hint):not(
-			:has(.kb-set-row__control > .kb-switch, .kb-set-row__control > .kb-hover-actions__button, .kb-set-row__control > .kb-icon-button)
+			:has(
+				.kb-set-row__control > .kb-switch,
+				.kb-set-row__control > .kb-hover-actions__button,
+				.kb-set-row__control > .kb-icon-button
+			)
 		)
 		.kb-set-row__copy {
 		flex-basis: 100%;
@@ -1414,6 +1413,11 @@
 	color: var(--kb-color-text-tertiary);
 	font-size: var(--kb-font-size-sm);
 	pointer-events: none;
+}
+@media (pointer: coarse) {
+	.kb-caps__prefix {
+		font-size: 16px;
+	}
 }
 .kb-caps__problem {
 	color: var(--kb-color-danger);

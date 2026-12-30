@@ -7,7 +7,7 @@ import { layoutEntries } from "./layout.ts";
 import { formatStamp } from "../../framework/time.ts";
 import { type ChatActions, Message } from "./Message.tsx";
 import { SelectionQuote } from "./SelectionQuote.tsx";
-import { useLayoutMeasure } from "../../framework/hooks.ts";
+import { useLayoutMeasure, useResizeObserver } from "../../framework/hooks.ts";
 
 export interface TranscriptProps {
 	view: ConversationView | undefined;
@@ -89,6 +89,11 @@ export function Transcript({
 		},
 		[view],
 	);
+	useResizeObserver(scroller, ({ target: el }) => {
+		if (!stayPinned(seen.current, el.scrollTop, el.clientHeight)) return;
+		el.scrollTop = el.scrollHeight;
+		seen.current = { pinned: true, top: el.scrollTop, height: el.scrollHeight };
+	});
 	return (
 		<div
 			ref={scroller}

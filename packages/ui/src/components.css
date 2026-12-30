@@ -68,7 +68,8 @@
 :where(.kb-app, .kb-layer) :where(:is(ol, ul, menu):not(.kb-host, .kb-host *)) {
 	list-style: revert;
 }
-:where(.kb-app, .kb-layer) :where(:is(img, svg, video, canvas, audio, iframe, embed, object):not(.kb-host, .kb-host *)) {
+:where(.kb-app, .kb-layer)
+	:where(:is(img, svg, video, canvas, audio, iframe, embed, object):not(.kb-host, .kb-host *)) {
 	display: revert;
 	vertical-align: revert;
 }
@@ -105,8 +106,14 @@
 	outline-offset: 2px;
 }
 @media (pointer: coarse) {
-	:is(.kb-app, .kb-layer, .kb-signin)
-		:is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select):not(.kb-host, .kb-host *) {
+	:is(.kb-app, .kb-layer, .kb-signin, .kb-floating, .kb-screen-layer, .kb-computer-full__docks)
+		:is(input:not([type="checkbox"], [type="radio"], [type="range"], .kb-pane__name), textarea, select):not(
+			.kb-host,
+			.kb-host *
+		) {
 		font-size: 16px !important;
+	}
+	.kb-textarea.kb-textarea {
+		line-height: 22px;
 	}
 }
