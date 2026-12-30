@@ -16,7 +16,8 @@ The HeyGofer desktop app: its own app, separate from the KnightCode desktop app.
   origin and opens web links in the browser. One instance at a time.
 - Sign-in: the browser opens `<origin>/auth/desktop`, and the server sends the app back a one-time code on a
   `heygofer://signin` link, the app's own scheme (the KnightCode coding app keeps `knightcode://`). The app trades the
-  code for a session kept with the OS keychain (`src/main/session.ts`, `desktop-bots.ts`).
+  code for a session kept with the OS keychain (`src/main/session.ts`, `desktop-bots.ts`). The file names the server the
+  session is for. A session for another server is never sent, and its file is removed.
 - `src/shared/host-protocol.ts` — the only calls the renderer can make into the main process (status, sign-in and
   out, short-lived tickets, provider sign-in, "Let bots use this computer"). The preload exposes just these, and
   `src/main/host.ts` checks every method and parameter again, answering only the app's own window.

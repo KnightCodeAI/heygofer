@@ -18,11 +18,14 @@ export async function hostEntry(sql: Sql, botId: string, id: string): Promise<En
 }
 
 export async function addHostEntry<E extends Entry>(sql: Sql, accountId: string, botId: string, entry: E): Promise<E> {
-	await sql.query(
+	const { rowCount } = await sql.query(
 		`INSERT INTO host_entries (id, account_id, bot_id, created_at, entry) VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET created_at = excluded.created_at, entry = excluded.entry`,
+		 ON CONFLICT (id) DO UPDATE SET created_at = excluded.created_at, entry = excluded.entry
+		 WHERE host_entries.bot_id = excluded.bot_id`,
 		[entry.id, accountId, botId, entry.createdAt, jsonbText(entry)],
 	);
+	if (!rowCount)
+		throw new Error(`bot ${botId}: the chat entry ${entry.id} was not stored, because another bot has that id`);
 	return entry;
 }
 

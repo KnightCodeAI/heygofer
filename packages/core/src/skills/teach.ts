@@ -1,5 +1,5 @@
 import type { Sql } from "@heygofer/ports";
-import type { SkillDraft } from "@heygofer/protocol";
+import { jsonbText, type SkillDraft } from "@heygofer/protocol";
 import type { Helper } from "../memory/recall.ts";
 import { SkillError } from "./library.ts";
 
@@ -63,7 +63,7 @@ export class Teaching {
 		if (count >= MAX_STEPS) return undefined;
 		await this.#sql.query(
 			"INSERT INTO teach_steps (session_id, idx, account_id, event, at) VALUES ($1, $2, $3, $4, $5)",
-			[sessionId, count, this.#accountId, JSON.stringify(event), Date.now()],
+			[sessionId, count, this.#accountId, jsonbText(event), Date.now()],
 		);
 		return count;
 	}

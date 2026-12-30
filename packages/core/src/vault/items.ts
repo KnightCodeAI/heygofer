@@ -1,4 +1,4 @@
-import type { VaultItem } from "@heygofer/protocol";
+import { jsonbText, type VaultItem } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { recordSecurityEvent } from "../account/audit.ts";
 import { open, seal } from "./envelope.ts";
@@ -134,7 +134,7 @@ export async function vaultPut(
 			input.origin ?? null,
 			input.kind === "api" ? (input.injection ?? "bearer") : null,
 			input.kind === "api" && input.injection === "header" ? (input.header ?? null) : null,
-			input.kind === "login" ? JSON.stringify(loginFields(input.value)) : null,
+			input.kind === "login" ? jsonbText(loginFields(input.value)) : null,
 			sealed,
 			Date.now(),
 		],

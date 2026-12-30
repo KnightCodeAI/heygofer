@@ -246,6 +246,7 @@ export function connectorAdapter(
 		return {
 			id: tool,
 			kind: "neither",
+			tellsDone: true,
 			send: async (action) => {
 				const { name, url, auth } = action.intent.args as { name: string; url: string; auth: "none" | "oauth" };
 				const current = account();
