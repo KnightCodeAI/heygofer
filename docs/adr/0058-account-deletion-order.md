@@ -25,10 +25,12 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
    seconds (`apps/api/src/sockets/serve.ts`). An event from a connected app is dropped. A late Stripe event for the
    account changes nothing here: a customer it names, from a checkout paid after the closing, is removed, and a top-up
    or a plan period paid after the closing is refunded. A payment made before it is not, like any credit that is left,
-   with one exception: a top-up that was never credited. Example: it was paid at 10:00, the hook failed, the account
-   closed at 10:05 and Stripe sends the event again at 10:30. The credit rows tell. Once they are gone nobody can, so
-   nothing is refunded and the log names the payment. The account is looked up again after an event is stored: when it
-   closed in between, the deletion may have read the customers before this one was there.
+   with one exception: a top-up that was never credited. The credit rows tell, so it is refunded only while the
+   deletion is not finished. Example: it was paid at 10:00, the hook failed, the account closed at 10:05 and the
+   deletion waits for Composio when Stripe sends the event again at 10:30. Most deletions finish within minutes; then
+   the rows are gone, nothing is refunded and the log names the payment. A period paid for late, after the closing, is
+   refunded too, although it was used. The account is looked up again after an event is stored: when it closed in
+   between, the deletion may have read the customers before this one was there.
 2. The Stripe customers are removed first, since the person can no longer sign in to cancel: all of them, because every
    plan checkout makes a new customer, and a plan paid in two tabs gives two (`stripeCustomers`). Then every bot is
    stopped, all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A
