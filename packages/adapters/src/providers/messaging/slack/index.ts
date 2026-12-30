@@ -31,8 +31,9 @@ const MEMBER_PAGES_MAX = 20;
 const LOOKUP_WAIT_MS = 5_000;
 const MEMBERS_WAIT_MS = 15_000;
 const LOOKUP_TRIES = 2;
-export const SLACK_SILENT_MS = 5_000;
 const SLACK_FAULTS: ReadonlySet<string | undefined> = new Set(["internal_error", "fatal_error", "service_unavailable"]);
+
+export type SlackUnanswered = Set<string>;
 
 export type SlackInstall =
 	| {
@@ -66,17 +67,19 @@ export function slack(config: SlackConfig) {
 	const api = config.apiUrl ?? "https://slack.com/api";
 	const callbackUrl = `${config.appOrigin}/auth/slack/callback`;
 
-	const silentUntil = new Map<string, number>();
-	const reader = async (accountId: string, team: string | undefined, allPagesMs?: number) => {
+	const reader = async (
+		accountId: string,
+		team: string | undefined,
+		unanswered: SlackUnanswered,
+		allPages?: AbortSignal,
+	) => {
 		const token = team ? await config.token(accountId, team) : undefined;
-		if (!team || !token) return undefined;
-		const all = allPagesMs === undefined ? undefined : AbortSignal.timeout(allPagesMs);
+		if (!token) return undefined;
 		return async (path: string) => {
-			if ((silentUntil.get(team) ?? 0) > Date.now()) return undefined;
-			silentUntil.delete(team);
+			if (unanswered.has(path)) return undefined;
 			const page = AbortSignal.timeout(LOOKUP_WAIT_MS);
-			const found = await read(token, path, all ? AbortSignal.any([all, page]) : page);
-			if (!found && page.aborted) silentUntil.set(team, Date.now() + SLACK_SILENT_MS);
+			const found = await read(token, path, allPages ? AbortSignal.any([allPages, page]) : page);
+			if (!found && page.aborted) unanswered.add(path);
 			return found;
 		};
 	};
@@ -92,12 +95,15 @@ export function slack(config: SlackConfig) {
 		return undefined;
 	};
 
-	const answers = new Map<string, { until: number; found: unknown }>();
+	const answers = new Map<string, { asked: number; until: number; found: unknown }>();
 	const running = new Map<string, Promise<unknown>>();
-	const keep = (key: string, found: unknown, keepMs: number) => {
+	const keep = <T>(key: string, found: T, asked: number, keepMs: number): T => {
+		const held = answers.get(key);
+		if (held && held.asked > asked) return held.found as T;
 		answers.delete(key);
 		if (answers.size >= SLACK_NAMES_HELD) answers.delete(answers.keys().next().value!);
-		answers.set(key, { until: Date.now() + keepMs, found });
+		answers.set(key, { asked, until: asked + keepMs, found });
+		return found;
 	};
 	const kept = async <T>(
 		accountId: string,
@@ -105,29 +111,28 @@ export function slack(config: SlackConfig) {
 		look: () => Promise<T | undefined>,
 		keepFor: (found: T) => number = () => SLACK_NAME_TTL_MS,
 	): Promise<T | undefined> => {
+		const asked = Date.now();
 		const held = answers.get(key);
-		if (held && held.until > Date.now()) return held.found as T;
+		if (held && held.until > asked) return held.found as T;
 		const own = `${accountId} ${key}`;
-		const asked = running.get(own) as Promise<T | undefined> | undefined;
-		if (asked) return asked;
+		const underway = running.get(own) as Promise<T | undefined> | undefined;
+		if (underway) return underway;
 		const answer = look()
-			.then((found) => {
-				if (found !== undefined) keep(key, found, keepFor(found));
-				return found;
-			})
+			.then((found) => (found === undefined ? undefined : keep(key, found, asked, keepFor(found))))
 			.finally(() => running.delete(own));
 		running.set(own, answer);
 		return answer;
 	};
-	const conversation = async (accountId: string, externalChat: string) => {
+	const conversation = async (accountId: string, externalChat: string, unanswered: SlackUnanswered) => {
 		const [team, channel] = externalChat.split(":");
 		if (!channel) return undefined;
-		const ask = await reader(accountId, team);
+		const asked = Date.now();
+		const ask = await reader(accountId, team, unanswered);
 		const body = (await ask?.(`conversations.info?channel=${encodeURIComponent(channel)}`)) as
 			{ channel?: { name?: string; is_private?: boolean } } | undefined;
 		const { name, is_private: isPrivate } = body?.channel ?? {};
-		if (name !== undefined) keep(`${externalChat}:name`, name, SLACK_NAME_TTL_MS);
-		if (isPrivate !== undefined) keep(`${externalChat}:private`, isPrivate, SLACK_BRIEF_TTL_MS);
+		if (name !== undefined) keep(`${externalChat}:name`, name, asked, SLACK_NAME_TTL_MS);
+		if (isPrivate !== undefined) keep(`${externalChat}:private`, isPrivate, asked, SLACK_BRIEF_TTL_MS);
 		return body?.channel;
 	};
 
@@ -245,28 +250,39 @@ export function slack(config: SlackConfig) {
 				);
 			return new Uint8Array(await response.arrayBuffer());
 		},
-		async channelName(accountId: string, externalChat: string): Promise<string | undefined> {
-			return kept(accountId, `${externalChat}:name`, async () => (await conversation(accountId, externalChat))?.name);
+		async channelName(
+			accountId: string,
+			externalChat: string,
+			unanswered: SlackUnanswered = new Set(),
+		): Promise<string | undefined> {
+			const look = async () => (await conversation(accountId, externalChat, unanswered))?.name;
+			return kept(accountId, `${externalChat}:name`, look);
 		},
-		async isPublic(accountId: string, externalChat: string): Promise<boolean> {
+		async isPublic(accountId: string, externalChat: string, unanswered: SlackUnanswered = new Set()): Promise<boolean> {
 			const isPrivate = await kept(
 				accountId,
 				`${externalChat}:private`,
-				async () => (await conversation(accountId, externalChat))?.is_private,
+				async () => (await conversation(accountId, externalChat, unanswered))?.is_private,
 				() => SLACK_BRIEF_TTL_MS,
 			);
 			return isPrivate === false;
 		},
-		async isMember(accountId: string, externalChat: string, user: string): Promise<boolean> {
+		async isMember(
+			accountId: string,
+			externalChat: string,
+			user: string,
+			unanswered: SlackUnanswered = new Set(),
+		): Promise<boolean> {
 			const [team, channel = ""] = externalChat.split(":");
 			const look = async () => {
-				const ask = await reader(accountId, team, MEMBERS_WAIT_MS);
+				const allPages = AbortSignal.timeout(MEMBERS_WAIT_MS);
+				const ask = await reader(accountId, team, unanswered, allPages);
 				let cursor = "";
 				for (let page = 0; page < MEMBER_PAGES_MAX; page++) {
 					const query = new URLSearchParams({ channel, limit: "1000", ...(cursor ? { cursor } : {}) });
 					const body = (await ask?.(`conversations.members?${query}`)) as
 						{ members?: string[]; response_metadata?: { next_cursor?: string } } | undefined;
-					if (!body) return undefined;
+					if (!body) return allPages.aborted ? false : undefined;
 					if (body.members?.includes(user)) return true;
 					cursor = body.response_metadata?.next_cursor ?? "";
 					if (!cursor) break;
@@ -278,9 +294,14 @@ export function slack(config: SlackConfig) {
 			);
 			return member ?? false;
 		},
-		async userName(accountId: string, team: string, user: string): Promise<string | undefined> {
+		async userName(
+			accountId: string,
+			team: string,
+			user: string,
+			unanswered: SlackUnanswered = new Set(),
+		): Promise<string | undefined> {
 			return kept(accountId, `${team}:user:${user}`, async () => {
-				const ask = await reader(accountId, team);
+				const ask = await reader(accountId, team, unanswered);
 				const body = (await ask?.(`users.info?user=${encodeURIComponent(user)}`)) as
 					{ user?: { real_name?: string; profile?: { display_name?: string } } } | undefined;
 				return body?.user?.profile?.display_name || body?.user?.real_name || undefined;

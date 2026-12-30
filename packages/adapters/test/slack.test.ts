@@ -2,13 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type ChannelFilesConfig, receiveChannelFiles } from "../src/bots/channel-files.ts";
-import {
-	SCOPES,
-	SLACK_BRIEF_TTL_MS,
-	SLACK_NAME_TTL_MS,
-	SLACK_SILENT_MS,
-	slack,
-} from "../src/providers/messaging/slack/index.ts";
+import { SCOPES, SLACK_BRIEF_TTL_MS, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
 
 let server: Server | undefined;
 const addressOf = (one: Server) => `http://127.0.0.1:${(one.address() as { port: number }).port}`;
@@ -185,6 +179,8 @@ describe("a Slack lookup that fails", () => {
 
 	it("gives each page of a channel's members its own time, and all of them a longer one", async () => {
 		shortWaits({ 5_000: 400, 15_000: 1_200 });
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
 		let pages = 0;
 		let last = 5;
 		const app = answering(async (_path, _token, signal) => {
@@ -204,31 +200,90 @@ describe("a Slack lookup that fails", () => {
 		expect(pages).toBeLessThan(10);
 		pages = 0;
 		last = 1;
-		expect(await app.isMember("a", "T1:C2", "U1")).toBe(true);
+		expect(await app.isMember("b", "T1:C2", "U1")).toBe(false);
+		expect(pages).toBe(0);
+		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS);
+		expect(await app.isMember("b", "T1:C2", "U1")).toBe(true);
 	});
 
-	it("is not asked about a workspace for a moment when Slack did not answer in time, whichever account asks", async () => {
-		shortWaits({ 5_000: 50, 15_000: 150 });
-		const now = Date.now();
-		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+	const slackThatHangs = (hangs: (path: string) => boolean) => {
+		shortWaits({ 5_000: 50, 15_000: 500 });
 		const asked: string[] = [];
-		let dead = true;
-		const app = answering(async (_path, token, signal) => {
-			asked.push(token);
-			if (dead) await slowly(signal);
-			return Response.json({ ok: true, channel: { is_private: false }, members: ["U1"] });
+		vi.stubGlobal("fetch", async (input: string, init: { headers: { authorization: string }; signal: AbortSignal }) => {
+			const path = input.split("/api/")[1]!;
+			asked.push(`${init.headers.authorization.slice(-1)} ${path}`);
+			if (hangs(path)) await slowly(init.signal);
+			const more = path.includes("C-ALL") && !path.includes("cursor");
+			return Response.json({
+				ok: true,
+				channel: { name: "deploys", is_private: false },
+				members: ["U1"],
+				user: { real_name: "Asha Rao" },
+				response_metadata: { next_cursor: more ? "page2" : "" },
+			});
 		});
-		for (const account of ["a", "b", "c"])
-			expect([await app.isPublic(account, "T1:C1"), await app.isMember(account, "T1:C1", "U1")]).toEqual([
-				false,
-				false,
-			]);
-		expect(asked).toEqual(["xoxb-a"]);
+		onTestFinished(() => void vi.unstubAllGlobals());
+		const token = async (account: string) => `xoxb-${account}`;
+		return { asked, app: slack({ sessionSecret: "s", appOrigin: "https://bots.example", token }) };
+	};
+
+	it("is not asked again for the same event when Slack did not answer in time, whichever account asks", async () => {
+		let dead = true;
+		const { app, asked } = slackThatHangs(() => dead);
+		const event = new Set<string>();
+		for (const account of ["a", "b", "c"]) {
+			expect(await app.isPublic(account, "T1:C1", event)).toBe(false);
+			expect(await app.isMember(account, "T1:C1", "U1", event)).toBe(false);
+		}
+		expect(asked).toEqual(["a conversations.info?channel=C1", "a conversations.members?channel=C1&limit=1000"]);
 		dead = false;
-		expect(await app.isPublic("d", "T2:C9")).toBe(true);
+		const next = new Set<string>();
+		expect(await app.isPublic("b", "T1:C1", next)).toBe(true);
+		expect(await app.isMember("b", "T1:C1", "U1", next)).toBe(true);
+	});
+
+	it("still says who can read a channel while it does not give a person's name in time", async () => {
+		const { app } = slackThatHangs((path) => path.startsWith("users.info"));
+		for (const event of [new Set<string>(), new Set<string>()]) {
+			expect(await app.userName("a", "T1", "U7", event)).toBeUndefined();
+			expect(await app.isPublic("b", "T1:C1", event)).toBe(true);
+			expect(await app.isMember("b", "T1:C2", "U1", event)).toBe(true);
+			expect(await app.channelName("b", "T1:C3", event)).toBe("deploys");
+		}
+	});
+
+	it("still says who is in a channel while one page of a large channel's members does not come in time", async () => {
+		const { app } = slackThatHangs((path) => path.includes("cursor"));
+		const event = new Set<string>();
+		expect(await app.isMember("a", "T1:C-ALL", "U9", event)).toBe(false);
+		expect(await app.isMember("b", "T1:C-ALL", "U1", event)).toBe(true);
+		expect(await app.isMember("b", "T1:C2", "U1", event)).toBe(true);
+		expect(await app.isPublic("b", "T1:C1", event)).toBe(true);
+	});
+
+	it("keeps an answer from when it was asked, and never in place of one that was asked later", async () => {
+		const start = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+		const early = Promise.withResolvers<Response>();
+		const said = (isPrivate: boolean) => Response.json({ ok: true, channel: { is_private: isPrivate } });
+		const app = answering(async (_path, token) => (token === "xoxb-early" ? early.promise : said(true)));
+		const late = app.isPublic("early", "T1:C1");
+		clock.mockReturnValue(start + 2_000);
 		expect(await app.isPublic("b", "T1:C1")).toBe(false);
-		clock.mockReturnValue(now + SLACK_SILENT_MS);
-		expect(await app.isPublic("b", "T1:C1")).toBe(true);
+		clock.mockReturnValue(start + 4_900);
+		early.resolve(said(false));
+		expect(await late).toBe(false);
+		expect(await app.isPublic("b", "T1:C1")).toBe(false);
+
+		const slow = Promise.withResolvers<Response>();
+		const answers = [slow.promise, said(true)];
+		const other = answering(async () => answers.shift()!);
+		const first = other.isPublic("a", "T1:C1");
+		clock.mockReturnValue(start + 9_800);
+		slow.resolve(said(false));
+		expect(await first).toBe(true);
+		clock.mockReturnValue(start + 4_900 + SLACK_BRIEF_TTL_MS);
+		expect(await other.isPublic("a", "T1:C1")).toBe(false);
 	});
 
 	it("gives a channel's name and kind from one answer", async () => {
