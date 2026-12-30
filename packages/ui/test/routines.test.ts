@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dayState, monthCells, monthStart } from "../src/features/routines/RoutineCalendar.tsx";
 import { runDuration } from "../src/shared/routines/RunHistory.tsx";
+import { dayOf, endOfDay, newEnd } from "../src/features/routines/RoutineEditor.tsx";
 import { TRIGGER_KINDS } from "../src/features/routines/TriggerPicker.tsx";
 
 describe("routines", () => {
@@ -21,6 +22,17 @@ describe("routines", () => {
 		expect(runDuration({ startedAt: 0, endedAt: 250_000 })).toBe("4m 10s");
 		expect(runDuration({ startedAt: 0, endedAt: 3_720_000 })).toBe("1h 2m");
 		expect(runDuration({ startedAt: 0 }, 5_000)).toBe("5s");
+	});
+});
+
+describe("a routine's end date", () => {
+	it("is sent only when its day changed, so a save keeps the hour the bot chose", () => {
+		const saved = new Date(2026, 0, 9, 17).getTime();
+		expect(newEnd(dayOf(saved), saved)).toBeUndefined();
+		expect(newEnd("", undefined)).toBeUndefined();
+		expect(newEnd("2026-01-10", saved)).toBe(endOfDay("2026-01-10"));
+		expect(newEnd("2026-01-10", undefined)).toBe(endOfDay("2026-01-10"));
+		expect(newEnd("", saved)).toBeNull();
 	});
 });
 

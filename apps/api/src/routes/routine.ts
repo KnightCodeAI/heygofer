@@ -150,7 +150,8 @@ export const ROUTINE_HANDLERS: Handlers = {
 			throw new HttpError(402, "plan", "Your plan has lapsed: routines are paused until you subscribe again.");
 		const started = await fireRoutine(deps.routineRoutes.config, principal.accountId, routine, { firedAt: routineNow(), title: `Test run of ${routine.name}`, startedBy: "routine", lateMs: 0, test: true });
 		if (!started.ran) throw new HttpError(409, "not_run", `"${routine.name}" did not run: ${started.why ?? "try again"}.`);
-		const [run] = await inAccount(deps, principal, (sql) => botRuns(sql, principal.accountId, routine.botId, routine.id));
+		const runs = await inAccount(deps, principal, (sql) => botRuns(sql, principal.accountId, routine.botId, routine.id));
+		const run = runs.find((one) => one.id === started.runId);
 		if (!run) throw notFound(`run of routine ${id}`);
 		return run;
 	},
