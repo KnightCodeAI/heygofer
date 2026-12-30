@@ -101,6 +101,15 @@ export async function approvedSince(sql: Sql, botId: string, tool: string, since
 	return Number(rows[0]?.n ?? 0);
 }
 
+export async function giveUp(sql: Sql, id: string, error: string): Promise<ActionRecord | undefined> {
+	const { rows } = await sql.query<Row>(
+		`UPDATE actions SET state = CASE state WHEN 'pending' THEN 'failed' ELSE 'unknown' END, error = $2, sending_until = NULL
+			WHERE id = $1 AND state IN ('pending', 'unknown') AND (sending_until IS NULL OR sending_until <= $3) RETURNING *`,
+		[id, `No attempt to send it worked for a day: ${error}`, Date.now()],
+	);
+	return rows[0] && toRecord(rows[0]);
+}
+
 export class OutcomeUnknown extends Error {}
 
 export async function dispatch(

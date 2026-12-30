@@ -15,6 +15,7 @@ import {
 	approvedSince,
 	dispatch,
 	getAction,
+	giveUp,
 	markApproved,
 	recordAction,
 	type WriteAdapter,
@@ -424,6 +425,15 @@ export async function deliverAction(
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
 	return state;
+}
+
+export async function giveUpDelivery(context: GateContext, actionId: string, error: unknown): Promise<void> {
+	const told = await context.database.account(context.accountId, async (sql) => {
+		const ended = await giveUp(sql, actionId, error instanceof Error ? error.message : String(error));
+		return (ended && (await context.tell?.(sql, ended))) ?? false;
+	});
+	if (told) context.told?.();
+	await context.settled?.(actionId);
 }
 
 export function siteChecker(

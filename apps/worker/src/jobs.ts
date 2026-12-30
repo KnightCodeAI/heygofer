@@ -7,6 +7,7 @@ import {
 	type BotNudgesConfig,
 	cardsChanged,
 	computerAlarm,
+	DELIVERY_FAILURES_MAX,
 	fireDue,
 	flushPushes,
 	gateContext,
@@ -21,14 +22,13 @@ import {
 } from "@heygofer/adapters";
 import type { JobHandlers } from "@heygofer/adapters/providers/jobs/graphile";
 import { isApproved } from "@heygofer/core/actions";
-import { deliverAction } from "@heygofer/core/approvals";
+import { deliverAction, giveUpDelivery } from "@heygofer/core/approvals";
 import { type AccountConnectors, indexPlugins, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { isDeleted } from "@heygofer/core/auth";
 import { jobKeys } from "@heygofer/ports";
 
 export const CRONTAB = "17 4 * * * plugin-index\n41 * * * * deletion-sweep";
 
-const DELIVERY_FAILURES_MAX = 25;
 
 export interface JobRecord {
 	ran(name: string): void;
@@ -72,7 +72,7 @@ export function jobHandlers(
 				.catch(async (error: unknown) => {
 					const last = failures + 1 >= DELIVERY_FAILURES_MAX;
 					console.error(`action ${actionId}: its delivery failed${last ? ` ${DELIVERY_FAILURES_MAX} times and is given up` : ""}`, error);
-					await (last ? context.settled?.(actionId) : context.queueDelivery?.(actionId, failures + 1));
+					await (last ? giveUpDelivery(context, actionId, error) : context.queueDelivery?.(actionId, failures + 1));
 				})
 				.catch((error: unknown) => console.error(`action ${actionId}: its failed delivery was not counted`, error));
 			await cardsChanged(actions.pool, botId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));

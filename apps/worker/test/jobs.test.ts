@@ -244,7 +244,7 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		}
 	}, 60_000);
 
-	it("counts a delivery that throws and leaves its retry to the next run, until it has failed 25 times", async () => {
+	it("counts a delivery that throws and leaves its retry to the next run, waiting longer each time, and after a day gives it up and tells the bot", async () => {
 		const owner = new pg.Client({ connectionString: database.ownerUrl });
 		await owner.connect();
 		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-throws', 'acct-throws', 0)");
@@ -252,7 +252,7 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
 		const adder = await openJobAdder(database.runtimeUrl);
 		const adapters = { get: () => { throw new Error("the connection was lost"); } };
-		const actions = { pool, database: scopedDatabase(pool), models: {}, kek: undefined as never, jobs: adder, adapters: adapters as never };
+		const actions = { pool, database: scopedDatabase(pool), models: {}, kek: undefined as never, jobs: adder, adapters: adapters as never, wakeBot: () => undefined };
 		const runner = await startWorker({ connectionString: database.runtimeUrl, handlers: jobHandlers({ ran: () => undefined }, { wake: async () => ({ where: "elsewhere" }) }, actions) });
 		try {
 			const { id: actionId } = await actions.database.account("acct-throws", async (sql) => {
@@ -262,11 +262,17 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			});
 			const jobKey = `action-delivery:bot-throws:${actionId}`;
 			const job = { botId: "bot-throws", accountId: "acct-throws", actionId };
-			const jobs = async () => (await owner.query("SELECT key, attempts, payload->'failures' AS failures FROM graphile_worker._private_jobs WHERE payload->>'actionId' = $1", [actionId])).rows;
+			const jobs = async () => (await owner.query("SELECT key, attempts, payload->'failures' AS failures, round(extract(epoch FROM run_at - now()) / 60)::int AS minutes FROM graphile_worker._private_jobs WHERE payload->>'actionId' = $1", [actionId])).rows;
 			await adder.add("action-delivery", job, { jobKey });
-			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 1 }]);
-			await adder.add("action-delivery", { ...job, failures: 24 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 1, minutes: 2 }]);
+			await adder.add("action-delivery", { ...job, failures: 7 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 8, minutes: 240 }]);
+			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
 			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
+			expect((await owner.query("SELECT state, error FROM actions WHERE id = $1", [actionId])).rows).toEqual([
+				{ state: "failed", error: "No attempt to send it worked for a day: the connection was lost" },
+			]);
+			expect((await owner.query("SELECT id FROM bot_inputs WHERE bot_id = 'bot-throws'")).rows).toEqual([{ id: `action-failed:${actionId}` }]);
 		} finally {
 			await runner.stop();
 			await adder.close();

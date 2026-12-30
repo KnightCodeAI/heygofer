@@ -186,12 +186,27 @@ export async function moveToCardRun(
 	return row && !row.parked ? "moved" : row?.cards.length ? "waits" : "over";
 }
 
-export async function moveReplies(sql: Sql, botId: string, requestIds: string[], submissionId: string): Promise<void> {
-	if (requestIds.length === 0) return;
-	await sql.query(
-		"UPDATE channel_replies SET submission_id = $1 WHERE bot_id = $2 AND request_id IN (SELECT jsonb_array_elements_text($3::jsonb))",
-		[submissionId, botId, JSON.stringify(requestIds)],
+export async function runsWaitedOn(sql: Sql, botId: string): Promise<string[]> {
+	const { rows } = await sql.query<{ run: string }>(
+		WAITING_TABLES.flatMap((table) =>
+			["submission_id", "card_run"].map(
+				(run) => `SELECT ${run} AS run FROM ${table} WHERE bot_id = $1 AND ${run} IS NOT NULL AND NOT parked`,
+			),
+		).join(" UNION "),
+		[botId],
 	);
+	return rows.map((row) => row.run);
+}
+
+export async function waitOnRunInstead(sql: Sql, botId: string, failed: string[], submissionId: string): Promise<void> {
+	if (failed.length === 0) return;
+	for (const table of WAITING_TABLES)
+		for (const run of ["submission_id", "card_run"])
+			await sql.query(`UPDATE ${table} SET ${run} = $1 WHERE bot_id = $2 AND ${run} = ANY(${inList("$3")})`, [
+				submissionId,
+				botId,
+				JSON.stringify(failed),
+			]);
 }
 
 export const failedReplyText = (name: string) => `${name} couldn't answer just now. Try again in a moment.`;

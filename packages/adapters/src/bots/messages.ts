@@ -252,7 +252,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 		const submission = await harness.submission(row.submission_id as never, context);
 		const record = submission ? await submission.status(context) : undefined;
 		if (record && record.status !== "done" && record.status !== "unanswered") continue;
-		const answered = !row.result_sent && record?.status === "done" && record.type === "input";
+		const answered = !row.result_sent && record?.status === "done" && record.type !== "write";
 		const root = await harness.root(context);
 		const answer = answered
 			? (await root.entries({ minEntryId: record.answer, maxEntryId: record.answer }, 1, undefined, context)).items[0]

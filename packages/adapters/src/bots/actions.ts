@@ -64,6 +64,10 @@ export interface BotActionsConfig {
 }
 
 const DELIVERY_BACKUP_MS = 2 * 60_000;
+const DELIVERY_BACKUP_MAX_MS = 4 * 60 * 60_000;
+export const DELIVERY_FAILURES_MAX = 13;
+export const deliveryBackupIn = (failures = 0) =>
+	Math.min(DELIVERY_BACKUP_MS * 2 ** Math.max(0, failures - 1), DELIVERY_BACKUP_MAX_MS);
 
 const NOT_SET_UP: Record<string, string> = {
 	"email.send": "email sending is not set up",
@@ -190,7 +194,7 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			config.jobs.add(
 				"action-delivery",
 				{ botId, accountId, actionId, ...(failures ? { failures } : {}) },
-				{ jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) },
+				{ jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + deliveryBackupIn(failures)) },
 			),
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),
 		...(config.wakeBot
