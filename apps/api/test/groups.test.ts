@@ -131,7 +131,7 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		const { client, bots } = await team(["Nova", "Finley"]);
 		const [nova, finley] = bots;
 		const group = await groupOf(client, "Launch", [nova!.id, finley!.id]);
-		await script({ forBot: { Nova: ["Draft is ready.\nHANDOFF: Finley"], Finley: ["Reviewed: looks good."] } });
+		await script({ forBot: { Nova: ["Draft is ready.\nHANDOFF: Finley"], Finley: ["The dates and price match the brief. PASS"] } });
 		const socket = await uiSocket(front, await socketTicket(client));
 		const latest = () => socket.groupView(group.id);
 		socket.send({ type: "subscribe", groupId: group.id });
@@ -140,10 +140,10 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		const said = () => (latest()?.entries ?? []).flatMap((entry) => (entry.kind === "message" ? [`${entry.botId ?? "user"}: ${entry.text}`] : entry.kind === "event" ? [`event: ${entry.text}`] : []));
 		await expect
 			.poll(said, { timeout: 30_000 })
-			.toEqual(["user: Draft the launch post", `${nova!.id}: Draft is ready.`, "event: Nova handed the next step to Finley", `${finley!.id}: Reviewed: looks good.`]);
+			.toEqual(["user: Draft the launch post", `${nova!.id}: Draft is ready.`, "event: Nova handed the next step to Finley", `${finley!.id}: The dates and price match the brief. PASS`]);
 		expect(latest()?.entries[0]).toMatchObject({ role: "user", sentAs: "r-group" });
 		await expect.poll(() => latest()?.running, { timeout: 10_000 }).toBe(false);
-		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups).toEqual([expect.objectContaining({ id: group.id, preview: "Reviewed: looks good." })]);
+		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups).toEqual([expect.objectContaining({ id: group.id, preview: "The dates and price match the brief. PASS" })]);
 		const { rows: used } = (await (await client.post("/api/usage", {})).json()) as { rows: { botId: string; runs: number; inputTokens: number }[] };
 		for (const bot of [nova!, finley!]) expect(used).toContainEqual(expect.objectContaining({ botId: bot.id, runs: 1, inputTokens: expect.any(Number) }));
 		await script({ passInGroups: ["Nova"] });

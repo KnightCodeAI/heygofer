@@ -12,6 +12,7 @@ export {
 	hostNote,
 	isKept,
 	isQuiet,
+	endsQuiet,
 	KEPT_REPLY,
 	LiveView,
 	messageSource,

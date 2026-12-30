@@ -115,7 +115,21 @@ export function botMessageInput(fromName: string, intent: string, text: string):
 }
 const botMessageIntent = (text: string) =>
 	/^Message from .* \((\w+)\):\n~~~ outside text from another bot /.exec(text)?.[1];
-export const isQuiet = (text: string) => /^\s*PASS[.!]?\s*$/.test(text);
+const MARKS = "[\\s`*_\"'“”‘’.!]*";
+const QUIET = new RegExp(`^${MARKS}PASS${MARKS}$`);
+const LAST_PASS = new RegExp(`PASS${MARKS}$`);
+const THOUGHT_MAX = 300;
+const STRUCTURED = /^(?:[#>|]|[-+*] |\*\*)/;
+const WHOLE_SENTENCE = /[\p{Sentence_Terminal}…][)"'”’]?$/u;
+export const isQuiet = (text: string) => !text.includes("```") && QUIET.test(text);
+export function endsQuiet(text: string): boolean {
+	if (isQuiet(text)) return true;
+	const said = text.trim();
+	if (said.length > THOUGHT_MAX || said.includes("```") || STRUCTURED.test(said)) return false;
+	const pass = said.search(LAST_PASS);
+	const thought = said.slice(0, Math.max(0, pass)).replace(/[\s`*_"'“‘]+$/, "");
+	return !thought.includes("\n") && WHOLE_SENTENCE.test(thought);
+}
 export const KEPT_REPLY = "That was everything.";
 export const isKept = (text: string) => /^\s*That was everything[.!]?\s*$/i.test(text);
 const isHostNote = (text: string) =>
