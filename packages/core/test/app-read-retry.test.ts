@@ -25,8 +25,8 @@ it("tells the app provider which calls are reads, and passes the run's stop only
 			connectionFor: async () => ({ id: "ca_1", main: true }),
 		},
 	} as never;
-	await executeAppTool("gmail", "GMAIL_FETCH_EMAILS", {}, "automatic", context);
-	await executeAppTool("gmail", "GMAIL_SEND_EMAIL", {}, "approved", context);
+	await executeAppTool("gmail", "GMAIL_FETCH_EMAILS", {}, "gmail", "automatic", context);
+	await executeAppTool("gmail", "GMAIL_SEND_EMAIL", {}, "gmail", "approved", context);
 	expect(sent).toEqual([
 		{ tool: "GMAIL_FETCH_EMAILS", read: true, signal },
 		{ tool: "GMAIL_SEND_EMAIL", read: false, signal: undefined },
@@ -47,7 +47,7 @@ it("sends nothing when the run was stopped during the lookups, and does not call
 		const catalog = vi.fn(async (_filter: unknown, _signal?: AbortSignal) => [
 			{ id: "gmail", connection: { status: "connected" }, permissions: { tools: {}, reads: "auto", writes: "auto" } },
 		]);
-		const failed = await executeAppTool("gmail", tool, {}, "approved", {
+		const failed = await executeAppTool("gmail", tool, {}, "gmail", "approved", {
 			signal: stop.signal,
 			provider: {
 				tool: async () => ({ slug: tool, toolkit: { slug: "gmail" }, tags, input_parameters: {} }),

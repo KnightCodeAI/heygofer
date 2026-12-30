@@ -19,6 +19,7 @@ import {
 	appTools,
 	CURATED,
 	type ConnectorsConfig,
+	appToolTarget,
 	executeAppTool,
 	failedOnOurSide,
 	logOurFailure,
@@ -333,7 +334,7 @@ export function connectorAdapter(
 					await cardsChanged(actions.pool, botId);
 				}
 			} else {
-				const data = await executeAppTool(appId, name, args, approval, {
+				const data = await executeAppTool(appId, name, args, action.intent.target, approval, {
 					provider: connectors.integration,
 					connectors: current,
 					accountId,
@@ -362,6 +363,24 @@ export function connectorAdapter(
 			return { ok: true, confirmed: true };
 		},
 	};
+}
+
+export async function appActionTarget(
+	connectors: ConnectorsConfig,
+	kek: CryptoKey,
+	accountId: string,
+	botId: string,
+	action: { appId: string; tool: string; args: Record<string, unknown> },
+): Promise<string> {
+	const { appId, tool, args } = action;
+	const current = accountConnectors(connectors, kek, accountId);
+	if ((await current.mcpPermission(appId, tool)) !== undefined) return appId;
+	return appToolTarget(appId, tool, args, {
+		provider: connectors.integration,
+		connectors: current,
+		accountId,
+		appIds: async () => (await readSettings(connectors, accountId, botId)).appIds ?? [],
+	});
 }
 
 function readSettings(connectors: ConnectorsConfig, accountId: string, botId: string): Promise<BotSettings> {

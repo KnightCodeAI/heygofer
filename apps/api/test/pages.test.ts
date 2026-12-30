@@ -150,6 +150,14 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		await expect
 			.poll(async () => (await executed()).filter((call) => call.tool === "GMAIL_SEND_EMAIL"), { timeout: 20_000 })
 			.toEqual([{ tool: "GMAIL_SEND_EMAIL", connected_account_id: expect.any(String), arguments: { to: "team@example.com" } }]);
+		const added = await json<{ authorizeUrl: string }>(await client.post("/api/connections/gmail/accounts", { label: "Work" }));
+		await allowApp(client, added.authorizeUrl);
+		await client.get("/api/connections/gmail/accounts");
+		const fromWork = { ...send, args: { to: "client@example.com", account: "Work" } };
+		const named = await json<{ approval?: Approval }>(await client.post(`/api/pages/${code.id}/buttons/page`, { action: fromWork, label: "Send from work" }));
+		expect(named.approval).toMatchObject({ state: "pending", action: { target: "gmail:work" } });
+		const nobody = await client.post(`/api/pages/${code.id}/buttons/page`, { action: { ...send, args: { account: "School" } }, label: "Send" });
+		expect([nobody.status, await nobody.text()]).toEqual([400, expect.stringContaining('No gmail account is named')]);
 		expect((await client.post(`/api/pages/${page.id}/buttons/w1`, {})).status).toBe(404);
 		const other = await json<{ id: string }>(await client.post("/api/bots", { name: "Other" }));
 		const theirs = await json<Routine>(await client.post("/api/routines", { botId: other.id, name: "Theirs", prompt: "x", triggers: [], grant, active: true }));

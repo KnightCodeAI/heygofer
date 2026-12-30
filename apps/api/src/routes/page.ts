@@ -8,6 +8,7 @@ import type { Sql } from "@heygofer/ports";
 import { ROUTINE_HANDLERS } from "./routine.ts";
 import type { Handlers, RouteDependencies } from "./index.ts";
 import { HttpError } from "./index.ts";
+import { refusing } from "./refusal.ts";
 
 const notFound = (what: string) => new HttpError(404, "not_found", `no ${what}`);
 
@@ -88,8 +89,9 @@ export const PAGE_HANDLERS: Handlers = {
 			const run = await ROUTINE_HANDLERS.testRoutine!(deps, principal, { id: routineId });
 			return { runId: run.id };
 		}
-		const { appId, tool, args } = pressed.action;
-		const result = await gate(deps.gateContext(principal, page.ownerBotId), { tool: `${appId}.${tool}`, title: pressed.label, target: appId, args: args ?? {} }, { alwaysAsk: true });
+		const { appId, tool, args = {} } = pressed.action;
+		const target = await refusing("connector", () => deps.connectorRoutes.actionTarget(principal.accountId, page.ownerBotId, { appId, tool, args }));
+		const result = await gate(deps.gateContext(principal, page.ownerBotId), { tool: `${appId}.${tool}`, title: pressed.label, target, args }, { alwaysAsk: true });
 		await deps.cardsChanged(principal.accountId, page.ownerBotId);
 		if (result.decision !== "ask") return {};
 		const approval = await deps.database.account(principal.accountId, (sql) => getApproval(sql, result.approvalId));
