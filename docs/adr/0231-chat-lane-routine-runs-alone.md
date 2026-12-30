@@ -20,7 +20,7 @@ sweep" fires and waits, the owner sends "What is two plus two?" as a follow-up. 
 2. Its start-time state (outside marks, `owner_request`, `routine_input`) is written when it is submitted, not when it
    fires, so the turn that was running is not charged or marked for it.
 3. While `routine_input` is set, follow-up inputs and other routines wait in `bot_inputs`; the owner's steers still join
-   the running turn, while other chats wait for a turn of their own (ADR 0253). When the bot goes idle with inputs
+   the running turn, while other chats wait for a turn of their own (ADR 0255). When the bot goes idle with inputs
    waiting, `onWake` publishes the bot's work topic so they are taken. It publishes rather than calling `runner.wake`,
    which waits for the bot to open and would deadlock inside the `onWake` that opening awaits.
 4. The five-minute handover rewrites the waiting input to a steer, which joins the running turn on purpose, unless that

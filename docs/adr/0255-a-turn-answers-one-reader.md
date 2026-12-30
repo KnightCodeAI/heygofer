@@ -1,4 +1,4 @@
-# 0253. A turn of the chat answers one reader
+# 0255. A turn of the chat answers one reader
 
 - Status: accepted
 - Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `chatsOfTurn`, `noteWhoSpeaks`),
