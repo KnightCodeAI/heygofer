@@ -64,7 +64,7 @@ export async function dream(
 		}
 		const seen = new Map<string, StoredNote>();
 		for (const note of await store.active(now)) {
-			const key = note.body.trim().toLowerCase();
+			const key = `${note.site ?? ""}\n${note.body.trim().toLowerCase()}`;
 			if (seen.has(key)) {
 				await store.letGo(note.name, "duplicate", now);
 				deleted.push(note.name);
@@ -96,6 +96,7 @@ export async function dream(
 				if (from.length === 0) continue;
 				const sources = (await Promise.all(from.map(asRead))).filter((note) => note !== undefined);
 				if (sources.length < from.length || (!from.includes(merge.name) && (await store.get(merge.name)))) continue;
+				if (new Set(sources.flatMap((note) => note.site ?? [])).size > 1) continue;
 				const newest = Math.max(...sources.map((note) => note.updatedAt));
 				for (const name of from) if (name !== merge.name) await store.letGo(name, "merged", now);
 				await store.write(

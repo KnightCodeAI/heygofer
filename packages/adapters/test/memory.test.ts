@@ -55,6 +55,8 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"tidier",
 			"racer",
 			"adder",
+			"sites",
+			"reviewed",
 			"reviewer",
 			"ender",
 			"forgetter",
@@ -318,6 +320,62 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		);
 		expect(ran).toEqual({ ran: true, deleted: [], merged: ["tip"] });
 		expect((await inBot("adder", (notes) => notes.get("tip")))?.site).toBe("shop.example");
+	});
+
+	it("keeps the notes of two websites apart, and a website's note beside a general one with the same words", async () => {
+		const now = Date.now();
+		const passkey = "Sign in with the passkey button";
+		for (const [name, body, site, age] of [
+			["hub", passkey, "hub.example", 5],
+			["lab", passkey, "lab.example", 4],
+			["lab-old", passkey, "lab.example", 6],
+			["passkeys", passkey, undefined, 3],
+			["other", "Likes tea", undefined, 2],
+		] as const)
+			await writeNote("sites", { name, description: name, body, ...(site ? { site } : {}) }, now - age * DAY);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "sites"));
+		const ran = await dream(
+			{
+				database: db,
+				accountId: ACCOUNT,
+				botId: "sites",
+				helper: async () =>
+					JSON.stringify({ merge: [{ name: "hub", description: "hub", body: passkey, from: ["hub", "lab"] }] }),
+			},
+			{ minHours: 1, minRuns: 1, now },
+		);
+		expect(ran).toEqual({ ran: true, deleted: ["lab-old"], merged: [] });
+		const shown = (site: string) =>
+			inBot("sites", async (notes) => (await notes.forSite(site)).map((note) => note.name));
+		expect([await shown("hub.example"), await shown("lab.example")]).toEqual([["hub"], ["lab"]]);
+	});
+
+	it("closes the review of a waiting note when its last day passes or it is deleted for good, and opens it again when it is brought back", async () => {
+		const now = Date.now();
+		const open = async (name: string) =>
+			(
+				await db.account(ACCOUNT, (sql) =>
+					sql.query("SELECT 1 FROM inbox_items WHERE entry_id = $1 AND NOT done", [`note:reviewed:${name}`]),
+				)
+			).rows.length;
+		const waiting = { outside: true, endsOn: new Date(now - 3 * DAY).toISOString().slice(0, 10) };
+		await writeNote(
+			"reviewed",
+			{ name: "fair", description: "fair", body: "The fair is on", ...waiting },
+			now - 9 * DAY,
+		);
+		expect(await open("fair")).toBe(1);
+		expect(await inBot("reviewed", (notes) => notes.letGoEnded(now))).toEqual(["fair"]);
+		expect(await open("fair")).toBe(0);
+		expect(await inBot("reviewed", (notes) => notes.bringBack("fair", now))).toMatchObject({ pending: true });
+		expect(await open("fair")).toBe(1);
+		await db.account(ACCOUNT, (sql) =>
+			sql.query("UPDATE notes SET archived_at = $1, archived_reason = 'ended' WHERE bot_id = 'reviewed'", [
+				now - 31 * DAY,
+			]),
+		);
+		expect(await inBot("reviewed", (notes) => notes.purgeLetGo(now))).toBe(1);
+		expect(await open("fair")).toBe(0);
 	});
 
 	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {
