@@ -2,7 +2,7 @@ const usedIn = (...scripts: string[]) => `[${scripts.map((script) => `\\p{Script
 const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
 const RUNS = new RegExp(`${UNSPACED}+|(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`, "gv");
 const WITHOUT_SPACES = new RegExp(`^${UNSPACED}`, "v");
-const PART = `[[\\p{L}\\p{N}]--[${UNSPACED}${usedIn("Hangul")}]]`;
+const PART = `[[\\p{L}\\p{M}\\p{N}]--[${UNSPACED}${usedIn("Hangul")}]]`;
 const JOINED = new RegExp(`(?<!${PART})${PART}+(?:[@._:\\/\\-]${PART}+)+`, "gv");
 const PARTICLE = /^[\p{Script=Hiragana}]$/u;
 const LETTER = /[\p{L}\p{N}]/u;
@@ -26,11 +26,15 @@ export interface SearchTerm {
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const normal = (text: string) => text.normalize("NFC").toLowerCase();
 
-function formsOf(word: string): string[] {
+function endingsOf(word: string): string[] {
 	if (word === "news") return [word];
 	if (word.length > 4 && /[^aeiou]ies$/.test(word)) return [word, `${word.slice(0, -3)}y`, word.slice(0, -1)];
 	if (/..(?:[sxz]|[cs]h)es$/.test(word)) return [word, word.slice(0, -2), word.slice(0, -1)];
 	return word.length > 3 && /[^sui]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
+}
+
+function formsOf(word: string): string[] {
+	return STOP_WORDS.has(word) ? [word] : endingsOf(word).filter((form) => form === word || !STOP_WORDS.has(form));
 }
 
 export function searchTerms(query: string): SearchTerm[] {
@@ -115,8 +119,8 @@ export function spellings({ forms }: SearchTerm): string[] {
 	const plural = /[^aeiou]y$/.test(base)
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
-	const known = forms.includes(plural) || STOP_WORDS.has(plural) || !formsOf(plural).includes(base);
-	return known ? forms : [...forms, plural];
+	const leadsBack = /..[iu]$/.test(base) ? !STOP_WORDS.has(plural) : formsOf(plural).includes(base);
+	return leadsBack && !forms.includes(plural) ? [...forms, plural] : forms;
 }
 
 export const tsqueryOf = (term: SearchTerm): string =>

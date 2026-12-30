@@ -22,8 +22,8 @@ matched any word of two letters or more, whole words only.
   come newest first.
 - A word matches its singular and plural, and from five letters on also as a beginning. Only the word as written is
   matched as a beginning, not the forms made from it: "John" must not find "Johnson" through "johns", nor "passes" find
-  "passenger" through a wrong singular. A plural is added only when it leads back to the word and is no common word:
-  "WA" must not find "was".
+  "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
+  taken for a form of another: "WA" must not find "was", nor "wills" find "will".
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain
