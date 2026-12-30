@@ -6,6 +6,7 @@ export {
 	holdsPost,
 	LATE_MS,
 	outsideSourceOf,
+	mayRetry,
 	ROUTINE_MAX_FAILURES,
 	ROUTINE_RETRY_MS,
 	routineInput,
