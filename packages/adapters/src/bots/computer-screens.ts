@@ -16,7 +16,7 @@ import {
 	ViewOnlyFilter,
 	type VncChannel,
 } from "@heygofer/core/computers";
-import { sessionLive } from "@heygofer/core/auth";
+import { liveSessions } from "@heygofer/core/auth";
 import type { Fanout } from "@heygofer/db";
 import {
 	acquireComputer,
@@ -139,14 +139,13 @@ export function createScreens(config: ScreensConfig): Screens {
 const holdKind = (mode: ScreenMode) => (mode === "control" ? "control" : "viewer");
 
 async function revoked(computers: BotComputersConfig, grant: ScreenGrant, computer: string): Promise<boolean> {
-	const { rows } = await computers.database.account(grant.accountId, (sql) =>
-		sql.query<{ revoked: boolean }>("SELECT revoked FROM computer_screens WHERE nonce = $1 AND computer = $2", [
-			grant.nonce,
-			computer,
-		]),
-	);
-	if (!rows[0] || rows[0].revoked) return true;
-	return !(await sessionLive(computers.database, grant.accountId, grant.sessionId));
+	return computers.database.system("screen still allowed", async (sql) => {
+		const { rows } = await sql.query(
+			"SELECT 1 FROM computer_screens WHERE nonce = $1 AND computer = $2 AND account_id = $3 AND NOT revoked",
+			[grant.nonce, computer, grant.accountId],
+		);
+		return rows.length === 0 || (await liveSessions(sql, [grant.sessionId])).get(grant.sessionId) !== grant.accountId;
+	});
 }
 
 async function openScreen(config: ScreensConfig, check: Screens["check"], token: string): Promise<ScreenOpening> {

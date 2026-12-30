@@ -14,6 +14,10 @@ asks you first, and it runs, clicks and types nothing on your own computer until
 you tell the bot to in the chat. On the bot's own computer it still works
 without asking.
 
+A run with nothing to tell you stays quiet. That does not hide a broken
+sign-in: when it could not read one of your apps and has nothing to report,
+it shows as failed with the app's reason.
+
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes
 with something to say (with no schedule of its own), or hand its report to

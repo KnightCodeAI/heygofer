@@ -1,3 +1,4 @@
+export { resumeAlongside } from "./alongside.ts";
 export {
 	adapterFor,
 	type BotActionsConfig,

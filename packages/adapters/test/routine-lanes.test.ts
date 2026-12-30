@@ -18,6 +18,7 @@ import {
 } from "../src/bots/lane.ts";
 import type { RunningBot } from "../src/runs/index.ts";
 import { type AlongsideConfig, resumeAlongside, startAlongside } from "../src/bots/alongside.ts";
+import { noteAppRead, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -289,6 +290,43 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		expect(await place("one", "")).toBe(true);
 		expect(await held()).toBeUndefined();
 		expect(await place("two", record("two"))).toBe(true);
+	});
+
+	it("fails a silent run for each app that no read of worked, and leaves one that said something", async () => {
+		const reads = (...notes: [app: string, failure?: string][]) =>
+			database.account(ACCOUNT, async (sql) => {
+				for (const [app, failure] of notes) await noteAppRead(sql, ACCOUNT, "lanes", "run-9", app, failure);
+			});
+		const take = (silent: boolean) => database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-9", silent));
+
+		await reads(["Gmail", "the sign-in\n ended"], ["Calendar"], ["Gmail", "a later reason"]);
+		expect(await take(true)).toEqual({
+			failed: "Could not check everything. Gmail: the sign-in ended",
+			unread: "Gmail: the sign-in ended",
+		});
+		expect(await take(true)).toBeUndefined();
+
+		await reads(
+			["Gmail", "not found"],
+			["Slack", `${"x".repeat(299)}\u{1f600}${"x".repeat(900)}`],
+			["Gmail"],
+			["Gmail", "too late"],
+			["Drive", "\u0000"],
+		);
+		const { unread } = (await take(true)) as { unread: string };
+		expect(unread).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
+		expect(unread.length).toBeLessThanOrEqual(300);
+
+		await reads(...Array.from({ length: 160 }, (_, n): [string, string] => [`App ${n}`, "y".repeat(280)]));
+		expect(((await take(true)) as { unread: string }).unread.length).toBeLessThanOrEqual(300);
+
+		await reads(["Gmail", "not found"]);
+		expect(await take(false)).toBeUndefined();
+		await reads(["Gmail", "not found"]);
+		await database.account(ACCOUNT, (sql) =>
+			setRunVerdict(sql, ACCOUNT, "lanes", "run-9", { failed: "I could not sign in." }),
+		);
+		expect(await take(true)).toEqual({ failed: "I could not sign in." });
 	});
 
 	it("lets one of two routines that come due at once run beside the chat", async () => {

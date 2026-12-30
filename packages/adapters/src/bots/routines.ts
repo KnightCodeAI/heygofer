@@ -57,14 +57,17 @@ import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
 import {
+	answerText,
 	claimBeside,
 	laneBusy,
 	limitsAdmitted,
 	lockLane,
+	lockSettling,
 	type PendingRoutine,
 	pendingRoutine,
 	ROUTINE_INPUT,
 	routineRecord,
+	tellUnread,
 } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -693,11 +696,7 @@ export async function routineStarting(
 
 const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 
-export async function routineOutcome(
-	config: BotRoutinesConfig,
-	bot: RunningBot,
-	reply?: string,
-): Promise<string | undefined> {
+export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot): Promise<string | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -711,14 +710,18 @@ export async function routineOutcome(
 	const failed = reason !== undefined && !stopped && reason !== "nothing_to_answer";
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
+	const report = record ? await answerText(harness, record) : "";
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
 	let givenUp: string | undefined;
 	let chained: ChainFollowUp | undefined;
+	let unread: string | undefined;
 	const retryAt = await database.account(accountId, async (sql) => {
+		await lockSettling(sql, pending.requestId);
+		if ((await pendingRoutine(sql, botId))?.requestId !== pending.requestId) return undefined;
 		const store = new RoutineStore(sql, accountId, botId);
 		await setMeta(sql, accountId, botId, ROUTINE_INPUT, "");
-		const verdict = await takeRunVerdict(sql, botId, pending.requestId);
+		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		await settleRunItems(
 			sql,
@@ -729,13 +732,17 @@ export async function routineOutcome(
 			!failed && !stopped && !(verdict && "failed" in verdict),
 		);
 		await store.markEnded(pending.requestId, stopped, Date.now(), quiet);
-		if (!failed && !stopped && !quiet && !(verdict && "failed" in verdict) && !pending.run.test && reply?.trim())
-			chained = await chainAfterReport(sql, accountId, store, pending, reply);
+		if (!failed && !stopped && !quiet && !(verdict && "failed" in verdict) && !pending.run.test && report)
+			chained = await chainAfterReport(sql, accountId, store, pending, report);
 		await store.closeLegacy();
-		if (!failed && verdict && "failed" in verdict) await store.markFailed(pending.requestId, verdict.failed);
 		const failures = (await store.endRetry(pending.routineId, pending.requestId)) + 1;
-		const routine = failed ? await store.get(pending.routineId) : undefined;
-		if (!routine) return undefined;
+		const routine = await store.get(pending.routineId);
+		if (!failed && verdict && "failed" in verdict) {
+			await store.markFailed(pending.requestId, verdict.failed);
+			if (verdict.unread && routine)
+				unread = await tellUnread(sql, accountId, botId, { ...pending, name: routine.name }, verdict.unread);
+		}
+		if (!failed || !routine) return undefined;
 		await store.markFailed(pending.requestId);
 		const why = detail ? ` (${detail.replace(/\s+/g, " ").slice(0, 160)})` : "";
 		const say = (text: string) =>
@@ -781,6 +788,10 @@ export async function routineOutcome(
 	});
 	await routinesChanged(config.pool, accountId, botId);
 	if (chained) await followChain(config, accountId, chained);
+	if (unread) {
+		await cardsChanged(config.pool, botId);
+		await notifyOwner(config, accountId, botId, "input", unread, "routines");
+	}
 	if (!failed) return pending.routineId;
 	await cardsChanged(config.pool, botId);
 	if (paused) {

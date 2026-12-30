@@ -168,6 +168,7 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		const flaky: WriteAdapter = { id: "test.flaky", kind: "idempotent", send: async () => (++attempts === 1 ? { ok: false, error: "503" } : { ok: true, confirmed: true }) };
 		const actions = { pool, database: scopedDatabase(pool), models: {}, kek: undefined as never, jobs: adder, adapters: new Map([["test.flaky", flaky]]) };
 		const seen: string[] = [];
+		const published = vi.spyOn(pool, "query");
 		const runner = await startWorker({ connectionString: database.runtimeUrl, handlers: jobHandlers({ ran: (name) => seen.push(name) }, { wake: async () => ({ where: "elsewhere" }) }, actions) });
 		try {
 			await actions.database.account("acct-jobs", (sql) =>
@@ -191,6 +192,7 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 				await jobs.end();
 			}
 			expect(attempts).toBe(2);
+			expect(JSON.stringify(published.mock.calls)).toContain("cards");
 			const state = await actions.database.account("acct-jobs", (sql) => sql.query<{ state: string }>("SELECT state FROM actions"));
 			expect(state.rows.map((row) => row.state)).toEqual(["confirmed"]);
 			expect(seen).toContain("action-delivery");

@@ -15,6 +15,7 @@ import {
 import type { Sql } from "@heygofer/ports";
 import { runCosts } from "../billing/usage.ts";
 import type { ChainRead, ChainRoutine } from "./chain.ts";
+import { reasonForBot } from "./verdict.ts";
 import type { WatchState } from "./watch.ts";
 import { nextFire } from "./schedule.ts";
 
@@ -437,7 +438,7 @@ export class RoutineStore {
 			run.endedAt === undefined
 				? "running"
 				: run.failed
-					? `failed${run.failReason ? ` (${run.failReason.slice(0, 80)})` : ""}`
+					? `failed${run.failReason ? ` (${reasonForBot(run.failReason)})` : ""}`
 					: run.stopped
 						? "stopped"
 						: run.quiet
