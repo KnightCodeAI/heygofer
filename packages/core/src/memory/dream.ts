@@ -76,9 +76,13 @@ export async function dream(
 		const plan = parsePlan(
 			await bot.helper(
 				"You tidy a bot's notes. Merge notes that say the same thing, and delete notes a newer note contradicts. Keep " +
-					'everything else. Reply with JSON: {"delete": [names], "merge": [{"name", "description", "body", "from": [names]}]}.',
+					"everything else. A note that is only for one website says nothing about another website, so neither merge nor " +
+					'delete it because of a note for another one. Reply with JSON: {"delete": [names], "merge": [{"name", "description", "body", "from": [names]}]}.',
 				notes
-					.map((note) => `## ${note.name} (${isoDay(note.updatedAt)}): ${note.description}\n${note.body}`)
+					.map(
+						(note) =>
+							`## ${note.name}${note.site ? `, only for ${note.site}` : ""} (${isoDay(note.updatedAt)}): ${note.description}\n${note.body}`,
+					)
 					.join("\n\n"),
 			),
 		);

@@ -17,6 +17,7 @@ mark when any source had it, so merging never makes a borrowed fact look like th
 
 A note about a website is shown when that site is open. So two notes with the same words are duplicates only when they
 are for the same site, a merged note keeps the site its sources name, and notes for two different sites are not merged.
+The model is told which site a note is for, so that it does not take a note of one site as contradicted by another's.
 
 The model can think for a minute, and the owner can correct a note meanwhile. So its plan is carried out only for notes
 that are still as it read them: a merge with a source that changed, was let go or was deleted is dropped, and so is one
@@ -25,7 +26,8 @@ as contradicted: the model does not say which note contradicts, and that one may
 notes as they are then.
 
 A note that waits for the owner's review still waits after Bring back: that button is not a review of its words. Its
-item in the inbox goes when the note is let go or deleted, and comes back with the note.
+item in the inbox goes when the note is let go, deleted or replaced by one that needs no review, and comes back with the
+note.
 
 The pass and bringing a note back both lock the bot's notes before they read them, so a save at the same moment waits
 and then wins.

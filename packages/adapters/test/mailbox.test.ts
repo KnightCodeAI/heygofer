@@ -239,7 +239,16 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 			{ bot_id: "other", sender: "mallory@else.com", route: own!.bot_id, correspondent: OWNER },
 			{ bot_id: own!.bot_id, sender: OWNER, route: own!.bot_id, correspondent: OWNER },
 		]);
-		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [copied]));
+		const notKept = `<${crypto.randomUUID()}@example.com>`;
+		await send("mallory@else.com", "@Scout look at this", notKept);
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [notKept]));
+		await send(OWNER, "the other trip", notKept);
+		expect(await keptBy(notKept)).toEqual([
+			{ bot_id: own!.bot_id, sender: OWNER, route: own!.bot_id, correspondent: OWNER },
+		]);
+		await db.account(ACCOUNT, (sql) =>
+			sql.query("DELETE FROM bot_mail WHERE message_id IN ($1, $2)", [copied, notKept]),
+		);
 	});
 
 	it("does not hear a stranger's kept mail when it comes again after the owner has written to them", async () => {

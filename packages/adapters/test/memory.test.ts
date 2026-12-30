@@ -334,23 +334,34 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		] as const)
 			await writeNote("sites", { name, description: name, body, ...(site ? { site } : {}) }, now - age * DAY);
 		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "sites"));
+		let read = "";
 		const ran = await dream(
 			{
 				database: db,
 				accountId: ACCOUNT,
 				botId: "sites",
-				helper: async () =>
-					JSON.stringify({ merge: [{ name: "hub", description: "hub", body: passkey, from: ["hub", "lab"] }] }),
+				helper: async (_system, notes) => {
+					read = notes;
+					return JSON.stringify({
+						merge: [{ name: "hub", description: "hub", body: passkey, from: ["hub", "lab"] }],
+					});
+				},
 			},
 			{ minHours: 1, minRuns: 1, now },
 		);
 		expect(ran).toEqual({ ran: true, deleted: ["lab-old"], merged: [] });
+		expect(read.match(/^## .*/gm)?.map((line) => line.replace(/ \(\d{4}-\d\d-\d\d\)/, ""))).toEqual([
+			"## other: other",
+			"## passkeys: passkeys",
+			"## lab, only for lab.example: lab",
+			"## hub, only for hub.example: hub",
+		]);
 		const shown = (site: string) =>
 			inBot("sites", async (notes) => (await notes.forSite(site)).map((note) => note.name));
 		expect([await shown("hub.example"), await shown("lab.example")]).toEqual([["hub"], ["lab"]]);
 	});
 
-	it("closes the review of a waiting note when its last day passes or it is deleted for good, and opens it again when it is brought back", async () => {
+	it("closes the review of a waiting note when its last day passes, it is deleted for good or the owner's own words replace it, and opens it again when it is brought back", async () => {
 		const now = Date.now();
 		const open = async (name: string) =>
 			(
@@ -376,6 +387,10 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		);
 		expect(await inBot("reviewed", (notes) => notes.purgeLetGo(now))).toBe(1);
 		expect(await open("fair")).toBe(0);
+		await writeNote("reviewed", { name: "gate", description: "gate", body: "Gate 4", outside: true }, now);
+		expect(await open("gate")).toBe(1);
+		await writeNote("reviewed", { name: "gate", description: "gate", body: "Gate 9, says the owner" }, now);
+		expect(await open("gate")).toBe(0);
 	});
 
 	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {

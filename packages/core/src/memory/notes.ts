@@ -162,6 +162,7 @@ export class NotesStore {
 			],
 		);
 		if (pending) await this.#waiting(name, oneLine(redactSecrets(note.description)));
+		else await new Inbox(this.#sql, this.#accountId).resolveEntry(pendingNoteEntry(this.#botId, name));
 		return toNote(stored.rows[0]!);
 	}
 
