@@ -1,5 +1,6 @@
+import { ApiError } from "@heygofer/protocol";
 import { CircleAlert, Link } from "./icons/index.ts";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { Button } from "./Button.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Alert } from "./Feedback.tsx";
@@ -143,16 +144,51 @@ export function SettingsRow({
 	);
 }
 
-export function NotLoaded({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+export const isGone = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+
+export function NotLoaded({
+	error,
+	onRetry,
+	what,
+	gone,
+}: {
+	error: unknown;
+	onRetry: () => void;
+	what?: string;
+	gone?: string;
+}) {
+	const [tried, setTried] = useState<unknown>();
 	if (!error) return null;
+	const trying = tried === error;
+	const again = () => {
+		if (trying) return;
+		setTried(error);
+		onRetry();
+	};
+	const label = trying ? "Trying again…" : "Try again";
+	if (gone && isGone(error))
+		return (
+			<p className="kb-settings__hint" role="alert">
+				{gone}
+			</p>
+		);
+	if (what)
+		return (
+			<p className="kb-settings__hint" role="alert">
+				Could not load {what}.{" "}
+				<button type="button" className="kb-link-button" aria-disabled={trying || undefined} onClick={again}>
+					{label}
+				</button>
+			</p>
+		);
 	return (
 		<div className="kb-not-loaded">
 			<Alert tone="danger" icon={<CircleAlert size={16} />} title="This page could not load">
 				Check your connection, then try again.
 			</Alert>
 			<div>
-				<Button size="sm" onClick={onRetry}>
-					Try again
+				<Button size="sm" aria-disabled={trying || undefined} onClick={again}>
+					{label}
 				</Button>
 			</div>
 		</div>

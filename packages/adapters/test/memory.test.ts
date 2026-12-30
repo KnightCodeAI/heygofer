@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
+import { dropOldResults, readKeptResult, RESULT_KEEP_MS, shownResult } from "@heygofer/core/connectors";
 import { createModels } from "@knightcode/ai";
 import {
 	countRun,
@@ -61,6 +62,9 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"ender",
 			"forgetter",
 			"historian",
+			"polyglot",
+			"namesake",
+			"rambler",
 			"eval-100",
 			"eval-1000",
 			"eval-10000",
@@ -455,7 +459,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		await writeNote("forgetter", { name: "gym", description: "gym days", body: "Goes to the gym on Mondays" });
 		const forgot = await call("forget_note", { name: "gym" });
 		expect(forgot.output[0]!.text).toContain("bring it back");
-		expect(await inBot("forgetter", (notes) => notes.keywordMatches("gym Mondays", 5))).toEqual([]);
+		expect(await inBot("forgetter", (notes) => searchNotes(notes, "gym Mondays", { limit: 5 }))).toEqual([]);
 		expect(await inBot("forgetter", (notes) => notes.indexText())).not.toContain("gym");
 		const at = (await inBot("forgetter", (notes) => notes.get("gym")))!.letGo!.at;
 		expect(await inBot("forgetter", (notes) => notes.purgeLetGo(at + LET_GO_KEPT_MS - 1))).toBe(0);
@@ -466,6 +470,20 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		expect((await call("save_note", { name: "x", description: "x", body: "x", until: "next week" })).isError).toBe(
 			true,
 		);
+	});
+
+	it("drops the long results kept for a bot after a day, and no others", async () => {
+		const keep = (id: string, at: number) =>
+			inBot("forgetter", (_notes, _work, sql) =>
+				shownResult(sql, ACCOUNT, "forgetter", id, "a\u0000".repeat(30_000), at),
+			);
+		await keep("old", 1_000);
+		await keep("new", 2_000);
+		const left = await inBot("forgetter", async (_notes, _work, sql) => {
+			await dropOldResults(sql, "forgetter", 1_001 + RESULT_KEEP_MS);
+			return Promise.all(["old", "new"].map((id) => readKeptResult(sql, "forgetter", id, 0, 2_000)));
+		});
+		expect(left.map((read) => read.isError === true)).toEqual([true, false]);
 	});
 
 	it("past_notes finds ended and replaced notes, never forgotten, pending or current ones", async () => {
@@ -613,6 +631,73 @@ ${TEXTING_NOTE}`,
 		);
 		const found = (await callTool("ender", "search_history", { query: "lunch Friday" })) as { hits: Hit[] };
 		expect(found.hits[0]!.excerpt).toBe("lunch at noon on Friday?");
+	});
+
+	it("history search puts the message with the telling words first, finds any script, and pages in that order", async () => {
+		await seedMessages("polyglot", [
+			{ role: "user", text: "The flight to Lisbon is on 2026-03-14, seat 12A.", at: 1_000 },
+			{ role: "user", text: "我的牙医是王医生，诊所在南京路。", at: 2_000 },
+			{ role: "user", text: "Lisbon was sunny.", at: 3_000 },
+			{ role: "assistant", text: "Send both invoices to billing@acme.example.", at: 4_000 },
+			{ role: "user", text: "พรุ่งนี้ต้องซื้อน้ำสองขวด", at: 5_000 },
+			...Array.from({ length: 30 }, (_, index) => ({
+				role: "user" as const,
+				text: `I went to the shop for milk, trip ${index}.`,
+				at: 10_000 + index,
+			})),
+		]);
+		const search = async (query: string, more = {}) =>
+			(await callTool("polyglot", "search_history", { query, ...more })) as { hits: Hit[]; next?: string };
+		const texts = async (query: string) => (await search(query)).hits.map((hit) => hit.excerpt);
+		expect(await texts("when is the flight to Lisbon")).toEqual([
+			"The flight to Lisbon is on 2026-03-14, seat 12A.",
+			"Lisbon was sunny.",
+		]);
+		expect(await texts("牙医")).toEqual(["我的牙医是王医生，诊所在南京路。"]);
+		expect(await texts("น้ำ")).toEqual(["พรุ่งนี้ต้องซื้อน้ำสองขวด"]);
+		await seedMessages("namesake", [
+			{ role: "user", text: "Tim sent the budget for the Lisbon office.", at: 1_000 },
+			{ role: "user", text: "Remind me three times a day.", at: 2_000 },
+			{ role: "user", text: "Купити м\u02bcясо на ринку", at: 3_000 },
+			{ role: "user", text: "Зустріч о п\u02bcятій", at: 4_000 },
+			{ role: "user", text: "John called about the lease.", at: 5_000 },
+			{ role: "user", text: "Johnson and Johnston wait for the van.", at: 6_000 },
+		]);
+		for (const [query, text] of [
+			["Tim", "Tim sent the budget for the Lisbon office."],
+			["John", "John called about the lease."],
+			["м\u02bcясо", "Купити м\u02bcясо на ринку"],
+		])
+			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
+				expect.objectContaining({ excerpt: text }),
+			]);
+		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
+		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
+		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");
+		const first = await search("shop");
+		const second = await search("shop", { cursor: first.next });
+		expect(first.hits[0]?.excerpt).toContain("trip 29.");
+		expect(new Set([...first.hits, ...second.hits].map((hit) => hit.ref)).size).toBe(
+			first.hits.length + second.hits.length,
+		);
+		await seedMessages("polyglot", [{ role: "user", text: "One more thing about the shop.", at: 20_000 }]);
+		expect((await search("shop", { cursor: first.next })).hits).toEqual(second.hits);
+		expect((await search("the")).hits.length).toBeGreaterThan(0);
+		expect((await search("shop ".repeat(5_000), { to: 1.5e300, cursor: "x" })).hits.length).toBe(10);
+		expect((await search("Lisbon", { from: 2_500 })).hits.map((hit) => hit.excerpt)).toEqual(["Lisbon was sunny."]);
+	});
+
+	it("recalls the note a long message asks about, though the text around it names many others", async () => {
+		const topics = ["revenue", "region", "forecast", "headcount", "marketing", "pricing", "churn", "pipeline"];
+		for (const topic of topics)
+			await writeNote("rambler", {
+				name: topic,
+				description: `${topic} report`,
+				body: `The ${topic} numbers for the quarter`,
+			});
+		await writeNote("rambler", { name: "vet", description: "the cat's vet", body: "Elm Street clinic" });
+		const mail = `Forwarding the summary: ${topics.map((topic) => `${topic} report, ${topic} numbers for the quarter`).join("; ")}.`;
+		expect((await recallFor("rambler", `${mail}\nAnyway, where is the vet?`))[0]).toBe("vet");
 	});
 
 	it("keeps the outside mark on a piece cut from a stranger's message", async () => {

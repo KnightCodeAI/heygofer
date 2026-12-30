@@ -11,7 +11,7 @@ export interface OwnerCardsContext {
 	database: Database;
 	accountId: string;
 	botId: string;
-	waiting(title: string, typed: boolean, choices?: readonly string[]): Promise<void>;
+	waiting(entryId: string, title: string, typed: boolean, choices?: readonly string[]): Promise<void>;
 	takeoverRequested(): Promise<void>;
 	beforeTakeover?(): Promise<{ refused?: string; site?: string; check?: boolean }>;
 	watchCheck?(entryId: string, site: string): void;
@@ -41,7 +41,7 @@ export function ownerCardTools(context: OwnerCardsContext): ToolRegistration[] {
 						choices: one.choices.slice(0, 6).map((choice) => choice.slice(0, 80)),
 					}));
 				const question = [args.question, ...more.map((one) => one.question)].join(" / ").slice(0, 300);
-				await cardWithItem(
+				const entryId = await cardWithItem(
 					context,
 					{
 						type: "question",
@@ -55,6 +55,7 @@ export function ownerCardTools(context: OwnerCardsContext): ToolRegistration[] {
 					question.slice(0, 200),
 				);
 				await context.waiting(
+					entryId,
 					question,
 					true,
 					more.length ? [] : args.choices.slice(0, 6).map((choice) => choice.slice(0, 80)),
@@ -85,7 +86,7 @@ export function ownerCardTools(context: OwnerCardsContext): ToolRegistration[] {
 				);
 				if (look.check && look.site) context.watchCheck?.(entryId, look.site);
 				await context.takeoverRequested();
-				await context.waiting(title, false);
+				await context.waiting(entryId, title, false);
 				return asked;
 			},
 		}) as ToolRegistration,

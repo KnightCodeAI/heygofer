@@ -2,7 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { jobQueueTemplateVariant, migrateJobQueue, openJobAdder, startWorker } from "@heygofer/adapters/providers/jobs/graphile";
 import { RUNTIME_ROLE, scopedDatabase } from "@heygofer/db";
-import { recordAction, type WriteAdapter } from "@heygofer/core/actions";
+import { markApproved, recordAction, type WriteAdapter } from "@heygofer/core/actions";
 import { type ChannelSender, type ChannelSenders, setLink as linkChat, unlink } from "@heygofer/core/channels";
 import { hostEntries } from "@heygofer/core/threads";
 import type { JobPayloads } from "@heygofer/ports";
@@ -206,6 +206,87 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			await runner.stop();
 			await adder.close();
 			await pool.end();
+		}
+	}, 60_000);
+
+	it("queues the next backup delivery before it sends, so a send that never ends is still found", async () => {
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-hangs', 'acct-hangs', 0)");
+		await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('bot-hangs', 'acct-hangs', 'Bot', '', 0)");
+		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
+		const adder = await openJobAdder(database.runtimeUrl);
+		const sending = Promise.withResolvers<{ ok: true }>();
+		let sends = 0;
+		const hangs: WriteAdapter = { id: "test.hangs", kind: "neither", send: () => (sends++, sending.promise) };
+		const actions = { pool, database: scopedDatabase(pool), models: {}, kek: undefined as never, jobs: adder, adapters: new Map([["test.hangs", hangs]]) };
+		const runner = await startWorker({ connectionString: database.runtimeUrl, handlers: jobHandlers({ ran: () => undefined }, { wake: async () => ({ where: "elsewhere" }) }, actions) });
+		try {
+			const { id } = await actions.database.account("acct-hangs", async (sql) => {
+				const action = await recordAction(sql, "acct-hangs", "bot-hangs", { tool: "test.hangs", title: "post", target: "x", args: {} });
+				await markApproved(sql, action.id);
+				return action;
+			});
+			const jobKey = `action-delivery:bot-hangs:${id}`;
+			const waiting = async () => (await owner.query("SELECT count(*)::int AS n FROM graphile_worker._private_jobs WHERE key = $1 AND locked_at IS NULL AND run_at > now()", [jobKey])).rows[0].n;
+			await adder.add("action-delivery", { botId: "bot-hangs", accountId: "acct-hangs", actionId: id }, { jobKey });
+			await expect.poll(() => sends, { timeout: 15_000 }).toBe(1);
+			expect(await waiting()).toBe(1);
+			sending.resolve({ ok: true });
+			await expect.poll(waiting, { timeout: 15_000 }).toBe(0);
+			expect(sends).toBe(1);
+		} finally {
+			sending.resolve({ ok: true });
+			await runner.stop();
+			await adder.close();
+			await pool.end();
+			await owner.end();
+		}
+	}, 60_000);
+
+	it("counts a delivery that throws and leaves its retry to the next run, waiting longer each time, and after a day gives it up and tells the bot", async () => {
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-throws', 'acct-throws', 0)");
+		await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('bot-throws', 'acct-throws', 'Bot', '', 0)");
+		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
+		const adder = await openJobAdder(database.runtimeUrl);
+		const adapters = { get: () => { throw new Error("the connection was lost"); } };
+		const actions = { pool, database: scopedDatabase(pool), models: {}, kek: undefined as never, jobs: adder, adapters: adapters as never, wakeBot: () => undefined };
+		const runner = await startWorker({ connectionString: database.runtimeUrl, handlers: jobHandlers({ ran: () => undefined }, { wake: async () => ({ where: "elsewhere" }) }, actions) });
+		try {
+			const { id: actionId } = await actions.database.account("acct-throws", async (sql) => {
+				const action = await recordAction(sql, "acct-throws", "bot-throws", { tool: "test.throws", title: "post", target: "x", args: {} });
+				await markApproved(sql, action.id);
+				return action;
+			});
+			const jobKey = `action-delivery:bot-throws:${actionId}`;
+			const job = { botId: "bot-throws", accountId: "acct-throws", actionId };
+			const jobs = async () => (await owner.query("SELECT key, attempts, payload->'failures' AS failures, round(extract(epoch FROM run_at - now()) / 60)::int AS minutes FROM graphile_worker._private_jobs WHERE payload->>'actionId' = $1", [actionId])).rows;
+			await adder.add("action-delivery", job, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 1, minutes: 2 }]);
+			await adder.add("action-delivery", { ...job, failures: 7 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 8, minutes: 240 }]);
+			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
+			expect((await owner.query("SELECT state, error FROM actions WHERE id = $1", [actionId])).rows).toEqual([
+				{ state: "failed", error: "No attempt to send it worked for a day: the connection was lost" },
+			]);
+			const told = async () => (await owner.query("SELECT id FROM bot_inputs WHERE bot_id = 'bot-throws'")).rows.map((row) => row.id);
+			expect(await told()).toEqual([`action-failed:${actionId}`]);
+			await owner.query("UPDATE actions SET state = 'unknown', sending_until = $2 WHERE id = $1", [actionId, Date.now() + 60_000]);
+			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: null, minutes: 2 }]);
+			expect(await told()).toHaveLength(1);
+			await owner.query("UPDATE actions SET sending_until = 0 WHERE id = $1", [actionId]);
+			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
+			expect(await told()).toContain(`action-unknown:${actionId}`);
+		} finally {
+			await runner.stop();
+			await adder.close();
+			await pool.end();
+			await owner.end();
 		}
 	}, 60_000);
 

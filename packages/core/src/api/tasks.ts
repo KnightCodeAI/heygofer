@@ -1,4 +1,4 @@
-import type { ApiTask } from "@heygofer/protocol";
+import { type ApiTask, storedText } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { randomToken } from "../auth/util.ts";
 import type { ChannelOutbound } from "../channels/contract.ts";
@@ -86,7 +86,7 @@ export async function listApiTasks(sql: Sql, options: { keyId?: string; limit?: 
 
 export async function apiTaskHeard(sql: Sql, id: string, message: ChannelOutbound, now = Date.now()): Promise<boolean> {
 	const purpose = message.purpose ?? "reply";
-	const text = message.text;
+	const text = storedText(message.text);
 	const finished = "status NOT IN ('done', 'failed')";
 	const result =
 		purpose === "progress"

@@ -23,11 +23,25 @@ write is an error and changes nothing. The tokens are then revoked at the addres
 beside the rest of the disconnect, so a later step that fails does not leave the tokens alive. A server that publishes
 no address, does not answer in 8 seconds, or answers with anything but success may still list HeyGofer as allowed, so
 the reply carries `stillAllowed` and the screen says where to end it. An OAuth error counts whatever the status, except
-that the token is not valid any more. It is not retried: that would keep tokens the owner asked to be rid of.
+that the token is not valid any more. It is not retried: that would keep tokens the owner asked to be rid of. It is
+also logged, with the service's host: when a later step of Disconnect fails, the reply does not carry it, and a second
+Disconnect finds no sign-in to end. Setting another client id for a server ends its sign-in too, and that is only in the
+log.
 
-Deleting the account ends every stored sign-in the same way, all services at once. One that may still list HeyGofer as
-allowed is only logged: nobody is signed in any more who could be told, and a retry would need the tokens. Only a failed
-read or write stops the deletion, and its next pass takes the sign-ins that are left.
+Deleting the account ends every stored sign-in the same way, all services at once. The tokens are sent before anything
+else is written, so a later step that fails neither stops that nor hides its answer. A service that may still list
+HeyGofer as allowed is only logged, with its host: the page signs out as soon as the deletion is accepted, the deletion
+may go on longer than its request, and a retry would need the tokens. The help page says where to end what is left. Only
+a failed read or write stops the deletion, and its next pass takes the sign-ins that are left.
+
+A sign-in that finishes while the account is being deleted looks at the account again once its tokens are stored. When
+the account is closed, it ends that sign-in itself, because the deletion may have passed that step already. It ends the
+tokens stored before the sign-in too: a service may hand out the same token again, and removing the stored sign-in here
+hides it from the deletion. Two sign-ins are the same only when the access token and the refresh token both match,
+because a service may keep one and change the other. New tokens that cannot be stored are revoked at once, also when the
+database fails before they are written. Only tokens the code exchange itself brought count as new; a renewal may have
+stored others meanwhile, and those stay in use. New tokens that share one with the stored sign-in are left alone:
+revoking the shared one would end the sign-in that still works.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

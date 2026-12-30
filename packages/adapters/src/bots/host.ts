@@ -5,7 +5,7 @@ import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts
 import type { InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, viewExtras } from "./actions.ts";
-import { resumeAlongside, startAlongside, stopAlongside } from "./alongside.ts";
+import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
 import { returnFromComputer } from "./computer-model.ts";
@@ -21,12 +21,13 @@ import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObse
 import {
 	rearmBot,
 	routineInputAdmitted,
+	routinesCalledOff,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
+import { placedRunInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -128,6 +129,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		},
 		inputHooks: {
 			waits: (bot, input) => routineWaits(database, bot, input),
+			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
@@ -148,9 +150,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				}
 				await offerFleet(actions, bot, input);
 				await recallBeforeInput(memoryConfig, bot, input);
-				await inputLimits(database, bot, input);
 			},
-			beforeRetry: (bot, input) => retryLimits(database, bot, input),
 			observe: async (bot, input) => {
 				if (!observers.has(bot.botId)) await extensionsOf(bot.botId, bot.accountId);
 				await startObserverCheck(nudges, bot, input, observers.get(bot.botId)!);
@@ -159,6 +159,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				const extensions = opening.get(bot.botId)?.extensions ?? (await extensionsOf(bot.botId, bot.accountId));
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
+			callingOff: routinesCalledOff,
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);
@@ -385,7 +386,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			);
 			const channels = config.channels;
 			let goingOn = false;
-			let byRoutine = false;
+			let routine: Awaited<ReturnType<typeof routineOutcome>>;
 			const next = (delivering.get(botId) ?? Promise.resolve())
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
@@ -402,11 +403,13 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					return continued;
 				})
 				.then(async (continued) => {
-					if (continued) return { continued };
-					const routineId = await routineOutcome(routines, bot);
-					byRoutine = routineId !== undefined;
-					if (routineId || bySomeBot) return { routineId };
-					const more = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
+					if (continued) {
+						goingOn = true;
+						return;
+					}
+					routine = await routineOutcome(routines, bot);
+					if (routine || bySomeBot) return;
+					goingOn = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
 						reply,
 						steps,
 						stopReason,
@@ -414,23 +417,23 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						console.error(`bot ${botId}: finish check`, error);
 						return false;
 					});
-					goingOn = more;
-					return { continued: more };
 				})
-				.then(async ({ routineId }: { routineId?: string; continued?: boolean } = {}) => {
-					if (!routineId || !reply) return;
+				.then(async () => {
+					if (!routine?.report) return;
+					const { routineId, report } = routine;
 					const pages = await database.account(accountId, (sql) =>
-						refreshRoutineWidgets(sql, accountId, `${botId}/${routineId}`, reply),
+						refreshRoutineWidgets(sql, accountId, `${botId}/${routineId}`, report),
 					);
 					for (const page of pages)
 						await appendAccountEvent(pool, accountId, { kind: "page", pageId: page.id, version: page.version });
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
-				.then(() =>
-					reply && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", reply, byRoutine ? "routines" : "replies")
-						: undefined,
-				)
+				.then(() => {
+					const said = routine ? routine.report : reply;
+					return said && !bySomeBot && !goingOn
+						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
+						: undefined;
+				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))
 				.then(() => returnResults(messages, bot))
 				.catch((error: unknown) => console.error(`bot ${botId}: bot results`, error))

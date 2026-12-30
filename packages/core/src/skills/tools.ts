@@ -1,4 +1,4 @@
-import { isReminder, type Skill } from "@heygofer/protocol";
+import { asStored, isReminder, type Skill } from "@heygofer/protocol";
 import type { ExecutionEnv } from "@knightcode/durable/env";
 import type { Database } from "@heygofer/ports";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
@@ -271,7 +271,8 @@ export function skillTools(context: AbilitiesContext): {
 				files: opt(arr(obj({ path: str({ description: "relative, e.g. scripts/export.py" }), content: str() }))),
 				remove: opt(arr(str())),
 			}),
-			execute: async (args) => {
+			execute: async (given) => {
+				const args = asStored(given);
 				const outside = await context.outside();
 				const name = args.name.trim().normalize("NFC").slice(0, 80);
 				if (!name) return text("A skill needs a name.", true);

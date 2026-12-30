@@ -1,5 +1,5 @@
 import type { Database, MailSender, OutgoingMail, Sql } from "@heygofer/ports";
-import { storedText } from "@heygofer/protocol";
+import { storedText, jsonbText } from "@heygofer/protocol";
 import { SettingsStore } from "../bots/settings.ts";
 import { htmlToText } from "../web/html-text.ts";
 import { accountAddress, namedAddress, taggedAddress } from "./mail-addresses.ts";
@@ -222,7 +222,7 @@ export async function recordReturnedMail(sql: Sql, accountId: string, raw: strin
 		return;
 	const { rowCount } = await sql.query(
 		"UPDATE mail_routes SET sent = false WHERE account_id = $1 AND sent AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb))",
-		[accountId, JSON.stringify(named)],
+		[accountId, jsonbText(named)],
 	);
 	if (rowCount) await recordBounce(sql, accountId);
 }
@@ -424,7 +424,7 @@ export async function mailConversationBot(
 	if (references.length) {
 		const { rows } = await sql.query<{ bot_id: string }>(
 			"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY created_at DESC LIMIT 1",
-			[accountId, JSON.stringify(references)],
+			[accountId, jsonbText(references)],
 		);
 		if (rows[0]) return rows[0].bot_id;
 	}

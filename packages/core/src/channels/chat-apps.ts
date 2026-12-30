@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { markOnboarding } from "../account/account.ts";
 import { sha256 } from "../auth/util.ts";
@@ -118,7 +119,7 @@ export async function saveChatAddress(
 	await database.system("chat app: address", (sql) =>
 		sql.query(
 			"INSERT INTO chat_addresses (channel, external_chat, address, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (channel, external_chat) DO UPDATE SET address = excluded.address, updated_at = excluded.updated_at",
-			[channel, externalChat, JSON.stringify(address), Date.now()],
+			[channel, externalChat, jsonbText(address), Date.now()],
 		),
 	);
 }
