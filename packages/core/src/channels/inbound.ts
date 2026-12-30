@@ -14,7 +14,6 @@ import {
 	mailHeaders,
 	mailConversationBot,
 	mailText,
-	moveMailRoute,
 	recordCorrespondent,
 	recordMailRoute,
 	recordReturnedMail,
@@ -185,9 +184,9 @@ export async function receiveMail(
 					accountId,
 					async (sql) =>
 						(
-							await sql.query<{ bot_id: string; correspondent: string; sent: boolean }>(
-								"SELECT bot_id, correspondent, sent FROM mail_routes WHERE message_id = $1",
-								[messageId],
+							await sql.query<{ bot_id: string; settled: boolean }>(
+								"SELECT bot_id, settled FROM mail_routes WHERE account_id = $1 AND message_id = $2",
+								[accountId, messageId],
 							)
 						).rows[0],
 				)
@@ -217,9 +216,7 @@ export async function receiveMail(
 			await routing.toBot(...heardBy(reached, kept), { outside: true });
 		return true;
 	}
-	const pickAgain =
-		kept !== undefined || (known && routedBefore && !routedBefore.sent && routedBefore.correspondent !== from);
-	const earlier = pickAgain ? owner.botId : reached;
+	const earlier = known && routedBefore?.settled === false ? undefined : reached;
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
@@ -247,7 +244,7 @@ export async function receiveMail(
 	const bot = { accountId, botId };
 	if (routed && messageId)
 		await database.account(accountId, (sql) =>
-			(pickAgain ? moveMailRoute : recordMailRoute)(sql, { messageId, accountId, botId, correspondent: from }),
+			recordMailRoute(sql, { messageId, accountId, botId, correspondent: from, settled: known }),
 		);
 	const byRoutine = routing.mailRoutines ? (await routing.mailRoutines(bot.botId, mail)) > 0 : false;
 	if (byRoutine)

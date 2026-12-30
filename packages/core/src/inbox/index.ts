@@ -1,5 +1,5 @@
 export { AWAY_MS, type AwayEvents, catchUp, type CatchUpSummary } from "./catch-up.ts";
-export { botWaitingCount, botWaits, Inbox, type InboxInput } from "./inbox.ts";
+export { botWaitingCount, botWaits, Inbox, type InboxInput, lastDayEverywhere } from "./inbox.ts";
 export {
 	ACTIVE_MS,
 	activeUntil,

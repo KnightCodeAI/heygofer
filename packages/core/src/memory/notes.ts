@@ -1,7 +1,7 @@
 import type { Note, NoteLetGo } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { SettingsStore } from "../bots/settings.ts";
-import { Inbox } from "../inbox/inbox.ts";
+import { Inbox, lastDayEverywhere } from "../inbox/inbox.ts";
 import { redactSecrets } from "./redact.ts";
 import { askedTerms, noteMatcher } from "./words.ts";
 
@@ -12,10 +12,6 @@ export const LET_GO_KEPT_MS = 30 * 86_400_000;
 export function noteEndDate(value: string | undefined): string | undefined {
 	const day = value?.trim();
 	return day && /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) ? day : undefined;
-}
-
-export function lastDayEverywhere(now = Date.now()): string {
-	return new Date(now - 12 * 3_600_000).toISOString().slice(0, 10);
 }
 
 const VISIBLE = "NOT pending AND archived_at IS NULL AND (ends_on IS NULL OR ends_on >= $today)";
@@ -158,7 +154,6 @@ export class NotesStore {
 			],
 		);
 		if (pending) await this.#waiting(name, oneLine(redactSecrets(note.description)));
-		else await new Inbox(this.#sql, this.#accountId).resolveEntry(pendingNoteEntry(this.#botId, name));
 		return toNote(stored.rows[0]!);
 	}
 
@@ -210,14 +205,8 @@ export class NotesStore {
 			"UPDATE notes SET archived_at = $3, archived_reason = $4 WHERE bot_id = $1 AND name = $2 AND archived_at IS NULL RETURNING pending",
 			[this.#botId, name, at, reason],
 		);
-		await this.#reviewed(rows.map((row) => ({ ...row, name })));
+		if (rows[0]?.pending) await new Inbox(this.#sql, this.#accountId).resolveEntry(pendingNoteEntry(this.#botId, name));
 		return rows.length > 0;
-	}
-
-	async #reviewed(gone: readonly { name: string; pending: boolean }[]): Promise<void> {
-		for (const note of gone)
-			if (note.pending)
-				await new Inbox(this.#sql, this.#accountId).resolveEntry(pendingNoteEntry(this.#botId, note.name));
 	}
 
 	async lock(): Promise<void> {
@@ -255,20 +244,18 @@ export class NotesStore {
 	}
 
 	async letGoEnded(now = Date.now()): Promise<string[]> {
-		const { rows } = await this.#sql.query<{ name: string; pending: boolean }>(
-			"UPDATE notes SET archived_at = $2, archived_reason = 'ended' WHERE bot_id = $1 AND archived_at IS NULL AND ends_on < $3 RETURNING name, pending",
+		const { rows } = await this.#sql.query<{ name: string }>(
+			"UPDATE notes SET archived_at = $2, archived_reason = 'ended' WHERE bot_id = $1 AND archived_at IS NULL AND ends_on < $3 RETURNING name",
 			[this.#botId, now, lastDayEverywhere(now)],
 		);
-		await this.#reviewed(rows);
 		return rows.map((row) => row.name);
 	}
 
 	async purgeLetGo(now = Date.now()): Promise<number> {
-		const { rows } = await this.#sql.query<{ name: string; pending: boolean }>(
-			"DELETE FROM notes WHERE bot_id = $1 AND archived_at < $2 RETURNING name, pending",
+		const { rows } = await this.#sql.query<{ name: string }>(
+			"DELETE FROM notes WHERE bot_id = $1 AND archived_at < $2 RETURNING name",
 			[this.#botId, now - LET_GO_KEPT_MS],
 		);
-		await this.#reviewed(rows);
 		for (const row of rows)
 			await this.#sql.query("DELETE FROM note_vectors WHERE bot_id = $1 AND name = $2", [this.#botId, row.name]);
 		return rows.length;
@@ -296,7 +283,7 @@ export class NotesStore {
 			[this.#botId, name],
 		);
 		await this.#sql.query("DELETE FROM note_vectors WHERE bot_id = $1 AND name = $2", [this.#botId, name]);
-		await this.#reviewed(rows.map((row) => ({ ...row, name })));
+		if (rows[0]?.pending) await new Inbox(this.#sql, this.#accountId).resolveEntry(pendingNoteEntry(this.#botId, name));
 		return rows[0] && { wasPending: rows[0].pending };
 	}
 

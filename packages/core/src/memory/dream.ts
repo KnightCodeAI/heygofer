@@ -9,7 +9,10 @@ export async function countRun(sql: Sql, accountId: string, botId: string): Prom
 	);
 }
 
-type Plan = { delete: string[]; merge: { name: string; description: string; body: string; from: string[] }[] };
+type Plan = {
+	delete: { name: string; newer: string }[];
+	merge: { name: string; description: string; body: string; from: string[] }[];
+};
 
 const texts = (value: unknown): string[] =>
 	Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -32,7 +35,11 @@ function parsePlan(reply: string): Plan {
 		const description = typeof merge.description === "string" ? merge.description : name;
 		plan.merge.push({ name, description, body: merge.body, from: texts(merge.from) });
 	}
-	return { ...plan, delete: texts(given.delete) };
+	for (const item of Array.isArray(given.delete) ? (given.delete as unknown[]) : []) {
+		const { name, newer } = (item ?? {}) as Record<string, unknown>;
+		if (typeof name === "string" && typeof newer === "string") plan.delete.push({ name, newer });
+	}
+	return plan;
 }
 
 export async function dream(
@@ -77,7 +84,8 @@ export async function dream(
 			await bot.helper(
 				"You tidy a bot's notes. Merge notes that say the same thing, and delete notes a newer note contradicts. Keep " +
 					"everything else. A note that is only for one website says nothing about another website, so neither merge nor " +
-					'delete it because of a note for another one. Reply with JSON: {"delete": [names], "merge": [{"name", "description", "body", "from": [names]}]}.',
+					"delete it because of a note for another one. For each note to delete, name the newer note that contradicts it. " +
+					'Reply with JSON: {"delete": [{"name", "newer"}], "merge": [{"name", "description", "body", "from": [names]}]}.',
 				notes
 					.map(
 						(note) =>
@@ -109,11 +117,14 @@ export async function dream(
 				);
 				merged.push(merge.name);
 			}
-			for (const name of plan.delete)
-				if (unchanged && (await asRead(name))) {
-					await store.letGo(name, "contradicted", now);
-					deleted.push(name);
-				}
+			const shown = new Map(notes.map((note) => [note.name, note]));
+			for (const { name, newer } of plan.delete) {
+				const [old, by] = [shown.get(name), shown.get(newer)];
+				if (!unchanged || !old || !by || by.updatedAt <= old.updatedAt || !(await asRead(name))) continue;
+				if (old.site && by.site && old.site !== by.site) continue;
+				await store.letGo(name, "contradicted", now);
+				deleted.push(name);
+			}
 		});
 	}
 	await inBot(async (store, sql) => {

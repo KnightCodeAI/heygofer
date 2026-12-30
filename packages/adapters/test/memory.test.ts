@@ -21,6 +21,7 @@ import {
 } from "@heygofer/core/memory";
 import { TEXTING_NOTE } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
+import { Inbox } from "@heygofer/core/inbox";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import type { Database, Sql } from "@heygofer/ports";
 import {
@@ -190,7 +191,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 
 	it("consolidates once enough has changed: dates, duplicates, contradictions", async () => {
 		const now = Date.UTC(2026, 10, 2, 12);
-		const helper = async () => '{"delete": ["db-old"], "merge": []}';
+		const helper = async () => '{"delete": [{"name": "db-old", "newer": "db"}], "merge": []}';
 		await writeNote("dreamer", { name: "trip", description: "trip date", body: "Flying out tomorrow" }, now - 10 * DAY);
 		await writeNote(
 			"dreamer",
@@ -223,22 +224,23 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		const now = Date.now();
 		const bodies = async () =>
 			Object.fromEntries((await inBot("tidier", (notes) => notes.active(now))).map((note) => [note.name, note.body]));
-		for (const [name, body] of Object.entries({
+		const written = Object.entries({
 			gate: "Flight leaves from gate 4",
 			"gate-2": "The gate is 4",
 			gym: "Gym on Mondays",
 			"gym-2": "Goes to the gym on Mondays",
 			tea: "Likes green tea",
 			"tea-2": "Green tea, please",
-			drinks: "Allergic to milk",
 			car: "Drives a Polo",
 			shop: "Pays by card",
 			"shop-2": "Card at checkout",
-		}))
+			drinks: "Allergic to milk",
+		});
+		for (const [index, [name, body]] of written.entries())
 			await writeNote(
 				"tidier",
 				{ name, description: name, body, ...(name.startsWith("shop") ? { site: "shop.example" } : {}) },
-				now - 5 * DAY,
+				now - 5 * DAY + index,
 			);
 		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "tidier"));
 		const ran = await dream(
@@ -258,7 +260,11 @@ describe.skipIf(!testServerUrl)("memory", () => {
 							{ name: "tea", description: 3, body: ["Green tea"], from: "tea" },
 							{ name: "paying", description: "paying", body: "Pays by card", from: ["shop", "shop-2"] },
 						],
-						delete: ["car", "paying", "drinks"],
+						delete: [
+							{ name: "car", newer: "drinks" },
+							{ name: "paying", newer: "drinks" },
+							{ name: "tea", newer: "drinks" },
+						],
 					});
 				},
 			},
@@ -300,11 +306,12 @@ describe.skipIf(!testServerUrl)("memory", () => {
 
 	it("deletes nothing when a note was added while the model was thinking, and keeps the one site a merge knows", async () => {
 		const now = Date.now();
-		for (const [name, site] of [["office"], ["move"], ["shop", "shop.example"], ["checkout"]] as const)
+		const written = [["office"], ["move"], ["shop", "shop.example"], ["checkout"]] as const;
+		for (const [index, [name, site]] of written.entries())
 			await writeNote(
 				"adder",
 				{ name, description: name, body: `About ${name}`, ...(site ? { site } : {}) },
-				now - DAY,
+				now - DAY + index,
 			);
 		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "adder"));
 		const ran = await dream(
@@ -315,7 +322,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 				helper: async () => {
 					await writeNote("adder", { name: "stays", description: "stays", body: "The move fell through" }, now);
 					return JSON.stringify({
-						delete: ["office"],
+						delete: [{ name: "office", newer: "move" }],
 						merge: [{ name: "tip", description: "tip", body: "Under the cart", from: ["checkout", "shop"] }],
 					});
 				},
@@ -348,12 +355,17 @@ describe.skipIf(!testServerUrl)("memory", () => {
 					read = notes;
 					return JSON.stringify({
 						merge: [{ name: "hub", description: "hub", body: passkey, from: ["hub", "lab"] }],
+						delete: [
+							{ name: "hub", newer: "lab" },
+							{ name: "other", newer: "passkeys" },
+							{ name: "passkeys", newer: "other" },
+						],
 					});
 				},
 			},
 			{ minHours: 1, minRuns: 1, now },
 		);
-		expect(ran).toEqual({ ran: true, deleted: ["lab-old"], merged: [] });
+		expect(ran).toEqual({ ran: true, deleted: ["lab-old", "passkeys"], merged: [] });
 		expect(read.match(/^## .*/gm)?.map((line) => line.replace(/ \(\d{4}-\d\d-\d\d\)/, ""))).toEqual([
 			"## other: other",
 			"## passkeys: passkeys",
@@ -365,36 +377,25 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		expect([await shown("hub.example"), await shown("lab.example")]).toEqual([["hub"], ["lab"]]);
 	});
 
-	it("closes the review of a waiting note when its last day passes, it is deleted for good or the owner's own words replace it, and opens it again when it is brought back", async () => {
+	it("closes the review of a waiting note once it ends, is let go or is replaced, without a tidy-up, and opens it again when it is brought back", async () => {
 		const now = Date.now();
-		const open = async (name: string) =>
-			(
-				await db.account(ACCOUNT, (sql) =>
-					sql.query("SELECT 1 FROM inbox_items WHERE entry_id = $1 AND NOT done", [`note:reviewed:${name}`]),
-				)
-			).rows.length;
-		const waiting = { outside: true, endsOn: new Date(now - 3 * DAY).toISOString().slice(0, 10) };
-		await writeNote(
-			"reviewed",
-			{ name: "fair", description: "fair", body: "The fair is on", ...waiting },
-			now - 9 * DAY,
-		);
-		expect(await open("fair")).toBe(1);
-		expect(await inBot("reviewed", (notes) => notes.letGoEnded(now))).toEqual(["fair"]);
-		expect(await open("fair")).toBe(0);
-		expect(await inBot("reviewed", (notes) => notes.bringBack("fair", now))).toMatchObject({ pending: true });
-		expect(await open("fair")).toBe(1);
-		await db.account(ACCOUNT, (sql) =>
-			sql.query("UPDATE notes SET archived_at = $1, archived_reason = 'ended' WHERE bot_id = 'reviewed'", [
-				now - 31 * DAY,
-			]),
-		);
-		expect(await inBot("reviewed", (notes) => notes.purgeLetGo(now))).toBe(1);
-		expect(await open("fair")).toBe(0);
-		await writeNote("reviewed", { name: "gate", description: "gate", body: "Gate 4", outside: true }, now);
-		expect(await open("gate")).toBe(1);
-		await writeNote("reviewed", { name: "gate", description: "gate", body: "Gate 9, says the owner" }, now);
-		expect(await open("gate")).toBe(0);
+		const reviews = () =>
+			db.account(ACCOUNT, async (sql) =>
+				(await new Inbox(sql, ACCOUNT).list()).flatMap((item) => (item.botId === "reviewed" ? [item.entryId] : [])),
+			);
+		const save = (name: string, body: string, more: { outside?: boolean; endsOn?: string } = { outside: true }) =>
+			writeNote("reviewed", { name, description: name, body, ...more }, now);
+		const day = (days: number) => new Date(now + days * DAY).toISOString().slice(0, 10);
+		await save("fair", "The fair is on", { outside: true, endsOn: day(-3) });
+		await save("market", "The market is on", { outside: true, endsOn: day(3) });
+		for (const name of ["gate", "seat", "gone"]) await save(name, `About ${name}`);
+		await save("gate", "Gate 9, says the owner", {});
+		await inBot("reviewed", (notes) => notes.letGo("seat", "forgotten", now));
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM notes WHERE bot_id = 'reviewed' AND name = 'gone'"));
+		expect(await reviews()).toEqual(["note:reviewed:market"]);
+		for (const name of ["fair", "seat"])
+			expect(await inBot("reviewed", (notes) => notes.bringBack(name, now))).toMatchObject({ pending: true });
+		expect((await reviews()).sort()).toEqual(["note:reviewed:fair", "note:reviewed:market", "note:reviewed:seat"]);
 	});
 
 	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {
