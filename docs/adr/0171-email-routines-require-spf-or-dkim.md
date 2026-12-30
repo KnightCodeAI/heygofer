@@ -22,12 +22,12 @@ The raw mail comes from the email-ingress forwarder, so the field is read here. 
 whatever the sender wrote, so only the first one is read, and only when it is named `mx.cloudflare.net`. Cloudflare also
 copies words of the sender into it, such as the name their server gave itself. So a field proves nothing when it has a
 second DMARC result, a second SPF result for the envelope sender, a DMARC result after an SPF one, a property named
-twice, a `;` or a `header.d=` inside quotes or a comment, quotes that are not a whole value, a comment stuck to a word,
-or a word that does not parse. Quotes and comments are read from left to right, so a bracket inside quotes inside a
-comment ends the comment. A field like that proves nothing, and a From like that has no sender. A mail with two From
-fields, or two addresses in one, has no sender either. Neither has a mail whose From is longer than 8,192 characters,
-and so long a result field proves nothing. A mail whose head mixes line ends proves nothing, because two readers can
-split it differently.
+twice, a `;` or a word such as `header.s=` inside quotes or a comment, quotes that are not a whole value, a comment
+stuck to a word, or a word that does not parse. Quotes and comments are read from left to right, so a bracket inside
+quotes inside a comment ends the comment. A field like that proves nothing, and a From like that has no sender. A mail
+with two From fields, or two addresses in one, has no sender either. Neither has a mail whose From is longer than 8,192
+characters, and so long a result field proves nothing. A mail whose head mixes line ends proves nothing, because two
+readers can split it differently.
 
 The signing domain is copied from the sender's signature too, and a name in DNS may hold a space. Example: a signature
 of `acme.test header.x=b.attacker.test`, whose key the attacker publishes, reads as one of `acme.test`. So a signature

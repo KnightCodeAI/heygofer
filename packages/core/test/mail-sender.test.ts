@@ -121,6 +121,10 @@ describe("whether a mail is really from its sender", () => {
 		"dkim=pass header.d=acme.test\u0085policy.a=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
 		"dkim=pass header.d=acme.test policy.a=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
 		"dkim=pass header.d=acme.test header.i=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test (x.attacker.test header.s=k1) header.b=QHc4nkAf; dmarc=none header.from=acme.test",
+		'dkim=pass header.d=acme.test header.s="x.attacker.test header.s=k1" header.b=QHc4nkAf; dmarc=none header.from=acme.test',
+		"dkim=pass header.d=acme.test (x.attacker.test header.b=QHc4nkAf) header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test header.i=x@attacker.test@acme.test header.s=k1; dmarc=none header.from=acme.test",
 		'dkim=pass header.d="x"acme.test; dmarc=none header.from=acme.test',
 	])("does not count %j", (result) => {
 		expect(genuine([`${FIELD} ${result}`])).toBe(false);

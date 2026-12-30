@@ -27,7 +27,7 @@ const oddLineEnd = (raw: string): boolean => {
 const standsAlone = ({ 0: aside, index, input }: RegExpExecArray): boolean => {
 	const [before = "", after = ";"] = [input[index - 1], input[index + aside.length]];
 	const placed = aside.startsWith('"') ? before === "=" : /\s/.test(before);
-	return placed && /[\s;]/.test(after) && !/;|\sheader\.d=/i.test(aside);
+	return placed && /[\s;]/.test(after) && !/;|\s[a-z]+\.[a-z0-9_-]+=/i.test(aside);
 };
 
 function receiverChecks(field: string): Check[] {
@@ -53,6 +53,7 @@ const SIGNATURE_WORD = /^header\.(?:[dis]=.*|a=[a-z0-9-]+|b=[a-z0-9+/=]*)$/;
 const signedBy = (domain: string, of: Map<string, string>): boolean =>
 	of.get("header.d") === domain &&
 	`.${(of.get("header.i") ?? domain).split("@").at(-1)}`.endsWith(`.${domain}`) &&
+	!/@.*@/.test(of.get("header.i") ?? "") &&
 	[...of].every((property) => SIGNATURE_WORD.test(property.join("=")));
 
 const ADDRESS = String.raw`([^\s<>,:;@]+@[a-z0-9.-]+)`;
