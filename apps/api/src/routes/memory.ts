@@ -67,6 +67,7 @@ export const MEMORY_HANDLERS: Handlers = {
 	},
 	shareNotes: async (deps, principal, { botId, names }) =>
 		inBot(deps, principal, botId, async (notes, _work, sql) => {
+			await notes.lock();
 			const all = (await clientNotes(notes)).filter((note) => names.includes(note.name) && !note.letGo);
 			const keep = all.filter((note) => note.outside || /password|salary|address|phone|health/i.test(note.body));
 			const move = all.filter((note) => !keep.includes(note));

@@ -15,6 +15,7 @@ export const ACCOUNT_TABLES = [
 	"api_keys",
 	"routine_feeds",
 	"channel_replies",
+	"chat_messages_heard",
 	"channel_links",
 	"link_codes",
 	"slack_teams",
