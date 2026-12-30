@@ -1,7 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { IntegrationProvider, IntegrationTool } from "@heygofer/ports";
 import type { ActionIntent } from "../actions/actions.ts";
-import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
+import { gateMessage, type GateResult, gateResult, readFailure, writeFailure } from "../actions/action-tools.ts";
 import { OutcomeUnknown } from "../actions/actions.ts";
 import type { AccountConnectors } from "./account.ts";
 import {
@@ -31,6 +31,7 @@ interface ToolDeps extends AppToolContext {
 	): Promise<GateResult>;
 	takeResult(actionId: string): string | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
+	writeDone?(write: { tool: string; what: string }, failure?: string): Promise<void>;
 }
 
 const definitionsCache = new WeakMap<
@@ -80,9 +81,10 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 				accountParameter && !parameters.properties?.[ACCOUNT_ARG]
 					? { ...parameters, properties: { ...parameters.properties, [ACCOUNT_ARG]: accountParameter } }
 					: parameters;
-			const readDone = async (failure?: string) => {
-				if (definition.tags.includes("readOnlyHint")) await deps.readDone?.(app.name, failure);
-			};
+			const isReading = definition.tags.includes("readOnlyHint");
+			const write = { tool: `${app.id}.${definition.slug}`, what: `${app.name}, ${definition.name}` };
+			const done = (failure?: string) =>
+				isReading ? deps.readDone?.(app.name, failure) : deps.writeDone?.(write, failure);
 			tools.push(
 				defineTool({
 					name: definition.slug,
@@ -120,11 +122,11 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await readDone(readFailure(result.state, response));
+							await done((isReading ? readFailure : writeFailure)(result.state, response));
 							return response === undefined ? text(gateMessage(result).text, true) : text(response);
 						} catch (error) {
 							const said = error instanceof Error ? error.message : String(error);
-							if (!(error instanceof NotAllowed)) await readDone(said);
+							if (!(error instanceof NotAllowed)) await done(said);
 							return text(said, true);
 						}
 					},

@@ -1037,7 +1037,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		const database = scopedDatabase(pool);
 		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
-		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: [], targets: [], limits: {} } } as never));
+		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: ["gmail.GMAIL_SEND_EMAIL"], targets: ["gmail"], limits: {} } } as never));
 		const socket = await uiSocket(front, await socketTicket(client));
 		try {
 			socket.send({ type: "subscribe", botId: bot.id });
@@ -1077,6 +1077,25 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await client.patch("/api/connections/gmail", { permissions: { reads: "blocked", writes: "blocked", tools: {} } });
 			expect((await run(read("me"), "PASS")).failed).toBeFalsy();
 			expect(told()).toHaveLength(1);
+
+			await client.patch("/api/connections/gmail", { permissions: { reads: "auto", writes: "auto", tools: {} } });
+			const send = (to: string) => ({ tool: "GMAIL_SEND_EMAIL", args: { to } });
+			const undone = /^Could not do everything\. Gmail, Send Email: it may have gone through\. .*Invalid To header/;
+			const reported = await run(send("not an address"), "Your summary is ready, but I could not mail it.");
+			expect(reported.failed).toBeFalsy();
+			expect(reported.failReason).toMatch(undone);
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "done" });
+			expect(((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: { id: string; status: string; summary?: string }[] }).runs.find((one) => one.id === reported.id)).toMatchObject({ status: "succeeded", summary: expect.stringMatching(undone) });
+			expect(told()).toHaveLength(1);
+
+			const mended = await run(send("not an address"), send("team@example.com"), "Mailed it.");
+			expect(mended.failReason).toBeUndefined();
+
+			const unsaid = await run(read("me"), send("not an address"), nothingNew, "PASS");
+			expect(unsaid).toMatchObject({ failed: true, failReason: expect.stringMatching(undone) });
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
+			expect(told().at(-1)).toMatch(/^Routine "Inbox check" could not do everything\. Gmail, Send Email: /);
+			expect(((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests.findLast((request) => request.bot === "Checker" && request.tool?.includes("nothing is new"))?.tool).toMatch(/This run could not do this: Gmail, Send Email, so it cannot say that nothing is new\./);
 		} finally {
 			socket.ws.close();
 			await pool.end();

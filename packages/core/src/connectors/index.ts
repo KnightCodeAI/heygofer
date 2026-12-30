@@ -29,7 +29,7 @@ export {
 } from "./mcp-apps.ts";
 export { describeFailure, failedOnOurSide, logOurFailure, toldFailure } from "./mcp-failures.ts";
 export { cleanSchema, McpServers, type ServerTool } from "./mcp-servers.ts";
-export { mcpServerTools, toolName } from "./mcp-tools.ts";
+export { type McpToolDeps, mcpServerTools, toolName } from "./mcp-tools.ts";
 export {
 	connectorGate,
 	DEFAULT_PERMISSIONS,

@@ -53,7 +53,8 @@ import {
 } from "@heygofer/core/files";
 import { fleetTools, messageBotTool, startHelperTool, teamText } from "@heygofer/core/groups";
 import { pageTools } from "@heygofer/core/pages";
-import { myRoutinesTool, noteAppRead } from "@heygofer/core/routines";
+import type { Sql } from "@heygofer/ports";
+import { myRoutinesTool, noteAppRead, noteAppWrite } from "@heygofer/core/routines";
 import { prepareSkill, skillTools } from "@heygofer/core/skills";
 import { addCard, addReaction, isKept, isQuiet, latestOwnerEntry, patchCard, reactTool } from "@heygofer/core/threads";
 import { accountCredentials } from "@heygofer/core/vault";
@@ -83,7 +84,7 @@ export function hostExtensions(ctx: HostContext) {
 	} = ctx;
 	const shorteners = new Map<string, ReturnType<typeof oldMessageShortener>>();
 	const extensionsOf = async (botId: string, accountId: string) => {
-		const readDone = async (app: string, failure?: string) => {
+		const noteInRun = async (note: (sql: Sql, requestId: string) => Promise<void>) => {
 			const harness = config.runner().held(botId)?.harness;
 			const lane = harness && (await callingLane(harness));
 			if (!harness || lane === undefined) return;
@@ -92,16 +93,20 @@ export function hostExtensions(ctx: HostContext) {
 				const run = await routineRunIn(sql, botId, lane, chat);
 				if (!run) return;
 				await lockSettling(sql, run.requestId);
-				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId)
-					await noteAppRead(sql, accountId, botId, run.requestId, app, failure);
+				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId) await note(sql, run.requestId);
 			});
 		};
 		const apps = connectors
-			? await botApps(connectors, actions, accountId, botId, (app, failure) =>
-					readDone(app, failure).catch((error: unknown) =>
-						console.error(`bot ${botId}: noting a read of ${app}`, error),
-					),
-				).catch((error: unknown) => {
+			? await botApps(connectors, actions, accountId, botId, {
+					readDone: (app, failure) =>
+						noteInRun((sql, requestId) => noteAppRead(sql, accountId, botId, requestId, app, failure)).catch(
+							(error: unknown) => console.error(`bot ${botId}: noting a read of ${app}`, error),
+						),
+					writeDone: (write, failure) =>
+						noteInRun((sql, requestId) => noteAppWrite(sql, accountId, botId, requestId, write, failure)).catch(
+							(error: unknown) => console.error(`bot ${botId}: noting ${write.tool}`, error),
+						),
+				}).catch((error: unknown) => {
 					console.error(`bot ${botId}: its apps were not loaded`, error);
 					return undefined;
 				})

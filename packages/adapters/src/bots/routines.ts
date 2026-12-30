@@ -760,9 +760,10 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 		const routine = await store.get(pending.routineId);
 		if (!failed && verdict && "failed" in verdict) {
 			await store.markFailed(pending.requestId, verdict.failed);
-			if (verdict.unread && routine)
-				unread = await tellUnread(sql, accountId, botId, { ...pending, name: routine.name }, verdict.unread);
+			if (verdict.tell && routine)
+				unread = await tellUnread(sql, accountId, botId, { ...pending, name: routine.name }, verdict.failed);
 		}
+		if (!failed && !stopped && verdict && "note" in verdict) await store.noteOnRun(pending.requestId, verdict.note);
 		if (!failed || !routine) return undefined;
 		await store.markFailed(pending.requestId);
 		const why = detail ? ` (${detail.replace(/\s+/g, " ").slice(0, 160)})` : "";

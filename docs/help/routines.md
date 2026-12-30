@@ -16,7 +16,9 @@ without asking.
 
 A run with nothing to tell you stays quiet. That does not hide a broken
 sign-in: when it could not read one of your apps and has nothing to report,
-it shows as failed with the app's reason.
+it shows as failed with the app's reason. The same goes for something it was to
+do in an app, such as sending an email, that failed. If the run did report to
+you, it shows as done, with what failed under it in the run history.
 
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes

@@ -18,7 +18,7 @@ import {
 } from "../src/bots/lane.ts";
 import type { RunningBot } from "../src/runs/index.ts";
 import { type AlongsideConfig, resumeAlongside, startAlongside } from "../src/bots/alongside.ts";
-import { noteAppRead, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
+import { noteAppRead, noteAppWrite, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -302,7 +302,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		await reads(["Gmail", "the sign-in\n ended"], ["Calendar"], ["Gmail", "a later reason"]);
 		expect(await take(true)).toEqual({
 			failed: "Could not check everything. Gmail: the sign-in ended",
-			unread: "Gmail: the sign-in ended",
+			tell: true,
 		});
 		expect(await take(true)).toBeUndefined();
 
@@ -313,12 +313,13 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			["Gmail", "too late"],
 			["Drive", "\u0000"],
 		);
-		const { unread } = (await take(true)) as { unread: string };
-		expect(unread).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
-		expect(unread.length).toBeLessThanOrEqual(300);
+		const lead = "Could not check everything. ".length;
+		const { failed } = (await take(true)) as { failed: string };
+		expect(failed).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
+		expect(failed.length).toBeLessThanOrEqual(lead + 300);
 
 		await reads(...Array.from({ length: 160 }, (_, n): [string, string] => [`App ${n}`, "y".repeat(280)]));
-		expect(((await take(true)) as { unread: string }).unread.length).toBeLessThanOrEqual(300);
+		expect(((await take(true)) as { failed: string }).failed.length).toBeLessThanOrEqual(lead + 300);
 
 		await reads(["Gmail", "not found"]);
 		expect(await take(false)).toBeUndefined();
@@ -327,6 +328,34 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			setRunVerdict(sql, ACCOUNT, "lanes", "run-9", { failed: "I could not sign in." }),
 		);
 		expect(await take(true)).toEqual({ failed: "I could not sign in." });
+	});
+
+	it("keeps a write that failed with the run: a silent run fails, one that reported says so, and a later try that worked clears it", async () => {
+		const mail = { tool: "gmail.SEND", what: "Gmail, Send email" };
+		const label = { tool: "gmail.LABEL", what: "Gmail, Add label" };
+		const writes = (...notes: [write: typeof mail, failure?: string][]) =>
+			database.account(ACCOUNT, async (sql) => {
+				for (const [write, failure] of notes) await noteAppWrite(sql, ACCOUNT, "lanes", "run-w", write, failure);
+			});
+		const take = (silent: boolean) => database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-w", silent));
+
+		await writes([mail], [mail, "address\n not found"], [label]);
+		expect(await take(false)).toEqual({ note: "Could not do everything. Gmail, Send email: address not found" });
+		expect(await take(false)).toBeUndefined();
+
+		await writes([mail, "address not found"], [mail]);
+		expect(await take(true)).toBeUndefined();
+
+		await writes([mail, "timed out"], [label, ""]);
+		await database.account(ACCOUNT, async (sql) => {
+			await noteAppRead(sql, ACCOUNT, "lanes", "run-w", "Calendar", "the sign-in ended");
+			await setRunVerdict(sql, ACCOUNT, "lanes", "run-w", { quiet: true });
+		});
+		expect(await take(true)).toEqual({
+			failed:
+				"Could not do everything. Gmail, Send email: timed out; Gmail, Add label: no reason given; Calendar: the sign-in ended",
+			tell: true,
+		});
 	});
 
 	it("lets one of two routines that come due at once run beside the chat", async () => {

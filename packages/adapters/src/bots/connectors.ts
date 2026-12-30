@@ -22,6 +22,7 @@ import {
 	executeAppTool,
 	failedOnOurSide,
 	logOurFailure,
+	type McpToolDeps,
 	mcpServerTools,
 	permissionFor,
 	readKeptResult,
@@ -124,7 +125,7 @@ export async function botApps(
 	actions: BotActionsConfig,
 	accountId: string,
 	botId: string,
-	readDone?: (app: string, failure?: string) => Promise<void>,
+	noted: Pick<McpToolDeps, "readDone" | "writeDone"> = {},
 ): Promise<{ tools: ToolRegistration[]; text(): Promise<string | undefined> }> {
 	const account = accountConnectors(connectors, actions.kek, accountId);
 	const settings = () => readSettings(connectors, accountId, botId);
@@ -167,7 +168,7 @@ export async function botApps(
 				readFile: libraryFiles(connectors, actions.kek, accountId, botId),
 				gate: botGate,
 				takeResult,
-				...(readDone ? { readDone } : {}),
+				...noted,
 			})),
 			...(await mcpServerTools({
 				servers: async () => account.mcpTools(await appIds()),
@@ -175,7 +176,7 @@ export async function botApps(
 				permission: (appId, tool) => account.mcpPermission(appId, tool),
 				gate: botGate,
 				takeResult,
-				...(readDone ? { readDone } : {}),
+				...noted,
 			})),
 		],
 		text: async () => {

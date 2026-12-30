@@ -408,6 +408,13 @@ export class RoutineStore {
 		);
 	}
 
+	async noteOnRun(requestId: string, note: string): Promise<void> {
+		await this.#sql.query(
+			"UPDATE routine_runs SET fail_reason = $1 WHERE request_id = $2 AND bot_id = $3 AND NOT failed AND NOT stopped",
+			[note, requestId, this.#botId],
+		);
+	}
+
 	async watchState(id: string): Promise<WatchState | undefined> {
 		const { rows } = await this.#sql.query<{ watch_state: WatchState | null }>(
 			"SELECT watch_state FROM routines WHERE id = $1 AND bot_id = $2",
@@ -455,7 +462,9 @@ export class RoutineStore {
 						? `stopped${run.failReason ? ` (${run.failReason})` : ""}`
 						: run.quiet
 							? "quiet"
-							: "ok";
+							: run.failReason
+								? `ok (${reasonForBot(run.failReason)})`
+								: "ok";
 		const said = runs.find((run) => run.endedAt !== undefined && !run.failed && !run.stopped && !run.quiet);
 		const costs = [
 			...(

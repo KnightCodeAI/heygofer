@@ -51,6 +51,11 @@ export const readFailure = (state: ActionState, response = ""): string | undefin
 		? response.slice(response.indexOf("\n") + 1)
 		: undefined;
 
+export const writeFailure = (state: ActionState, response?: string): string | undefined => {
+	const failure = readFailure(state, response);
+	return failure !== undefined && state === "unknown" ? `it may have gone through. ${failure}`.trim() : failure;
+};
+
 export const END_TURN = { terminate: true } as const;
 
 export function gateResult(result: GateResult) {

@@ -275,6 +275,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
 - [0247. A private Slack post reaches only the routines of accounts that may read it](0247-private-slack-posts.md)
 - [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
+- [0254. A routine run shows the app write that failed](0254-failed-app-write-shows-on-the-run.md)
 - [0252. A retry belongs to the run that failed, not to its routine](0252-a-retry-belongs-to-its-failed-run.md)
 - [0251. A routine run that stays quiet after it could not read an app is a failed run](0251-silent-run-after-a-failed-read-failed.md)
 
