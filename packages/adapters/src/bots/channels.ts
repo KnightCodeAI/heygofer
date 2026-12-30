@@ -55,7 +55,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, noteInput, queueInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, noteInput, queueInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, ownerSpoke, RUN_KEY } from "./actions.ts";
 import { MODEL_FAILURES } from "./lane.ts";
@@ -260,7 +260,7 @@ async function hearMessage(
 	const text = channelInputText(link, said, outside, rules);
 	const input: BotInput = {
 		requestId,
-		...(said.text.trim() && !outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
+		...(said.text.trim() && !outside ? { recall: recallText(said.text) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
 	};
 	await database.account(accountId, async (sql) => {
