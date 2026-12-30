@@ -34,3 +34,36 @@ test("notifications can be turned on for this device", async ({ page }) => {
 	await page.goto("/settings/account");
 	await expect(page.getByRole("switch", { name: "Notifications on this device" })).toBeVisible();
 });
+
+test("the keyboard keeps the newest message, an open menu and the message box in view", async ({ page }) => {
+	const phone = page.viewportSize()!;
+	await page.goto("/bots/reviewer");
+	const log = page.getByRole("log");
+	await expect(log.getByText("I left both as review comments.")).toBeInViewport();
+	const below = () => log.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+	await expect.poll(below).toBe(0);
+	const field = page.getByRole("textbox", { name: "Message" });
+	await field.fill(Array.from({ length: 12 }, (_, line) => `line ${line}`).join("\n"));
+	await page.setViewportSize({ ...phone, height: 420 });
+	await expect.poll(below).toBe(0);
+	await page.setViewportSize({ ...phone, height: 200 });
+	const toolbar = (await page.getByRole("button", { name: "Menu" }).boundingBox())!;
+	await expect.poll(async () => (await page.locator(".kb-composer__frame").boundingBox())!.y).toBeGreaterThan(toolbar.y + toolbar.height);
+
+	await page.setViewportSize(phone);
+	await page.goto("/bots/reviewer?pane=details");
+	await page.getByRole("combobox", { name: "Approvals", exact: true }).click();
+	await expect(page.getByRole("listbox")).toBeVisible();
+	await page.setViewportSize({ ...phone, height: phone.height - 100 });
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+	await expect(page.getByRole("listbox")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("listbox")).toBeHidden();
+});
+
+test("a field in a popover has text large enough that an iPhone does not zoom into it", async ({ page }) => {
+	await page.goto("/bots/reviewer?pane=details");
+	await page.getByRole("combobox", { name: "Model", exact: true }).click();
+	const search = page.locator(".kb-floating input").first();
+	await expect(search).toHaveCSS("font-size", "16px");
+});
