@@ -1,3 +1,4 @@
+import { dropOldResults } from "@heygofer/core/connectors";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type CallKind, countedModels } from "./counted-models.ts";
 import { readDoc } from "@heygofer/core/account";
@@ -202,6 +203,7 @@ export async function learnFromRun(
 	await database.account(accountId, async (sql) => {
 		await setMeta(sql, accountId, botId, "extracted_through", String(Number(page.items.at(-1)!.id)));
 		await countRun(sql, accountId, botId);
+		await dropOldResults(sql, botId);
 	});
 	await dream({ database, accountId, botId, helper }, { minHours: 24, minRuns: 5 });
 }

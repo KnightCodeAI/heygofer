@@ -132,7 +132,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		inputHooks: {
 			waits: async (bot, input, behind) =>
 				(await routineWaits(database, bot, input)) || (await waitsForOtherChat(database, bot, input, behind)),
-			refused: (bot, input) => refusedInput({ database, pool }, bot, input),
+			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
 				if (input.outside !== undefined) await noteWhoSpeaks(database, bot, input.outside);

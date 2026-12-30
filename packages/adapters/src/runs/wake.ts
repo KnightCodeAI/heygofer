@@ -148,7 +148,7 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>, behind: boolean): Promise<boolean>;
-	refused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
+	limitsRefused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
@@ -310,7 +310,7 @@ async function retryRun(
 	input: Extract<BotInput, { kind: "retry" }>,
 	hooks?: InputHooks,
 ): Promise<void> {
-	if (await hooks?.refused?.(bot, input)) return;
+	if (await hooks?.limitsRefused?.(bot, input)) return;
 	const root = await bot.harness.root(context);
 	const submission = await root
 		.submit({ type: "continue", requestId: input.requestId }, context)
@@ -351,7 +351,7 @@ async function submitInput(
 	const busy = await turnRuns(bot);
 	if (await hooks?.waits?.(bot, input, behind)) return busy || (await turnRuns(bot)) ? "heldByTurn" : "held";
 	if (busy && input.whenBusy === "idle") return "heldByTurn";
-	if (await hooks?.refused?.(bot, input)) return "taken";
+	if (await hooks?.limitsRefused?.(bot, input)) return "taken";
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(
