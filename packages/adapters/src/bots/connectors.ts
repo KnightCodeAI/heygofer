@@ -39,6 +39,7 @@ import { accountCredentials } from "@heygofer/core/vault";
 import { publish, topics } from "@heygofer/db";
 import type pg from "pg";
 import { type BotActionsConfig, cardsChanged, gateContext, RUN_KEY } from "./actions.ts";
+import { callingRunStopped } from "./lane.ts";
 import { accountHelper, type BotMemoryConfig, emptyShared, SHARED_MEMORY, type SharedMemory } from "./memory.ts";
 
 export function accountConnectors(config: ConnectorsConfig, kek: CryptoKey, accountId: string): AccountConnectors {
@@ -306,6 +307,8 @@ export function connectorAdapter(
 				(await connectors.database.account(accountId, (sql) => approvalSettings(sql, accountId))).allow.some((rule) =>
 					ruleMatches(rule, action.intent, botId),
 				);
+			const stopped = action.approvalId ? undefined : callingRunStopped();
+			if (stopped?.aborted) return failed(new Error("The run was stopped, so this was not sent to the app."));
 			const approval = action.approvalId || (await allowed()) ? "approved" : "automatic";
 			const args = action.intent.args as Record<string, unknown>;
 			const current = account();
@@ -336,6 +339,7 @@ export function connectorAdapter(
 					accountId,
 					appIds,
 					readFile: libraryFiles(connectors, actions.kek, accountId, botId),
+					signal: stopped,
 				}).then(
 					(value) => ({ value }),
 					(error: unknown) => ({ error }),
@@ -408,10 +412,10 @@ export async function checkBotTool(
 		);
 	}
 	const provider = connectors.integration;
-	const definition = provider ? await provider.tool(name).catch(() => undefined) : undefined;
+	const definition = provider ? await provider.tool(name, callingRunStopped()).catch(() => undefined) : undefined;
 	if (definition && appIds.includes(definition.toolkit.slug)) {
 		const appId = definition.toolkit.slug;
-		const app = (await account.catalog({ ids: [appId] }))[0];
+		const app = (await account.catalog({ ids: [appId] }, callingRunStopped()))[0];
 		if (!app) return `${name}: ${appId} is not connected, so it cannot run.`;
 		const marked = {
 			name,
