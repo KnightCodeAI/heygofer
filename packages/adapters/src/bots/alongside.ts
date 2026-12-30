@@ -15,6 +15,8 @@ import {
 	keepBeside,
 	laneOf,
 	lockSettling,
+	pendingRoutine,
+	routineRecord,
 	type RunningBeside,
 	runningBeside,
 	tellUnread,
@@ -217,12 +219,18 @@ export async function stopOneRun(
 	why?: string,
 ): Promise<boolean> {
 	const { accountId, botId, harness } = bot;
-	const running = await config.database.account(accountId, async (sql) => {
+	const { inChat, running } = await config.database.account(accountId, async (sql) => {
+		const pending = await pendingRoutine(sql, botId);
+		if (pending?.requestId === requestId) return { inChat: pending };
 		const beside = await runningBeside(sql, botId);
-		if (beside?.requestId !== requestId || beside.submissionId === undefined) return undefined;
+		if (beside?.requestId !== requestId || beside.submissionId === undefined) return {};
 		await new RoutineStore(sql, accountId, botId).noteStop(requestId, why);
-		return beside.conversationId;
+		return { running: beside.conversationId };
 	});
+	if (inChat) {
+		const status = (await routineRecord(harness, inChat))?.status;
+		return status === "done" || status === "unanswered";
+	}
 	if (running !== undefined) {
 		await endBeside(harness, running);
 		return true;
