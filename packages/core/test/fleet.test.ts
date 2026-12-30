@@ -1,5 +1,5 @@
 import type { ToolRegistration } from "@knightcode/durable";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { messageBotTool } from "../src/groups/message-bot.ts";
 import { botsPage, FLEET_TOOL_NAMES, type FleetDeps, fleetTools } from "../src/groups/fleet.ts";
 import { HELPER_EXCLUDED, helperTask, helperTools, startHelperTool } from "../src/groups/helpers.ts";
@@ -55,4 +55,43 @@ it("never gives a helper the management tools or message_bot", () => {
 
 it("points from the profile tool to the instructions tool, which a search may not have loaded", () => {
 	expect(fleet().find((tool) => tool.name === "edit_bot_profile")?.description).toContain("replace_instructions");
+});
+
+it("lets a helper work on when its card cannot be stored", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	const states: string[] = [];
+	const helper = startHelperTool({
+		tools: () => [],
+		inherit: async () => {},
+		card: async (_id, { state }) => {
+			states.push(state);
+			throw new Error("no room");
+		},
+	});
+	const child = { submit: async () => ({ wait: async () => ({ status: "done", type: "input", answer: "a1" }) }) };
+	const api = {
+		taskId: "t1",
+		commit: async (work: (tx: unknown) => unknown) =>
+			work({
+				scanConversations: async () => ({ items: [{ id: "c1" }] }),
+				entry: async () => ({ model: [{ content: [{ type: "text", text: "Found it" }] }] }),
+			}),
+		details: async () => {},
+		conversation: async () => child,
+	};
+	try {
+		const answer = await (helper.execute as unknown as (...given: unknown[]) => Promise<unknown>)(
+			{ task: "Look" },
+			api,
+			{},
+		);
+		expect(answer).toEqual({ output: [{ type: "text", text: "Found it" }] });
+		expect(states).toEqual(["running", "completed"]);
+		expect(logged.mock.calls.map(([text]) => text)).toEqual([
+			"helper c1: its card was not stored as running",
+			"helper c1: its card was not stored as completed",
+		]);
+	} finally {
+		logged.mockRestore();
+	}
 });

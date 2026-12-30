@@ -25,9 +25,15 @@ no address, does not answer in 8 seconds, or answers with anything but success m
 the reply carries `stillAllowed` and the screen says where to end it. An OAuth error counts whatever the status, except
 that the token is not valid any more. It is not retried: that would keep tokens the owner asked to be rid of.
 
-Deleting the account ends every stored sign-in the same way, all services at once. One that may still list HeyGofer as
-allowed is only logged: nobody is signed in any more who could be told, and a retry would need the tokens. Only a failed
-read or write stops the deletion, and its next pass takes the sign-ins that are left.
+Deleting the account ends every stored sign-in the same way, all services at once. The tokens are sent before anything
+else is written, so a later step that fails neither stops that nor hides its answer. A service that may still list
+HeyGofer as allowed is only logged, with its host: the page signs out as soon as the deletion is accepted, the deletion
+may go on longer than its request, and a retry would need the tokens. The help page says where to end what is left. Only
+a failed read or write stops the deletion, and its next pass takes the sign-ins that are left.
+
+A sign-in that finishes while the account is being deleted looks at the account again once its tokens are stored. When
+the account is closed, it ends that sign-in itself, because the deletion may have passed that step already. New tokens
+that cannot be stored are revoked at once.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

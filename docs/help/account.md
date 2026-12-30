@@ -12,6 +12,7 @@ preferences and your sign-ins.
   archive. Import data in the same place brings an export's bots and skills
   into this account; chats, files and pages stay in the export file.
 - Delete account deletes your bots, their computer and everything they made.
-  It also signs out of your apps. A service that does not answer then may still
-  list HeyGofer as allowed; remove it in that service's settings. Deleting
-  cannot be undone.
+  It also signs out of your apps: HeyGofer asks each service to end its access.
+  Not every service can do that, so one may still list HeyGofer as allowed, and
+  a token or key you pasted keeps working. Remove both in that service's
+  settings. Deleting cannot be undone.
