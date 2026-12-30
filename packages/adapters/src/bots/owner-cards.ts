@@ -1,11 +1,12 @@
 import { meta, ownerSpokeAt, setMeta } from "@heygofer/core/bots";
 import { blockedAdvice, noteSignIn, otherRoutesHint } from "@heygofer/core/computers";
 import { answeredCard, answerNote, ownerCardTools } from "@heygofer/core/inbox";
+import { cardsEnded } from "@heygofer/core/channels";
 import { cardAnswerNote, hostEntries, patchCard } from "@heygofer/core/threads";
 import type { Card } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
 import type { ToolRegistration } from "@knightcode/durable";
-import { type BotActionsConfig, cardsChanged } from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, noteCard } from "./actions.ts";
 import { botComputerName, LAST_PAGE_KEY } from "./bot-computer.ts";
 import { tellWaitingChats } from "./channels.ts";
 import { acquireComputer, type BotComputersConfig, computerLook, handBackControl, releaseHold } from "./computers.ts";
@@ -24,7 +25,7 @@ export function ownerCards(
 		database,
 		accountId,
 		botId,
-		waiting: (title, typed, choices) => ownerWaits(actions, accountId, botId, title, typed, choices),
+		waiting: (entryId, title, typed, choices) => ownerWaits(actions, accountId, botId, entryId, title, typed, choices),
 		takeoverRequested: async () => {
 			if (computers)
 				await holdForTakeover(computers, database, accountId, botId).catch((error: unknown) =>
@@ -142,15 +143,16 @@ export async function ownerWaits(
 	actions: BotActionsConfig,
 	accountId: string,
 	botId: string,
+	entryId: string,
 	title: string,
 	typed: boolean,
 	choices: readonly string[] = [],
 ): Promise<void> {
+	const asking = await noteCard(actions, accountId, botId, [entryId]);
 	await needsYouChanged(actions, accountId, [botId]);
 	await cardsChanged(actions.pool, botId);
 	await notifyOwner(actions, accountId, botId, "input", title);
-	if (actions.channels)
-		await tellWaitingChats(actions.database, actions.channels, accountId, botId, title, typed, choices);
+	if (actions.channels) await tellWaitingChats(actions.channels, botId, asking, title, typed, choices);
 }
 
 async function holdForTakeover(
@@ -237,6 +239,7 @@ export async function answerOpenQuestions(
 		for (const entry of await hostEntries(sql, botId))
 			if (entry.kind === "card" && answer(entry.card) && (await patchCard(sql, botId, entry.id, answer)))
 				ids.push(entry.id);
+		await cardsEnded(sql, botId, ids);
 		return ids;
 	});
 	for (const entryId of answered) await resolveInboxItem(config.inbox, accountId, { entryId });
