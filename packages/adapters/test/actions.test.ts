@@ -16,6 +16,7 @@ import {
 	decide,
 	deliverAction,
 	digestOf,
+	explainAction,
 	gate,
 	type GateContext,
 	getApproval,
@@ -29,6 +30,7 @@ import {
 	updateApprovalSettings,
 } from "@heygofer/core/approvals";
 import { noteBotSaid, noteOwnerRequest, noteRoutineRequest, ownerWords, SettingsStore } from "@heygofer/core/bots";
+import { PageStore } from "@heygofer/core/pages";
 import type { Grant, Rule } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { scopedDatabase } from "@heygofer/db";
@@ -113,6 +115,52 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		]);
 		expect(results.sort()).toEqual(["ok", "used"]);
 		expect(sent.filter((to) => to === "a@b.c")).toHaveLength(1);
+	});
+
+	it("keeps a card, a bot's settings and a page whose text was cut inside an emoji or holds a zero character", async () => {
+		const cut = "Paid \u{1f389}".slice(0, 6);
+		const sent: string[] = [];
+		const approval = await createTestApproval(sendEmail(`${cut}\0@b.c`));
+		expect(await answerApproval(context(slowMail(sent)), approval.id, "allow")).toBe("ok");
+		expect(sent).toEqual(["Paid \ufffd@b.c"]);
+
+		const settings = await withSql(async (sql) => {
+			const store = new SettingsStore(sql, ACCOUNT, BOT);
+			const before = await store.read();
+			await store.write({ ...before, instructions: cut });
+			await store.write({ ...before, instructions: `${cut}\0` });
+			return store.undo();
+		});
+		expect(settings?.instructions).toBe("Paid \ufffd");
+
+		const page = await withSql((sql) =>
+			new PageStore(sql, ACCOUNT).create(BOT, "Pri\0ces", [{ id: "one", type: "text", text: `${cut}\0` }], BOT),
+		);
+		expect(JSON.stringify(page.blocks)).toContain("Paid \ufffd");
+		expect(page.title).toBe("Prices");
+	});
+
+	it("checks the rules against the text that is sent, and tells the owner of a card whose title held a zero character", async () => {
+		const sent: string[] = [];
+		const told: string[] = [];
+		const actions = { ...context(slowMail(sent)), waiting: async (title: string) => void told.push(title) };
+		const mail = (to: string): ActionIntent => ({ ...sendEmail(to), title: `Email ${to}`, target: to });
+		await withSql((sql) =>
+			updateApprovalSettings(sql, ACCOUNT, {
+				mode: "never",
+				block: [{ id: "r-site", kind: "site", value: "corp.com" }],
+				ask: [{ id: "r-ceo", kind: "tool", value: "email.send", target: "ceo@team.example" }],
+			}),
+		);
+		try {
+			expect(await gate(actions, mail("rival@co\0rp.com"))).toMatchObject({ decision: "refuse" });
+			expect(await explainAction(actions, mail("rival@co\0rp.com"))).toMatchObject({ outcome: "refused" });
+			expect(await gate(actions, mail("ceo\0@team.example"))).toMatchObject({ decision: "ask" });
+			expect(told).toEqual(["Email ceo@team.example"]);
+			expect(sent).toEqual([]);
+		} finally {
+			await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask", block: [], ask: [] }));
+		}
 	});
 
 	it("gives the routine as the reason on a card only when a routine that only tells is known to be in the work", async () => {

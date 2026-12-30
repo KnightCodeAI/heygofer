@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 
 export interface ActionIntent {
@@ -66,7 +67,7 @@ export async function recordAction(
 	const id = options.id ?? `act_${crypto.randomUUID()}`;
 	await sql.query(
 		"INSERT INTO actions (id, account_id, bot_id, intent, approval_id, state, created_at) VALUES ($1, $2, $3, $4, $5, 'pending', $6) ON CONFLICT (id) DO NOTHING",
-		[id, accountId, botId, JSON.stringify(intent), options.approvalId ?? null, Date.now()],
+		[id, accountId, botId, jsonbText(intent), options.approvalId ?? null, Date.now()],
 	);
 	return (await getAction(sql, id))!;
 }

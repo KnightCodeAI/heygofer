@@ -217,6 +217,10 @@ describe("the words of a purchase", () => {
 	it("ties a confirmation to the shop, and on a host many shops share, to the one checkout", () => {
 		expect(purchaseScope({ url: "https://www.shop.example/checkout?step=2" })).toBe("shop.example");
 		expect(purchaseScope({ url: "https://checkout.stripe.com/c/pay/cs_A#x" })).toBe("checkout.stripe.com/c/pay/cs_A");
+		expect(purchaseScope({ url: "https://www.paypal.com/checkoutnow?token=EC%00-1" })).not.toContain("\0");
+		expect(purchaseScope({ url: "https://gumroad.com/checkout?token=%00&product=dear" })).toBe(
+			purchaseScope({ url: "https://gumroad.com/checkout?product=dear" }),
+		);
 		expect(purchaseScope({ url: "https://www.paypal.com/checkoutnow?token=EC-1&x=2" })).toBe(
 			"paypal.com/checkoutnow#EC-1",
 		);

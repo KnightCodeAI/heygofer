@@ -1,3 +1,4 @@
+import { asStored } from "@heygofer/protocol";
 import {
 	arr,
 	bool,
@@ -99,7 +100,8 @@ export function parseSourceRead(raw: unknown): SourceRead {
 	return raw;
 }
 
-export function parseUpdate(raw: unknown): Update {
+export function parseUpdate(given: unknown): Update {
+	const raw = asStored(given);
 	if (!update.check(raw))
 		throw new Error(
 			`Invalid proactive_issue input: ${update
