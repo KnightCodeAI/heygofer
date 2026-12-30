@@ -15,6 +15,7 @@ export {
 	type DesktopResult,
 	originMatches,
 	outputText,
+	ownRefusal,
 	type SavedLogin,
 	type SiteOf,
 	signInNote,

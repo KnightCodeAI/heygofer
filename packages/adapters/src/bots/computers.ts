@@ -21,6 +21,7 @@ import {
 	MAX_AWAKE_MS,
 	nextDue,
 	originMatches,
+	ownRefusal,
 	parseComputerName,
 	renewHold,
 	type Lease,
@@ -251,12 +252,12 @@ export async function computerBrowser(
 	request: BrowserRequest,
 ): Promise<BrowserResult> {
 	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId))) return { error: "The computer is not running for this bot." };
-	if (!provider.browser) return { error: "This computer has no browser." };
-	if (request.action === "fill") return { error: "Fill logins with fillLogin." };
+	if (!(await holds(config, computer, botId))) return ownRefusal("The computer is not running for this bot.");
+	if (!provider.browser) return ownRefusal("This computer has no browser.");
+	if (request.action === "fill") return ownRefusal("Fill logins with fillLogin.");
 	if (!READS_ONLY.has(request.action)) {
 		const busy = await screenBusy(config, computer, botId);
-		if (busy) return { error: busy };
+		if (busy) return ownRefusal(busy);
 	}
 	if (request.action === "snapshot" && request.element !== undefined) {
 		const { pointer: _pointer, ...read } = await provider.browser(computer, await botUserFor(botId), request);
@@ -279,12 +280,13 @@ export async function computerBrowser(
 			: undefined;
 	if (routed && !routed.ok) return { error: routed.error };
 	stepped(config, computer, botId, browserStepLabel(request));
-	const { pointer, typedPassword, ...result } = await provider.browser(
-		computer,
-		await botUserFor(botId),
-		request,
-		routed,
-	);
+	const {
+		pointer,
+		typedPassword,
+		own: _own,
+		about: _about,
+		...result
+	} = await provider.browser(computer, await botUserFor(botId), request, routed);
 	if (pointer && request.action === "act")
 		await pointed(config, computer, botId, pointer.x, pointer.y, request.do.endsWith("click"));
 	if (typedPassword && result.url) {
@@ -344,15 +346,15 @@ export async function computerFillLogin(
 ): Promise<BrowserResult> {
 	const { accountId } = parseComputerName(computer);
 	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId))) return { error: "The computer is not running for this bot." };
-	if (!provider.browser) return { error: "This computer has no browser." };
+	if (!(await holds(config, computer, botId))) return ownRefusal("The computer is not running for this bot.");
+	if (!provider.browser) return ownRefusal("This computer has no browser.");
 	const botUser = await botUserFor(botId);
 	const item = (await inAccount(config, accountId, (sql) => vaultList(sql))).find(
 		(candidate) => candidate.id === input.itemId && candidate.kind === "login",
 	);
-	if (!item) return { error: "No login with that id in the vault." };
+	if (!item) return ownRefusal("No login with that id in the vault.");
 	const busy = await screenBusy(config, computer, botId);
-	if (busy) return { error: busy };
+	if (busy) return ownRefusal(busy);
 	const page = await provider.browser(computer, botUser, { action: "location" });
 	if (!page.url || !originMatches(loginSite, page.url, item.origin, item.alsoOrigins ?? [])) {
 		const here = (() => {
@@ -362,23 +364,33 @@ export async function computerFillLogin(
 				return undefined;
 			}
 		})();
-		return {
-			error: `This page is not ${item.origin ?? "the login's site"}; the login was not filled.${
-				here?.startsWith("https:")
-					? ` If ${item.origin} signs in through ${here} (single sign-on), ask the owner to allow it with allow_login_site (login "${item.name}", site ${here}); never fill it anywhere else.`
+		const elsewhere = here?.startsWith("https:");
+		return ownRefusal(
+			`This page is not ${item.origin ?? "the login's site"}; the login was not filled.${
+				elsewhere
+					? ` If ${item.origin} signs in through the site this page is on (single sign-on), ask the owner to allow it with allow_login_site (login "${item.name}", site: this page's address); never fill it anywhere else.`
 					: ""
 			}`,
-		};
+			elsewhere ? `This page's site: ${here}` : undefined,
+		);
 	}
 	const revealed = await inAccount(config, accountId, (sql) =>
 		vaultReveal(sql, config.kek, accountId, input.itemId, "fill"),
 	);
 	const value = loginField(revealed, input.field);
 	if (value === undefined)
-		return { error: `The login has no field "${input.field}". Its fields: ${(item.fields ?? []).join(", ")}.` };
+		return ownRefusal(`The login has no field "${input.field}". Its fields: ${(item.fields ?? []).join(", ")}.`);
 	const key = authenticatorKey(value, input.field);
 	const secret = key ? await authenticatorCode(key) : value;
-	const result = await provider.browser(computer, botUser, { action: "fill", ref: input.ref, secret });
+	const {
+		own: _own,
+		about: _about,
+		...result
+	} = await provider.browser(computer, botUser, {
+		action: "fill",
+		ref: input.ref,
+		secret,
+	});
 	if (result.error) return result;
 	if (/pass/i.test(input.field))
 		await inAccount(config, accountId, (sql) => noteSignIn(sql, accountId, botId, page.url!, "login")).catch(
@@ -416,14 +428,14 @@ export async function computerDesktop(
 ): Promise<DesktopResult> {
 	const { accountId } = parseComputerName(computer);
 	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId))) return { error: "The computer is not running for this bot." };
-	if (!provider.desktop) return { error: "This computer has no desktop." };
+	if (!(await holds(config, computer, botId))) return ownRefusal("The computer is not running for this bot.");
+	if (!provider.desktop) return ownRefusal("This computer has no desktop.");
 	if (request.action !== "screenshot") {
 		const busy = await screenBusy(config, computer, botId);
-		if (busy) return { error: busy };
+		if (busy) return ownRefusal(busy);
 	}
 	stepped(config, computer, botId, desktopStepLabel(request));
-	const result = await provider.desktop(computer, await botUserFor(botId), request);
+	const { own: _own, about: _about, ...result } = await provider.desktop(computer, await botUserFor(botId), request);
 	const at = "x" in request ? request : request.action === "drag" ? request.points.at(-1) : undefined;
 	if (at && !result.error)
 		await pointed(config, computer, botId, at.x, at.y, request.action === "click" || request.action === "double_click");

@@ -285,6 +285,20 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			await runNow();
 			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
 			expect(await told()).toContain(`action-unknown:${actionId}`);
+			const ended = async (error: string | null) => {
+				const { id } = await actions.database.account("acct-throws", async (sql) => {
+					const action = await recordAction(sql, "acct-throws", "bot-throws", { tool: "test.throws", title: "post", target: "x", args: {} });
+					await markApproved(sql, action.id);
+					return action;
+				});
+				await owner.query("UPDATE actions SET error = $2 WHERE id = $1", [id, error]);
+				await adder.add("action-delivery", { ...job, actionId: id, failures: 13 }, { jobKey: `action-delivery:bot-throws:${id}` });
+				const row = async () => (await owner.query("SELECT state, error FROM actions WHERE id = $1", [id])).rows[0];
+				await expect.poll(async () => (await row()).state, { timeout: 15_000 }).toBe("failed");
+				return (await row()).error;
+			};
+			expect(await ended("GitHub answered 503")).toBe("No attempt to send it worked for a day: GitHub answered 503");
+			expect(await ended(null)).toBe("No attempt to send it worked for a day: the last send never ended");
 		} finally {
 			await runner.stop();
 			await adder.close();

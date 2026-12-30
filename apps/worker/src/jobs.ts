@@ -70,7 +70,7 @@ export function jobHandlers(
 				if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
 				await context.queueDelivery?.(actionId, failures);
 				queued = true;
-				if (failures >= DELIVERY_FAILURES_MAX) await giveUpDelivery(context, actionId, failures, new Error("the last send never ended"));
+				if (failures >= DELIVERY_FAILURES_MAX) await giveUpDelivery(context, actionId, failures);
 				else await deliverAction(context, actionId);
 			} catch (error) {
 				const failed = Math.min(failures + 1, DELIVERY_FAILURES_MAX);

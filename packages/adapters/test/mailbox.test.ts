@@ -321,6 +321,19 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		const rest = JSON.parse((await call("mb", "read_email", { id, textOffset: 20_000 })).text);
 		expect(rest.text).toHaveLength(5_000);
 		expect(rest.nextTextOffset).toBeUndefined();
+		const text = "\u0939\u093f\n".repeat(8_000);
+		const hindi = await db.account(ACCOUNT, (sql) =>
+			keepMail(sql, ACCOUNT, "mb", { from: "h@else.com", subject: "Hindi", text, started: false }),
+		);
+		const parts = [];
+		for (let offset: number | undefined = 0; offset !== undefined;) {
+			const read: string = (await call("mb", "read_email", { id: hindi!, textOffset: offset })).text;
+			expect(Buffer.byteLength(read)).toBeLessThan(46_000);
+			parts.push(JSON.parse(read).text);
+			offset = JSON.parse(read).nextTextOffset;
+		}
+		expect(parts.join("")).toBe(text);
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE id = $1", [hindi!]));
 		expect((await call("mb", "read_email", { id: "mail_nope" })).isError).toBe(true);
 
 		const since = JSON.parse((await call("mb", "read_email", { since: at - 1 })).text);

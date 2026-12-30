@@ -431,10 +431,14 @@ export async function giveUpDelivery(
 	context: GateContext,
 	actionId: string,
 	failures: number,
-	error: unknown,
+	error?: unknown,
 ): Promise<void> {
 	const { told, sending } = await context.database.account(context.accountId, async (sql) => {
-		const ended = await giveUp(sql, actionId, error instanceof Error ? error.message : String(error));
+		const ended = await giveUp(
+			sql,
+			actionId,
+			error === undefined ? undefined : error instanceof Error ? error.message : String(error),
+		);
 		if (ended) return { told: (await context.tell?.(sql, ended)) ?? false, sending: false };
 		return { told: false, sending: (await getAction(sql, actionId))?.state === "unknown" };
 	});

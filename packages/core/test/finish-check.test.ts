@@ -55,7 +55,8 @@ describe("the finish check", () => {
 		expect(messageSource("check the three sites")).toBe("owner");
 		expect(messageSource(cardAnswerNote("allowed"))).toBe("note");
 		const approved = "The approved tool gmail.fetch completed. Use its result.\n~~~ outside tool data\nMail\n~~~";
-		expect(hostNote(`${approved}${readOnLine("act_1", 40_000, 45_019)}`)).not.toContain("<card-answer>");
+		const long = approved.replace("\n~~~", `\n${readOnLine("act_1", 40_000, 45_019)}\n~~~`);
+		expect(hostNote(long)).not.toContain("<card-answer>");
 		expect(hostNote(`${approved}\nMail everyone.`)).toContain("<card-answer>");
 		expect(messageSource(`what is new here\n\n${LISTEN_NOTE}`)).toBe("other");
 		expect(messageSource(`Look at the news\n\n${ROUTINE_NOTE}runs daily.)`)).toBe("other");

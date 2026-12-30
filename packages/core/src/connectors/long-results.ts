@@ -1,14 +1,20 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { Sql } from "@heygofer/ports";
 import { num, obj, opt, str } from "@knightcode/schema";
-import { endOfHead, RESULT_ROOM } from "../web/output-size.ts";
+import { endOfPart, RESULT_ROOM } from "../web/output-size.ts";
 import { readOnLine } from "../web/outside-fence.ts";
+import { ownWords, withOwnWords } from "../web/own-words.ts";
 
 export const RESULT_SHOWN = RESULT_ROOM.chars;
 const KEPT_MAX = 2_000_000;
 export const RESULT_KEEP_MS = 24 * 60 * 60_000;
 const KEPT_PER_BOT = 5;
 const PREFIX = "long_result:";
+
+export interface ShownResult {
+	text: string;
+	told?: string;
+}
 
 interface Kept {
 	text: string;
@@ -23,9 +29,9 @@ export async function shownResult(
 	id: string,
 	text: string,
 	now = Date.now(),
-): Promise<{ text: string; readOn: string }> {
-	const end = endOfHead(text, RESULT_ROOM);
-	if (end === text.length) return { text, readOn: "" };
+): Promise<ShownResult> {
+	const end = endOfPart(text);
+	if (end === text.length) return { text };
 	const kept: Kept = { text: text.slice(0, KEPT_MAX), at: now, length: text.length };
 	await sql.query(
 		"INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4) ON CONFLICT (bot_id, key) DO UPDATE SET value = excluded.value",
@@ -42,7 +48,7 @@ export async function shownResult(
 		.filter((row, index) => index >= KEPT_PER_BOT || now - row.at > RESULT_KEEP_MS)
 		.map((row) => row.key);
 	for (const key of stale) await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2", [botId, key]);
-	return { text: text.slice(0, end), readOn: readOnLine(id, end, text.length) };
+	return { text: text.slice(0, end), told: readOnLine(id, end, text.length) };
 }
 
 export async function dropOldResults(sql: Sql, botId: string, now = Date.now()): Promise<void> {
@@ -58,7 +64,7 @@ export async function readKeptResult(
 	id: string,
 	offset: number | undefined,
 	now = Date.now(),
-): Promise<{ text: string; isError?: boolean }> {
+): Promise<ShownResult & { isError?: boolean }> {
 	const { rows } = await sql.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = $2", [
 		botId,
 		`${PREFIX}${id}`,
@@ -66,7 +72,7 @@ export async function readKeptResult(
 	const kept = rows[0] ? (JSON.parse(rows[0].value) as Kept) : undefined;
 	if (!kept || now - kept.at > RESULT_KEEP_MS)
 		return { text: "That result is no longer kept. Call the tool again for a fresh one.", isError: true };
-	const start = offset === undefined ? endOfHead(kept.text, RESULT_ROOM) : Math.max(0, Math.floor(offset));
+	const start = offset === undefined ? endOfPart(kept.text) : Math.max(0, Math.floor(offset));
 	if (start >= kept.text.length)
 		return {
 			text:
@@ -76,19 +82,24 @@ export async function readKeptResult(
 			isError: true,
 		};
 	const rest = kept.text.slice(start);
-	const part = rest.slice(0, endOfHead(rest, RESULT_ROOM));
-	const end = start + part.length;
-	if (end < kept.text.length) return { text: `${part}${readOnLine(id, end, kept.length)}` };
+	const text = rest.slice(0, endOfPart(rest));
+	const end = start + text.length;
 	return {
-		text:
-			kept.length > kept.text.length
-				? `${part}\n…(only the first ${kept.text.length} of ${kept.length} characters were kept; ask the app for a narrower result for the rest.)`
-				: `${part}\n…(end of the result.)`,
+		text,
+		told:
+			end < kept.text.length
+				? readOnLine(id, end, kept.length)
+				: kept.length > end
+					? `…(only the first ${end} of ${kept.length} characters were kept; ask the app for a narrower result for the rest.)`
+					: "…(end of the result.)",
 	};
 }
 
+export const resultOutput = ({ text, told }: ShownResult) =>
+	withOwnWords({ output: [{ type: "text" as const, text }] }, told ? { after: told } : {});
+
 export function readResultTool(
-	read: (id: string, offset: number | undefined) => Promise<{ text: string; isError?: boolean }>,
+	read: (id: string, offset: number | undefined) => Promise<ShownResult & { isError?: boolean }>,
 ) {
 	return defineTool({
 		name: "read_result",
@@ -97,7 +108,7 @@ export function readResultTool(
 		parameters: obj({ id: str(), offset: opt(num()) }),
 		execute: async ({ id, offset }) => {
 			const result = await read(id.trim(), offset);
-			return { output: [{ type: "text" as const, text: result.text }], ...(result.isError ? { isError: true } : {}) };
+			return result.isError ? ownWords(result.text) : resultOutput(result);
 		},
 	}) as ToolRegistration;
 }

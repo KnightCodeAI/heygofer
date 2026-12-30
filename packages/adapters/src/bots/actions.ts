@@ -189,7 +189,10 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
 		queueDelivery: (actionId, failures = 0, backOff = false) => {
-			const wait = Math.min(DELIVERY_BACKUP_MS * 2 ** (backOff ? failures - 1 : 0), DELIVERY_BACKUP_MAX_MS);
+			const wait = Math.min(
+				DELIVERY_BACKUP_MS * 2 ** (backOff ? Math.max(0, failures - 1) : 0),
+				DELIVERY_BACKUP_MAX_MS,
+			);
 			return config.jobs.add(
 				"action-delivery",
 				{ botId, accountId, actionId, ...(failures ? { failures } : {}) },
