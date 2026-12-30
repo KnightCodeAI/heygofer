@@ -46,6 +46,8 @@ describe.skipIf(!testServerUrl)("stuck runs", () => {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		expect(events()).toHaveLength(1);
 		await checkStuck(config, accountId, bot.id, start + STUCK_STOP_MS);
+		const why = async () => (await config.database.account(accountId, (sql) => sql.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'stopped_why'", [bot.id]))).rows[0]?.value;
+		await expect.poll(why, { timeout: 15_000 }).toBe("Stopped because the bot made no progress for 45 minutes.");
 		await expect.poll(() => events()[1]).toBe("Stopped: Scout made no progress for 45 minutes. Send a message to carry on.");
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
 		socket.ws.close();

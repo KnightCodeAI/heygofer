@@ -641,6 +641,7 @@ function DayCard({
 function stateWord(slot: Slot): string {
 	if (slot.done?.status === "running") return "Running";
 	if (slot.done?.status === "queued") return "Waiting to start";
+	if (slot.done?.status === "stopped") return "Stopped";
 	const state = slotState(slot);
 	return state === "failed" ? "Failed" : state === "done" ? "Ran" : "To come";
 }
@@ -671,20 +672,24 @@ function RunDetail({
 			? `Running since ${time(run.startedAt)}`
 			: run?.status === "queued"
 				? `Waiting to start, due ${time(slot.at)}`
-				: state === "failed"
-					? `Failed at ${time(slot.at)}${run ? ` after ${runDuration(run, now)}` : ""}`
-					: state === "done"
-						? `Ran at ${time(slot.at)}${run?.endedAt ? `, took ${runDuration(run, now)}` : ""}`
-						: `Runs at ${time(slot.at)}`;
+				: run?.status === "stopped"
+					? `Stopped after ${runDuration(run, now)}`
+					: state === "failed"
+						? `Failed at ${time(slot.at)}${run ? ` after ${runDuration(run, now)}` : ""}`
+						: state === "done"
+							? `Ran at ${time(slot.at)}${run?.endedAt ? `, took ${runDuration(run, now)}` : ""}`
+							: `Runs at ${time(slot.at)}`;
 	const result = run?.summary
 		? run.summary
 		: state === "failed"
 			? "It stopped without an answer. Open the chat to see what went wrong."
-			: state === "done"
-				? "It ran. Its answer is in the bot's chat."
-				: run
-					? "Its answer shows here once the run ends."
-					: "Not run yet: its answer shows here after it runs.";
+			: run?.status === "stopped"
+				? "It was stopped before it finished."
+				: state === "done"
+					? "It ran. Its answer is in the bot's chat."
+					: run
+						? "Its answer shows here once the run ends."
+						: "Not run yet: its answer shows here after it runs.";
 	const flags = [
 		routine && !routine.active ? (routine.ended ? `Ended: ${routine.ended}` : "Paused") : undefined,
 		routine?.tellOnly ? "Only tells you what it finds" : undefined,

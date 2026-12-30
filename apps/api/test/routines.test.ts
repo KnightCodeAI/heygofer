@@ -399,6 +399,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount).toBe(0);
 		const ran = await harness.database.query<{ stopped: boolean; failed: boolean; ended: boolean }>("SELECT stopped, failed, ended_at IS NOT NULL AS ended FROM routine_runs WHERE routine_id = $1", [routine.id]);
 		expect(ran.rows).toEqual([{ stopped: true, failed: false, ended: true }]);
+		expect(((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: Run[] }).runs).toEqual([expect.objectContaining({ status: "stopped", summary: "Stopped by hand." })]);
 		socket.ws.close();
 	}, 60_000);
 

@@ -12,10 +12,10 @@ import {
 	type UserInput,
 } from "@knightcode/durable";
 import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
-import { isPaused } from "@heygofer/core/bots";
+import { isPaused, setMeta } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
-import type { RoutineRunSpec } from "@heygofer/core/routines";
+import { type RoutineRunSpec, STOPPED_WHY } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
 import type pg from "pg";
 import { AccountDeleted, type BotRunner, type RunningBot } from "./runner.ts";
@@ -36,7 +36,7 @@ export type BotInput =
 			handover?: string;
 			typed?: true;
 	  }
-	| { kind: "stop"; requestId: string; queued?: QueuedWords[] }
+	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -227,6 +227,7 @@ async function noteQueued(
 		await assertLeaseHeld(db, bot.lease);
 		const noted: BotInput = { ...stop, queued };
 		await db.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [JSON.stringify(noted), stop.requestId]);
+		await setMeta(db as Sql, bot.accountId, bot.botId, STOPPED_WHY, stop.why ?? "");
 	});
 	return queued;
 }
