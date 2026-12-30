@@ -156,6 +156,10 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		const fromWork = { ...send, args: { to: "client@example.com", account: "Work" } };
 		const named = await json<{ approval?: Approval }>(await client.post(`/api/pages/${code.id}/buttons/page`, { action: fromWork, label: "Send from work" }));
 		expect(named.approval).toMatchObject({ state: "pending", action: { target: "gmail:work" } });
+		await client.patch("/api/settings/approvals", { block: [{ id: "no_work", kind: "tool", value: "gmail.GMAIL_SEND_EMAIL", target: "gmail:work" }] });
+		const refused = await client.post(`/api/pages/${code.id}/buttons/page`, { action: fromWork, label: "Send from work" });
+		expect([refused.status, await refused.text()]).toEqual([403, expect.stringContaining("One of your Block rules covers this")]);
+		await client.patch("/api/settings/approvals", { block: [] });
 		const nobody = await client.post(`/api/pages/${code.id}/buttons/page`, { action: { ...send, args: { account: "School" } }, label: "Send" });
 		expect([nobody.status, await nobody.text()]).toEqual([400, expect.stringContaining('No gmail account is named')]);
 		expect((await client.post(`/api/pages/${page.id}/buttons/w1`, {})).status).toBe(404);
