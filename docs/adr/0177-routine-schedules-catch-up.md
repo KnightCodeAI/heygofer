@@ -6,8 +6,8 @@
 
 ## Context
 
-Schedules are five-field cron expressions in the routine's time zone, fired by the bot's alarm, which can be down for
-a while.
+Schedules are five-field cron expressions in the routine's time zone, fired by the bot's alarm, which can be down for a
+while.
 
 ## Decision
 
@@ -21,18 +21,23 @@ of that alone. Example: a routine is due at 9:00, and the owner presses Test at 
 came. Every run used to move the routine on, so the 9:00 run was skipped without a word. A Test of a reminder for
 tomorrow turned the reminder off.
 
-An edit leaves that time alone too, unless it changes the schedule, the end date or whether the routine is on. Example:
-the alarm is down from 9:00 to 10:00 and the owner renames the 9:00 routine at 9:30. Every edit used to look for the
-next time from now, so the missed run was gone.
+An edit leaves that time alone too, unless it changes the schedule, turns the routine on or off, or moves the end date
+to before that time. Example: the alarm is down from 9:00 to 10:00 and the owner renames the 9:00 routine at 9:30. Every
+edit used to look for the next time from now, so the missed run was gone.
 
-A schedule's last time before the end date ends the routine, also when it was a watched page's quiet check. A routine
-that also runs after another one stays on until its end date, and a reminder with several times until the last of them.
+An edit after which a schedule has no time left ends the routine at once: no alarm would ever come to end it, so it
+would read "On" for good. A routine that ends at its last time gets a new version, so a save from an editor that was
+opened before is refused and does not turn it on again.
+
+A schedule's last time before the end date ends the routine, also when it was a watched page's quiet check; the chat
+then says that it was the last one. A routine that also runs after another one stays on until its end date, and a
+reminder with several times until the last of them.
 
 A due firing that may not run (the plan has lapsed, the bot is paused or archived, a usage cap is reached) moves to the
 next time all the same. The bot's alarm is set to the earliest due time, so one left in the past sets the alarm to now,
-again and again. A routine with no later time, such as a reminder, ends there instead, and the chat says it was missed
-and why: left on, it would look as if it were still to come. One that ran too often in the last minute is tried again a
-minute later. Watched pages are not read while the bot's routines are off.
+again and again. A routine that would end at that time, such as a reminder, ends there instead, and the chat says it was
+missed and why: left on, it would look as if it were still to come. One that ran too often in the last minute is tried
+again a minute later. Watched pages are not read while the bot's routines are off.
 
 An event that reaches several routines goes on to the others when one fails. The sender then hears that it arrived and
 does not send it again, so the failed routine's chat says it missed one. When every routine fails, the sender hears the

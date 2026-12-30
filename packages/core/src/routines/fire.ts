@@ -8,8 +8,8 @@ import { githubTitle, ROUTINE_RUN_ENTRY, type RoutineRunData, slackTitle } from 
 import { appEventMatches } from "./app-events.ts";
 import { emailMatches } from "./email-trigger.ts";
 import { githubMatches } from "./github.ts";
-import { endsWithSchedule, nextRunBefore, type RoutineRun } from "./store.ts";
 import { slackMatches } from "./slack-trigger.ts";
+import { END_DATE_PASSED, endsWithSchedule, nextRunBefore, nextScheduledAt, type RoutineRun } from "./store.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 import { webhookMatches } from "./webhook.ts";
 
@@ -18,6 +18,13 @@ export const HELD_BOT_POSTS = 20;
 export const ROUTINE_RETRY_MS = [60_000, 5 * 60_000];
 export const ROUTINE_MAX_FAILURES = ROUTINE_RETRY_MS.length + 1;
 export const TRIGGERS_PER_MINUTE = 30;
+
+export function mayRetry(routine: Pick<Routine, "active" | "ended" | "triggers">, now: number): boolean {
+	if (routine.active || routine.ended === END_DATE_PASSED) return true;
+	return (
+		routine.ended === undefined && isReminder(routine.triggers) && nextScheduledAt(routine.triggers, now) === undefined
+	);
+}
 
 export interface RoutineRunSpec {
 	firedAt: number;
@@ -28,6 +35,8 @@ export interface RoutineRunSpec {
 	test?: boolean;
 	after?: { name: string; hops: number; runId?: string };
 	watched?: { title: string; change: string; url: string };
+	retryOf?: string;
+	waits?: number;
 }
 
 const MATCHERS: { [K in Trigger["kind"]]?: TriggerMatch<K> } = {
@@ -73,7 +82,7 @@ export const outsideSourceOf = (event: TriggerEvent): OutsideSource =>
 
 const heldPostsKey = (routine: Routine) => `bot_posts:${routine.id}`;
 const heldPosts = async (sql: Sql, routine: Routine) =>
-	JSON.parse((await meta(sql, routine.botId, heldPostsKey(routine))) || "[]") as string[];
+	JSON.parse((await meta(sql, routine.botId, heldPostsKey(routine))) || "[]") as { post: string; delivery?: string }[];
 
 export const holdsPost = (routine: Routine, { fields }: TriggerEvent): boolean =>
 	fields.fromBot === "1" &&
@@ -81,8 +90,11 @@ export const holdsPost = (routine: Routine, { fields }: TriggerEvent): boolean =
 		"include";
 
 export async function holdPost(sql: Sql, accountId: string, routine: Routine, { fields }: TriggerEvent): Promise<void> {
-	const post = `${fields.author}: ${String(fields.text ?? "").slice(0, 600)}`;
-	const held = [...(await heldPosts(sql, routine)), post].slice(-HELD_BOT_POSTS);
+	const { author, text, files, delivery } = fields;
+	const before = await heldPosts(sql, routine);
+	if (delivery && before.some((one) => one.delivery === delivery)) return;
+	const post = `${author}: ${[text?.slice(0, 600), files && `(files: ${files})`].filter(Boolean).join(" ")}`;
+	const held = [...before, { post, delivery }].slice(-HELD_BOT_POSTS);
 	await setMeta(sql, accountId, routine.botId, heldPostsKey(routine), JSON.stringify(held));
 }
 
@@ -97,7 +109,7 @@ export async function withHeldPosts(
 	await setMeta(sql, accountId, routine.botId, heldPostsKey(routine), "");
 	return {
 		...event,
-		text: `${event.text}\n\nPosts by other bots since the last message:\n${asOutsideText("other bots in the channel", held.map((line) => `- ${line}`).join("\n"))}`,
+		text: `${event.text}\n\nPosts by other bots since the last message:\n${asOutsideText("other bots in the channel", held.map(({ post }) => `- ${post}`).join("\n"))}`,
 	};
 }
 
@@ -163,7 +175,8 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 	const watched = run.watched
 		? `\n\nThis run's watch saw a change:\n${asOutsideText(run.watched.url, run.watched.change)}\nIf the change does not matter for these instructions, say so in one short line.`
 		: "";
-	const requestId = `routine:${routine.id}:${digest}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
+	const firstRun = run.retryOf?.replace(/:retry\d+-\d+$/, "") || `routine:${routine.id}:${digest}`;
+	const requestId = `${firstRun}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
 	return {
 		requestId,
 		content: `Routine "${routine.name}" is running now: ${routine.prompt}${late}${run.event ? `\n\n${run.event.text}` : ""}${watched}${reads ? `\n\n${reads}` : ""}${name}${tell}${report}${until}${checked}${items}${last}${unattended}`,

@@ -143,6 +143,9 @@ export const endsWithSchedule = (routine: Pick<Routine, "endsAt" | "triggers" | 
 	routine.triggers.every((trigger) => trigger.kind === "schedule") &&
 	!routine.chain?.after?.length;
 
+export const overWithSchedule = (routine: Pick<Routine, "endsAt" | "triggers" | "chain">): boolean =>
+	endsWithSchedule(routine) || isReminder(routine.triggers);
+
 export const END_DATE_PASSED = "Its end date passed";
 export const endedOn = (_endsAt: number) => END_DATE_PASSED;
 
@@ -248,17 +251,18 @@ export class RoutineStore {
 		const next = { ...current, ...patch };
 		const endsAt = "endsAt" in patch ? (patch.endsAt ?? null) : (current.endsAt ?? null);
 		const until = "until" in patch ? cleanUntil(patch.until) : (current.until ?? null);
-		const ended =
-			patch.active === true || ("endsAt" in patch && (endsAt === null || endsAt > routineNow()))
-				? null
-				: (current.ended ?? null);
 		const times = (triggers: Trigger[]) => triggers.filter((trigger) => trigger.kind === "schedule");
-		const sameTimes =
-			current.active &&
-			next.active &&
-			isDeepStrictEqual(times(next.triggers), times(current.triggers)) &&
-			endsAt === (current.endsAt ?? null);
-		const nextAt = sameTimes ? current.nextRunAt : nextRunBefore(next.triggers, routineNow(), endsAt);
+		const sameTimes = current.active && next.active && isDeepStrictEqual(times(next.triggers), times(current.triggers));
+		const kept = sameTimes && (current.nextRunAt ?? Infinity) < (endsAt ?? Infinity) ? current.nextRunAt : undefined;
+		const nextAt = kept ?? nextRunBefore(next.triggers, routineNow(), endsAt);
+		const planned = {
+			triggers: next.triggers,
+			chain: ("chain" in patch ? patch.chain : current.chain) ?? undefined,
+			endsAt: endsAt ?? undefined,
+		};
+		const over = next.active && nextAt === undefined && overWithSchedule(planned);
+		const reopened = patch.active === true || ("endsAt" in patch && (endsAt === null || endsAt > routineNow()));
+		const ended = over && endsWithSchedule(planned) ? endedOn(endsAt!) : reopened ? null : (current.ended ?? null);
 		await this.#sql.query(
 			"UPDATE routines SET name = $1, prompt = $2, triggers = $3, grant_json = $4, active = $5, model = $6, next_at = $7, updated_at = $8, ends_at = $10, until_text = $11, tell_only = $12, ended = $13, when_busy = $14, color = $15, chain = $16, watch = $17, watch_state = CASE WHEN $17::jsonb IS DISTINCT FROM watch THEN NULL ELSE watch_state END WHERE id = $9",
 			[
@@ -266,7 +270,7 @@ export class RoutineStore {
 				next.prompt,
 				jsonbText(next.triggers),
 				JSON.stringify(next.grant),
-				next.active,
+				next.active && !over,
 				next.model ? JSON.stringify(next.model) : null,
 				nextAt ?? null,
 				Math.max(routineNow(), (current.updatedAt ?? 0) + 1),
@@ -312,6 +316,26 @@ export class RoutineStore {
 		]);
 	}
 
+	async endRetry(routineId: string, requestId: string): Promise<number> {
+		const { rows } = await this.#sql.query<{ failures: number }>(
+			"DELETE FROM routine_retries WHERE routine_id = $1 AND (request_id = $2 OR (request_id = '' AND due_at IS NULL AND $2 ~ (':retry' || failures || '-[0-9]+$'))) RETURNING failures",
+			[routineId, requestId],
+		);
+		return Math.max(0, ...rows.map((row) => row.failures));
+	}
+
+	async dropRetries(routineId: string): Promise<void> {
+		await this.#sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [routineId]);
+	}
+
+	async lastRunsFailed(routine: Routine, count: number): Promise<boolean> {
+		const { rows } = await this.#sql.query<{ failed: boolean }>(
+			"SELECT failed AND fail_reason IS NULL AS failed FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL AND fired_at >= $2 ORDER BY ended_at DESC, fired_at DESC LIMIT $3",
+			[routine.id, routine.updatedAt ?? 0, count],
+		);
+		return rows.length === count && rows.every((row) => row.failed);
+	}
+
 	async delete(id: string): Promise<void> {
 		await this.#sql.query("DELETE FROM routines WHERE id = $1 AND bot_id = $2", [id, this.#botId]);
 	}
@@ -355,13 +379,12 @@ export class RoutineStore {
 
 	async timeUsed(routine: Routine): Promise<{ over: boolean }> {
 		if ((await this.skipRun(routine)) !== undefined) return { over: false };
-		const lastBeforeEnd = endsWithSchedule(routine);
-		const over = lastBeforeEnd || isReminder(routine.triggers);
+		const over = overWithSchedule(routine);
 		if (over)
-			await this.#sql.query("UPDATE routines SET active = false, ended = COALESCE($1, ended) WHERE id = $2", [
-				lastBeforeEnd ? endedOn(routine.endsAt!) : null,
-				routine.id,
-			]);
+			await this.#sql.query(
+				"UPDATE routines SET active = false, ended = COALESCE($1, ended), updated_at = updated_at + 1 WHERE id = $2",
+				[endsWithSchedule(routine) ? endedOn(routine.endsAt!) : null, routine.id],
+			);
 		return { over };
 	}
 

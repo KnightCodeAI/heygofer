@@ -71,6 +71,10 @@ Each service sends its webhooks to the app's origin (`APP_ORIGIN`):
 | Composio webhook | `/hooks/composio` |
 | GitHub and Google OAuth callbacks (only these; on GitHub with wildcard matching off) | `/auth/github/callback`, `/auth/google/callback` |
 
+The Stripe webhook needs these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded` (a
+top-up paid by bank debit, which arrives days later), `customer.subscription.created`, `customer.subscription.updated`,
+`customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed` and `charge.refunded`.
+
 Turn the Telegram bot's privacy mode off (BotFather, `/setprivacy`, Disable). With it on, Telegram passes a group
 only commands and replies to the bot: a link code sent in a group never arrives, and neither do mentions or a
 listening room's talk. A group that added the bot while privacy was on must remove and re-add it.
