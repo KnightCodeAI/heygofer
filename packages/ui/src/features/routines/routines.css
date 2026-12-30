@@ -1504,11 +1504,10 @@ button.kb-calendar__cell:active {
 	align-items: center;
 	gap: var(--kb-space-6);
 }
-.kb-when__time {
-	width: 8rem;
-}
+.kb-when__time,
 .kb-when__date {
-	width: 10rem;
+	width: auto;
+	max-width: 11rem;
 }
 .kb-routine__watch-url {
 	flex: 1;
