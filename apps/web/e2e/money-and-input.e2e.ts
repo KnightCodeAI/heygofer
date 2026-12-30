@@ -10,14 +10,6 @@ async function go(page: Page, path: string) {
 	}, path);
 }
 
-async function countWindows(page: Page) {
-	await page.addInitScript(() => {
-		const opened: string[] = [];
-		Object.assign(window, { opened, open: (url: string) => void opened.push(url) });
-	});
-	return () => page.evaluate(() => (window as unknown as { opened: string[] }).opened.length);
-}
-
 async function paste(page: Page, text: string) {
 	await page.getByRole("textbox", { name: "Message" }).focus();
 	await page.evaluate((words) => {
@@ -90,12 +82,13 @@ test.describe("money settings", () => {
 	});
 
 	test("open one checkout for two presses of Add credits", async ({ page }) => {
-		const opened = await countWindows(page);
+		let opened = 0;
+		page.on("popup", () => opened++);
 		await page.goto("/settings/billing?slow=topUp:700");
 		await page.getByRole("button", { name: "Add credits" }).dblclick();
 		await expect(page.getByRole("button", { name: "Opening…" })).toBeDisabled();
 		await expect(page.getByRole("button", { name: "Add credits" })).toBeEnabled();
-		expect(await opened()).toBe(1);
+		expect(opened).toBe(1);
 	});
 });
 

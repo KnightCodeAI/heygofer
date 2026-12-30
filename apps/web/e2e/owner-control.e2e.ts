@@ -72,6 +72,7 @@ test("a vault item's dialog that is open when the page loads can be read by a sc
 	await expect(editor).toBeVisible();
 	await editor.getByRole("textbox", { name: "Name" }).fill("Mine");
 	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "Discard" }).click();
 	await expect(editor).toHaveCount(0);
 	await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 	await page.keyboard.press("Control+k");
