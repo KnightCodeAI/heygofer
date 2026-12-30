@@ -73,6 +73,8 @@ const SLACK_EMOJI: Record<string, string> = {
 	"💯": "100",
 };
 
+const unanswered = ({ body }: { body: unknown }) => body === undefined || body === OUT_OF_TIME;
+
 export function slack(config: SlackConfig) {
 	const api = config.apiUrl ?? "https://slack.com/api";
 	const callbackUrl = `${config.appOrigin}/auth/slack/callback`;
@@ -119,8 +121,7 @@ export function slack(config: SlackConfig) {
 				answer = { asked, body: body ?? (allPages?.aborted ? OUT_OF_TIME : undefined) };
 				if (body ? !question.pages : !page.aborted && !allPages?.aborted) return body;
 			}
-			const skipped = answer.body === undefined || answer.body === OUT_OF_TIME;
-			if (!skipped || !learned.has(path)) used.set(path, answer);
+			if (!unanswered(answer) || !learned.has(path)) used.set(path, answer);
 			since = Math.min(since, answer.asked);
 			return answer.body;
 		});
@@ -134,7 +135,8 @@ export function slack(config: SlackConfig) {
 	): Promise<T | undefined> => {
 		const held = answers.get(question.key);
 		if (held && held.until > Date.now()) return held.found as T;
-		let since = Date.now();
+		const joined = Date.now();
+		let since = joined;
 		let known = true;
 		const already = await question.look(async (path) => {
 			const answer = learned.get(path);
@@ -150,7 +152,11 @@ export function slack(config: SlackConfig) {
 			running.set(own, underway);
 		}
 		const { found, used } = await underway;
-		for (const [path, answer] of used) if (!learned.has(path)) learned.set(path, answer);
+		for (const [path, answer] of used) {
+			const older = `older ${path}`;
+			const askedBefore = unanswered(answer) && answer.asked < joined && !learned.has(older);
+			if (!learned.has(path)) learned.set(askedBefore ? older : path, answer);
+		}
 		return found as T | undefined;
 	};
 	const conversation = async (externalChat: string, ask: Ask) => {

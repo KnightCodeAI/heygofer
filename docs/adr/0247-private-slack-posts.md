@@ -28,10 +28,10 @@ cannot be looked up counts as private.
 ## Consequences
 
 An install without `groups:read` cannot look a private channel up, so what someone else writes there starts no routine
-until the app is installed again or the channel is linked. Without `channels:read` the same goes for someone else's
-mentions and reactions in public channels. On any install it goes for someone else's mention or reaction in a group
-message, someone else's reaction on a file, and everything someone else does in a private channel with more than 20,000
-members.
+until the app is installed again or the channel is linked. An answer another account got while it lasts does serve it,
+since it is about the person and the channel. Without `channels:read` the same goes for someone else's mentions and
+reactions in public channels. On any install it goes for someone else's mention or reaction in a group message, someone
+else's reaction on a file, and everything someone else does in a private channel with more than 20,000 members.
 
 A lookup whose connection drops, or that gets an error page or a fault of Slack's own (`internal_error`, `fatal_error`,
 `service_unavailable`), is asked once more at once. A lookup has five seconds. A channel's members come in pages of a
@@ -47,11 +47,14 @@ is not asked again for each routine.
 An event remembers two things while it goes through the accounts. The first is each question that got no answer in time:
 no other account asks it again for that event, because that says something about Slack and not about an account's token.
 The second is the pages of members it has read: each account's person is looked for in the same pages. An event that
-waits for a lookup another event began remembers what that one learned. So when Slack is down an event costs one wait of
-five seconds for each question (the channel, its members, the writer's name), and a large channel costs its 15 seconds
-once, not for each account and also when several posts come at the same time. Other questions, and events that have not
-asked yet, still ask: a name that comes late, or one slow page of a large channel's members, must not hide what Slack
-would answer. A refusal counts for its own account only.
+waits for a lookup another event began remembers what that one learned. A question that was already out when the event
+came is different: that it got no answer counts for the one account that waited, the first time. Example: one request
+hangs and four more posts come in those five seconds. They ask again at the next account, and reach every account but
+the first. So when Slack is down an event costs one wait of five seconds for each question (the channel, its members,
+the writer's name), or two when it comes while another one waits. A large channel's pages are read once for an event,
+in 15 seconds; the 15 seconds start again only after an account's person was found and the next one's was not. Other
+questions, and events that have not asked yet, still ask: a name that comes late, or one slow page of a large channel's
+members, must not hide what Slack would answer. A refusal counts for its own account only.
 
 Slack limits these lookups for the whole workspace, at about 50 a minute for a channel's kind. One answer gives both a
 channel's kind and its name, and both are kept. An answer serves every account: it is a fact about the workspace, and

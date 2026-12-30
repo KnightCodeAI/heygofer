@@ -249,7 +249,7 @@ describe("a Slack lookup that fails", () => {
 		expect(await app.isMember("b", "T1:C1", "U1", next)).toBe(true);
 	});
 
-	it("costs each of several events of one channel at the same time one wait, not one for each account", async () => {
+	it("costs several events of one channel at the same time two waits at most, not one for each account", async () => {
 		const { app, asked } = slackThatHangs(() => true);
 		const post = async (after: number) => {
 			const event = new Map();
@@ -259,7 +259,31 @@ describe("a Slack lookup that fails", () => {
 			}
 		};
 		await Promise.all([post(1), post(20), post(35)]);
-		expect(asked).toEqual(["0 conversations.members?channel=G1&limit=1000"]);
+		expect(asked.length).toBeLessThanOrEqual(2);
+	});
+
+	it("hides from an event that came during a slow answer only the account that waited, and only once", async () => {
+		let hangs = 1;
+		const { app, asked } = slackThatHangs(() => hangs-- > 0);
+		const post = async (chat: string) => {
+			const event = new Map();
+			const heard: boolean[] = [];
+			for (const account of ["a", "b", "c", "d"]) heard.push(await app.isMember(account, chat, "U1", event));
+			return heard;
+		};
+		const during = async (chat: string) => {
+			const before = asked.length;
+			const first = post(chat);
+			await vi.waitFor(() => expect(asked).toHaveLength(before + 1), { interval: 1 });
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			const [, ...later] = await Promise.all([first, post(chat), post(chat)]);
+			return { later, requests: asked.length - before };
+		};
+		const oneSlow = [false, true, true, true];
+		expect(await during("T1:G1")).toEqual({ later: [oneSlow, oneSlow], requests: 2 });
+		hangs = 1e9;
+		const none = [false, false, false, false];
+		expect(await during("T1:G2")).toEqual({ later: [none, none], requests: 2 });
 	});
 
 	it("is asked by an event that has not asked yet, beside one that got no answer", async () => {
