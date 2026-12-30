@@ -25,7 +25,12 @@ export async function setPaused(
 		});
 		return next;
 	});
-	if (paused) await wakeRun(pool, runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID() });
+	if (paused)
+		await wakeRun(pool, runner, accountId, botId, {
+			kind: "stop",
+			requestId: crypto.randomUUID(),
+			why: "Stopped because the bot was paused.",
+		});
 	else wakeBot(pool, runner, accountId, botId);
 	await appendAccountEvent(pool, accountId, { kind: "bot", bot });
 	return bot;

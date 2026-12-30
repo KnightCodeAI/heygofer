@@ -638,6 +638,9 @@ button.kb-calendar__cell:active {
 	border: 2px solid var(--kb-routine, var(--kb-color-text-secondary));
 	background: transparent;
 }
+.kb-calendar__dot[data-state="stopped"] {
+	background: color-mix(in srgb, var(--kb-routine, var(--kb-color-text-secondary)) 40%, transparent);
+}
 .kb-calendar__dot[data-state="failed"] {
 	box-shadow:
 		0 0 0 1.5px var(--kb-cal-cell),

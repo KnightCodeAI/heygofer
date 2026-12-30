@@ -9,7 +9,7 @@ import {
 } from "@heygofer/adapters";
 import { base64url } from "@heygofer/core/auth";
 import { FLEET_TOOL_NAMES, fleetTools } from "@heygofer/core/groups";
-import { setPushTransport } from "@heygofer/core/inbox";
+import { setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -249,6 +249,20 @@ describe.skipIf(!testServerUrl)("fleet", () => {
 		expect(rows[0]!.members).toEqual([announcer.id, created.id]);
 		expect((await call("manage_group", { name: "Nobody", members: ["Announcer", "Ghost"] })).text).toMatch(/not found: Ghost/);
 		await expect.poll(() => socket.events, { timeout: 10_000 }).toContainEqual(expect.objectContaining({ kind: "group", group: expect.objectContaining({ id: group.id }) }));
+		socket.ws.close();
+	}, 60_000);
+
+	it("does not say that a run is finished while a backup model carries it on", async () => {
+		const { client, accountId, bot } = await account("Relay");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await scopedDatabase(pool).account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		await script({ forBot: { Relay: [{ tool: "tool_search", args: { query: "nothing" }, say: "Let me look." }, { error: "401 Unauthorized: invalid api key" }, "All done."] } });
+		const socket = await say(client, bot.id, "look it up", "r-relay");
+		const pushed = async () => (await harness.database.query("SELECT kind, body FROM held_pushes WHERE account_id = $1", [accountId])).rows;
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: All done.");
+		await expect.poll(pushed, { timeout: 30_000 }).toContainEqual({ kind: "finish", body: "All done." });
+		expect(await pushed()).toHaveLength(1);
 		socket.ws.close();
 	}, 60_000);
 

@@ -1,5 +1,5 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, wakeRun, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
@@ -399,8 +399,55 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount).toBe(0);
 		const ran = await harness.database.query<{ stopped: boolean; failed: boolean; ended: boolean }>("SELECT stopped, failed, ended_at IS NOT NULL AS ended FROM routine_runs WHERE routine_id = $1", [routine.id]);
 		expect(ran.rows).toEqual([{ stopped: true, failed: false, ended: true }]);
+		expect(((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: Run[] }).runs).toEqual([expect.objectContaining({ status: "stopped", summary: "Stopped by hand." })]);
 		socket.ws.close();
 	}, 60_000);
+
+	it("keeps with each run the reason it was stopped for, and with one that ended by itself none", async () => {
+		let now = Date.now();
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Reasons");
+		const routine = await create(client, bot.id, { name: "Digest", prompt: "Digest.", triggers: [], grant: noGrant });
+		const calls = async () =>
+			((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string }[] }).requests.filter((request) => request.bot === "Reasons").length;
+		const started = async () => {
+			now += 60_000;
+			await answering("Reasons", Array.from({ length: 40 }, () => ({ tool: "set_status", args: { status: "Reading" }, delayMs: 2_000 })));
+			const before = await calls();
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(calls, { timeout: 15_000 }).toBeGreaterThan(before);
+		};
+		const latest = async () => (await runsOf(client, routine.id)).sort((a, b) => b.startedAt - a.startedAt)[0];
+		const summary = async () => ((await latest())?.status === "running" ? undefined : (await latest())?.summary);
+		const stop = (why?: string) => wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "stop", requestId: crypto.randomUUID(), ...(why ? { why } : {}) });
+
+		await started();
+		await client.post(`/api/bots/${bot.id}/pause`, {});
+		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the bot was paused.");
+		await client.post(`/api/bots/${bot.id}/resume`, {});
+
+		await started();
+		await wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "clear", requestId: crypto.randomUUID() });
+		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the chat was cleared.");
+
+		await started();
+		const requestId = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id])).rows[0]!.request_id;
+		const noted = (why?: string) => scopedDatabase(pool).account(accountId, (sql) => new RoutineStore(sql, accountId, bot.id).noteStop(requestId, why));
+		await noted();
+		await stop("Stopped from Telegram.");
+		await expect.poll(async () => (await latest())?.status, { timeout: 15_000 }).toBe("stopped");
+		expect((await latest())?.summary).toBeUndefined();
+
+		await started();
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			const { rows } = await sql.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id]);
+			const store = new RoutineStore(sql, accountId, bot.id);
+			await store.noteStop(rows[0]!.request_id, "Stopped by hand.");
+			await store.markEnded(rows[0]!.request_id, false);
+		});
+		expect((await latest())?.summary).toBeUndefined();
+		await stop();
+	}, 90_000);
 
 	it("posts nothing but its end line when a routine beside the chat finds nothing new", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);
@@ -1008,6 +1055,53 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => [...(await why()), ...sent], { timeout: 30_000 }).toEqual(["tell"]);
 		await expect.poll(limitsKept, { timeout: 15_000 }).toBe(0);
 		expect(sent).toEqual([]);
+	}, 60_000);
+
+	it("says that the model failed and offers Retry when a backup model's run cannot keep its limits, and starts nothing", async () => {
+		const { client, bot, accountId, routine, why } = await tellingRoutine("Unrelayed");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const other = (await (await client.post("/api/bots", { name: "Holder of ids" })).json()) as { id: string };
+		await harness.database.query("INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) SELECT 'backup:' || $3 || ':' || n, $1, $2, '1', NULL, 0 FROM generate_series(1, 5000) n", [accountId, other.id, bot.id]);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const events = async () => (await harness.database.query<{ text: string; retry?: boolean }>("SELECT entry->>'text' AS text, (entry->>'retry')::boolean AS retry FROM host_entries WHERE bot_id = $1 AND entry->>'kind' = 'event'", [bot.id])).rows;
+		try {
+			await harness.models.script({ forBot: { Unrelayed: [refusedKey, routineMail, "Asked."] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(events, { timeout: 30_000 }).toContainEqual({ text: expect.stringMatching(/did not answer \(.*\)\.$/), retry: true });
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL", [routine.id])).rowCount, { timeout: 15_000 }).toBe(1);
+			expect([...(await why()), ...sent]).toEqual([]);
+		} finally {
+			logged.mockRestore();
+		}
+	}, 60_000);
+
+	it("refuses only the run whose limits cannot be kept, tells the owner, and takes what was stored after it", async () => {
+		const { client, bot, accountId, routine, why } = await tellingRoutine("Clashing");
+		const other = (await (await client.post("/api/bots", { name: "Holder of a run" })).json()) as { id: string };
+		await harness.database.query(`
+			CREATE FUNCTION take_id() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				INSERT INTO run_inputs (request_id, account_id, bot_id, at) VALUES (NEW.id, NEW.account_id, '${other.id}', 0);
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER take_id AFTER INSERT ON bot_inputs FOR EACH ROW WHEN (NEW.bot_id = '${bot.id}' AND NEW.id LIKE 'routine:%') EXECUTE FUNCTION take_id();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const socket = await uiSocket(front, await socketTicket(client));
+		try {
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			await harness.models.script({ forBot: { Clashing: ["Here I am.", routineMail] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(() => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "event" ? [entry.text] : [])), { timeout: 15_000 }).toContain("A routine did not run, because its limits could not be kept.");
+			socket.send({ type: "submit", botId: bot.id, text: "Are you there?", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.role === "assistant" && entry.text === "Here I am."), { timeout: 15_000 }).toBe(true);
+			expect([...(await why()), ...sent]).toEqual([]);
+			expect((await harness.database.query("SELECT failed, fail_reason FROM routine_runs WHERE routine_id = $1 AND account_id = $2", [routine.id, accountId])).rows).toEqual([{ failed: true, fail_reason: "its limits could not be kept" }]);
+			expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		} finally {
+			logged.mockRestore();
+			socket.ws.close();
+			await harness.database.query("DROP TRIGGER take_id ON bot_inputs; DROP FUNCTION take_id");
+		}
 	}, 60_000);
 
 	it("still asks for a tell-only routine that the owner tries again, and not for their own message tried again, in Never ask", async () => {

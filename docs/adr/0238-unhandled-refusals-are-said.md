@@ -24,12 +24,13 @@ a room rule looked saved and was gone on the next load.
   the tab is used again, so a tab goes on after a sign-in in another one. Messages and answers wait for that; a Stop or
   Retry does not, since it could reach a later run, and the notice says that it "did not go through".
 - When the server ends a connection because its sign-in ended, it drops the frames that still wait there. A Stop or
-  Retry among them is answered with an error first, `dropped_stop` or `dropped_retry`. Example: a tab goes on with the
-  cookie of a newer sign-in, so it sees no 401 and no notice, while the run it wanted stopped goes on. A Stop still on
-  its way when the server closes gets no answer, so the client also counts one it sent less than 10 seconds before a
-  close with 4401. The notice says "may not have gone through", since the server may have taken that one. It comes once:
-  when the tab is connected again, or within the notice of being signed out. The tab does not send the Stop again, since
-  it could reach a later run.
+  Retry among them is answered with an error first, `dropped_stop` or `dropped_retry`, and the notice says that it "did
+  not go through". Example: a tab goes on with the cookie of a newer sign-in, so it sees no 401 and no notice, while the
+  run it wanted stopped goes on. A Stop still on its way when the server closes gets no answer, so the client also
+  counts one it sent less than 10 seconds before a close with 4401. For that one the notice says "may not have gone
+  through", since the server may have taken it. The notice comes once: when the tab is connected again, or within the
+  notice of being signed out. One notice for both kinds says "may not". The tab does not send the Stop again, since it
+  could reach a later run.
 - The desktop app asks for a fresh ticket before it passes a 401 on (`apps/desktop/src/renderer/backend.ts`): a ticket
   it kept too long is refused the same way as an ended session.
 - A call the app makes by itself, not for a click, must catch its refusal; `useResource` and `usePromise` do when the

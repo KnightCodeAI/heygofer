@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { bubbles, previewLine, storedText } from "../src/index.ts";
+import { asStored, bubbles, previewLine, storedText } from "../src/index.ts";
 
 it("reads a chart block as its title, and the rest as plain words", () => {
 	const reply =
@@ -46,4 +46,15 @@ it("takes a NUL and half an emoji out of text, and leaves whole ones", () => {
 	for (const one of pieces)
 		for (const two of pieces)
 			for (const three of pieces) expect(storedText(one + two + three)).toBe((one + two + three).toWellFormed());
+});
+
+it("cleans the names of fields as it cleans their text", () => {
+	const at = new Date(0);
+	expect(asStored({ "to\0": "a\0", list: [{ "\ud83c": 1 }], at, gone: undefined })).toEqual({
+		to: "a",
+		list: [{ "\ufffd": 1 }],
+		at: at.toISOString(),
+	});
+	expect(asStored(undefined)).toBeUndefined();
+	expect(() => asStored({ args: { account: "Personal", "account\0": "Work" } })).toThrow(/same name/);
 });

@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 
 export interface ActionIntent {
@@ -28,6 +29,7 @@ export type WriteAdapter = {
 	kind: "idempotent" | "reconcilable" | "neither";
 	send(action: ActionRecord): Promise<DeliveryResult>;
 	answersCall?: true;
+	tellsDone?: true;
 	check?(action: ActionRecord): Promise<"done" | "not_done" | "unknown">;
 };
 
@@ -66,7 +68,7 @@ export async function recordAction(
 	const id = options.id ?? `act_${crypto.randomUUID()}`;
 	await sql.query(
 		"INSERT INTO actions (id, account_id, bot_id, intent, approval_id, state, created_at) VALUES ($1, $2, $3, $4, $5, 'pending', $6) ON CONFLICT (id) DO NOTHING",
-		[id, accountId, botId, JSON.stringify(intent), options.approvalId ?? null, Date.now()],
+		[id, accountId, botId, jsonbText(intent), options.approvalId ?? null, Date.now()],
 	);
 	return (await getAction(sql, id))!;
 }
@@ -106,7 +108,7 @@ export async function dispatch(
 	accountId: string,
 	actionId: string,
 	adapter: WriteAdapter,
-	tell?: (sql: Sql, ended: ActionRecord) => Promise<void>,
+	tell?: (sql: Sql, ended: ActionRecord, afterCutOff?: boolean) => Promise<void>,
 ): Promise<ActionState> {
 	const inAccount = <T>(work: (sql: Sql) => Promise<T>) => database.account(accountId, work);
 	const row = (await inAccount((sql) => sql.query<Row>("SELECT * FROM actions WHERE id = $1", [actionId]))).rows[0];
@@ -128,7 +130,7 @@ export async function dispatch(
 				[ended, error ?? null, actionId],
 			);
 			if (ended !== "pending" && (ended !== "unknown" || (adapter.kind === "neither" && !cutOff)))
-				await tell?.(sql, toRecord(rows[0]!));
+				await tell?.(sql, toRecord(rows[0]!), cutOff);
 			return ended;
 		});
 	if (current.state === "unknown") {

@@ -50,7 +50,7 @@ export async function handleHost(method: unknown, params: unknown, { bots, compu
 			return {};
 		}
 		case "bots/computer":
-			return { enabled: computerLink.enabled };
+			return { enabled: computerLink.onAtNextStart };
 		case "bots/setComputer":
 			if (input.enabled !== true) {
 				computerLink.disable();
