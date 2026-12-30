@@ -44,6 +44,13 @@ export function gateMessage(result: GateResult): { text: string; isError: boolea
 	}
 }
 
+export const TOOL_ERROR = "The tool reported an error";
+
+export const readFailure = (state: ActionState, response = ""): string | undefined =>
+	state === "failed" || state === "unknown" || response.startsWith(`${TOOL_ERROR}:\n`)
+		? response.slice(response.indexOf("\n") + 1)
+		: undefined;
+
 export const END_TURN = { terminate: true } as const;
 
 export function gateResult(result: GateResult) {

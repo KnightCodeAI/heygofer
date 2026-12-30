@@ -13,5 +13,13 @@ export {
 	recordAction,
 	type WriteAdapter,
 } from "./actions.ts";
-export { END_TURN, type Gate, type GateResult, gateMessage, githubCommentTool, sendEmailTool } from "./action-tools.ts";
+export {
+	END_TURN,
+	type Gate,
+	type GateResult,
+	gateMessage,
+	githubCommentTool,
+	sendEmailTool,
+	TOOL_ERROR,
+} from "./action-tools.ts";
 export { type ActionOutcome, actionsTool, type RecentAction, recentActions } from "./history-tool.ts";

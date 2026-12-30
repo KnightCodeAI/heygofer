@@ -19,12 +19,12 @@ export interface SocketDependencies {
 	sessionRecheckMs?: number;
 }
 
-const mustBeSaid = (text: string): boolean => {
+const mustBeSaid = (text: string): ("stop" | "retry")[] => {
 	try {
 		const { type } = decodeFrame(text) as ClientFrame;
-		return type === "stop" || type === "retry";
+		return type === "stop" || type === "retry" ? [type] : [];
 	} catch {
-		return false;
+		return [];
 	}
 };
 
@@ -75,7 +75,8 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 				sessionId: () => served.sessionId(),
 				end: () => {
 					ended = true;
-					if (waiting.some(mustBeSaid)) ws.send(encodeFrame({ type: "error", code: "failed", message: "the request failed" }));
+					for (const type of new Set(waiting.flatMap(mustBeSaid)))
+						ws.send(encodeFrame({ type: "error", code: `dropped_${type}`, message: "the sign-in ended first" }));
 					ws.close(4401, "session ended");
 					closed();
 				},
