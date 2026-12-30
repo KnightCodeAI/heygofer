@@ -1,9 +1,9 @@
 # 0253. A turn of the chat answers one reader
 
 - Status: accepted
-- Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `chatsOfTurn`),
+- Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `chatsOfTurn`, `noteWhoSpeaks`),
   `packages/core/src/channels/replies.ts` (`readerOf`, `readersOf`, `waitingChats`),
-  `packages/adapters/src/runs/wake.ts` (`submitInput`), `packages/adapters/src/bots/actions.ts` (`noteWhoSpeaks`)
+  `packages/adapters/src/runs/wake.ts` (`submitInput`, `takeStored`), `packages/adapters/src/bots/host.ts` (`onWake`)
 
 ## Context
 
@@ -29,7 +29,13 @@ them. Every room is a reader of its own, and so is each mail address and each ta
    helper's.
 6. The outside marks are set when an input is submitted, not when it arrives. Otherwise a stranger's message that waits
    would mark the owner's running turn, and the owner's message that waited behind a room's would run under the room's
-   marks.
+   marks. The marks of a turn go only when the engine has no turn: the bot's stored state still says "idle" for a moment
+   after a turn began, and the owner's next words must not clear the mark of what they forwarded into it.
+7. When an input waited for a turn that has ended by now, the inputs after it wait too, until all are taken in their
+   order again. Otherwise a later message could start a turn before an earlier one.
+8. Waiting messages are taken as soon as the turn's answer is sent. The notes and the skill review of a turn come after
+   that, by themselves. They read only up to that turn's last entry and keep its outside mark, so what a room says next
+   is never noted as the owner's words.
 
 ## Consequences
 

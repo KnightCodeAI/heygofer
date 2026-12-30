@@ -4,8 +4,8 @@ import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
 import type { InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
-import { waitsForOtherChat } from "../channels/turn-chats.ts";
-import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, noteWhoSpeaks, viewExtras } from "./actions.ts";
+import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
+import { type BotActionsConfig, cardsChanged, gateContext, viewExtras } from "./actions.ts";
 import { resumeAlongside, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
@@ -16,7 +16,7 @@ import { offerFleet } from "./fleet.ts";
 import { type Hosted, context, hostContext, lastMaskValues } from "./host-context.ts";
 import { hostExtensions } from "./host-extensions.ts";
 import { type PushKeys, notifyOwner } from "./inbox.ts";
-import { learnFromRun, recallBeforeInput } from "./memory.ts";
+import { learnFromRun, recallBeforeInput, runToLearnFrom } from "./memory.ts";
 import { botRequestAdmitted, chainHop, returnResults } from "./messages.ts";
 import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObserver } from "./nudges.ts";
 import {
@@ -29,7 +29,7 @@ import {
 } from "./routines.ts";
 import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
-import { isOutside, noteChecker } from "@heygofer/core/approvals";
+import { noteChecker } from "@heygofer/core/approvals";
 import {
 	type ModelsConfig,
 	botModel,
@@ -108,6 +108,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		fallBackConfig,
 		hosted,
 		delivering,
+		learning,
 		opening,
 		settingsOf,
 		modelRefresh,
@@ -324,12 +325,18 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 
 		async onWake(bot, wake) {
 			const { botId, accountId } = bot;
+			const entry = hosted.get(botId);
+			const ran =
+				wake.active || !entry
+					? undefined
+					: await runToLearnFrom(database, bot).catch((error: unknown) =>
+							console.error(`bot ${botId}: the run to learn from`, error),
+						);
 			const status = wake.active ? "working" : "idle";
 			const changed = await database.account(accountId, (sql) =>
 				setBotStatus(sql, accountId, botId, status, wake.at !== undefined),
 			);
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
-			const entry = hosted.get(botId);
 			const reply = wake.active ? undefined : entry?.lastReply;
 			const bySomeBot =
 				reply !== undefined &&
@@ -437,17 +444,6 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))
 				.then(() => returnResults(messages, bot))
 				.catch((error: unknown) => console.error(`bot ${botId}: bot results`, error))
-				.then(async () =>
-					learnFromRun(
-						memoryConfig,
-						bot,
-						await database.account(accountId, (sql) => isOutside(sql, botId, RUN_KEY)),
-						noteChecker(gateContext(actions, accountId, botId)),
-					),
-				)
-				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))
-				.then(async () => void (await reviewSkills({ ...memoryConfig, pool }, accountId, botId, steps)))
-				.catch((error: unknown) => console.error(`bot ${botId}: skill review`, error))
 				.then(async () => {
 					const waiting = await database.account(accountId, (sql) =>
 						sql.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1 LIMIT 1", [botId]),
@@ -459,6 +455,14 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			delivering.set(botId, next);
 			await next;
 			if (delivering.get(botId) === next) delivering.delete(botId);
+			const learned = (learning.get(botId) ?? Promise.resolve())
+				.then(() => ran && learnFromRun(memoryConfig, bot, ran, noteChecker(gateContext(actions, accountId, botId))))
+				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))
+				.then(async () => void (await reviewSkills({ ...memoryConfig, pool }, accountId, botId, steps)))
+				.catch((error: unknown) => console.error(`bot ${botId}: skill review`, error));
+			learning.set(botId, learned);
+			await learned;
+			if (learning.get(botId) === learned) learning.delete(botId);
 		},
 
 		async onClose(bot) {

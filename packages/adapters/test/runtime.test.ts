@@ -321,6 +321,37 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(ran.where).toBe("here");
 	}, 30_000);
 
+	it("starts no later message before one that waited for the turn that just ended", async () => {
+		const world = botWorld();
+		const first = heldAnswer("first answered");
+		world.faux.setResponses([first.answer, fauxAssistantMessage([fauxText("rest answered")])]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "in-order");
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "in-order", input));
+		const ran = await runner.wake("in-order", ACCOUNT, async (bot) => {
+			let judged = 0;
+			const waits = async (_bot: unknown, input: { requestId: string }) => {
+				if (input.requestId !== "later-1" || judged++ > 0) return false;
+				first.open();
+				await bot.harness.waitForIdle(context);
+				return true;
+			};
+			await queue(typed("later-0"));
+			await takeInputs(pool, bot);
+			await queue(typed("later-1"));
+			await queue(typed("later-2"));
+			expect(await takeInputs(pool, bot, { waits })).toBe(0);
+			expect(await takeInputs(pool, bot, { waits })).toBe(2);
+			await bot.harness.waitForIdle(context);
+			return (await entriesOf(bot)).flatMap((entry) => {
+				const sentAs = (entry.data as { sentAs?: string } | undefined)?.sentAs;
+				return sentAs ? [sentAs] : [];
+			});
+		});
+		expect(ran.where === "here" ? ran.result : undefined).toEqual(["later-0", "later-1", "later-2"]);
+	}, 30_000);
+
 	it("leaves what other bots sent for after the Stop, also when the Stop is tried again", async () => {
 		const world = botWorld();
 		const first = heldAnswer("too late");

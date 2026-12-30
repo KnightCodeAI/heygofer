@@ -1,9 +1,12 @@
+import { clearOutside, type OutsideSource } from "@heygofer/core/approvals";
 import { type ChannelLink, readerOfInput, readersOf, waitingChats } from "@heygofer/core/channels";
 import { hostNote } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type Harness, InboxDoc, LiveDoc } from "@knightcode/durable";
-import { submissionsOf } from "../bots/lane.ts";
+import { markFromOthers, OTHERS_KEY, RUN_KEY } from "../bots/actions.ts";
+import { COMPUTER_ALLOWED_KEY } from "../bots/bot-computer.ts";
+import { laneBusy, submissionsOf } from "../bots/lane.ts";
 import type { RunningBot } from "../runs/runner.ts";
 import type { BotInput } from "../runs/wake.ts";
 
@@ -18,6 +21,19 @@ async function openInputs(harness: Harness): Promise<{ running: boolean; placed:
 	const run = (await harness.snapshot(LiveDoc, id, context))?.run;
 	const queued = waiting.flatMap((item) => (item.mode === "write" ? [] : [String(item.id)]));
 	return { running: run !== undefined, placed: (run?.inputs ?? []).map(String), queued };
+}
+
+export async function noteWhoSpeaks(
+	database: Database,
+	{ accountId, botId, harness }: RunningBot,
+	outside: OutsideSource | null,
+): Promise<void> {
+	const { running } = await openInputs(harness);
+	await database.account(accountId, async (sql) => {
+		if (outside) await markFromOthers(sql, accountId, botId, outside);
+		else if (!running && !(await laneBusy(sql, botId)))
+			await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
+	});
 }
 
 async function answerKept(harness: Harness, first: string): Promise<void> {

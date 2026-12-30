@@ -12,6 +12,7 @@ export type FakeScript = {
 	byBot?: Record<string, string>;
 	passInGroups?: string[];
 	memoryFor?: Record<string, string>;
+	memoryDelayMs?: number;
 	forText?: Record<string, string>;
 	finishFor?: Record<string, string>;
 	routeFor?: Record<string, string>;
@@ -54,6 +55,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 	const scripted: Reply[] = [];
 	const forBot = new Map<string, Reply[]>();
 	const memoryFor = new Map<string, string>();
+	let memoryDelayMs = 0;
 	const takeMemory = (body: string) => {
 		const text = [...memoryFor.keys()].find((key) => body.includes(key));
 		if (text === undefined) return undefined;
@@ -71,20 +73,23 @@ export async function startFakeModelServer(port = 0): Promise<{
 	const beatPrompts: { bot: string; prompt: string }[] = [];
 	const routes: { system: string; user: string; answer: string }[] = [];
 	const bodies: string[] = [];
+	const learned: string[] = [];
 	const requests: { bot?: string; model: string; user: string; recent: string; system: string; tool?: string; tools: string[]; toolBytes: number; images: number; start: number; end?: number }[] = [];
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://fake");
 		const json = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 		if (request.method === "POST" && url.pathname === "/__script") {
-			const script = JSON.parse(await read(request)) as { replies?: Reply[]; forBot?: Record<string, Reply[]>; byBot?: Record<string, string>; passInGroups?: string[]; memoryFor?: Record<string, string>; forText?: Record<string, string>; reset?: boolean };
+			const script = JSON.parse(await read(request)) as { replies?: Reply[]; forBot?: Record<string, Reply[]>; byBot?: Record<string, string>; passInGroups?: string[]; memoryFor?: Record<string, string>; memoryDelayMs?: number; forText?: Record<string, string>; reset?: boolean };
 			if (script.reset) {
 				scripted.length = 0;
 				forBot.clear();
 				memoryFor.clear();
+				memoryDelayMs = 0;
 				requests.length = 0;
 			}
 			scripted.push(...(script.replies ?? []));
 			for (const [text, reply] of Object.entries(script.memoryFor ?? {})) memoryFor.set(text, reply);
+			memoryDelayMs = script.memoryDelayMs ?? memoryDelayMs;
 			for (const [name, replies] of Object.entries(script.forBot ?? {})) forBot.set(name, [...(forBot.get(name) ?? []), ...replies]);
 			for (const [name, reply] of Object.entries(script.byBot ?? {})) byBot.set(name, reply);
 			for (const [text, reply] of Object.entries(script.forText ?? {})) forText.set(text, reply);
@@ -99,6 +104,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 			return json(200, { queued: scripted.length });
 		}
 		if (request.method === "GET" && url.pathname === "/__requests") return json(200, { requests });
+		if (request.method === "GET" && url.pathname === "/__learned") return json(200, { learned });
 		if (request.method === "GET" && url.pathname === "/__finish") return json(200, { checks: finishChecks });
 		if (request.method === "GET" && url.pathname === "/__routes") return json(200, { routes });
 		if (request.method === "GET" && url.pathname === "/__beats") return json(200, { prompts: beatPrompts });
@@ -173,7 +179,11 @@ export async function startFakeModelServer(port = 0): Promise<{
 					return '{"skill": null}';
 				}
 			})();
-		else if (helper) reply = system.startsWith("You keep a bot's long-term notes") ? (takeMemory(raw) ?? "[]") : "[]";
+		else if (helper) {
+			if (system.startsWith("You keep a bot's long-term notes")) learned.push(textOf(lastUser));
+			await new Promise((resolve) => setTimeout(resolve, memoryDelayMs));
+			reply = system.startsWith("You keep a bot's long-term notes") ? (takeMemory(raw) ?? "[]") : "[]";
+		}
 		else if (inGroup && bot && passing.has(bot)) reply = "PASS";
 		else if ([...forText.keys()].some((key) => textOf(lastUser).includes(key))) {
 			const key = [...forText.keys()].find((candidate) => textOf(lastUser).includes(candidate))!;

@@ -614,6 +614,31 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect((await userMessages("Apart")).slice(0, 2).join(" ")).not.toContain("lunch");
 	}, 60_000);
 
+	it("answers a room that waited before the bot has taken its notes of the turn before, and takes notes of each turn by itself", async () => {
+		const { bot, accountId } = await owner("Prompter");
+		await answering("Prompter", [{ tool: "list_abilities", args: {}, delayMs: 3_000 }, "Your optician is at three.", "Supper is at noon.", "Your bonus is due on Friday."]);
+		await harness.models.script({ memoryDelayMs: 8_000 });
+		await setLink(accountId, bot.id, "telegram", "5166");
+		await setLink(accountId, bot.id, "telegram", "-5167", "mentions");
+		await postTelegramUpdate(front, 5166, "When is my optician?");
+		await expect.poll(() => userMessages("Prompter"), { timeout: 20_000 }).toHaveLength(1);
+		await postTelegramUpdate(front, -5167, "Prompter, when is supper?", undefined, { type: "group", from: 981, reply_to_message: { from: { id: 123456 } } });
+		await expect.poll(async () => (await telegramSent(5166)).length, { timeout: 30_000 }).toBe(1);
+		const answered = Date.now();
+		await expect.poll(async () => (await telegramSent(-5167)).map((message) => message.text), { timeout: 30_000 }).toEqual(["Supper is at noon."]);
+		expect(Date.now() - answered).toBeLessThan(6_000);
+		await harness.models.script({ memoryDelayMs: 0 });
+		await postTelegramUpdate(front, 5166, "When is my bonus due?");
+		await expect.poll(async () => (await telegramSent(5166)).length, { timeout: 30_000 }).toBe(2);
+		const topics = ["optician", "supper", "bonus"];
+		const learned = async () => {
+			const { learned } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__learned`)).json()) as { learned: string[] };
+			return learned.map((text) => topics.filter((topic) => text.includes(topic))).filter((found) => found.length > 0);
+		};
+		await expect.poll(learned, { timeout: 30_000 }).toHaveLength(3);
+		expect(await learned()).toEqual([["optician"], ["supper"], ["bonus"]]);
+	}, 60_000);
+
 	it("keeps what the owner writes in the app out of a room's answer, and the room's outside mark off the owner's turn", async () => {
 		const { client, bot, accountId } = await owner("Between");
 		await answering("Between", [{ tool: "list_abilities", args: {}, delayMs: 3_000 }, "Lunch is at noon.", "Your salary is due on Friday."]);

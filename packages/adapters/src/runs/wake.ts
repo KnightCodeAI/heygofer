@@ -181,6 +181,7 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const held = before.flatMap(({ input }) => heldWords(input));
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
 	let behind = false;
+	let heldByTurn = false;
 	for (const { row, input } of [...after, ...waiting]) {
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
@@ -202,10 +203,15 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 			);
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
-		else if (!(await submitInput(pool, bot, input, behind, hooks))) {
-			behind = true;
-			held.push(...heldWords(input));
-			continue;
+		else {
+			const outcome: Awaited<ReturnType<typeof submitInput>> =
+				heldByTurn && !(await turnRuns(bot)) ? "held" : await submitInput(pool, bot, input, behind, hooks);
+			if (outcome !== "taken") {
+				behind = true;
+				heldByTurn ||= outcome === "heldByTurn";
+				held.push(...heldWords(input));
+				continue;
+			}
 		}
 		taken++;
 		await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
@@ -320,17 +326,22 @@ async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, 
 	await publish(pool, { topic: topics.botCards(botId) });
 }
 
+async function turnRuns({ harness }: RunningBot): Promise<boolean> {
+	const { id } = await harness.root(context);
+	return (await harness.snapshot(LiveDoc, id, context))?.run !== undefined;
+}
+
 async function submitInput(
 	pool: pg.Pool,
 	bot: RunningBot,
 	input: Extract<BotInput, { content: unknown }>,
 	behind: boolean,
 	hooks?: InputHooks,
-): Promise<boolean> {
+): Promise<"taken" | "held" | "heldByTurn"> {
 	const root = await bot.harness.root(context);
-	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
-	if (await hooks?.waits?.(bot, input, behind)) return false;
-	if (busy && input.whenBusy === "idle") return false;
+	const busy = await turnRuns(bot);
+	if (await hooks?.waits?.(bot, input, behind)) return busy || (await turnRuns(bot)) ? "heldByTurn" : "held";
+	if (busy && input.whenBusy === "idle") return "heldByTurn";
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(
@@ -347,7 +358,7 @@ async function submitInput(
 			if (error instanceof ConversationBusy) return undefined;
 			throw error;
 		});
-	if (!submission) return input.whenBusy !== "idle" && submitInput(pool, bot, input, behind, hooks);
+	if (!submission) return input.whenBusy === "idle" ? "heldByTurn" : submitInput(pool, bot, input, behind, hooks);
 	await hooks?.onAdmitted?.(bot, input, String(submission.id));
 	const handover = input.handover;
 	if (busy && handover) {
@@ -361,7 +372,7 @@ async function submitInput(
 		);
 		await publish(pool, { topic: topics.botCards(bot.botId) });
 	}
-	return true;
+	return "taken";
 }
 
 export function inputHooks(pool: pg.Pool, fanout: Pick<Fanout, "subscribe">, hooks?: InputHooks) {
