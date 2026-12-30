@@ -31,6 +31,7 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 	const models = (path: string) => `${harness.models.url.slice(0, -"/v1".length)}${path}`;
 	const process = () => harness.processes[0]!.api;
 	const checks = (botId: string) => harness.database.query<{ status: string }>("SELECT status FROM nudge_checks WHERE bot_id = $1 ORDER BY created_at", [botId]);
+	const held = async (botId: string) => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'observer_held'", [botId])).rowCount;
 	const nudgeCards = async (accountId: string, botId: string) => {
 		const pool = harness.processes[0]!.composition.database.pool;
 		return (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) =>
@@ -118,11 +119,13 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		await harness.models.script({ reset: true, forBot: { Stopwatch: [{ text: "Nothing to prepare.", delayMs: 20_000 }] } });
 		await runNudges(process().nudges, accountId, bot.id);
 		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'observer_check'", [bot.id])).rowCount, { timeout: 30_000 }).toBe(1);
+		await expect.poll(() => held(bot.id), { timeout: 30_000 }).toBe(1);
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 		socket.send({ type: "stop", botId: bot.id });
 		await expect.poll(async () => (await checks(bot.id)).rows.map((row) => row.status), { timeout: 10_000 }).toEqual(["failed"]);
+		await expect.poll(() => held(bot.id), { timeout: 10_000 }).toBe(0);
 		socket.ws.close();
 	}, 90_000);
 

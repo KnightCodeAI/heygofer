@@ -16,6 +16,7 @@ import {
 	type NudgeEngine,
 	OBSERVER_INSTRUCTIONS,
 	type ObservationProvider,
+	type Prices,
 	type Reservation,
 	fingerprint,
 	isQuietTime,
@@ -69,7 +70,9 @@ export const OBSERVER_EXTENSION = "bots-observer";
 export const NUDGE_ENTRY = "bots.nudge";
 const OBSERVER_KEY = "observer_conversation";
 const OBSERVER_CHECK_KEY = "observer_check";
+const HELD_KEY = "observer_held";
 const OBSERVER_FRESH_MS = 60 * 60_000;
+const CHARS_PER_TOKEN = 4;
 
 interface ObserverCheck {
 	checkId: string;
@@ -166,6 +169,46 @@ async function queueAndWake(config: BotNudgesConfig, accountId: string, botId: s
 	wakeBot(config.pool, config.runner(), accountId, botId);
 }
 
+type Held = Reservation & { sentUsd: number };
+
+export async function holdSpend(
+	database: Database,
+	accountId: string,
+	botId: string,
+	prices: Prices,
+	inputChars: number,
+	maxOutputTokens: number,
+): Promise<boolean> {
+	return database.account(accountId, async (sql) => {
+		const usd = maxRequestCost(prices, inputChars, maxOutputTokens);
+		const reservation = await reserveSpend(sql, accountId, usd);
+		if (!reservation) return false;
+		const held: Held = { ...reservation, sentUsd: maxRequestCost(prices, inputChars / CHARS_PER_TOKEN, 0) };
+		await sql.query(
+			"INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4) ON CONFLICT (bot_id, key) DO UPDATE SET value = (bot_meta.value::jsonb || excluded.value::jsonb)::text",
+			[accountId, botId, HELD_KEY, JSON.stringify([held])],
+		);
+		return true;
+	});
+}
+
+export async function settleHeld(
+	database: Database,
+	accountId: string,
+	botId: string,
+	costUsd?: number,
+): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		const { rows } = await sql.query<{ value: string }>(
+			"DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2 RETURNING value",
+			[botId, HELD_KEY],
+		);
+		const held = rows[0] ? (JSON.parse(rows[0].value) as Held[]) : [];
+		const last = costUsd === undefined ? undefined : held.at(-1);
+		for (const one of held) await settleSpend(sql, accountId, one, one === last ? costUsd! : one.sentUsd);
+	});
+}
+
 async function attention(
 	config: BotNudgesConfig,
 	accountId: string,
@@ -179,10 +222,8 @@ async function attention(
 	const model = ref && models.getModel(ref.provider, ref.modelId);
 	if (!model) return true;
 	const user = JSON.stringify(input);
-	const reservation = await database.account(accountId, (sql) =>
-		reserveSpend(sql, accountId, maxRequestCost(model.cost, ATTENTION_INSTRUCTIONS.length + user.length, 64)),
-	);
-	if (!reservation) return true;
+	const chars = ATTENTION_INSTRUCTIONS.length + user.length;
+	if (!(await holdSpend(database, accountId, botId, model.cost, chars, 64))) return true;
 	let cost = 0;
 	try {
 		const reply = await models.completeSimple(
@@ -199,7 +240,7 @@ async function attention(
 		const decision = match ? (JSON.parse(match[0]) as { review?: unknown }).review : undefined;
 		return decision !== false;
 	} finally {
-		await database.account(accountId, (sql) => settleSpend(sql, accountId, reservation, cost));
+		await settleHeld(database, accountId, botId, cost);
 	}
 }
 
@@ -218,7 +259,6 @@ export function observerExtension(
 ): Extension {
 	const { database } = config;
 	const engine = botNudges(config, accountId, botId);
-	let held: Reservation[] = [];
 	return defineExtension({
 		name: OBSERVER_EXTENSION,
 		tools: observerTools({
@@ -231,21 +271,14 @@ export function observerExtension(
 			hook(GenerationTask, {
 				beforeProviderRequest: async (request) => {
 					const max = (request.model as { maxTokens?: number }).maxTokens ?? 32_000;
-					const usd = maxRequestCost(request.model.cost, JSON.stringify(request.payload).length, max);
-					const reservation = await database.account(accountId, (sql) => reserveSpend(sql, accountId, usd));
-					if (!reservation) throw new Error("Automatic preparation is paused or its monthly allowance is used up.");
-					held.push(reservation);
+					const chars = JSON.stringify(request.payload).length;
+					if (!(await holdSpend(database, accountId, botId, request.model.cost, chars, max)))
+						throw new Error("Automatic preparation is paused or its monthly allowance is used up.");
 					return undefined;
 				},
 				afterResponse: async (message) => {
 					await persona.onResponse?.(message as AssistantMessage);
-					const cost = (message as AssistantMessage).usage?.cost?.total ?? 0;
-					const settling = held;
-					held = [];
-					await database.account(accountId, async (sql) => {
-						for (const [index, reservation] of settling.entries())
-							await settleSpend(sql, accountId, reservation, index === 0 ? cost : 0);
-					});
+					await settleHeld(database, accountId, botId, (message as AssistantMessage).usage?.cost?.total ?? 0);
 				},
 			}),
 		],
@@ -313,6 +346,7 @@ async function runObserverCheck(
 	const stop = new AbortController();
 	observing.set(botId, stop);
 	try {
+		await settleHeld(config.database, accountId, botId);
 		const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10 * MINUTE)]);
 		const notificationRule = (await config.database.account(accountId, (sql) => preparationSettings(sql, accountId)))
 			.rule;
@@ -361,6 +395,7 @@ async function finish(
 	status: "succeeded" | "failed",
 ) {
 	await engine.finishCheck(checkId, status);
+	await settleHeld(config.database, accountId, botId);
 	await armNudges(config, accountId, botId, new Date(Date.now() + MINUTE));
 }
 
