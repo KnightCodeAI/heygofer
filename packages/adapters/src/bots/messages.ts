@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
 import { isArchived, isPaused, meta, noteActivity, SettingsStore, setMeta } from "@heygofer/core/bots";
+import { moveToCardRun } from "@heygofer/core/channels";
 import { type BotMessage, MESSAGE_MAX, type SendResult } from "@heygofer/core/groups";
 import { type FileStore, getFile, putFile } from "@heygofer/core/files";
 import { addHostEntry, botMessageInput, isQuiet } from "@heygofer/core/threads";
@@ -262,17 +263,8 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			const started = await config.database.account(accountId, (sql) => meta(sql, botId, "after_card_submission"));
-			if (started && Number(started) > Number(row.submission_id)) {
-				await config.database.account(accountId, (sql) =>
-					sql.query("UPDATE bot_requests SET submission_id = $1 WHERE bot_id = $2 AND request_id = $3", [
-						started,
-						botId,
-						row.request_id,
-					]),
-				);
+			if (await config.database.account(accountId, (sql) => moveToCardRun(sql, "bot_requests", botId, row.request_id)))
 				again = true;
-			}
 			continue;
 		}
 		await config.database.account(accountId, (sql) =>

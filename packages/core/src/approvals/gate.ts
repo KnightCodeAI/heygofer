@@ -50,7 +50,7 @@ export interface GateContext {
 	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined>;
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
-	waiting(title: string, approval: Approval): Promise<void>;
+	waiting(title: string, approval: Approval, actionId: string): Promise<void>;
 	tell?(sql: Sql, ended: ActionRecord): Promise<boolean>;
 	told?(): void;
 	queueDelivery?(actionId: string): Promise<void>;
@@ -172,7 +172,7 @@ export async function gate(
 				why,
 			});
 		});
-		await context.waiting(intent.title, clientApproval(approval));
+		await context.waiting(intent.title, clientApproval(approval), approval.actionId);
 		return { decision: "ask", approvalId: approval.id };
 	}
 	const allowedBy =

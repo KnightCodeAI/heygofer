@@ -6,7 +6,13 @@ import { publish, topics } from "@heygofer/db";
 import { type Grant, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import type { ConversationId, Harness, SubmissionRecord, ToolRegistration } from "@knightcode/durable";
+import {
+	type ConversationId,
+	type Harness,
+	LiveDoc,
+	type SubmissionRecord,
+	type ToolRegistration,
+} from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
 
 export const ALONGSIDE = "alongside_routine";
@@ -40,6 +46,13 @@ export const laneOf = (harness: Harness, conversationId: string): Promise<string
 			id = owner.conversationId;
 		}
 	}, BACKGROUND_CONTEXT);
+
+export async function askingTurn(harness: Harness | undefined): Promise<string[]> {
+	if (!harness) return [];
+	const { id } = await harness.root(BACKGROUND_CONTEXT);
+	if ((await callingLane(harness)) !== String(id)) return [];
+	return ((await harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.run?.inputs ?? []).map(String);
+}
 
 export async function routineRunIn(
 	sql: Sql,

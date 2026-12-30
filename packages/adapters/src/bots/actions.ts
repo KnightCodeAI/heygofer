@@ -17,7 +17,7 @@ import {
 } from "@heygofer/core/approvals";
 import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { someoneWaiting } from "@heygofer/core/channels";
+import { cardAsked, type ChannelLink, someoneWaitsOnCard, waitingChats } from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -31,9 +31,9 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { COMPUTER_ALLOWED_KEY, computerUseAdapter } from "./bot-computer.ts";
-import { laneBusy, runGrant } from "./lane.ts";
+import { askingTurn, laneBusy, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
-import { noteInput, queueInput } from "../runs/wake.ts";
+import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
 
 export const RUN_KEY = "current-run";
@@ -199,7 +199,8 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 						const queue = (note: string, requestId: string) =>
 							queueInput(sql, accountId, botId, noteInput(cardAnswerNote(note), requestId));
 						if (ended.state === "sent" || ended.state === "confirmed") {
-							if (!(await someoneWaiting(sql, botId))) return false;
+							if ((await cardNoteQueued(sql, botId, ended.id)) || !(await someoneWaitsOnCard(sql, botId, ended.id)))
+								return false;
 							await queue(
 								`"${title}" was allowed and is done. Tell the owner in one short line.`,
 								`action-done:${ended.id}`,
@@ -221,7 +222,8 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 					told: () => config.wakeBot!(accountId, botId),
 				}
 			: {}),
-		waiting: async (title, approval) => {
+		waiting: async (title, approval, actionId) => {
+			const asking = await noteCard(config, accountId, botId, [approval.id, actionId]);
 			await addInboxItem(config, accountId, { kind: "approval", botId, title, approvalId: approval.id });
 			await cardsChanged(config.pool, botId);
 			await appendAccountEvent(config.pool, accountId, { kind: "approval", approval });
@@ -229,16 +231,29 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			const purchase = approval.action.spend !== undefined || approval.why?.kind === "spend";
 			if (config.channels)
 				await tellWaitingChats(
-					config.database,
 					config.channels,
-					accountId,
 					botId,
+					asking,
 					title,
 					purchase ? false : "approval",
 					purchase ? [] : ["Yes", "No"],
 				);
 		},
 	};
+}
+
+export async function noteCard(
+	config: Pick<BotActionsConfig, "database" | "harnessOf">,
+	accountId: string,
+	botId: string,
+	cards: readonly string[],
+): Promise<ChannelLink[]> {
+	const asking = await askingTurn(config.harnessOf?.(botId));
+	if (asking.length === 0) return [];
+	return config.database.account(accountId, async (sql) => {
+		await cardAsked(sql, botId, asking, cards);
+		return waitingChats(sql, botId, asking);
+	});
 }
 
 export async function ownerSpoke(

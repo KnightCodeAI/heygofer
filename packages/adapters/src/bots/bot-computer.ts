@@ -44,7 +44,15 @@ import type { ToolRegistration } from "@knightcode/durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@knightcode/durable/tools";
 import { Connection, RemoteExecutionEnv } from "@knightcode/env";
 import type { Database, ObjectStorage } from "@heygofer/ports";
-import { type BotActionsConfig, cardsChanged, gateContext, OTHERS_KEY, postFiles, RUN_KEY } from "./actions.ts";
+import {
+	type BotActionsConfig,
+	cardsChanged,
+	gateContext,
+	noteCard,
+	OTHERS_KEY,
+	postFiles,
+	RUN_KEY,
+} from "./actions.ts";
 import {
 	acquireComputer,
 	type BotComputersConfig,
@@ -385,7 +393,11 @@ async function askForComputer(
 		(approval) => approval.action.tool === "computer.use",
 	);
 	const askedAt = (approval: { expiresAt: number }) => approval.expiresAt - APPROVAL_TTL_MS;
-	if (pending.some((approval) => Date.now() - askedAt(approval) < COMPUTER_REASK_MS)) return waiting;
+	const asked = pending.find((approval) => Date.now() - askedAt(approval) < COMPUTER_REASK_MS);
+	if (asked) {
+		await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
+		return waiting;
+	}
 	for (const stale of pending) {
 		await actions.database.account(accountId, (sql) =>
 			sql.query("UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'", [

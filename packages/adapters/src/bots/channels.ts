@@ -32,10 +32,10 @@ import {
 	replyAdmitted,
 	replyAfterCard,
 	replyDone,
-	waitAfterCard,
 	waitingChats,
 	waitingNotice,
 	mailThread,
+	moveToCardRun,
 } from "@heygofer/core/channels";
 import { addHostEntry, isQuiet } from "@heygofer/core/threads";
 import { type FileStore, getFile } from "@heygofer/core/files";
@@ -50,7 +50,7 @@ import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, noteInput, queueInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
 import { cardsChanged, markFromOthers, ownerSpoke } from "./actions.ts";
 import { MODEL_FAILURES } from "./lane.ts";
@@ -268,6 +268,9 @@ async function answerCommand(
 	return statusText({ ...state, where: `${appOrigin}/bots/${encodeURIComponent(botId)}` });
 }
 
+const OTHER_CHAT_NOTE =
+	"The owner's last answer on a card also settles what another chat asked for. Do not repeat any action. Write that chat its answer now, and do not mention other chats.";
+
 export async function channelInputAdmitted(
 	database: Database,
 	bot: RunningBot,
@@ -279,7 +282,13 @@ export async function channelInputAdmitted(
 		await replyAdmitted(sql, bot.botId, input.requestId, submissionId);
 		const task = /^channel:api:([^:]+):/.exec(input.requestId)?.[1];
 		if (task) await apiTaskStarted(sql, task);
-		if (input.afterCard) await replyAfterCard(sql, bot.accountId, bot.botId, submissionId);
+		if (input.afterCard && (await replyAfterCard(sql, bot.botId, input.afterCard, submissionId)) === "others wait")
+			await queueInput(
+				sql,
+				bot.accountId,
+				bot.botId,
+				noteInput(OTHER_CHAT_NOTE, `${input.requestId}:${submissionId}`, input.afterCard),
+			);
 	});
 }
 
@@ -311,10 +320,7 @@ export async function deliverReplies(
 			.join("");
 		const audio = answer ? await voiceNotesFor(database, config, bot, row) : [];
 		if (answer && !text && audio.length === 0) {
-			if (
-				(await database.account(accountId, (sql) => waitAfterCard(sql, botId, row.requestId, row.submissionId))) ===
-				"moved"
-			)
+			if (await database.account(accountId, (sql) => moveToCardRun(sql, "channel_replies", botId, row.requestId)))
 				again = true;
 			continue;
 		}
@@ -500,16 +506,15 @@ async function voiceNotesFor(
 }
 
 export async function tellWaitingChats(
-	database: Database,
 	config: BotChannelsConfig,
-	accountId: string,
 	botId: string,
+	chats: readonly ChannelLink[],
 	title: string,
 	typed: boolean | "approval" = false,
 	choices: readonly string[] = [],
 ): Promise<void> {
 	const where = `${config.appOrigin}/bots/${encodeURIComponent(botId)}`;
-	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId)))
+	for (const link of chats)
 		await config.senders[link.channel]
 			.send(link, {
 				text: waitingNotice(link, title, where, typed),

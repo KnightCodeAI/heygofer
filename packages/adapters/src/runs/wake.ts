@@ -28,7 +28,7 @@ export type BotInput =
 			requestId: string;
 			content: UserInput;
 			whenBusy?: "steer" | "followUp" | "idle";
-			afterCard?: boolean;
+			afterCard?: string;
 			grant?: Grant;
 			recall?: string;
 			entry?: InputEntry;
@@ -58,12 +58,24 @@ export const RECALL_TEXT_MAX = 2000;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 
-export const noteInput = (note: string, requestId: string): BotInput => ({
+export const noteInput = (
+	note: string,
+	requestId: string,
+	card = requestId.slice(requestId.indexOf(":") + 1),
+): BotInput => ({
 	requestId,
 	content: hostNote(note),
 	whenBusy: "followUp",
-	afterCard: true,
+	afterCard: card,
 });
+
+export async function cardNoteQueued(sql: Sql, botId: string, card: string): Promise<boolean> {
+	const { rows } = await sql.query(
+		"SELECT 1 FROM bot_inputs WHERE bot_id = $1 AND input::jsonb ->> 'afterCard' = $2 LIMIT 1",
+		[botId, card],
+	);
+	return rows.length > 0;
+}
 
 export async function wakeRun(
 	pool: pg.Pool,

@@ -1,8 +1,8 @@
 # 0110. Chat replies are matched to their request, never by time alone
 
 - Status: accepted
-- Code: `packages/core/src/channels/replies.ts` (`channelRequestId`, `replyAfterCard`, `waitAfterCard`,
-  `voiceNotesAnswering`, `someoneWaiting`)
+- Code: `packages/core/src/channels/replies.ts` (`channelRequestId`, `cardAsked`, `replyAfterCard`, `moveToCardRun`,
+  `someoneWaitsOnCard`, `voiceNotesAnswering`), `packages/adapters/src/bots/actions.ts` (`noteCard`)
 
 ## Context
 
@@ -14,14 +14,20 @@ at once.
 
 - The request id is derived from the channel, chat and the app's message id, so a redelivery is the same request and
   starts no second run.
-- When a run stops for a card, its chats wait for the run the owner's answer starts. That submission is remembered,
-  because the owner may answer before the stopped run has ended, and that run's chat then joins it.
-- After an allowed action went through, the bot is told only when someone still waits for its word: a chat or a public
-  API request whose run has not answered yet, also when that run is still going, or a bot whose request it is. Without
-  that, a run that is still going ends silently later, and nobody starts the run it waits for. The cost is one more line
-  in the bot's own chat when the run would have answered in words anyway.
-- Marking a chat as waiting and starting the run after the card take the same lock. Otherwise each can miss the other's
-  write, and the chat waits forever.
+- When a run stops for a card, those it works for wait for the run the owner's answer starts. The rows of the run that
+  showed the card (`channel_replies` for chats, mail and the API, `bot_requests` for other bots) carry the card's ids
+  in `cards`: the approval and its action, or the card's entry. The note that brings the owner's answer names the same
+  id, and only the rows with that id move to its run. The run is kept in `card_run` until the stopped run has ended,
+  because the owner may answer before that; a run that answers in words settles its rows itself.
+- After an allowed action went through, the bot is told only when a row carries that action's id, and only when no note
+  about the action is queued already. An action that needed no card has no such row, and its outcome went back to the
+  tool call. Counting anyone who waits for the bot was tried: it started a run after every write, and it could send a
+  line about one person's action to another.
+- The notice that a card waits goes to the chats of the run that showed it, not to every chat the bot owes an answer.
+- One approval can be waited on by several chats, because the same action is asked only once. Each chat gets a run of
+  its own: the first note moves the first chat's rows, and a second note is queued for the next chat.
+- A `status` or `result` the asked bot sends itself is its answer to that request, also when an approval is still open.
+  Without that the asking bot hears the same thing twice.
 - Voice notes a bot posted are sent to a chat only when the note is tied to that chat's request (`entry.answers`), not
   because they were posted after it arrived.
 
@@ -36,4 +42,5 @@ at once.
 ## Consequences
 
 Picking voice notes by time would send one chat's note to another chat; a random request id would answer a
-redelivered message twice; dropping the remembered submission strands a chat when the owner answers quickly.
+redelivered message twice; dropping `card_run` strands a chat when the owner answers quickly. When one run shows two
+cards, the first answer settles its chat, and what follows the second is said in the bot's own chat only.

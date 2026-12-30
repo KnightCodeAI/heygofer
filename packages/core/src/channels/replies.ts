@@ -81,54 +81,73 @@ export async function replyAdmitted(sql: Sql, botId: string, requestId: string, 
 	]);
 }
 
-const lockAfterCard = (sql: Sql, botId: string) =>
-	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`after-card:${botId}`]);
+const WAITING_TABLES = ["channel_replies", "bot_requests"] as const;
 
-export async function replyAfterCard(sql: Sql, accountId: string, botId: string, submissionId: string): Promise<void> {
-	await lockAfterCard(sql, botId);
-	await sql.query(
-		"UPDATE channel_replies SET submission_id = $1, after_card = false WHERE bot_id = $2 AND after_card",
-		[submissionId, botId],
-	);
-	await sql.query(
-		"INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, 'after_card_submission', $3) ON CONFLICT (bot_id, key) DO UPDATE SET value = excluded.value",
-		[accountId, botId, submissionId],
-	);
-}
+const inTurn = (ids: string) => {
+	const list = `(SELECT jsonb_array_elements_text(${ids}::jsonb))`;
+	return `(submission_id IN ${list} OR card_run IN ${list})`;
+};
 
-export async function waitAfterCard(
+export async function cardAsked(
 	sql: Sql,
 	botId: string,
-	requestId: string,
-	submissionId: string,
-): Promise<"moved" | "waiting"> {
-	await lockAfterCard(sql, botId);
-	const { rows } = await sql.query<{ value: string }>(
-		"SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'after_card_submission'",
-		[botId],
-	);
-	const started = rows[0]?.value;
-	if (started !== undefined && Number(started) > Number(submissionId)) {
-		await sql.query("UPDATE channel_replies SET submission_id = $1 WHERE bot_id = $2 AND request_id = $3", [
-			started,
+	submissionIds: readonly string[],
+	cards: readonly string[],
+): Promise<void> {
+	for (const table of WAITING_TABLES)
+		await sql.query(`UPDATE ${table} SET cards = cards || $3::jsonb WHERE bot_id = $1 AND ${inTurn("$2")}`, [
 			botId,
-			requestId,
+			JSON.stringify(submissionIds),
+			JSON.stringify(cards),
 		]);
-		return "moved";
-	}
-	await sql.query("UPDATE channel_replies SET after_card = true WHERE bot_id = $1 AND request_id = $2", [
-		botId,
-		requestId,
-	]);
-	return "waiting";
 }
 
-export async function someoneWaiting(sql: Sql, botId: string): Promise<boolean> {
-	const { rows } = await sql.query(
-		"SELECT 1 FROM channel_replies WHERE bot_id = $1 UNION ALL SELECT 1 FROM bot_requests WHERE bot_id = $1 AND NOT result_sent LIMIT 1",
-		[botId],
+const readerOf = (link: ChannelLink | null) =>
+	!link || (link.mode === "direct" && link.channel !== "email" && link.channel !== "api")
+		? "owner"
+		: `${link.channel}:${link.externalChat}`;
+
+async function waitingOnCard(sql: Sql, botId: string, card: string) {
+	const { rows } = await sql.query<{ request_id: string; link: ChannelLink | null }>(
+		`SELECT request_id, link, created_at FROM channel_replies WHERE bot_id = $1 AND cards ? $2::text
+			UNION ALL SELECT request_id, NULL, NULL FROM bot_requests WHERE bot_id = $1 AND cards ? $2::text AND NOT result_sent
+			ORDER BY created_at, request_id`,
+		[botId, card],
 	);
-	return rows.length > 0;
+	return rows;
+}
+
+export const someoneWaitsOnCard = async (sql: Sql, botId: string, card: string): Promise<boolean> =>
+	(await waitingOnCard(sql, botId, card)).length > 0;
+
+export async function replyAfterCard(
+	sql: Sql,
+	botId: string,
+	card: string,
+	submissionId: string,
+): Promise<"answered" | "others wait"> {
+	const waiting = await waitingOnCard(sql, botId, card);
+	const answered = waiting.filter((row) => readerOf(row.link) === readerOf(waiting[0]!.link));
+	for (const table of WAITING_TABLES)
+		await sql.query(
+			`UPDATE ${table} SET card_run = $3, cards = cards - $4::text
+				WHERE bot_id = $1 AND request_id IN (SELECT jsonb_array_elements_text($2::jsonb))`,
+			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, card],
+		);
+	return answered.length < waiting.length ? "others wait" : "answered";
+}
+
+export async function moveToCardRun(
+	sql: Sql,
+	table: (typeof WAITING_TABLES)[number],
+	botId: string,
+	requestId: string,
+): Promise<boolean> {
+	const { rowCount } = await sql.query(
+		`UPDATE ${table} SET submission_id = card_run, card_run = NULL WHERE bot_id = $1 AND request_id = $2 AND card_run IS NOT NULL`,
+		[botId, requestId],
+	);
+	return rowCount === 1;
 }
 
 export async function moveReplies(sql: Sql, botId: string, requestIds: string[], submissionId: string): Promise<void> {
@@ -155,7 +174,7 @@ export async function pendingReplies(sql: Sql, botId: string): Promise<WaitingRe
 		subject: string | null;
 		created_at: string;
 	}>(
-		"SELECT request_id, submission_id, link, reply_to, refs, subject, created_at FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT after_card ORDER BY created_at",
+		"SELECT request_id, submission_id, link, reply_to, refs, subject, created_at FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL ORDER BY created_at",
 		[botId],
 	);
 	return rows.map((row) => ({
@@ -196,10 +215,10 @@ export async function chatMessages(
 	return rows.map((row) => ({ submissionId: row.submission_id, link: row.link, messageId: row.reply_to }));
 }
 
-export async function waitingChats(sql: Sql, botId: string): Promise<ChannelLink[]> {
+export async function waitingChats(sql: Sql, botId: string, turn?: readonly string[]): Promise<ChannelLink[]> {
 	const { rows } = await sql.query<{ link: ChannelLink }>(
-		`SELECT link FROM channel_replies r WHERE bot_id = $1 AND (link ->> 'channel' = 'api' OR ${LINKED}) ORDER BY created_at`,
-		[botId],
+		`SELECT link FROM channel_replies r WHERE bot_id = $1 AND ($2::jsonb IS NULL OR ${inTurn("$2")}) AND (link ->> 'channel' = 'api' OR ${LINKED}) ORDER BY created_at`,
+		[botId, turn ? JSON.stringify(turn) : null],
 	);
 	const links = new Map<string, ChannelLink>();
 	for (const { link } of rows) links.set(`${link.channel}:${link.externalChat}`, link);
