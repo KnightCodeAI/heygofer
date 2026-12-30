@@ -96,7 +96,19 @@ export function siteOf(value: string): string | undefined {
 	}
 }
 
+const DAY = 86_400_000;
+export const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+export function absoluteDates(text: string, writtenAt: number): string {
+	return text
+		.replace(/\byesterday\b/gi, `on ${isoDay(writtenAt - DAY)}`)
+		.replace(/\btomorrow\b/gi, `on ${isoDay(writtenAt + DAY)}`)
+		.replace(/\btoday\b/gi, `on ${isoDay(writtenAt)}`);
+}
+
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+export const noteName = (name: string) => oneLine(redactSecrets(name));
 
 export function anyWord(query: string): string | undefined {
 	const words = query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
@@ -117,7 +129,7 @@ export class NotesStore {
 	}
 
 	async write(note: NoteInput, at = Date.now()): Promise<StoredNote> {
-		const name = oneLine(redactSecrets(note.name));
+		const name = noteName(note.name);
 		if (!name) throw new Error("a note needs a name");
 		const pending = note.pending ?? note.outside ?? false;
 		const { rows } = await this.#sql.query<{ version: string }>(
@@ -205,12 +217,26 @@ export class NotesStore {
 		return rows.length > 0;
 	}
 
-	async bringBack(name: string): Promise<StoredNote | undefined> {
-		const { rows } = await this.#sql.query<Row>(
-			`UPDATE notes SET archived_at = NULL, archived_reason = NULL, ends_on = NULL, pending = false WHERE bot_id = $1 AND name = $2 RETURNING ${COLUMNS}`,
-			[this.#botId, name],
+	async lock(): Promise<void> {
+		await this.#sql.query("SELECT 1 FROM notes_state WHERE bot_id = $1 FOR UPDATE", [this.#botId]);
+		await this.#sql.query("SELECT 1 FROM notes WHERE bot_id = $1 ORDER BY name FOR UPDATE", [this.#botId]);
+	}
+
+	async bringBack(name: string, now = Date.now()): Promise<StoredNote | undefined> {
+		await this.lock();
+		const note = await this.get(name);
+		if (!note) return undefined;
+		const { endsOn, ...kept } = note;
+		const ended = note.letGo?.reason === "ended" || (endsOn !== undefined && endsOn < lastDayEverywhere(now));
+		if (!note.letGo && !ended) return note;
+		return this.write(
+			{
+				...kept,
+				...(endsOn && !ended ? { endsOn } : {}),
+				body: absoluteDates(note.body, note.updatedAt),
+			},
+			now,
 		);
-		return rows[0] && toNote(rows[0]);
 	}
 
 	async past(query: string | undefined, limit: number, now = Date.now()): Promise<StoredNote[]> {
