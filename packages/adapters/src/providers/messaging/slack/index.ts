@@ -31,11 +31,12 @@ const MEMBER_PAGES_MAX = 20;
 const LOOKUP_WAIT_MS = 5_000;
 const MEMBERS_WAIT_MS = 15_000;
 const LOOKUP_TRIES = 2;
+const EVENT_WAITS = 3;
 const SLACK_FAULTS: ReadonlySet<string | undefined> = new Set(["internal_error", "fatal_error", "service_unavailable"]);
 
 const OUT_OF_TIME = Symbol("the pages did not all come in time");
 
-type SlackAnswer = { asked: number; body: unknown };
+type SlackAnswer = { asked: number; body: unknown; waits?: number };
 export type SlackLearned = Map<string, SlackAnswer>;
 type Ask = (path: string) => Promise<unknown>;
 interface SlackQuestion<T> {
@@ -74,6 +75,8 @@ const SLACK_EMOJI: Record<string, string> = {
 };
 
 const unanswered = ({ body }: { body: unknown }) => body === undefined || body === OUT_OF_TIME;
+const settled = (answer: SlackAnswer | undefined) =>
+	answer && (!unanswered(answer) || (answer.waits ?? 0) >= EVENT_WAITS) ? answer : undefined;
 
 export function slack(config: SlackConfig) {
 	const api = config.apiUrl ?? "https://slack.com/api";
@@ -113,7 +116,7 @@ export function slack(config: SlackConfig) {
 		if (!token) return { found: undefined, used };
 		const allPages = question.pages ? AbortSignal.timeout(MEMBERS_WAIT_MS) : undefined;
 		const found = await question.look(async (path) => {
-			let answer = learned.get(path);
+			let answer = settled(learned.get(path));
 			if (!answer) {
 				const page = AbortSignal.timeout(LOOKUP_WAIT_MS);
 				const asked = Date.now();
@@ -121,7 +124,7 @@ export function slack(config: SlackConfig) {
 				answer = { asked, body: body ?? (allPages?.aborted ? OUT_OF_TIME : undefined) };
 				if (body ? !question.pages : !page.aborted && !allPages?.aborted) return body;
 			}
-			if (!unanswered(answer) || !learned.has(path)) used.set(path, answer);
+			used.set(path, answer);
 			since = Math.min(since, answer.asked);
 			return answer.body;
 		});
@@ -139,7 +142,7 @@ export function slack(config: SlackConfig) {
 		let since = joined;
 		let known = true;
 		const already = await question.look(async (path) => {
-			const answer = learned.get(path);
+			const answer = settled(learned.get(path));
 			if (answer) since = Math.min(since, answer.asked);
 			else known = false;
 			return answer?.body;
@@ -153,9 +156,10 @@ export function slack(config: SlackConfig) {
 		}
 		const { found, used } = await underway;
 		for (const [path, answer] of used) {
-			const older = `older ${path}`;
-			const askedBefore = unanswered(answer) && answer.asked < joined && !learned.has(older);
-			if (!learned.has(path)) learned.set(askedBefore ? older : path, answer);
+			const before = learned.get(path);
+			if (settled(before)) continue;
+			const allAtOnce = answer.body === OUT_OF_TIME ? (answer.asked < joined ? 1 : EVENT_WAITS - 1) : 0;
+			learned.set(path, { ...answer, waits: (before?.waits ?? 0) + 1 + allAtOnce });
 		}
 		return found as T | undefined;
 	};

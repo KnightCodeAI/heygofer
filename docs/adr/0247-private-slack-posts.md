@@ -44,17 +44,17 @@ routines miss that event: any event in a private channel, and mentions and react
 names its channel (`#deploys`, not its id) also misses any post in a public one while the name cannot be looked up. It
 is not asked again for each routine.
 
-An event remembers two things while it goes through the accounts. The first is each question that got no answer in time:
-no other account asks it again for that event, because that says something about Slack and not about an account's token.
-The second is the pages of members it has read: each account's person is looked for in the same pages. An event that
-waits for a lookup another event began remembers what that one learned. A question that was already out when the event
-came is different: that it got no answer counts for the one account that waited, the first time. Example: one request
-hangs and four more posts come in those five seconds. They ask again at the next account, and reach every account but
-the first. So when Slack is down an event costs one wait of five seconds for each question (the channel, its members,
-the writer's name), or two when it comes while another one waits. A large channel's pages are read once for an event,
-in 15 seconds; the 15 seconds start again only after an account's person was found and the next one's was not. Other
-questions, and events that have not asked yet, still ask: a name that comes late, or one slow page of a large channel's
-members, must not hide what Slack would answer. A refusal counts for its own account only.
+An event remembers two things while it goes through the accounts. The first is how often each question got no answer in
+time. The accounts it waited for miss the event, and after the third time no other account asks for that event: that
+says something about Slack and not about an account's token. Example: Slack answers nothing for eight seconds and twelve
+accounts listen. Two of them miss the posts of that time and ten hear them. Asked only once, no account heard them. So
+when Slack is down an event costs three waits of five seconds for each question (the channel, its members, the writer's
+name), not one for each account. The second is the pages of members it has read: each account's person is looked for in
+the same pages. An event that waits for a lookup another event began remembers what that one learned. A large channel's
+pages are read once for an event, in 15 seconds, and once more when that lookup was already out before the event came;
+the 15 seconds start again only after an account's person was found and the next one's was not. Other questions, and
+events that have not asked yet, still ask: a name that comes late, or one slow page of a large channel's members, must
+not hide what Slack would answer. A refusal counts for its own account only.
 
 Slack limits these lookups for the whole workspace, at about 50 a minute for a channel's kind. One answer gives both a
 channel's kind and its name, and both are kept. An answer serves every account: it is a fact about the workspace, and
