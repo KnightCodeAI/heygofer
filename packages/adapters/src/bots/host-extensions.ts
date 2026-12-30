@@ -55,7 +55,15 @@ import { fleetTools, messageBotTool, startHelperTool, teamText } from "@heygofer
 import { pageTools } from "@heygofer/core/pages";
 import { myRoutinesTool } from "@heygofer/core/routines";
 import { prepareSkill, skillTools } from "@heygofer/core/skills";
-import { addCard, addReaction, isKept, isQuiet, latestOwnerEntry, patchCard, reactTool } from "@heygofer/core/threads";
+import {
+	addCard,
+	addReaction,
+	endsQuiet,
+	isKept,
+	latestOwnerEntry,
+	patchCard,
+	reactTool,
+} from "@heygofer/core/threads";
 import { accountCredentials } from "@heygofer/core/vault";
 import { appendAccountEvent, topics } from "@heygofer/db";
 import type { ToolRegistration } from "@knightcode/durable";
@@ -427,7 +435,7 @@ export function hostExtensions(ctx: HostContext) {
 			],
 			onReply: (text) => {
 				const entry = hosted.get(botId);
-				if (entry && !isQuiet(text) && !isKept(text) && !entry.quiet) entry.lastReply = storedText(text);
+				if (entry && !endsQuiet(text) && !isKept(text) && !entry.quiet) entry.lastReply = storedText(text);
 			},
 			onToolCalls: (names) => {
 				const bot = config.runner().held(botId);

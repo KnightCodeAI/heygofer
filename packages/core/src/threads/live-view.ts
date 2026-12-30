@@ -65,6 +65,7 @@ export const withoutOutsideText = (text: string) =>
 		/^~~~ outside [^\n]*\n(?:(?!~~~)[^\n]*\n)*~~~$|^<routine-report [^\n]*>\n[^<]*<\/routine-report>$/gm,
 		(block) => " ".repeat(block.length),
 	);
+const isListenedTo = (text: string) => withoutOutsideText(typedPart(text)).includes(`\n\n${LISTEN_NOTE_START}`);
 export const typedPart = (text: string) => splitReplyContext(splitAttachments(text).text).text;
 export const withoutRoomNotes = (text: string) => {
 	const typed = typedPart(text);
@@ -84,7 +85,17 @@ export function botMessageInput(fromName: string, intent: string, text: string):
 }
 const botMessageIntent = (text: string) =>
 	/^Message from .* \((\w+)\):\n~~~ outside text from another bot /.exec(text)?.[1];
-export const isQuiet = (text: string) => /^\s*PASS[.!]?\s*$/.test(text);
+const MARKS = "[\\s`*_\"'“”‘’.!]*";
+const QUIET = new RegExp(`^${MARKS}PASS${MARKS}$`);
+const LAST_PASS = new RegExp(`PASS${MARKS}$`);
+export const isQuiet = (text: string) => QUIET.test(text);
+export function endsQuiet(text: string): boolean {
+	const pass = text.search(LAST_PASS);
+	if (pass < 0) return false;
+	const before = text.slice(0, pass).replace(/[\s`*_"'“‘]+$/, "");
+	const ownLine = text.slice(before.length, pass).includes("\n") && !before.endsWith(":");
+	return before === "" || ownLine || /[.!?…)]$/.test(before);
+}
 export const KEPT_REPLY = "That was everything.";
 export const isKept = (text: string) => /^\s*That was everything[.!]?\s*$/i.test(text);
 const isHostNote = (text: string) =>
@@ -144,6 +155,7 @@ export function project(
 ): ProtocolView {
 	const entries: Entry[] = [];
 	let answeringBot = false;
+	let listening = false;
 	let used: string[] = [];
 	const quietCalls = quietRoutineCalls(all);
 	let quietTurn = false;
@@ -214,6 +226,7 @@ export function project(
 			continue;
 		}
 		if (entry.kind === UserEntry.kind && (other || !isHostNote(text))) {
+			listening = isListenedTo(textOf(message));
 			const intent = other ? undefined : botMessageIntent(text);
 			answeringBot = intent !== undefined && intent !== "result";
 			run = undefined;
@@ -230,7 +243,7 @@ export function project(
 		}
 		if (
 			entry.kind === AssistantEntry.kind
-				? !text.trim() || isQuiet(text) || isKept(text) || quietTurn
+				? !text.trim() || (listening ? endsQuiet(text) : isQuiet(text)) || isKept(text) || quietTurn
 				: !other && isHostNote(text)
 		)
 			continue;

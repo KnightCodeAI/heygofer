@@ -9,7 +9,7 @@ import {
 } from "../src/bots/index.ts";
 import { currentTimeText } from "../src/bots/index.ts";
 import { REPEAT_LIMIT, RepeatGuard } from "../src/agent/index.ts";
-import { isQuiet } from "../src/threads/index.ts";
+import { endsQuiet, isQuiet } from "../src/threads/index.ts";
 import {
 	clip,
 	decodeBody,
@@ -101,13 +101,29 @@ it("lets a call repeat while its result keeps changing (waiting for a page to lo
 });
 
 it("reads PASS as the bot staying quiet, and nothing else", () => {
-	expect(["PASS", " PASS.\n", "pass", "PASS on that one", "I will pass"].map(isQuiet)).toEqual([
-		true,
-		true,
-		false,
-		false,
-		false,
-	]);
+	for (const quiet of ["PASS", " PASS.\n", "**PASS**", "`PASS`", '"PASS."'])
+		expect([quiet, isQuiet(quiet)]).toEqual([quiet, true]);
+	for (const said of ["pass", "PASS on that one", "I will pass", "Not for me. PASS", "BYPASS", ""])
+		expect([said, isQuiet(said)]).toEqual([said, false]);
+});
+
+it("reads a last PASS as staying quiet where silence is the default, and leaves a result that reads PASS", () => {
+	for (const quiet of [
+		"PASS",
+		"They are only chatting. PASS",
+		"Nothing for me here\n\n**PASS**",
+		"(Dana has it.) PASS.",
+	])
+		expect([quiet, endsQuiet(quiet)]).toEqual([quiet, true]);
+	for (const said of [
+		"Checkout: PASS",
+		"Login test:\nPASS",
+		"You need a boarding PASS",
+		"I will not BYPASS",
+		"PASS on it",
+		"",
+	])
+		expect([said, endsQuiet(said)]).toEqual([said, false]);
 });
 
 it("searches with Exa, keyless unless a key is set, and reads its answer whether JSON or server-sent events", async () => {
