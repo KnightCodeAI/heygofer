@@ -135,6 +135,7 @@ export function Thread({
 	const openPage = useViewParam("page");
 	const pageOpenedAt = usePromise(async () => Date.now(), [openPage]).data ?? 0;
 	const transcript = useRef<HTMLDivElement>(null);
+	const [composerBody, setComposerBody] = useState(0);
 	const [calling, setCalling] = useState(false);
 	const liveCalls = useVoicePrefs(botId).call === "live";
 	const [turnsThisCall, setTurnsThisCall] = useState(false);
@@ -404,6 +405,7 @@ export function Thread({
 							scrollerRef={transcript}
 							onAtBottom={setAtBottom}
 							intro={intro}
+							composerBody={composerBody}
 						/>
 					</AnswerSend.Provider>
 				)}
@@ -414,6 +416,7 @@ export function Thread({
 					<VoiceCallBar bot={callBot} onSend={(words) => send(words, { files: [] })} onEnd={() => setCalling(false)} />
 				) : (
 					<Composer
+						onHeight={setComposerBody}
 						placeholder={
 							setupNext && chatBot
 								? `Tell ${chatBot.name} what you'd like help with`

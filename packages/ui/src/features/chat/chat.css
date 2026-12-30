@@ -2,7 +2,9 @@
 	position: absolute;
 	inset: 0;
 	overflow-y: auto;
+	--kb-transcript-end: max(120px, calc(var(--kb-composer-body, 42px) + 78px));
 	padding: 0 var(--kb-space-16);
+	scroll-padding: 61px 0 var(--kb-transcript-end);
 	scrollbar-gutter: stable;
 }
 .kb-transcript__inner {
@@ -10,7 +12,7 @@
 	flex-direction: column;
 	max-width: var(--kb-layout-transcript);
 	margin: 0 auto;
-	padding: 61px 0 120px;
+	padding: 61px 0 var(--kb-transcript-end);
 }
 
 .kb-transcript__empty {
@@ -949,7 +951,7 @@
 .kb-composer__field {
 	flex: 1;
 	min-height: 20px;
-	max-height: min(9rem, max(20px, 100dvh - 145px));
+	max-height: min(9rem, max(20px, 100dvh - 145px - var(--kb-composer-rows, 0px)));
 	margin: 11px 0;
 	padding: 0;
 	overflow-y: auto;

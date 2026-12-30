@@ -46,9 +46,33 @@ test("the keyboard keeps the newest message, an open menu and the message box in
 	await field.fill(Array.from({ length: 12 }, (_, line) => `line ${line}`).join("\n"));
 	await page.setViewportSize({ ...phone, height: 420 });
 	await expect.poll(below).toBe(0);
-	await page.setViewportSize({ ...phone, height: 200 });
-	const toolbar = (await page.getByRole("button", { name: "Menu" }).boundingBox())!;
-	await expect.poll(async () => (await page.locator(".kb-composer__frame").boundingBox())!.y).toBeGreaterThan(toolbar.y + toolbar.height);
+	const boxTop = async () => (await page.locator(".kb-composer__frame").boundingBox())!.y;
+	const end = async (of: string) => { const box = (await page.locator(of).first().boundingBox())!; return box.y + box.height; };
+	const newest = log.locator(".kb-entry").last();
+	await expect.poll(async () => { const box = (await newest.boundingBox())!; return box.y + box.height <= (await boxTop()); }).toBe(true);
+
+	await page.setViewportSize({ width: 852, height: 200 });
+	await expect.poll(async () => (await boxTop()) - (await end(".kb-toolbar"))).toBeGreaterThan(0);
+	await page.locator('.kb-composer input[type="file"]').setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }]);
+	await expect(page.getByText("notes.txt")).toHaveCount(1);
+	await expect.poll(async () => (await boxTop()) - (await end(".kb-toolbar"))).toBeGreaterThan(0);
+
+	await page.setViewportSize(phone);
+	await page.goto("/bots/reviewer");
+	await expect.poll(below).toBe(0);
+	await log.evaluate((el) => {
+		const field = document.createElement("input");
+		field.setAttribute("aria-label", "Code in the chat");
+		const later = document.createElement("div");
+		later.style.height = "330px";
+		el.firstElementChild!.append(field, later);
+		el.scrollTop = el.scrollHeight;
+	});
+	const code = page.getByRole("textbox", { name: "Code in the chat" });
+	await code.focus();
+	await page.setViewportSize({ ...phone, height: 420 });
+	await expect.poll(async () => (await code.boundingBox())!.y - (await end(".kb-toolbar"))).toBeGreaterThanOrEqual(0);
+	await expect(code).toBeInViewport();
 
 	await page.setViewportSize(phone);
 	await page.goto("/bots/reviewer?pane=details");

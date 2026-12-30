@@ -45,6 +45,7 @@ export interface ComposerProps {
 	context?: { caret?: number; nonce: number };
 	onTeach?: () => void;
 	onType?: () => void;
+	onHeight?: (height: number) => void;
 	above?: ReactNode;
 	blocked?: boolean;
 	model?: ReactNode;
@@ -80,6 +81,7 @@ export function Composer({
 	context,
 	onTeach,
 	onType,
+	onHeight,
 	above,
 	draftKey,
 	blocked,
@@ -120,7 +122,13 @@ export function Composer({
 
 	// The box eases to its content's height rather than jumping a line at a time: the frame holds a pixel height (a
 	// transition cannot run between two automatic heights) that follows the content as it is measured.
-	useResizeObserver(body, (entry) => fitHeight(frame.current, entry.target.getBoundingClientRect().height));
+	useResizeObserver(body, (entry) => {
+		const { height } = entry.target.getBoundingClientRect();
+		const box = field.current?.parentElement?.offsetHeight ?? height;
+		form.current?.style.setProperty("--kb-composer-rows", `${Math.max(0, height - box)}px`);
+		fitHeight(frame.current, height);
+		onHeight?.(height);
+	});
 
 	useResizeObserver(trailing, (entry) =>
 		form.current?.style.setProperty("--kb-composer-end", `${(entry.target as HTMLElement).offsetWidth + 16}px`),

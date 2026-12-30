@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import type { Bot, ConversationView } from "@heygofer/protocol";
 import { useMemo, useRef } from "react";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
@@ -20,6 +20,7 @@ export interface TranscriptProps {
 	scrollerRef?: RefObject<HTMLDivElement | null>;
 	onAtBottom?: (atBottom: boolean) => void;
 	intro?: ReactNode;
+	composerBody?: number;
 }
 
 export interface ScrollSeen {
@@ -47,6 +48,7 @@ export function Transcript({
 	scrollerRef,
 	onAtBottom,
 	intro,
+	composerBody,
 }: TranscriptProps) {
 	const ownScroller = useRef<HTMLDivElement>(null);
 	const scroller = scrollerRef ?? ownScroller;
@@ -87,11 +89,13 @@ export function Transcript({
 			if (pinned) el.scrollTop = el.scrollHeight;
 			seen.current = { pinned, top: el.scrollTop, height: el.scrollHeight };
 		},
-		[view],
+		[view, composerBody],
 	);
 	useResizeObserver(scroller, ({ target: el }) => {
 		if (!stayPinned(seen.current, el.scrollTop, el.clientHeight)) return;
 		el.scrollTop = el.scrollHeight;
+		const typing = el.querySelector("input:focus, textarea:focus");
+		typing?.scrollIntoView({ block: "nearest" });
 		seen.current = { pinned: true, top: el.scrollTop, height: el.scrollHeight };
 	});
 	return (
@@ -101,9 +105,11 @@ export function Transcript({
 			role="log"
 			aria-label="Conversation transcript"
 			data-ref="transcript"
+			{...(composerBody ? { style: { "--kb-composer-body": `${composerBody}px` } as CSSProperties } : {})}
 			onScroll={(event) => {
 				const el = event.currentTarget;
-				seen.current = { pinned: atBottom(el), top: el.scrollTop, height: el.scrollHeight };
+				const unmoved = el.scrollTop === seen.current.top && seen.current.pinned;
+				seen.current = { pinned: unmoved || atBottom(el), top: el.scrollTop, height: el.scrollHeight };
 				onAtBottom?.(seen.current.pinned);
 			}}
 		>
