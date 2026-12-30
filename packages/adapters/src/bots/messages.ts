@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
 import { isArchived, isPaused, meta, noteActivity, SettingsStore, setMeta } from "@heygofer/core/bots";
+import { moveToCardRun } from "@heygofer/core/channels";
 import { type BotMessage, MESSAGE_MAX, type SendResult } from "@heygofer/core/groups";
 import { type FileStore, getFile, putFile } from "@heygofer/core/files";
 import { addHostEntry, botMessageInput, isQuiet } from "@heygofer/core/threads";
@@ -10,7 +11,7 @@ import { previewLine, storedText } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
@@ -159,7 +160,7 @@ export async function receiveBotMessage(
 	await noteBotMessage(config, accountId, message.toBot, "from", message);
 	await wakeRun(config.pool, config.runner(), accountId, message.toBot, {
 		requestId,
-		recall: message.text.slice(0, RECALL_TEXT_MAX),
+		recall: recallText(message.text),
 		content: `${botMessageInput(message.fromName, message.intent, message.text)}${await receiveFiles(config, accountId, message)}`,
 		whenBusy: "followUp",
 	});
@@ -242,7 +243,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			hop: number;
 			result_sent: boolean;
 		}>(
-			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL",
+			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked",
 			[botId],
 		),
 	);
@@ -262,17 +263,12 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			const started = await config.database.account(accountId, (sql) => meta(sql, botId, "after_card_submission"));
-			if (started && Number(started) > Number(row.submission_id)) {
-				await config.database.account(accountId, (sql) =>
-					sql.query("UPDATE bot_requests SET submission_id = $1 WHERE bot_id = $2 AND request_id = $3", [
-						started,
-						botId,
-						row.request_id,
-					]),
-				);
+			if (
+				(await config.database.account(accountId, (sql) =>
+					moveToCardRun(sql, "bot_requests", botId, row.request_id),
+				)) === "moved"
+			)
 				again = true;
-			}
 			continue;
 		}
 		await config.database.account(accountId, (sql) =>

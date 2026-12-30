@@ -297,7 +297,6 @@ export function conversationHandlers(ctx: FakeContext) {
 			if (!note) throw new FakeHttpError(404, "not_found", `no note ${name}`);
 			if (note.letGo?.reason === "ended") delete note.endsOn;
 			delete note.letGo;
-			delete note.pending;
 			note.updatedAt = now();
 			return { ok: true };
 		},

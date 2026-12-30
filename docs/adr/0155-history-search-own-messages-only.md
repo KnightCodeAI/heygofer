@@ -1,6 +1,6 @@
 # 0155. History search returns only this bot's messages, with secrets redacted
 
-- Status: accepted
+- Status: superseded by 0253
 - Code: `packages/core/src/memory/history.ts` (`HistoryIndex`, `historyTools`)
 
 ## Context
