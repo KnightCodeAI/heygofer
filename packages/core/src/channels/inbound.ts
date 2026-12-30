@@ -206,19 +206,16 @@ export async function receiveMail(
 			subject: said.subject,
 		},
 	];
-	if (kept && earlier) {
-		if (kept.started && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
+	const known = await database.account(accountId, (sql) => mayStartBot(sql, accountId, from));
+	if (kept && earlier && (kept.started || !known)) {
+		if (known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
 			await routing.toBot(...heardBy(earlier, kept), { outside: true });
 		return true;
 	}
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
-	const known = await database.account(accountId, async (sql) => {
-		const known = await mayStartBot(sql, accountId, from);
-		await recordCorrespondent(sql, accountId, from);
-		return known;
-	});
+	await database.account(accountId, (sql) => recordCorrespondent(sql, accountId, from));
 	const talked = earlier
 		? undefined
 		: await database.account(accountId, async (sql) => {

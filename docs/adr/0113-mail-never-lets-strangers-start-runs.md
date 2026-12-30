@@ -22,8 +22,8 @@ money, attachments cost storage, and an envelope sender is trivially forged.
 - Attachments are stored as library files only for mail that starts the bot; others are only named.
 
 Mail starts the bot only when it comes from the owner's own address or someone the account's bots wrote to; the rest
-waits in the inbox for `read_email`, fenced as data. A redelivered Message-ID changes nothing, and a bot keeps at most
-500 mails a day, so a flood that starts nothing stops being kept.
+waits in the inbox for `read_email`, fenced as data. A redelivered Message-ID starts nothing
+twice (ADR 0248), and a bot keeps at most 500 mails a day, so a flood that starts nothing stops being kept.
 
 ## Consequences
 

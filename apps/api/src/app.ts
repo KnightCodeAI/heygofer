@@ -384,7 +384,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 			return heardOrBusy(c, async () => {
 				if (tapped) {
 					await channels.slackClearChoices?.(tapped);
-					await slackDirect(channels.routing, [{ ...tapped.message, acknowledged }]);
+					await slackDirect(channels.routing, [{ ...tapped.message, acknowledged: () => true }]);
 				}
 				return c.json({ ok: true });
 			});

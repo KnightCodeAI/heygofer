@@ -36,10 +36,13 @@ without its type, or not at all.
   Alice and sends her own mail with Alice's Message-ID. It starts nothing and nobody answers her. Five days is how long
   mail servers try, and shorter than the eight days the row stays, so an old mail that is sent once more is not answered
   twice. A mail a routine took counts as heard from that moment.
+- A sender who may not start a bot is never handed over this way, also when a routine took their mail (ADR 0113).
+- A kept mail that started nothing does not hide one that may. Example: Mallory's copy arrives before Alice's own mail
+  with that Message-ID. Alice's mail then takes its place in the inbox and is heard as a new one.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
   server that stops waits up to 20 seconds for such messages, and for Discord's.
-- Where no further delivery comes (iMessage after those 12 seconds, Slack after two, Discord always), a message
+- Where no further delivery comes (iMessage after those 12 seconds, Slack after two, a Slack button and Discord always), a message
   whose reading failed is answered with "I could not read that message. Please send it again.", and the bot's chat in
   the app says so too. The delivery is then answered 200, so it does not come again beside the message the person sends
   once more. Slack waits three seconds from when it sent the event. Two are counted from when it arrived here.

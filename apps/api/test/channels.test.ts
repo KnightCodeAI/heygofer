@@ -525,7 +525,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await expect.poll(async () => (await question()).rows[0]?.answer, { timeout: 30_000 }).toBe("Rome");
 	}, 60_000);
 
-	it("asks for a Slack message or tap again when reading it fails after Slack stopped waiting, and answers a tap that is still being read 503", async () => {
+	it("asks for a Slack message again when reading it fails after Slack stopped waiting, and for a tap whenever that fails, and answers a tap that is still being read 503", async () => {
 		const { bot, accountId } = await owner("Slowslack");
 		await setLink(accountId, bot.id, "slack", "T56:U56");
 		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
@@ -539,6 +539,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		try {
 			expect((await say()).status).toBe(200);
 			expect(await events()).toEqual([unread]);
+			await query("CREATE OR REPLACE FUNCTION slow_replies() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
 			expect((await tap()).status).toBe(200);
 			expect(await events()).toEqual([unread, unread]);
 		} finally {

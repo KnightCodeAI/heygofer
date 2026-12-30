@@ -56,6 +56,19 @@ export async function keepMail(
 			botId,
 			mail.messageId,
 		]);
+		if (rows[0] && mail.started)
+			await sql.query(
+				"UPDATE bot_mail SET sender = $2, subject = $3, text = $4, refs = $5, files = $6::jsonb, received_at = $7, started = true WHERE id = $1 AND NOT started",
+				[
+					rows[0].id,
+					mail.from,
+					mail.subject,
+					mail.text,
+					(mail.references ?? []).join(" "),
+					JSON.stringify(mail.files ?? []),
+					now,
+				],
+			);
 		if (rows[0]) return rows[0].id;
 	}
 	if (!mail.started) {
