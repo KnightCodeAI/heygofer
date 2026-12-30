@@ -22,6 +22,7 @@ describe("contracts", () => {
 		const frame = { type: "submit", botId: "b1", text: "hi", requestId: "r1" } as const;
 		expect(decodeFrame(encodeFrame(frame))).toEqual(frame);
 		expect(() => decodeFrame(JSON.stringify({ type: "nope" }))).toThrow();
+		expect(() => decodeFrame(JSON.stringify({ ...frame, requestId: "backup:b1:4123" }))).toThrow();
 	});
 	it("has one route per method and path", () => {
 		const keys = ROUTES.map((r) => `${r.method} ${r.path}`);

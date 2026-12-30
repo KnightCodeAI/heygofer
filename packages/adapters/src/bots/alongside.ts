@@ -10,6 +10,7 @@ import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
 import { keepBeside, type RunningBeside, runningBeside } from "./lane.ts";
+import { routinesChanged } from "./routines.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -64,8 +65,9 @@ export async function startAlongside(
 		);
 		return;
 	}
+	if (begun && begun.requestId !== input.requestId) return refuse(config, bot, input);
 	const kept =
-		begun?.requestId === input.requestId && begun.conversationId !== undefined
+		begun?.conversationId !== undefined
 			? await harness.conversation(Number(begun.conversationId) as never, context)
 			: undefined;
 	const conversation =
@@ -83,7 +85,7 @@ export async function startAlongside(
 		conversationId: String(conversation.id),
 	};
 	const keep = (sql: Sql, record: RunningBeside) => keepBeside(sql, accountId, botId, record, JSON.stringify(record));
-	await config.database.account(accountId, (sql) => keep(sql, running));
+	if (!(await config.database.account(accountId, (sql) => keep(sql, running)))) return refuse(config, bot, input);
 	const submission = await conversation.submit(
 		{ type: "input", content, requestId: input.requestId, whenBusy: "followUp" },
 		context,
@@ -121,6 +123,27 @@ export async function startAlongside(
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+}
+
+async function refuse(config: AlongsideConfig, bot: RunningBot, input: AlongsideInput): Promise<void> {
+	const { accountId, botId } = bot;
+	console.error(`bot ${botId}: another routine runs beside the chat, so ${input.requestId} did not start`);
+	await config.database.account(accountId, async (sql) => {
+		const store = new RoutineStore(sql, accountId, botId);
+		await store.markEnded(input.requestId, false);
+		await store.markFailed(input.requestId, "another routine was running beside the chat");
+		await sql.query("DELETE FROM bot_inputs WHERE id = $1", [input.requestId]);
+		await addHostEntry(sql, accountId, botId, {
+			kind: "event",
+			id: `refused-${input.requestId}`,
+			text: `Routine "${input.name}" did not run, because another routine was running beside the chat.`,
+			createdAt: Date.now(),
+		});
+	});
+	await cardsChanged(config.pool, botId).catch((error: unknown) =>
+		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
+	);
+	await routinesChanged(config.pool, accountId, botId);
 }
 
 const REREAD_TRIES = 15;
@@ -168,20 +191,39 @@ export async function stopAlongside(database: Database, bot: RunningBot): Promis
 	await conversation?.abort(context);
 }
 
-export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot): Promise<void> {
-	const running = await config.database.account(bot.accountId, (sql) => runningBeside(sql, bot.botId));
-	if (running?.submissionId !== undefined) follow(config, bot, running);
+export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot, tries = 0): Promise<void> {
+	try {
+		const running = await config.database.account(bot.accountId, (sql) => runningBeside(sql, bot.botId));
+		if (running?.submissionId !== undefined) follow(config, bot, running, tries);
+	} catch (error) {
+		console.error(`bot ${bot.botId}: routine beside the chat`, error);
+		followAgain(config, bot, tries);
+	}
 }
 
 const followed = new WeakMap<RunningBot["harness"], string>();
+const waitingToFollow = new WeakSet<RunningBot["harness"]>();
+const FOLLOW_AGAIN_MS = 5_000;
+const FOLLOW_AGAIN_MAX_MS = 5 * 60_000;
 
-function follow(config: AlongsideConfig, bot: RunningBot, running: RunningBeside): void {
+function follow(config: AlongsideConfig, bot: RunningBot, running: RunningBeside, tries = 0): void {
 	if (followed.get(bot.harness) === running.requestId) return;
 	followed.set(bot.harness, running.requestId);
 	void settle(config, bot, running).catch((error: unknown) => {
 		console.error(`bot ${bot.botId}: routine beside the chat`, error);
 		if (followed.get(bot.harness) === running.requestId) followed.delete(bot.harness);
+		followAgain(config, bot, tries);
 	});
+}
+
+function followAgain(config: AlongsideConfig, bot: RunningBot, tries: number): void {
+	if (waitingToFollow.has(bot.harness)) return;
+	waitingToFollow.add(bot.harness);
+	const wait = Math.min(FOLLOW_AGAIN_MS * 2 ** tries, FOLLOW_AGAIN_MAX_MS);
+	setTimeout(() => {
+		waitingToFollow.delete(bot.harness);
+		if (config.runner().held(bot.botId)?.harness === bot.harness) void resumeAlongside(config, bot, tries + 1);
+	}, wait).unref();
 }
 
 async function settle(config: AlongsideConfig, bot: RunningBot, running: RunningBeside): Promise<void> {
