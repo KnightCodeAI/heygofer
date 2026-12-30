@@ -22,11 +22,17 @@ The raw mail comes from the email-ingress forwarder, so the field is read here. 
 whatever the sender wrote, so only the first one is read, and only when it is named `mx.cloudflare.net`. Cloudflare also
 copies words of the sender into it, such as the name their server gave itself. So a field proves nothing when it has a
 second DMARC result, a second SPF result for the envelope sender, a DMARC result after an SPF one, a property named
-twice, a `;` inside quotes or a comment, quotes that are not a whole value, a comment stuck to a word, or a word that
-does not parse. Quotes and comments are read from left to right, so a bracket inside quotes inside a comment ends the
-comment, and such a field proves nothing. A mail with two From fields, or two addresses in one, has no sender. Neither
-has a mail whose From is longer than 8,192 characters, and so long a result field proves nothing. A mail whose head
-mixes line ends proves nothing, because two readers can split it differently.
+twice, a `;` or a `header.d=` inside quotes or a comment, quotes that are not a whole value, a comment stuck to a word,
+or a word that does not parse. Quotes and comments are read from left to right, so a bracket inside quotes inside a
+comment ends the comment. A field like that proves nothing, and a From like that has no sender. A mail with two From
+fields, or two addresses in one, has no sender either. Neither has a mail whose From is longer than 8,192 characters,
+and so long a result field proves nothing. A mail whose head mixes line ends proves nothing, because two readers can
+split it differently.
+
+The signing domain is copied from the sender's signature too, and a name in DNS may hold a space. Example: a signature
+of `acme.test header.x=b.attacker.test`, whose key the attacker publishes, reads as one of `acme.test`. So a signature
+counts only when it has no property but the domain, the signer, the selector, the algorithm and a piece of the
+signature, the last two hold no dot, and the signer is at that domain.
 
 ## Consequences
 
@@ -35,7 +41,7 @@ or by having the domain sign another mail. What is proven is the domain; the par
 What is left:
 
 - a real mail of that person, sent again. A routine that already ran on it does not run again (ADR 0242), unless
-  the signature leaves out the Message-ID and the copy carries a new one;
+  the signature leaves out the Message-ID and the copy carries a new one, or none;
 - a domain whose own servers, or whose mail service, let one user write as another;
 - whoever holds a signing key for any part of the domain, and text added below a signature that covers only the start.
 
@@ -48,7 +54,7 @@ would be the first one.
 It also rests on Cloudflare ending the field with its two SPF results, one for the name the sending server gave and one
 for the envelope sender, also when there is no SPF record. The one real field we have seen does. A sender whose mail
 starts with a folded line can add words to the end of the field. Without any SPF result the field proves nothing about
-the domain. But if Cloudflare ever left its results out, a sender could write one as well, and prove any address. A test
-in `mail-sender.test.ts` shows it.
+the domain. But if Cloudflare ever left one of its results out, a sender could write that one, and prove any address. A
+test in `mail-sender.test.ts` shows both. In the same way a signature rests on Cloudflare naming its selector.
 
 Another receiving server in front of the hook needs its own name here, or no mail is proven.
