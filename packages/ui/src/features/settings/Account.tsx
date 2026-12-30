@@ -21,7 +21,7 @@ import { signOut } from "../../client/sign-out.ts";
 import { importAccount, readAccountExport } from "./account-import.ts";
 import { DevicePush } from "./DevicePush.tsx";
 import { SignedInDevices } from "./Devices.tsx";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { playReplySound } from "../../framework/reply-sound.ts";
 import { useDerivedState } from "../../framework/hooks.ts";
 
@@ -54,7 +54,7 @@ const notLinked = (reason: string, name: string) => {
 export function Account() {
 	const store = useStore();
 	const toast = useToast();
-	const { data: account } = useResource("account", (api) => api.getAccount({}));
+	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
 	const { data: signIn } = useResource("sign-in", (api) => api.listSignInMethods({}));
 	const models = useModels();
 	const [name, setName] = useDerivedState(account?.name ?? "");
@@ -155,11 +155,12 @@ export function Account() {
 					{notLinked(linkReason, tried)}
 				</Alert>
 			)}
+			<NotLoaded error={account ? undefined : error} onRetry={reload} />
 			<SettingsSection title="Account">
 				<SettingsCard>
 					<div className="kb-account-card">
 						<span className="kb-account-card__avatar" aria-hidden>
-							{(account?.name || account?.email || "?").slice(0, 1).toUpperCase()}
+							{account && (account.name || account.email || "?").slice(0, 1).toUpperCase()}
 						</span>
 						<div className="kb-account-card__body">
 							{account?.name ? (

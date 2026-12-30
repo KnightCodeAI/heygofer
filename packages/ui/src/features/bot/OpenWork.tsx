@@ -3,13 +3,14 @@ import { X } from "../../primitives/icons/index.ts";
 import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { Checkbox } from "../../primitives/Checkbox.tsx";
 
 export function OpenWork({ bot }: { bot: Bot }) {
 	const store = useStore();
 	const key = `open-work:${bot.id}`;
-	const { data } = useResource(key, (api) => api.listOpenWork({ botId: bot.id }));
+	const { data, error, reload } = useResource(key, (api) => api.listOpenWork({ botId: bot.id }));
 	const [text, setText] = useState("");
 	const [adding, setAdding] = useState(false);
 	const [failed, setFailed] = useState(false);
@@ -17,6 +18,7 @@ export function OpenWork({ bot }: { bot: Bot }) {
 	const items = data?.items ?? [];
 	return (
 		<div className="kb-open-work">
+			<NotLoaded error={data ? undefined : error} onRetry={reload} what="the open work" />
 			{data !== undefined && items.length === 0 && <p className="kb-settings__hint">Nothing open.</p>}
 			<ul className="kb-open-work__list" aria-label="Open work">
 				{items.map((item) => (

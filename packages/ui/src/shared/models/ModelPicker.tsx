@@ -4,6 +4,7 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "rea
 import { cx } from "../../primitives/cx.ts";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { Tooltip } from "../../primitives/Tooltip.tsx";
 import { navigate } from "../../framework/routes.ts";
 import { useResource, useStore } from "../../client/store.ts";
@@ -43,11 +44,9 @@ export function useFavoriteModels(): { favorites: Ref[]; toggle: (model: Ref) =>
 	return {
 		favorites: data?.favoriteModels ?? [],
 		toggle: (model) => {
-			let next: Ref[] = [];
-			store.set<Account>("account", (account) => {
-				next = toggleFavorite(account?.favoriteModels ?? [], model);
-				return account && { ...account, favoriteModels: next };
-			});
+			if (!data) return;
+			const next = toggleFavorite(data.favoriteModels ?? [], model);
+			store.set<Account>("account", (account) => account && { ...account, favoriteModels: next });
 			store.api.updateAccount({ favoriteModels: next }).catch(() => {
 				store.reload("account");
 				toast({ text: "Favorites were not saved", tone: "error" });
@@ -112,12 +111,13 @@ export function ModelPicker({
 	forAllBots,
 }: ModelPickerProps) {
 	const all = useModels();
-	const loaded = useResource("models", (api) => api.listModels({})).data !== undefined;
+	const { data: listed, error, reload } = useResource("models", (api) => api.listModels({}));
 	const models = given ?? all;
 	const [open, setOpen] = useState(false);
 	const [scope, setScope] = useState<"bot" | "all">("bot");
 	const current = value ? models.find((m) => modelKey(m) === modelKey(value)) : undefined;
-	if (models.length === 0 && !none && !given && !loaded) return null;
+	if (models.length === 0 && !none && !given && !listed)
+		return <NotLoaded error={error} onRetry={reload} what="your models" />;
 	if (models.length === 0 && !none)
 		return (
 			<p className="kb-settings__hint">

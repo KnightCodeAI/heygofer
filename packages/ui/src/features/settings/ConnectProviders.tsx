@@ -8,7 +8,7 @@ import { Confirm } from "../../primitives/Confirm.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { useInterval } from "../../framework/hooks.ts";
 
 const STATUS: Record<ProviderConnection["status"], string> = {
@@ -65,7 +65,7 @@ const ABOUT: Record<string, string> = {
 
 export function ConnectProviders() {
 	const store = useStore();
-	const { data } = useResource("providers", (api) => api.listProviders({}));
+	const { data, error, reload } = useResource("providers", (api) => api.listProviders({}));
 	const [query, setQuery] = useState("");
 	const refresh = () => {
 		store.reload("providers");
@@ -110,7 +110,11 @@ export function ConnectProviders() {
 					</label>
 				}
 			>
-				{data && shown.length === 0 && <p className="kb-set-section__hint kb-vault__empty">No providers match.</p>}
+				{data ? (
+					shown.length === 0 && <p className="kb-set-section__hint kb-vault__empty">No providers match.</p>
+				) : (
+					<NotLoaded error={error} onRetry={reload} />
+				)}
 			</SettingsSection>
 			{groups.map(
 				(group) =>

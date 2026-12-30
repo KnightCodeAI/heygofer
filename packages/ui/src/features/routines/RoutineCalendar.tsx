@@ -27,6 +27,7 @@ import {
 	X,
 } from "../../primitives/icons/index.ts";
 import { Button } from "../../primitives/Button.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
@@ -160,13 +161,17 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 	const from = Math.max(start, Math.min(now, end - 1));
 	const { data: bots } = useBots();
 	useReloadOnOpen(["routines:all", "routine-calendar:", "runs:month:"]);
-	const { data: list } = useResource("routines:all", (api) => api.listRoutines({}));
-	const { data: upcoming } = useResource(now < end ? `routine-calendar:month:${start}` : null, (api) =>
+	const routinesRead = useResource("routines:all", (api) => api.listRoutines({}));
+	const upcomingRead = useResource(now < end ? `routine-calendar:month:${start}` : null, (api) =>
 		api.routineCalendar({ from, to: end }),
 	);
-	const { data: history } = useResource(start <= now ? `runs:month:${start}` : null, (api) =>
+	const historyRead = useResource(start <= now ? `runs:month:${start}` : null, (api) =>
 		api.listRuns({ from: start, to: end }),
 	);
+	const missed = [routinesRead, upcomingRead, historyRead].filter((read) => read.error && read.data === undefined);
+	const list = routinesRead.data;
+	const upcoming = upcomingRead.data;
+	const history = historyRead.data;
 	const routines = new Map((list?.routines ?? []).map((routine) => [routine.id, routine] as const));
 	const colorOf = (id: string) => routineColor(routines.get(id));
 	const botOf = (id: string) => bots?.bots.find((bot) => bot.id === id);
@@ -254,6 +259,11 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 						<CalendarFeed />
 					</div>
 				</div>
+				<NotLoaded
+					error={missed[0]?.error}
+					onRetry={() => missed.forEach((read) => read.reload())}
+					what="everything in this month"
+				/>
 				<div className="kb-calendar__key" role="group" aria-label="Routines this month">
 					<div className="kb-calendar__key-list">
 						{monthRoutines.length === 0 && (

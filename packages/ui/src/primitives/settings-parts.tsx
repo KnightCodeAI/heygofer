@@ -1,3 +1,4 @@
+import { ApiError } from "@heygofer/protocol";
 import { CircleAlert, Link } from "./icons/index.ts";
 import type { CSSProperties, ReactNode } from "react";
 import { Button } from "./Button.tsx";
@@ -143,8 +144,35 @@ export function SettingsRow({
 	);
 }
 
-export function NotLoaded({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+export const isGone = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+
+export function NotLoaded({
+	error,
+	onRetry,
+	what,
+	gone,
+}: {
+	error: unknown;
+	onRetry: () => void;
+	what?: string;
+	gone?: string;
+}) {
 	if (!error) return null;
+	if (gone && isGone(error))
+		return (
+			<p className="kb-settings__hint" role="alert">
+				{gone}
+			</p>
+		);
+	if (what)
+		return (
+			<p className="kb-settings__hint" role="alert">
+				Could not load {what}.{" "}
+				<button type="button" className="kb-link-button" onClick={onRetry}>
+					Try again
+				</button>
+			</p>
+		);
 	return (
 		<div className="kb-not-loaded">
 			<Alert tone="danger" icon={<CircleAlert size={16} />} title="This page could not load">

@@ -13,21 +13,19 @@ export interface Hit {
 	route: Route | string;
 }
 
-export function useSearch(query: string): { hits: Hit[]; searching: boolean } {
+export function useSearch(query: string): { hits: Hit[]; searching: boolean; failed: boolean } {
 	const store = useStore();
 	const { data } = useBots();
 	const needle = query.trim().toLowerCase();
 	const remote = usePromise(
 		async (signal) => {
 			await delay(150, signal);
-			return store.api.search({ q: needle }).then(
-				(result) => result.hits,
-				() => [] as SearchHit[],
-			);
+			return (await store.api.search({ q: needle })).hits;
 		},
 		needle.length >= 2 ? [store, needle] : null,
 	);
-	const remoteHits = needle.length >= 2 ? remote.data : undefined;
+	const failed = needle.length >= 2 && remote.error !== undefined;
+	const remoteHits = needle.length >= 2 && !failed ? remote.data : undefined;
 	const searching = needle.length >= 2 && remote.loading;
 	return useMemo(() => {
 		const bots = (data?.bots ?? []).filter((b) => !b.archived && (!needle || b.name.toLowerCase().includes(needle)));
@@ -51,8 +49,8 @@ export function useSearch(query: string): { hits: Hit[]; searching: boolean } {
 		const fromServer = (remoteHits ?? [])
 			.map((hit) => toHit(hit))
 			.filter((hit): hit is Hit => hit !== undefined && !seen.has(hit.key));
-		return { hits: [...local, ...fromServer], searching };
-	}, [data, needle, remoteHits, searching]);
+		return { hits: [...local, ...fromServer], searching, failed };
+	}, [data, needle, remoteHits, searching, failed]);
 }
 
 function toHit(hit: SearchHit): Hit | undefined {

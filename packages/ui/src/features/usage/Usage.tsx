@@ -4,7 +4,7 @@ import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
-import { SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore } from "../../client/store.ts";
 import { ModelUse } from "./ModelUse.tsx";
@@ -165,7 +165,11 @@ export function Usage() {
 		error: billingError,
 		reload: reloadBilling,
 	} = useResource("billing", (api) => api.getBilling({}));
-	const { data: usage } = useResource("usage", (api) => api.listUsage({ from: Date.now() - 30 * DAY }));
+	const {
+		data: usage,
+		error: usageError,
+		reload: reloadUsage,
+	} = useResource("usage", (api) => api.listUsage({ from: Date.now() - 30 * DAY }));
 	const { data: bots } = useBots();
 	const [now] = useState(() => new Date());
 	const { data: archived } = useResource("bots:archived", (api) => api.listBots({ archived: true }));
@@ -178,11 +182,17 @@ export function Usage() {
 				</Button>
 			</p>
 		) : null;
+	const chart =
+		usage || !usageError ? (
+			<UsageChart rows={usage?.rows ?? []} />
+		) : (
+			<NotLoaded error={usageError} onRetry={reloadUsage} what="what your bots used" />
+		);
 	if (!billing.metered)
 		return (
 			<>
-				<UsageChart rows={usage?.rows ?? []} />
-				{bots && archived && <ModelUse bots={bots.bots} archived={archived.bots} rows={usage?.rows ?? []} />}
+				{chart}
+				{bots && archived && usage && <ModelUse bots={bots.bots} archived={archived.bots} rows={usage.rows} />}
 			</>
 		);
 	const used = billing?.computerHours.used ?? 0;
@@ -199,7 +209,7 @@ export function Usage() {
 	return (
 		<>
 			<PlanCard />
-			<UsageChart rows={usage?.rows ?? []} />
+			{chart}
 			<SettingsSection
 				title="Computer"
 				hint={
@@ -255,7 +265,7 @@ export function Usage() {
 					</div>
 				</div>
 			</SettingsSection>
-			{bots && archived && <ModelUse bots={bots.bots} archived={archived.bots} rows={usage?.rows ?? []} />}
+			{bots && archived && usage && <ModelUse bots={bots.bots} archived={archived.bots} rows={usage.rows} />}
 		</>
 	);
 }

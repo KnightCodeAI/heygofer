@@ -18,6 +18,7 @@ import { ImageLightbox, useFileUrl } from "../shared/files/ImageView.tsx";
 import { formatAge, formatStamp, libraryGroup } from "../framework/time.ts";
 import { SharePopover } from "../shared/pages/PageStage.tsx";
 import { Button } from "../primitives/Button.tsx";
+import { NotLoaded } from "../primitives/settings-parts.tsx";
 import { Dialog } from "../primitives/Dialog.tsx";
 import { useLayer } from "../framework/layer.tsx";
 import { Menu, MenuItem } from "../primitives/Menu.tsx";
@@ -34,9 +35,13 @@ const GROUPS = [
 const STEP = 5;
 
 export function PaneLibrary({ bot }: { bot: Bot }) {
-	const { data: pages } = useResource("pages", (api) => api.listPages({}));
+	const { data: pages, error: pagesError, reload: reloadPages } = useResource("pages", (api) => api.listPages({}));
 	const filesKey = `files:${bot.id}:bot-output`;
-	const { data: files } = useResource(filesKey, (api) => api.listFiles({ botId: bot.id, kind: "bot-output" }));
+	const {
+		data: files,
+		error: filesError,
+		reload: reloadFiles,
+	} = useResource(filesKey, (api) => api.listFiles({ botId: bot.id, kind: "bot-output" }));
 	useReloadOnOpen([filesKey]);
 	const [now] = useState(Date.now);
 	const items: Item[] = [
@@ -45,7 +50,8 @@ export function PaneLibrary({ bot }: { bot: Bot }) {
 			.map((page) => ({ key: page.id, at: page.updatedAt, pinned: page.pinned, page })),
 		...(files?.files ?? []).map((file) => ({ key: file.id, at: file.createdAt, pinned: file.pinned ?? false, file })),
 	].sort((a, b) => b.at - a.at);
-	if (pages === undefined || files === undefined) return null;
+	if (pages === undefined) return <NotLoaded error={pagesError} onRetry={reloadPages} what="the pages" />;
+	if (files === undefined) return <NotLoaded error={filesError} onRetry={reloadFiles} what="the files" />;
 	if (items.length === 0) return <p className="kb-pane__empty">Pages, files, and apps this bot makes show up here</p>;
 	const groups = [
 		{ key: "pinned", label: "Pinned", items: items.filter((item) => item.pinned) },

@@ -6,7 +6,7 @@ import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { Checkbox } from "../../primitives/Checkbox.tsx";
 
 const KEY = "local-models";
@@ -14,7 +14,7 @@ const said = (cause: unknown, fallback: string) => (cause instanceof Error && ca
 
 export function LocalModels() {
 	const store = useStore();
-	const { data } = useResource(KEY, (api) => api.getLocalModels({}));
+	const { data, error, reload } = useResource(KEY, (api) => api.getLocalModels({}));
 	const [editing, setEditing] = useState<LocalModelServer | "new">();
 	const servers = data?.servers ?? [];
 	const changed = (next: typeof data) => {
@@ -26,6 +26,7 @@ export function LocalModels() {
 			title="Local models"
 			hint="Models running on your own computer with Ollama, LM Studio, llama.cpp or vLLM. Bots reach them through the HeyGofer desktop app, so it has to be open on that computer."
 		>
+			<NotLoaded error={data ? undefined : error} onRetry={reload} what="your local models" />
 			<SettingsCard>
 				{servers.map((server) => (
 					<SettingsRow

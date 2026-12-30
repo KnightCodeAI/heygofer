@@ -26,6 +26,7 @@ import { SettingsDialog } from "./shell/SettingsDialog.tsx";
 import { SkillsLibrary } from "./features/skills/Library.tsx";
 import { RoutineCalendar } from "./features/routines/RoutineCalendar.tsx";
 import { Button } from "./primitives/Button.tsx";
+import { NotLoaded } from "./primitives/settings-parts.tsx";
 import { ToastProvider } from "./primitives/Toast.tsx";
 import { useUnhandledRefusals } from "./shell/unhandled.ts";
 import { useAppBadge, useInputModality, useScrollHover, useThemeOnPage } from "./framework/document.ts";
@@ -81,7 +82,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	useUnhandledRefusals();
 	const [shared, setShared] = useState(takeShareFromLocation);
 	const route = useRoute();
-	const { data } = useBots();
+	const { data, error, reload } = useBots();
 	const waiting = (data?.bots ?? []).filter((b) => !b.archived && b.needsYou).length;
 	const unread = (data?.bots ?? []).filter((b) => !b.archived).reduce((sum, b) => sum + b.unread, 0);
 	useAppBadge(waiting || unread);
@@ -152,14 +153,14 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 						) : route.groupId === "new" ? (
 							<CreateGroup onClose={() => toChat()} />
 						) : (
-							<MainView route={route} loading={!data} />
+							<MainView route={route} loading={!data} error={error} onRetry={reload} />
 						)
 					) : view ? (
 						<MainContent view={view} catchUp={catchUp} onboarding={onboarding} onDone={() => toChat()} />
 					) : bot && route.name !== "home" ? (
 						<ChatView bot={bot} paneOpen={shownPane !== "closed"} />
 					) : (
-						<MainView route={route} loading={!data} />
+						<MainView route={route} loading={!data} error={error} onRetry={reload} />
 					)}
 				</main>
 				{group ? (
@@ -248,11 +249,11 @@ function useOnboarding(home: boolean): OnboardingItem[] | null | undefined {
 	const [skipped, setSkipped] = useState(onboardingSkipped);
 	useEventListener(pageWindow, ONBOARDING_SKIPPED, () => setSkipped(true));
 	const wanted = home && (forced || !skipped);
-	const { data } = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
+	const { data, error } = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
 	useReloadOnOpen(wanted ? ["onboarding"] : []);
 	if (!home) return undefined;
 	if (!wanted) return null;
-	if (data === undefined) return undefined;
+	if (data === undefined) return error ? null : undefined;
 	const open = openItems(data.items);
 	return open.length > 0 ? open : null;
 }
@@ -264,12 +265,13 @@ function useCatchUp(home: boolean): CatchUpData | null | undefined {
 		markActive();
 		return since;
 	});
-	const { data } = useResource(home && isAway(away ? awayFor(away) : gap) ? "catch-up" : null, (api) =>
+	const { data, error } = useResource(home && isAway(away ? awayFor(away) : gap) ? "catch-up" : null, (api) =>
 		api.getCatchUp({}),
 	);
 	if (!home) return undefined;
 	if (!isAway(away ? awayFor(away) : gap)) return null;
-	return data === undefined ? undefined : data.catchUp;
+	if (data === undefined) return error ? null : undefined;
+	return data.catchUp;
 }
 
 function isOverlay(route: Route): boolean {
@@ -283,8 +285,25 @@ function isOverlay(route: Route): boolean {
 	);
 }
 
-function MainView({ route, loading }: { route: Route; loading: boolean }) {
-	if (loading) return null;
+function MainView({
+	route,
+	loading,
+	error,
+	onRetry,
+}: {
+	route: Route;
+	loading: boolean;
+	error: Error | undefined;
+	onRetry: () => void;
+}) {
+	if (loading)
+		return error ? (
+			<div className="kb-view">
+				<div className="kb-view__inner kb-view__inner--narrow">
+					<NotLoaded error={error} onRetry={onRetry} />
+				</div>
+			</div>
+		) : null;
 	if (route.name === "not-found" || route.name === "bot" || route.name === "group")
 		return (
 			<div className="kb-view">
