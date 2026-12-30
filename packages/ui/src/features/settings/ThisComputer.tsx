@@ -5,6 +5,7 @@ import { useDesktopHost } from "../../framework/platform.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
+import { withItem } from "../../framework/lists.ts";
 import { useResource, useStore } from "../../client/store.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { usePromise } from "../../framework/hooks.ts";
@@ -53,12 +54,12 @@ function KeptOutApps() {
 	const [problem, setProblem] = useState<string>();
 	if (!account) return null;
 	const apps = account.keptOutApps ?? [];
-	const save = (next: string[], typed = "") =>
+	const save = (app: string, on: boolean, typed = "") =>
 		store
 			.save<Account>(
 				"account",
-				(now) => ({ ...now, keptOutApps: next }),
-				() => store.api.updateAccount({ keptOutApps: next }),
+				(now) => ({ ...now, keptOutApps: withItem(now.keptOutApps ?? [], app, on) }),
+				({ keptOutApps }) => store.api.updateAccount({ keptOutApps }),
 			)
 			.catch(() => {
 				setDraft((draft) => draft || typed);
@@ -77,7 +78,7 @@ function KeptOutApps() {
 			setProblem(`You can list up to ${KEPT_OUT_MAX} apps. Remove one first.`);
 			return;
 		}
-		void save([...apps, name], draft);
+		void save(name, true, draft);
 	};
 	return (
 		<SettingsSection
@@ -100,7 +101,7 @@ function KeptOutApps() {
 										type="button"
 										className="kb-chip__remove"
 										aria-label={`Let bots act in ${app} again`}
-										onClick={() => void save(apps.filter((other) => other !== app))}
+										onClick={() => void save(app, false)}
 									>
 										<X size={12} />
 									</button>

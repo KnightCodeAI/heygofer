@@ -283,7 +283,8 @@ const age = (at: number) => {
 function Connected({ entry, onChange }: { entry: CatalogEntry; onChange: () => void }) {
 	const store = useStore();
 	const [note, setNote] = useDerivedState(entry.usageNote ?? "");
-	const leaveNote = useLeave<HTMLTextAreaElement>(() => {
+	const leaveNote = useLeave<HTMLTextAreaElement>((gone) => {
+		if (gone && !store.peek<CatalogEntry>(`catalog:${entry.id}`)?.connection) return;
 		if (note !== (entry.usageNote ?? "") && note.length <= USAGE_NOTE_MAX)
 			void store.api.updateConnection({ appId: entry.id, usageNote: note }).then(onChange);
 	});
@@ -304,12 +305,12 @@ function Connected({ entry, onChange }: { entry: CatalogEntry; onChange: () => v
 				<ConnectorPermissions
 					value={entry.permissions}
 					tools={entry.tools}
-					onChange={(permissions) =>
+					onChange={(change) =>
 						void store
 							.save<CatalogEntry>(
 								`catalog:${entry.id}`,
-								(now) => ({ ...now, permissions }),
-								() => store.api.updateConnection({ appId: entry.id, permissions }),
+								(now) => ({ ...now, permissions: change(now.permissions) }),
+								({ permissions }) => store.api.updateConnection({ appId: entry.id, permissions }),
 							)
 							.then(onChange)
 					}

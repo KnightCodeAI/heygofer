@@ -1,6 +1,7 @@
 import type { CapLimits } from "@heygofer/protocol";
 import { useState } from "react";
 import { Input } from "../primitives/Input.tsx";
+import { useToast } from "../primitives/Toast.tsx";
 import { useDerivedState, useLeave } from "../framework/hooks.ts";
 
 const FIELDS = [
@@ -38,12 +39,14 @@ export function CapFields({
 	const saved = JSON.stringify(limits ?? {});
 	const [draft, setDraft] = useDerivedState(draftOf(limits), [saved]);
 	const [problem, setProblem] = useState<string>();
-	const save = () => {
+	const toast = useToast();
+	const save = (gone = false) => {
+		const say = (text: string) =>
+			gone ? toast({ text: "Caps not saved", detail: text, tone: "warning" }) : setProblem(text);
 		const next = limitsOf(draft);
-		if (!next)
-			return setProblem("Use a number: dollars like 2.50, tokens as a whole number. Leave a field empty for no cap.");
+		if (!next) return say("Use a number: dollars like 2.50, tokens as a whole number. Leave a field empty for no cap.");
 		setProblem(undefined);
-		if (JSON.stringify(next) !== saved) void onSave(next).catch(() => setProblem("That did not save. Try again."));
+		if (JSON.stringify(next) !== saved) void onSave(next).catch(() => say("That did not save. Try again."));
 	};
 	const leave = useLeave<HTMLInputElement>(save);
 	return (

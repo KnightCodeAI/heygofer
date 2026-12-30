@@ -44,14 +44,14 @@ export function useEventListener<E extends Event = Event>(
 }
 
 export function useLeave<E extends HTMLElement>(
-	onLeave: () => void,
+	onLeave: (gone: boolean) => void,
 ): { onFocus: (event: FocusEvent<E>) => void; onBlur: () => void } {
 	const latest = useLatest(onLeave);
 	const focused = useRef<E>(null);
 	useLayoutEffect(
 		() => () => {
 			const element = focused.current;
-			queueMicrotask(() => element && !element.isConnected && latest.current());
+			queueMicrotask(() => element && !element.isConnected && latest.current(true));
 		},
 		[latest],
 	);
@@ -61,7 +61,7 @@ export function useLeave<E extends HTMLElement>(
 		},
 		onBlur: () => {
 			focused.current = null;
-			onLeave();
+			onLeave(false);
 		},
 	};
 }

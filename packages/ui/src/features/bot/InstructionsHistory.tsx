@@ -13,6 +13,7 @@ export function InstructionsHistory({ bot }: { bot: Bot }) {
 	if (versions.length === 0) return <p className="kb-settings__hint">No earlier versions yet.</p>;
 	const restore = async (version: number) => {
 		const next = await store.api.restoreInstructions({ botId: bot.id, version });
+		store.typed.set(`instructions:${bot.id}`, undefined);
 		store.set<BotList>(BOTS, (list) => list && { ...list, bots: list.bots.map((b) => (b.id === next.id ? next : b)) });
 	};
 	return (

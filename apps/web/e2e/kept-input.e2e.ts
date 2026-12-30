@@ -41,6 +41,29 @@ test.describe("two quick changes to one list", () => {
 		await expect(team.getByRole("checkbox", { name: "Designer" })).toBeChecked();
 		await expect(team.getByRole("checkbox", { name: "Researcher" })).toBeChecked();
 	});
+
+	test("keep all three tools off, although the server speaks of the first in between", async ({ page }) => {
+		await page.goto("/bots/reviewer/settings?slow=updateBot:700");
+		await page.getByRole("button", { name: /^Tools/ }).click();
+		const tools = page.getByRole("switch", { name: /^Use / });
+		const [first, second, third] = [tools.nth(0), tools.nth(1), tools.nth(2)];
+		await first.click();
+		await second.click();
+		await page.waitForTimeout(900);
+		await expect(second).not.toBeChecked({ timeout: 1 });
+		await third.click();
+		await page.waitForTimeout(2_500);
+		for (const tool of [first, second, third]) await expect(tool).not.toBeChecked();
+	});
+
+	test("cannot start before the list has loaded", async ({ page }) => {
+		await page.goto("/bots/analyst/settings?slow=listManagedBots:2000");
+		await page.getByRole("button", { name: /^Bots it manages/ }).click();
+		const boxes = page.getByRole("group", { name: "Manages" }).getByRole("checkbox", { disabled: false });
+		await page.waitForTimeout(500);
+		expect(await boxes.count()).toBe(0);
+		await expect(boxes.first()).toBeVisible();
+	});
 });
 
 test.describe("what was typed", () => {
@@ -53,6 +76,80 @@ test.describe("what was typed", () => {
 		await expect(page.locator("[data-sileo-toast]")).toContainText("Refused for this test.");
 		await expect(page.getByLabel("New Block rule")).toHaveValue("mail.send.everything");
 		await expect(page.getByRole("button", { name: "Remove mail.send.everything" })).toHaveCount(0);
+	});
+
+	test("does not take the keyboard back when an approval rule is refused later", async ({ page }) => {
+		test.skip(REAL, "the fake backend refuses the call");
+		await page.goto("/settings/approvals?refuse=updateApprovalSettings:500&slow=updateApprovalSettings:900");
+		await page.getByRole("button", { name: "Add rule to Block" }).click();
+		await page.getByLabel("New Block rule").fill("mail.send.everything");
+		await page.keyboard.press("Enter");
+		await page.getByLabel("Tool or site").fill("git");
+		await expect(page.getByLabel("New Block rule")).toHaveValue("mail.send.everything");
+		await expect(page.getByLabel("Tool or site")).toBeFocused();
+	});
+
+	test("while your approval rules were being saved stays when they are refused", async ({ page }) => {
+		test.skip(REAL, "the fake backend refuses the call");
+		await page.goto("/settings/approvals?refuse=updateApprovalSettings:500&slow=updateApprovalSettings:900");
+		const box = page.getByLabel("Your rules", { exact: true });
+		await box.fill("Never email my family.");
+		await page.getByRole("button", { name: "Save rules" }).click();
+		await box.press("End");
+		await box.pressSequentially(" Or friends.");
+		await expect(page.locator("[data-sileo-toast]")).toContainText("Refused for this test.");
+		await expect(box).toHaveValue("Never email my family. Or friends.");
+		await expect(page.getByRole("button", { name: "Save rules" })).toBeEnabled();
+	});
+
+	test("in a bot's instructions does not come back over an older version you restored", async ({ page }) => {
+		await page.goto("/bots/reviewer/settings");
+		await page.getByRole("button", { name: /^Instructions/ }).click();
+		const box = page.getByLabel("Instructions", { exact: true });
+		const before = await box.inputValue();
+		await box.fill("Be brief.");
+		await page.getByRole("button", { name: "Save instructions" }).click();
+		await expect(page.getByRole("button", { name: "Save instructions" })).toBeDisabled();
+		await page.getByRole("button", { name: "History" }).click();
+		await page
+			.getByRole("list", { name: "Instruction versions" })
+			.getByRole("listitem")
+			.filter({ hasText: before })
+			.first()
+			.getByRole("button", { name: "Restore" })
+			.click();
+		await expect(box).toHaveValue(before);
+		await expect(page.getByRole("button", { name: "Save instructions" })).toBeDisabled();
+	});
+
+	for (const [what, path, fill, text] of [
+		["a group's name", "/groups/launch?pane=details", (page: Page) => page.getByLabel("Group name", { exact: true }).fill("Another name"), "Name not changed"],
+		[
+			"a bot's caps",
+			"/bots/reviewer/settings?",
+			async (page: Page) => {
+				await page.getByRole("button", { name: /^Usage caps/ }).click();
+				await page.getByLabel(/caps: per day/).fill("5");
+			},
+			"Caps not saved",
+		],
+	] as const)
+		test(`in ${what} is said to be lost when leaving saves it and the server refuses`, async ({ page }) => {
+			test.skip(REAL, "the fake backend refuses the call");
+			await page.goto(`${path}&refuse=updateGroup:500,updateBot:500`);
+			await fill(page);
+			await go(page, "/inbox");
+			await expect(page.locator("[data-sileo-toast]")).toContainText(text);
+		});
+
+	test("in an app's usage note is not sent once the app is disconnected", async ({ page }) => {
+		test.skip(REAL, "the fake backend refuses the call");
+		await page.goto("/connectors/github?refuse=updateConnection:404");
+		await page.getByLabel("Usage note").fill("Always draft");
+		await page.getByRole("button", { name: "Disconnect" }).evaluate((button: HTMLElement) => button.click());
+		await expect(page.getByLabel("Usage note")).toHaveCount(0);
+		await page.waitForTimeout(300);
+		await expect(page.getByText("Refused for this test.")).toHaveCount(0);
 	});
 
 	test("in a skill is asked about before it is thrown away", async ({ page }) => {

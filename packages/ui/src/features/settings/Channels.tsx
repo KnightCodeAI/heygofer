@@ -293,7 +293,9 @@ function LinkRow({
 }) {
 	const store = useStore();
 	const [rules, setRules] = useState(link.rules ?? "");
-	const leaveRules = useLeave<HTMLInputElement>(() => {
+	const leaveRules = useLeave<HTMLInputElement>((gone) => {
+		const links = store.peek<{ links: ChannelLink[] }>("channels")?.links ?? [];
+		if (gone && !links.some((other) => other.id === link.id)) return;
 		if (rules !== (link.rules ?? "")) void store.api.updateChannelLink({ id: link.id, rules }).then(onChange);
 	});
 	const channel = CHANNEL_NAMES[link.channel];

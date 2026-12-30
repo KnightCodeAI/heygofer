@@ -18,6 +18,7 @@ import { ManagedBots } from "./ManagedBots.tsx";
 import { ModelPicker } from "../../shared/models/ModelPicker.tsx";
 import { CapFields } from "../../shared/UsageCaps.tsx";
 import { useLeave } from "../../framework/hooks.ts";
+import { withItem } from "../../framework/lists.ts";
 
 type Patch = Partial<
 	Pick<
@@ -53,7 +54,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 	const connectedApps = (catalog?.entries ?? []).filter((entry) => entry.connection?.status === "connected");
 	const [name, setName] = useState(bot.name);
 	const [purpose, setPurpose] = useState(bot.purpose);
-	const [instructions, setInstructions] = useTyped(`instructions:${bot.id}`, bot.instructions);
+	const [instructions, setInstructions, settleInstructions] = useTyped(`instructions:${bot.id}`, bot.instructions);
 	const [starters, setStarters] = useState((bot.starters ?? []).join("\n"));
 	const [history, setHistory] = useState(false);
 	const [computerError, setComputerError] = useState<string>();
@@ -63,25 +64,29 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 		const next = await store.api.updateBot({ botId: bot.id, ...patch });
 		store.set<BotList>(BOTS, (list) => list && { ...list, bots: list.bots.map((b) => (b.id === next.id ? next : b)) });
 	};
-	const change = (patch: Patch) =>
+	const change = (patch: (now: Bot) => Patch) =>
 		store.save<BotList>(
 			BOTS,
-			(list) => ({ ...list, bots: list.bots.map((b) => (b.id === bot.id ? { ...b, ...patch } : b)) }),
-			() => store.api.updateBot({ botId: bot.id, ...patch }),
+			(list) => ({ ...list, bots: list.bots.map((b) => (b.id === bot.id ? { ...b, ...patch(b) } : b)) }),
+			async (_, list) => {
+				const now = list.bots.find((b) => b.id === bot.id);
+				if (now) await store.api.updateBot({ botId: bot.id, ...patch(now) });
+			},
 		);
-	const saveText = (field: "name" | "purpose", value: string) => {
+	const saveText = (field: "name" | "purpose", value: string, gone: boolean) => {
 		const trimmed = value.trim();
 		if (field === "name" && !trimmed) return setName(bot.name);
 		if (field === "name") setNameError(undefined);
 		if (trimmed !== bot[field])
 			void update({ [field]: trimmed }).catch((error: unknown) => {
 				if (!(error instanceof ApiError && error.code === "name_taken")) throw error;
+				if (gone) return toast({ text: "Name not changed", detail: error.message, tone: "warning", bot });
 				setName(bot.name);
 				setNameError(error.message);
 			});
 	};
-	const leaveName = useLeave<HTMLInputElement>(() => saveText("name", name));
-	const leavePurpose = useLeave<HTMLInputElement>(() => saveText("purpose", purpose));
+	const leaveName = useLeave<HTMLInputElement>((gone) => saveText("name", name, gone));
+	const leavePurpose = useLeave<HTMLInputElement>((gone) => saveText("purpose", purpose, gone));
 	const leaveStarters = useLeave<HTMLTextAreaElement>(() => {
 		const next = starters
 			.split("\n")
@@ -149,7 +154,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 							variant="primary"
 							size="sm"
 							disabled={instructions === bot.instructions}
-							onClick={() => void update({ instructions })}
+							onClick={() => void update({ instructions }).then(() => settleInstructions(instructions))}
 						>
 							Save instructions
 						</Button>
@@ -194,9 +199,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 									label={`Use ${entry.name}`}
 									checked={bot.appIds.includes(entry.id)}
 									onCheckedChange={(enabled) =>
-										void change({
-											appIds: enabled ? [...bot.appIds, entry.id] : bot.appIds.filter((id) => id !== entry.id),
-										})
+										void change((now) => ({ appIds: withItem(now.appIds, entry.id, enabled) }))
 									}
 								/>
 							</li>
@@ -209,7 +212,13 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 			)}
 			{show("tools") && (
 				<Field label="Tools" hint="Turn off what this bot should never use. Connected apps have their own permissions.">
-					<BotTools bot={bot} open={page === "tools"} onChange={(disabledTools) => void change({ disabledTools })} />
+					<BotTools
+						bot={bot}
+						open={page === "tools"}
+						onChange={(tool, enabled) =>
+							void change((now) => ({ disabledTools: withItem(now.disabledTools ?? [], tool, !enabled) }))
+						}
+					/>
 				</Field>
 			)}
 			{show("sites") && (
@@ -217,7 +226,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 					label="Sites"
 					hint="The sites it may open and read, on the web and in its browser. A site includes its subdomains. Commands it runs on its computer are not limited by this."
 				>
-					<BotSites bot={bot} onChange={(sites) => change({ sites })} />
+					<BotSites bot={bot} onChange={(next) => change((now) => ({ sites: next(now.sites ?? {}) }))} />
 				</Field>
 			)}
 			{show("caps") && (
@@ -366,7 +375,15 @@ function Frame({
 	);
 }
 
-function BotTools({ bot, open, onChange }: { bot: Bot; open?: boolean; onChange: (disabled: string[]) => void }) {
+function BotTools({
+	bot,
+	open,
+	onChange,
+}: {
+	bot: Bot;
+	open?: boolean;
+	onChange: (tool: string, enabled: boolean) => void;
+}) {
 	const { data } = useResource(`bot-tools:${bot.id}:${bot.computerAccess}`, (api) =>
 		api.listBotTools({ botId: bot.id }),
 	);
@@ -389,12 +406,7 @@ function BotTools({ bot, open, onChange }: { bot: Bot; open?: boolean; onChange:
 						<Toggle
 							label={`Use ${tool.name}`}
 							checked={!off.has(tool.name)}
-							onCheckedChange={(enabled) => {
-								const next = new Set(off);
-								if (enabled) next.delete(tool.name);
-								else next.add(tool.name);
-								onChange([...next]);
-							}}
+							onCheckedChange={(enabled) => onChange(tool.name, enabled)}
 						/>
 					</li>
 				))}
@@ -403,9 +415,8 @@ function BotTools({ bot, open, onChange }: { bot: Bot; open?: boolean; onChange:
 	);
 }
 
-function BotSites({ bot, onChange }: { bot: Bot; onChange: (sites: SiteRules) => Promise<void> }) {
+function BotSites({ bot, onChange }: { bot: Bot; onChange: (change: (now: SiteRules) => SiteRules) => Promise<void> }) {
 	const sites = bot.sites ?? {};
-	const save = (next: SiteRules) => onChange(next);
 	return (
 		<div className="kb-sites" data-ref="bot-sites">
 			<Select
@@ -413,10 +424,10 @@ function BotSites({ bot, onChange }: { bot: Bot; onChange: (sites: SiteRules) =>
 				dataRef="bot-sites-mode"
 				value={sites.only ? "only" : "any"}
 				onValueChange={(mode) =>
-					void save({
-						...(mode === "only" ? { only: sites.only ?? [] } : {}),
-						...(sites.never?.length ? { never: sites.never } : {}),
-					})
+					void onChange((now) => ({
+						...(mode === "only" ? { only: now.only ?? [] } : {}),
+						...(now.never?.length ? { never: now.never } : {}),
+					}))
 				}
 				options={[
 					{ value: "any", label: "Any site" },
@@ -428,14 +439,14 @@ function BotSites({ bot, onChange }: { bot: Bot; onChange: (sites: SiteRules) =>
 					title="Only these"
 					empty="None yet: it cannot open any site until you add one."
 					sites={sites.only}
-					onChange={(only) => save({ only, ...(sites.never?.length ? { never: sites.never } : {}) })}
+					onChange={(change) => onChange((now) => (now.only ? { ...now, only: change(now.only) } : now))}
 				/>
 			)}
 			<SiteList
 				title="Never these"
 				empty="None."
 				sites={sites.never ?? []}
-				onChange={(never) => save({ ...(sites.only ? { only: sites.only } : {}), never })}
+				onChange={(change) => onChange((now) => ({ ...now, never: change(now.never ?? []) }))}
 			/>
 		</div>
 	);
@@ -450,12 +461,12 @@ function SiteList({
 	title: string;
 	empty: string;
 	sites: readonly string[];
-	onChange: (sites: string[]) => Promise<void>;
+	onChange: (change: (now: string[]) => string[]) => Promise<void>;
 }) {
 	const [draft, setDraft] = useState("");
 	const [problem, setProblem] = useState<string>();
-	const saved = (next: string[], typed = "") =>
-		void onChange(next).catch(() => {
+	const save = (site: string, on: boolean, typed = "") =>
+		void onChange((now) => withItem(now, site, on)).catch(() => {
 			setDraft((draft) => draft || typed);
 			setProblem("That did not save. Try again.");
 		});
@@ -466,7 +477,7 @@ function SiteList({
 		setDraft("");
 		if (sites.includes(site)) return;
 		if (sites.length >= SITE_RULES_MAX) return setProblem(`A list holds up to ${SITE_RULES_MAX} sites.`);
-		saved([...sites, site], draft);
+		save(site, true, draft);
 	};
 	return (
 		<div className="kb-sites__list">
@@ -480,7 +491,7 @@ function SiteList({
 								type="button"
 								className="kb-chip__remove"
 								aria-label={`Remove ${site} from ${title.toLowerCase()}`}
-								onClick={() => saved(sites.filter((other) => other !== site))}
+								onClick={() => save(site, false)}
 							>
 								<X size={12} />
 							</button>

@@ -1,7 +1,8 @@
-import { ApiError, type ApiClient, type ServerEvent } from "@heygofer/protocol";
+import { ApiError, type ApiClient, type Bot, type ServerEvent } from "@heygofer/protocol";
 import { expect, it, vi } from "vitest";
 import type { ThreadSocket } from "../src/client/socket.ts";
-import { BotsStore } from "../src/client/store.ts";
+import { BOTS, type BotList, BotsStore } from "../src/client/store.ts";
+import { withItem } from "../src/framework/lists.ts";
 
 it("reloads a loaded file list when its bot has new activity", async () => {
 	let emit: (event: ServerEvent) => void = () => {};
@@ -135,14 +136,12 @@ it("shows a change at once, sends quick changes in order, and reads the list aga
 	store.read("rules", async () => (reads++, server));
 	await vi.waitFor(() => expect(store.peek("rules")).toEqual(["a", "b", "c"]));
 	const answers: (() => void)[] = [];
-	const without = (rule: string) => {
-		const next = store.peek<string[]>("rules")!.filter((one) => one !== rule);
-		return store.save<string[]>(
+	const without = (rule: string) =>
+		store.save<string[]>(
 			"rules",
-			() => next,
-			() => new Promise<void>((resolve) => answers.push(() => ((server = next), resolve()))),
+			(rules) => rules.filter((one) => one !== rule),
+			(next) => new Promise<void>((resolve) => answers.push(() => ((server = next), resolve()))),
 		);
-	};
 	store.reload("rules");
 	const saves = Promise.all([without("a"), without("b")]);
 	expect(store.peek("rules")).toEqual(["c"]);
@@ -157,6 +156,111 @@ it("shows a change at once, sends quick changes in order, and reads the list aga
 	expect(server).toEqual(["c"]);
 	expect(reads).toBe(3);
 	expect(store.peek("rules")).toEqual(["c"]);
+});
+
+it("keeps every quick change when the server's event about the first one comes in between", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const bot = (disabledTools: string[]) => ({ id: "b1", disabledTools }) as unknown as Bot;
+	let server: string[] = [];
+	store.read<BotList>(BOTS, async () => ({ bots: [bot(server)], groups: [], sections: [], pins: [] }));
+	const off = () => store.peek<BotList>(BOTS)?.bots[0]?.disabledTools;
+	await vi.waitFor(() => expect(off()).toEqual([]));
+	const answers: (() => void)[] = [];
+	const turnOff = (tool: string) =>
+		store.save<BotList>(
+			BOTS,
+			(list) => ({ ...list, bots: list.bots.map((b) => bot(withItem(b.disabledTools ?? [], tool, true))) }),
+			(list) =>
+				new Promise<void>((resolve) =>
+					answers.push(() => {
+						server = list.bots[0]!.disabledTools ?? [];
+						emit({ kind: "bot", bot: bot(server) });
+						resolve();
+					}),
+				),
+		);
+	const saves = [turnOff("one"), turnOff("two")];
+	await vi.waitFor(() => expect(answers).toHaveLength(1));
+	answers[0]!();
+	expect(off()).toEqual(["one", "two"]);
+	saves.push(turnOff("three"));
+	expect(off()).toEqual(["one", "two", "three"]);
+	await vi.waitFor(() => expect(answers).toHaveLength(2));
+	answers[1]!();
+	await vi.waitFor(() => expect(answers).toHaveLength(3));
+	answers[2]!();
+	await Promise.all(saves);
+	expect(server).toEqual(["one", "two", "three"]);
+	expect(off()).toEqual(["one", "two", "three"]);
+});
+
+it("does not send a refused change again with the next one", async () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	let server = ["old"];
+	store.read("rules", async () => server);
+	await vi.waitFor(() => expect(store.peek("rules")).toEqual(["old"]));
+	const refused = store.save<string[]>(
+		"rules",
+		(rules) => withItem(rules, "mail.send", true),
+		() => Promise.reject(new Error("refused")),
+	);
+	const removed = store.save<string[]>(
+		"rules",
+		(rules) => withItem(rules, "old", false),
+		async (next) => void (server = next),
+	);
+	expect(store.peek("rules")).toEqual(["mail.send"]);
+	await expect(refused).rejects.toThrow("refused");
+	await removed;
+	expect(server).toEqual([]);
+	expect(store.peek("rules")).toEqual([]);
+});
+
+it("goes on to the next change when one is never answered, and says so", async () => {
+	vi.useFakeTimers();
+	try {
+		const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+		store.read("rules", async () => ["a", "b"]);
+		await vi.advanceTimersByTimeAsync(0);
+		const stuck = store.save<string[]>(
+			"rules",
+			(rules) => withItem(rules, "a", false),
+			() => new Promise(() => {}),
+		);
+		const said = expect(stuck).rejects.toThrow("The server did not answer");
+		const sent: string[][] = [];
+		const next = store.save<string[]>(
+			"rules",
+			(rules) => withItem(rules, "b", false),
+			async (rules) => void sent.push(rules),
+		);
+		await vi.advanceTimersByTimeAsync(31_000);
+		await said;
+		await next;
+		expect(sent).toEqual([["a"]]);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("does not tell every screen about each key typed in a box that waits to be saved", () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	const before = store.snapshot();
+	store.typed.set("rules", "Never");
+	expect(store.typed.get("rules")).toBe("Never");
+	expect(store.snapshot()).toBe(before);
+});
+
+it("refuses a change to a list that has not loaded", async () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	store.read("rules", () => new Promise(() => {}));
+	const sent = vi.fn(async () => {});
+	await expect(store.save<string[]>("rules", (rules) => rules, sent)).rejects.toThrow("not loaded");
+	expect(sent).not.toHaveBeenCalled();
 });
 
 it("goes back to what the server has when it refuses a change", async () => {

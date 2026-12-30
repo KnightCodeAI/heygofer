@@ -15,10 +15,14 @@ import {
 } from "react";
 import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, stepScreen } from "./cursor.ts";
 import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
+import { TypedTexts } from "./typed.ts";
+import { withTimeout } from "../framework/time.ts";
 import { ThreadSocket, type ThreadTarget } from "./socket.ts";
 
 type Entry = {
 	data?: unknown;
+	confirmed?: unknown;
+	changes?: ((data: unknown) => unknown)[];
 	error?: Error;
 	pending?: Promise<void>;
 	loader?: () => Promise<unknown>;
@@ -30,12 +34,15 @@ const LOAD_RETRIES = 3;
 
 const HIDDEN_REFRESH_MS = 5_000;
 
+const SAVE_MS = 30_000;
+
 const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-tools:"];
 
 export class BotsStore {
 	readonly api: ApiClient;
 	readonly socket: ThreadSocket;
 	readonly desks = new ChatDesks();
+	readonly typed = new TypedTexts();
 	private readonly entries = new Map<string, Entry>();
 	private readonly saves = new Map<string, Promise<unknown>>();
 	private readonly listeners = new Set<() => void>();
@@ -84,6 +91,10 @@ export class BotsStore {
 		return this.entries.get(key)?.data as T | undefined;
 	}
 
+	confirmed<T>(key: string): T | undefined {
+		return this.entries.get(key)?.confirmed as T | undefined;
+	}
+
 	reload(key: string): void {
 		const entry = this.entries.get(key);
 		if (entry?.loader) this.load(key, entry);
@@ -95,18 +106,49 @@ export class BotsStore {
 
 	set<T>(key: string, update: (current: T | undefined) => T | undefined): void {
 		const entry = this.entries.get(key) ?? {};
-		entry.data = update(entry.data as T | undefined);
 		this.entries.set(key, entry);
+		this.confirm(entry, update(entry.confirmed as T | undefined));
+	}
+
+	private confirm(entry: Entry, confirmed: unknown): void {
+		entry.confirmed = confirmed;
+		entry.data =
+			confirmed === undefined
+				? undefined
+				: (entry.changes ?? []).reduce<unknown>((data, change) => change(data), confirmed);
 		this.changed();
 	}
 
-	async save<T>(key: string, change: (current: T) => T, send: () => Promise<unknown>): Promise<void> {
+	async save<T>(
+		key: string,
+		change: (current: T) => T,
+		send: (next: T, current: T) => Promise<unknown>,
+	): Promise<void> {
 		const entry = this.entries.get(key);
-		if (entry?.data === undefined) return;
+		if (entry?.data === undefined)
+			throw new ApiError(0, "not_loaded", "This has not loaded yet. Try again in a moment.");
+		const step = (data: unknown) => change(data as T);
 		entry.shown = entry.asked;
-		this.set<T>(key, () => change(entry.data as T));
+		entry.changes = [...(entry.changes ?? []), step];
+		this.confirm(entry, entry.confirmed);
 		const before = this.saves.get(key) ?? Promise.resolve();
-		const turn = before.catch(() => undefined).then(send);
+		const turn = before
+			.catch(() => undefined)
+			.then(async () => {
+				let saved = false;
+				try {
+					const current = entry.confirmed as T;
+					await withTimeout(
+						send(change(current), current),
+						SAVE_MS,
+						() => new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again."),
+					);
+					saved = true;
+				} finally {
+					entry.changes = entry.changes?.filter((one) => one !== step);
+					this.confirm(entry, saved ? step(entry.confirmed) : entry.confirmed);
+				}
+			});
 		this.saves.set(key, turn);
 		try {
 			await turn;
@@ -124,17 +166,16 @@ export class BotsStore {
 		const asked = (entry.asked = (entry.asked ?? 0) + 1);
 		entry.pending = loader().then(
 			(data) => {
+				if (asked === entry.asked) entry.pending = undefined;
 				if (asked <= (entry.shown ?? 0)) return;
 				entry.shown = asked;
-				entry.data = data;
 				entry.error = undefined;
-				entry.pending = undefined;
-				this.changed();
+				this.confirm(entry, data);
 			},
 			(error: unknown) => {
+				if (asked === entry.asked) entry.pending = undefined;
 				if (asked <= (entry.shown ?? 0)) return;
 				entry.error = error instanceof Error ? error : new Error(String(error));
-				entry.pending = undefined;
 				this.changed();
 				const transient = !(error instanceof ApiError) || error.status >= 500 || error.code === "bad_response";
 				if (transient && attempt < LOAD_RETRIES)
@@ -380,11 +421,19 @@ export interface BotsClient {
 	connect: () => WebSocketLike;
 }
 
-export function useTyped(key: string, saved: string): [text: string, type: (text: string) => void] {
-	const store = useStore();
-	const typed = useLive<{ text: string; over: string }>(`typed:${key}`);
-	const type = (text: string) => store.set(`typed:${key}`, () => (text === saved ? undefined : { text, over: saved }));
-	return [typed?.over === saved ? typed.text : saved, type];
+export function useTyped(
+	key: string,
+	saved: string,
+	confirmed = saved,
+): [text: string, type: (text: string) => void, settle: (sent: string) => void] {
+	const { typed } = useStore();
+	const read = () => typed.get(key);
+	const text = useSyncExternalStore(typed.subscribe, read, read);
+	return [
+		text ?? saved,
+		(next) => typed.set(key, next === confirmed ? undefined : next),
+		(sent) => typed.get(key) === sent && typed.set(key, undefined),
+	];
 }
 
 export function useLive<T>(key: string): T | undefined {

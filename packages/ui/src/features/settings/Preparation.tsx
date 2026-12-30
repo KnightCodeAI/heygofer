@@ -17,14 +17,21 @@ const RESOURCE = "preparation-settings";
 export function Preparation() {
 	const store = useStore();
 	const { data, error, reload } = useResource(RESOURCE, (api) => api.getPreparationSettings({}));
-	const [rule, setRule] = useTyped("preparation-rule", data?.settings.rule ?? "");
+	const [rule, setRule, settleRule] = useTyped(
+		"preparation-rule",
+		data?.settings.rule ?? "",
+		store.confirmed<NonNullable<typeof data>>(RESOURCE)?.settings.rule ?? "",
+	);
 	const [allowance, setAllowance] = useState<string>();
-	const save = (patch: Partial<PreparationSettings>) =>
-		void store.save<NonNullable<typeof data>>(
+	const change = (patch: (now: PreparationSettings) => Partial<PreparationSettings>) =>
+		store.save<NonNullable<typeof data>>(
 			RESOURCE,
-			(now) => ({ ...now, settings: { ...now.settings, ...patch } }),
-			() => store.api.updatePreparationSettings(patch),
+			(now) => ({ ...now, settings: { ...now.settings, ...patch(now.settings) } }),
+			(_, now) => store.api.updatePreparationSettings(patch(now.settings)),
 		);
+	const save = (patch: Partial<PreparationSettings>) => void change(() => patch);
+	const saveQuiet = (patch: Partial<PreparationSettings["quietHours"]>) =>
+		void change((now) => ({ quietHours: { ...now.quietHours, ...patch } }));
 	if (!data) return <NotLoaded error={error} onRetry={reload} />;
 	const { settings, spentUsd } = data;
 	const quiet = settings.quietHours;
@@ -58,7 +65,7 @@ export function Preparation() {
 					value={rule}
 					saved={settings.rule}
 					onChange={setRule}
-					onSave={() => save({ rule: rule.trim() })}
+					onSave={() => void change(() => ({ rule: rule.trim() })).then(() => settleRule(rule))}
 				/>
 			</SettingsSection>
 			<SettingsSection
@@ -72,7 +79,7 @@ export function Preparation() {
 							<Toggle
 								label="Quiet hours"
 								checked={quiet.enabled}
-								onCheckedChange={(enabled) => save({ quietHours: { ...quiet, enabled } })}
+								onCheckedChange={(enabled) => saveQuiet({ enabled })}
 							/>
 						}
 					/>
@@ -86,17 +93,13 @@ export function Preparation() {
 										type="time"
 										aria-label="Quiet hours start"
 										value={quiet.start}
-										onChange={(event) =>
-											event.target.value && save({ quietHours: { ...quiet, start: event.target.value } })
-										}
+										onChange={(event) => event.target.value && saveQuiet({ start: event.target.value })}
 									/>
 									<input
 										type="time"
 										aria-label="Quiet hours end"
 										value={quiet.end}
-										onChange={(event) =>
-											event.target.value && save({ quietHours: { ...quiet, end: event.target.value } })
-										}
+										onChange={(event) => event.target.value && saveQuiet({ end: event.target.value })}
 									/>
 								</div>
 							}
