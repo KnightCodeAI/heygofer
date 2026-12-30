@@ -107,12 +107,41 @@ test.describe("the folded sidebar", () => {
 		await row(page).click();
 		await page.keyboard.press("Control+k");
 		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+		await page.waitForTimeout(100);
 		await page.mouse.click(1400, 880);
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect(row(page)).toBeFocused();
 		await page.waitForTimeout(600);
 		await expect(page.locator(".kb-rail-card")).toHaveCount(0);
 	});
+});
+
+test.describe("a button that gets the keyboard back while its tooltip still fades", () => {
+	for (const [what, path, tip] of [
+		["a button", "New bot", ".kb-tooltip"],
+		["a bot in the folded sidebar", "Analyst", ".kb-rail-card"],
+	] as const)
+		test(`shows it again: ${what}`, async ({ page }) => {
+			await page.goto("/bots/reviewer");
+			await page.getByRole("textbox", { name: "Message" }).waitFor();
+			if (tip === ".kb-rail-card") await page.keyboard.press("Control+\\");
+			const button = page.locator(".kb-sidebar").locator(`[aria-label="${path}"]`).first();
+			await page.keyboard.press("Tab");
+			await button.focus();
+			const shown = page.locator(tip).filter({ hasText: path });
+			await expect(shown).toBeVisible();
+			await button.evaluate((element: HTMLElement) => {
+				element.blur();
+				return new Promise<void>((done) =>
+					requestAnimationFrame(() => {
+						element.focus();
+						done();
+					}),
+				);
+			});
+			await page.waitForTimeout(400);
+			await expect(shown).toBeVisible();
+		});
 });
 
 test.describe("search", () => {

@@ -507,12 +507,13 @@ function RailItem({ item, from, ctx }: { item: Item; from: DropArea; ctx: ItemCo
 	const active = item.id === ctx.activeId;
 	const state = useLiveState(isGroup(item) ? undefined : item, active);
 	const [menu, setMenu] = useState(false);
+	const [card, setCard] = useState(false);
 	const link = useRef<HTMLAnchorElement>(null);
 	const layer = useLayer();
 	const preview = isGroup(item) ? item.preview && previewLine(item.preview) : item.preview || item.purpose;
 	return (
 		<div className="kb-rail-item-wrap" {...dragAttrs(item, ctx)}>
-			<TooltipPrimitive.Root>
+			<TooltipPrimitive.Root open={card} onOpenChange={setCard}>
 				<TooltipPrimitive.Trigger asChild onFocus={openOnlyByKeyboard}>
 					<a
 						ref={link}
