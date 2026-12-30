@@ -8,6 +8,7 @@ export {
 	COMPUTER_DENIED_NOTE,
 	type Delivery,
 	HANDOVER_EVENT,
+	UNREAD_EVENT,
 	hostNote,
 	isKept,
 	isQuiet,

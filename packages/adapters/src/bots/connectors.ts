@@ -1,6 +1,6 @@
 import { fenceSafe } from "@heygofer/core/web";
 import type { ToolRegistration } from "@knightcode/durable";
-import { type DeliveryResult, OutcomeUnknown, type WriteAdapter } from "@heygofer/core/actions";
+import { type DeliveryResult, OutcomeUnknown, TOOL_ERROR, type WriteAdapter } from "@heygofer/core/actions";
 import {
 	approvalSettings,
 	type Explained,
@@ -123,6 +123,7 @@ export async function botApps(
 	actions: BotActionsConfig,
 	accountId: string,
 	botId: string,
+	readDone?: (app: string, failure?: string) => Promise<void>,
 ): Promise<{ tools: ToolRegistration[]; text(): Promise<string | undefined> }> {
 	const account = accountConnectors(connectors, actions.kek, accountId);
 	const settings = () => readSettings(connectors, accountId, botId);
@@ -165,6 +166,7 @@ export async function botApps(
 				readFile: libraryFiles(connectors, actions.kek, accountId, botId),
 				gate: botGate,
 				takeResult,
+				...(readDone ? { readDone } : {}),
 			})),
 			...(await mcpServerTools({
 				servers: async () => account.mcpTools(await appIds()),
@@ -172,6 +174,7 @@ export async function botApps(
 				permission: (appId, tool) => account.mcpPermission(appId, tool),
 				gate: botGate,
 				takeResult,
+				...(readDone ? { readDone } : {}),
 			})),
 		],
 		text: async () => {
@@ -289,7 +292,7 @@ export function connectorAdapter(
 				const said = ours
 					? "HeyGofer could not finish this call. Try again later."
 					: (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX);
-				const who = ours ? "Something failed on our side" : "The tool reported an error";
+				const who = ours ? "Something failed on our side" : TOOL_ERROR;
 				await connectors.database.account(accountId, (sql) => markOutside(sql, accountId, botId, RUN_KEY, "web"));
 				if (!action.approvalId)
 					results.set(
@@ -312,7 +315,7 @@ export function connectorAdapter(
 				if (!(await appIds()).includes(appId)) return failed(new Error(`This bot has no access to ${appId}.`));
 				const called = await current.mcpCall(appId, name, args, approval).catch((error: unknown) => ({ error }));
 				if ("error" in called) return failed(called.error);
-				result = called.isError ? `The tool reported an error:\n${called.text}` : called.text;
+				result = called.isError ? `${TOOL_ERROR}:\n${called.text}` : called.text;
 				if (called.panel) {
 					const panel = called.panel;
 					await connectors.database.account(accountId, (sql) =>

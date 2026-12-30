@@ -7,6 +7,8 @@ import { NotesStore } from "@heygofer/core/memory";
 import { accountCredentials } from "@heygofer/core/vault";
 import pg from "pg";
 import { OutcomeUnknown } from "@heygofer/core/actions";
+import { fireRoutine } from "@heygofer/adapters";
+import { RoutineStore } from "@heygofer/core/routines";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
@@ -23,7 +25,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	let api: Awaited<ReturnType<typeof startOpenApi>>;
 	let graph: Awaited<ReturnType<typeof startGraphql>>;
 	let legacy: Awaited<ReturnType<typeof startLegacySse>>;
-	let firstApi: Awaited<ReturnType<ApiHarness["start"]>>["api"];
+	let first: Awaited<ReturnType<ApiHarness["start"]>>;
+	let firstApi: typeof first.api;
 	let front = "";
 	let other = "";
 	let provider: ComposioClient;
@@ -46,6 +49,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		};
 		const started = await harness.start({ idleMs: 30_000, connectors });
 		front = started.base;
+		first = started;
 		firstApi = started.api;
 		other = (await harness.start({ idleMs: 30_000, connectors })).base;
 	}, 180_000);
@@ -1028,6 +1032,57 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await expect.poll(noted, { timeout: 30_000 }).toBe(true);
 	}, 90_000);
 
+	it("shows a routine run as failed when it could not read an app and has nothing to report", async () => {
+		const { client, bot, accountId } = await gmailBot("Checker");
+		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
+		const database = scopedDatabase(pool);
+		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
+		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: [], targets: [], limits: {} } } as never));
+		const socket = await uiSocket(front, await socketTicket(client));
+		try {
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			const read = (user: string) => ({ tool: "GMAIL_GET_PROFILE", args: { user_id: user }, say: "Let me check your inbox." });
+			const nothingNew = { tool: "my_routines", args: { action: "nothing_new" } };
+			const run = async (...replies: (string | { tool: string; args: Record<string, unknown> })[]) => {
+				const before = (await store((routines) => routines.runs(routine.id))).length;
+				await harness.models.script({ reset: true, forBot: { Checker: [{ tool: "tool_search", args: { query: "GMAIL_GET_PROFILE" } }, { tool: "tool_search", args: { query: "my_routines" } }, ...replies] } });
+				await fireRoutine({ pool, database, runner: () => firstApi.runner, jobs: first.composition.jobs }, accountId, routine, { firedAt: Date.now(), title: "Ran on its schedule", startedBy: "routine", lateMs: 0 });
+				await expect.poll(async () => (await store((routines) => routines.runs(routine.id))).filter((one) => one.endedAt !== undefined).length, { timeout: 30_000 }).toBe(before + 1);
+				await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+				return (await store((routines) => routines.runs(routine.id))).toSorted((a, b) => b.firedAt - a.firedAt)[0]!;
+			};
+			const row = () => socket.view(bot.id)?.entries.findLast((entry) => entry.kind === "routine-run");
+			const told = () => (socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+
+			const silent = await run(read("nobody"), "PASS");
+			expect(silent).toMatchObject({ failed: true, failReason: expect.stringMatching(/^Could not check everything\. Gmail: .*Requested entity was not found/) });
+			expect(await store((routines) => routines.health(routine.id))).toMatch(/failed \(Could not check everything\.\)/);
+			const pushed = async () => (await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
+			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", topic: "routines" }]);
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
+			expect(told()).toEqual([expect.stringMatching(/^Routine "Inbox check" could not check everything\. Gmail: .*not found/)]);
+
+			await run(read("nobody"), nothingNew, "I could not read your mail.");
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "done", messages: [{ text: "Let me check your inbox." }, { text: "I could not read your mail." }] });
+			const asked = ((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests;
+			expect(asked.findLast((request) => request.bot === "Checker")?.tool).toMatch(/This run could not read Gmail, so it cannot say that nothing is new\./);
+
+			const worked = await run(read("nobody"), read("me"), nothingNew, "PASS");
+			expect(worked.failed).toBeFalsy();
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "quiet" });
+			expect(told()).toHaveLength(1);
+			expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'routine_reads:%'", [bot.id])).rowCount).toBe(0);
+
+			await client.patch("/api/connections/gmail", { permissions: { reads: "blocked", writes: "blocked", tools: {} } });
+			expect((await run(read("me"), "PASS")).failed).toBeFalsy();
+			expect(told()).toHaveLength(1);
+		} finally {
+			socket.ws.close();
+			await pool.end();
+		}
+	}, 120_000);
+
 	it("keeps a server's answer when its panel cannot be saved, instead of calling the write not done", async () => {
 		const { client, accountId } = await accountWithBot(front, "Panel down");
 		await client.post("/api/connections", { name: "Issues", url: mcp.url, auth: { kind: "token", token: MCP_TEST_TOKEN } });
@@ -1238,6 +1293,52 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await harness.database.query("SELECT 1 FROM integration_accounts WHERE account_id = $1", [accountId])).rows).toEqual([]);
 		await expect(provider.connectionStatus(connection)).rejects.toThrow(/404/);
 		expect(harness.storage.keys().some((key) => key.startsWith(`panels/${accountId}/`))).toBe(false);
+	}, 60_000);
+
+	it("ends every app's sign-in at its service when the account is deleted, whatever happens to one of them", async () => {
+		const { client, accountId } = await accountWithBot(front, "Closing owner");
+		const signedIn = async (name: string, origin: string, body: object = {}) => {
+			const { id } = (await (await client.post("/api/connections", { name, url: `${origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false, ...body })).json()) as { authorizeUrl: string };
+			await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-c`);
+			expect((await entryOf(client, id))!.connection?.status).toBe("connected");
+			return id;
+		};
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		const blocked = await signedIn("A blocked hub", oauth.origin);
+		const damaged = await signedIn("Closing damaged hub", oauth.origin);
+		const hub = await signedIn("Closing hub", oauth.origin);
+		const refusing = await signedIn("Closing refusing hub", closedOauth.origin, { client: { id: "issued-1", secret: "s3cret" } });
+		expect([refusing, hub, damaged, blocked].sort()[0]).toBe(blocked);
+		await query("UPDATE provider_credentials SET sealed = 'damaged' WHERE account_id = $1 AND provider = $2", [accountId, `app:${damaged}`]);
+		oauth.seen.revoked.length = 0;
+		closedOauth.seen.revoked.length = 0;
+		closedOauth.answerRevocation(503);
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const remove = async () => (await client.post("/__dev/delete", { accountId })).status;
+		const ended = () => [...oauth.seen.revoked, ...closedOauth.seen.revoked].map(({ token }) => token);
+		const left = async () => (await query("SELECT 1 FROM accounts WHERE id = $1", [accountId])).rowCount;
+		try {
+			await query("CREATE FUNCTION closing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+			await query(`CREATE TRIGGER closing BEFORE INSERT OR UPDATE ON provider_credentials FOR EACH ROW WHEN (NEW.account_id = '${accountId}' AND NEW.provider = 'app:${blocked}') EXECUTE FUNCTION closing()`);
+			try {
+				expect([await remove(), ended()]).toEqual([500, ["refresh-1", "access-1", "refresh-1"]]);
+			} finally {
+				await query("DROP TRIGGER closing ON provider_credentials");
+				await query("DROP FUNCTION closing()");
+			}
+			expect(await left()).toBe(1);
+			expect(await remove()).toBe(200);
+			expect(ended()).toEqual(["refresh-1", "access-1", "refresh-1", "access-1", "refresh-1"]);
+			expect(await left()).toBe(0);
+			const kept = warned.mock.calls.flatMap(([text]) => /the service of app (\S+) may still list HeyGofer/.exec(String(text))?.[1] ?? []);
+			expect(kept.sort()).toEqual([damaged, refusing].sort());
+		} finally {
+			warned.mockRestore();
+			logged.mockRestore();
+			closedOauth.answerRevocation(200);
+		}
 	}, 60_000);
 
 	function otherClient(client: Browser): Browser {

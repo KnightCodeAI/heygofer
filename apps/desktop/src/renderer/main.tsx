@@ -1,7 +1,7 @@
 import "@heygofer/ui/styles.css";
 import "./app.css";
 import { BotsApp, Button, type DesktopHost } from "@heygofer/ui";
-import { StrictMode, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { host, signInToBots, signOutOfBots, useBotsState } from "./backend.ts";
 
@@ -41,18 +41,21 @@ function App() {
 	const state = useBotsState();
 	const [waiting, setWaiting] = useState(false);
 	const [error, setError] = useState<string>();
+	const press = useRef(0);
 	if (state.kind === "ready")
 		return <BotsApp api={state.backend.api} connect={state.backend.connect} platform="desktop" desktop={desktop} />;
 	if (state.kind === "loading") return null;
 	const signIn = async () => {
+		const mine = ++press.current;
 		setWaiting(true);
 		setError(undefined);
 		try {
 			await signInToBots();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "The sign-in did not finish.");
+			if (mine === press.current)
+				setError(cause instanceof Error ? cause.message : "The sign-in did not finish.");
 		} finally {
-			setWaiting(false);
+			if (mine === press.current) setWaiting(false);
 		}
 	};
 	return (

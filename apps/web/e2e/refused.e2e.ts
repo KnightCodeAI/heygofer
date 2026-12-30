@@ -46,6 +46,17 @@ test.describe("a call the server refuses", () => {
 		await expect(page.getByText("Couldn't reach the server")).toHaveCount(0);
 	});
 
+	test("says a Stop may be lost when the connection's sign-in ended on its way, and lets it be pressed again", async ({ page }) => {
+		await page.goto("/bots/reviewer?refuse=stop:4401");
+		const toast = page.locator("[data-sileo-toast]:not([data-exiting=true])");
+		await page.getByRole("textbox", { name: /Message/ }).fill("Please check the last pull request");
+		await page.keyboard.press("Enter");
+		await page.getByRole("button", { name: /^Stop/ }).first().click();
+		await expect(toast).toContainText("Your Stop may not have gone through");
+		await expect(toast).toContainText("press it again");
+		await expect(page.getByText("You are signed out")).toHaveCount(0);
+	});
+
 	test("shows a notice that comes while the last one is leaving", async ({ page }) => {
 		await page.goto("/bots/reviewer?refuse=issueTicket:401");
 		await page.getByRole("textbox", { name: /Message/ }).fill("Please check the last pull request");

@@ -57,6 +57,7 @@ const LISTEN_NOTE_START = "(You are listening in this chat.";
 export const LISTEN_NOTE = `${LISTEN_NOTE_START} Silence is the default: answer only when you are directly needed, as when someone asks you something or names you, or when the owner's rules for this chat say to. Otherwise reply with exactly PASS and nothing is sent.)`;
 export const ROOM_RULES_NOTE = "(The owner's rules for this chat: ";
 export const HANDOVER_EVENT = "event-handover:";
+export const UNREAD_EVENT = "event-unread:";
 export const ROUTINE_NOTE = "(This routine ";
 const TEXTING_NOTE_START = "(The owner wrote this in a chat app.";
 export const TEXTING_NOTE = `${TEXTING_NOTE_START} Answer like a text message: a few short sentences, no headings or tables, and offer more instead of writing it all out. Something long they asked for, such as a draft or a plan, may be longer.)`;
@@ -182,6 +183,8 @@ export function project(
 	const handed = extras.entries.flatMap((extra) =>
 		extra.kind === "event" && extra.id.startsWith(HANDOVER_EVENT) ? [extra.id.slice(HANDOVER_EVENT.length)] : [],
 	);
+	const unread = new Set(extras.entries.map((extra) => extra.id).filter((id) => id.startsWith(UNREAD_EVENT)));
+	let silentStatus: "quiet" | "failed" = "quiet";
 	for (const entry of all) {
 		const runInput = entry.kind === ROUTINE_RUN_ENTRY;
 		const fromUser = entry.kind === UserEntry.kind || runInput;
@@ -224,6 +227,7 @@ export function project(
 				messages: [],
 			};
 			entries.push(row);
+			silentStatus = unread.has(`${UNREAD_EVENT}${data.requestId}`) ? "failed" : "quiet";
 			const joined = handed.findIndex((requestId) => requestId === data.requestId);
 			if (joined >= 0) {
 				handed.splice(joined, 1);
@@ -255,7 +259,7 @@ export function project(
 		if (answeringBot) continue;
 		if (run && entry.kind === AssistantEntry.kind) {
 			if (failed) run.status = "failed";
-			else if ((quietTurn || isQuiet(text)) && run.status === "done") run.status = "quiet";
+			else if ((quietTurn || isQuiet(text)) && run.status === "done") run.status = silentStatus;
 			if (text.trim() && !isQuiet(text) && !isKept(text))
 				run.messages.push({ id: String(entry.id), text, createdAt: message.timestamp ?? 0 });
 			continue;
