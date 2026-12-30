@@ -97,7 +97,7 @@ export {
 	replyAdmitted,
 	replyAfterCard,
 	replyDone,
-	chatsWaitingAfterCard,
+	someoneWaiting,
 	waitAfterCard,
 	type WaitingReply,
 	waitingChats,

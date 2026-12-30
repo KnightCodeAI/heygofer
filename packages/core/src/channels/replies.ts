@@ -81,7 +81,11 @@ export async function replyAdmitted(sql: Sql, botId: string, requestId: string, 
 	]);
 }
 
+const lockAfterCard = (sql: Sql, botId: string) =>
+	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`after-card:${botId}`]);
+
 export async function replyAfterCard(sql: Sql, accountId: string, botId: string, submissionId: string): Promise<void> {
+	await lockAfterCard(sql, botId);
 	await sql.query(
 		"UPDATE channel_replies SET submission_id = $1, after_card = false WHERE bot_id = $2 AND after_card",
 		[submissionId, botId],
@@ -98,6 +102,7 @@ export async function waitAfterCard(
 	requestId: string,
 	submissionId: string,
 ): Promise<"moved" | "waiting"> {
+	await lockAfterCard(sql, botId);
 	const { rows } = await sql.query<{ value: string }>(
 		"SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'after_card_submission'",
 		[botId],
@@ -118,8 +123,11 @@ export async function waitAfterCard(
 	return "waiting";
 }
 
-export async function chatsWaitingAfterCard(sql: Sql, botId: string): Promise<boolean> {
-	const { rows } = await sql.query("SELECT 1 FROM channel_replies WHERE bot_id = $1 AND after_card LIMIT 1", [botId]);
+export async function someoneWaiting(sql: Sql, botId: string): Promise<boolean> {
+	const { rows } = await sql.query(
+		"SELECT 1 FROM channel_replies WHERE bot_id = $1 UNION ALL SELECT 1 FROM bot_requests WHERE bot_id = $1 AND NOT result_sent LIMIT 1",
+		[botId],
+	);
 	return rows.length > 0;
 }
 

@@ -1,9 +1,12 @@
 import { API_REQUESTS_PER_MINUTE } from "@heygofer/core/api";
+import { replyAfterCard, waitAfterCard } from "@heygofer/core/channels";
+import { scopedDatabase } from "@heygofer/db";
 import type { OutgoingMail } from "@heygofer/ports";
 import type { Approval } from "@heygofer/protocol";
 import { testServerUrl } from "@heygofer/db/testing";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accountWithBot, type ApiHarness, type Browser, openApiHarness } from "./support/api-harness.ts";
+import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 describe.skipIf(!testServerUrl)("public api", () => {
 	let harness: ApiHarness;
@@ -118,6 +121,60 @@ describe.skipIf(!testServerUrl)("public api", () => {
 			.poll(() => workNow(key, work.id), withinKeyLimit)
 			.toMatchObject({ status: "done", reply: "Sent Lee the note." });
 		expect((await userMessages("Sender")).at(-1)).toMatch(/"Email lee@example.com: Friday" was allowed and is done/);
+	}, 60_000);
+
+	const mailTo = (to: string) => ({ tool: "send_email", args: { to, subject: "Friday", body: "See you Friday" } });
+	const takeHandle = (client: Browser) => client.post("/api/account/handle", { handle: `h${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}` });
+	const allow = async (client: Browser, botId: string) => {
+		const pending = async () => ((await (await client.post("/api/approvals", { botId })).json()) as { approvals: Approval[] }).approvals.find((approval) => approval.state === "pending");
+		await expect.poll(pending, { timeout: 30_000 }).toBeDefined();
+		expect((await client.post(`/api/approvals/${(await pending())!.id}`, { decision: "allow" })).status).toBe(200);
+	};
+
+	it("hears the bot's word when the owner allows the action before the bot has ended its turn", async () => {
+		const { client, bot } = await accountWithBot(front, "Quick");
+		await takeHandle(client);
+		await harness.models.script({ forBot: { Quick: [mailTo("quick@example.com"), { text: "", delayMs: 5_000 }, "Sent the note."] } });
+		const { key } = await makeKey(client, { name: "Agent", scope: "work" });
+		const { work } = (await (await v1(front, key, `/v1/bots/${bot.id}/work`, { method: "POST", body: { text: "Mail them" } })).json()) as { work: { id: string } };
+		await allow(client, bot.id);
+		await expect.poll(() => mail.map((one) => one.to), { timeout: 3_000 }).toContain("quick@example.com");
+		await expect.poll(() => workNow(key, work.id), withinKeyLimit).toMatchObject({ status: "done", reply: "Sent the note." });
+	}, 60_000);
+
+	it("tells the bot that asked for it once an approved action of another bot went through", async () => {
+		const { client, bot } = await accountWithBot(front, "Mailer");
+		await takeHandle(client);
+		const asker = (await (await client.post("/api/bots", { name: "Asker" })).json()) as { id: string };
+		await harness.models.script({ forBot: { Mailer: [mailTo("asked@example.com"), "", "Sent the note."], Asker: [{ tool: "message_bot", args: { to: "Mailer", text: "Mail them", intent: "request" } }, "Asked Mailer.", "Good."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "submit", botId: asker.id, text: "Have Mailer mail them", requestId: `r-${crypto.randomUUID()}` });
+		await allow(client, bot.id);
+		const results = async () => (await harness.database.query<{ text: string }>("SELECT entry->>'text' AS text FROM host_entries WHERE bot_id = $1 AND entry->>'intent' = 'result'", [asker.id])).rows;
+		await expect.poll(results, { timeout: 30_000 }).toEqual([{ text: "Sent the note." }]);
+		socket.ws.close();
+	}, 60_000);
+
+	it("moves a chat to the run after the card, also when that run starts while the chat's turn is being ended", async () => {
+		const { accountId, bot } = await accountWithBot(front, "Crossing");
+		await harness.database.query("INSERT INTO channel_replies (request_id, account_id, bot_id, submission_id, link, created_at) VALUES ('r-crossing', $1, $2, '5', '{}', 0)", [accountId, bot.id]);
+		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
+		try {
+			const database = scopedDatabase(pool);
+			let marked!: () => void;
+			const waiting = new Promise<void>((resolve) => (marked = resolve));
+			await Promise.all([
+				database.account(accountId, async (sql) => {
+					expect(await waitAfterCard(sql, bot.id, "r-crossing", "5")).toBe("waiting");
+					marked();
+					await new Promise((resolve) => setTimeout(resolve, 500));
+				}),
+				waiting.then(() => database.account(accountId, (sql) => replyAfterCard(sql, accountId, bot.id, "8"))),
+			]);
+		} finally {
+			await pool.end();
+		}
+		expect((await harness.database.query("SELECT submission_id, after_card FROM channel_replies WHERE request_id = 'r-crossing'")).rows).toEqual([{ submission_id: "8", after_card: false }]);
 	}, 60_000);
 
 	it("refuses work from a read-only key, any request from a revoked key, and bots a limited key does not reach", async () => {

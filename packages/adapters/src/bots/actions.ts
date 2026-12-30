@@ -17,7 +17,7 @@ import {
 } from "@heygofer/core/approvals";
 import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { chatsWaitingAfterCard } from "@heygofer/core/channels";
+import { someoneWaiting } from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -210,7 +210,7 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 		...(config.tellBot
 			? {
 					done: async (intent) => {
-						const waiting = await database.account(accountId, (sql) => chatsWaitingAfterCard(sql, botId));
+						const waiting = await database.account(accountId, (sql) => someoneWaiting(sql, botId));
 						if (!waiting) return;
 						await config.tellBot!(
 							accountId,

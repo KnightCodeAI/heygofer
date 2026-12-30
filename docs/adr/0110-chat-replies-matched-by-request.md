@@ -1,7 +1,8 @@
 # 0110. Chat replies are matched to their request, never by time alone
 
 - Status: accepted
-- Code: `packages/core/src/channels/replies.ts` (`channelRequestId`, `replyAfterCard`, `waitAfterCard`, `voiceNotesAnswering`)
+- Code: `packages/core/src/channels/replies.ts` (`channelRequestId`, `replyAfterCard`, `waitAfterCard`,
+  `voiceNotesAnswering`, `someoneWaiting`)
 
 ## Context
 
@@ -15,6 +16,12 @@ at once.
   starts no second run.
 - When a run stops for a card, its chats wait for the run the owner's answer starts. That submission is remembered,
   because the owner may answer before the stopped run has ended, and that run's chat then joins it.
+- After an allowed action went through, the bot is told only when someone still waits for its word: a chat or a public
+  API request whose run has not answered yet, also when that run is still going, or a bot whose request it is. Without
+  that, a run that is still going ends silently later, and nobody starts the run it waits for. The cost is one more line
+  in the bot's own chat when the run would have answered in words anyway.
+- Marking a chat as waiting and starting the run after the card take the same lock. Otherwise each can miss the other's
+  write, and the chat waits forever.
 - Voice notes a bot posted are sent to a chat only when the note is tied to that chat's request (`entry.answers`), not
   because they were posted after it arrived.
 
