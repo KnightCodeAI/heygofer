@@ -17,7 +17,7 @@ export function myComputerTool(exec: (session: string, command: string) => Promi
 		execute: async (args) => {
 			const result = await exec(session, args.command);
 			const output = result.ok ? redactedStart(result.output, OUTPUT_MAX, OUTPUT_READ) : "";
-			const cut = result.ok && result.output.length > OUTPUT_MAX ? "\n(Only the start of a long output is shown.)" : "";
+			const cut = result.ok && result.output.length > OUTPUT_MAX ? "\n(Part of a long output is not shown.)" : "";
 			const text = result.ok ? `exit ${result.exitCode}\n${output}${cut}` : result.error;
 			return {
 				output: [{ type: "text" as const, text }],

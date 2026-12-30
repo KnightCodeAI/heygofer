@@ -1,7 +1,7 @@
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 const SECRET_MAX = 17_000;
 
-const ESCAPED_BREAK = "(?<=\\\\[nrt])";
+const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u00[0-9a-f]{2}|(?:\\x1b|\\\\u001b)\\[[0-9;]{0,16}[mK])";
 const TOKENS = [
 	/sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/,
 	/(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/,
@@ -82,7 +82,7 @@ export function redactSecrets(text: string): string {
 	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
 }
 
-export function redactedStart(text: string, max: number, read = max + SECRET_MAX): string {
+export function redactedStart(text: string, max: number, read = max + 2 * SECRET_MAX): string {
 	const start = text.length > read ? redactSecrets(text.slice(0, read)).slice(0, -SECRET_MAX) : redactSecrets(text);
 	return start.slice(0, max);
 }

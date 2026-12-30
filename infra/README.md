@@ -280,11 +280,14 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
 5. Read the log of both. Each says `Encryption key 1a2b3c4d, before it 5e6f7a8b`, and how many account keys it moved.
    The first name must be the one of the new key in the copy you keep, and the second the one of the old key. For each
    copy run `read -rs k; printf %s "$k" | base64 -d | sha256sum | cut -c1-8; unset k` in bash, paste the copy and press
-   Enter; on a Mac it is `shasum -a 256` in place of `sha256sum`.
-   - Your copies give the two names the other way round, and the first start of `api` or `worker` moved some keys: the
-     settings are right, and your copies are labelled the wrong way round. Change the labels and nothing else.
-   - They give them the other way round, and no start moved any: the two settings are swapped. Set them the other way
-     round and start again.
+   Enter; on a Mac it is `shasum -a 256` in place of `sha256sum`, and before macOS 13
+   `base64 -D` in place of `base64 -d`.
+   - The first start of `api` or `worker` moved some keys: the settings are right. If your copies give the names the
+     other way round, change their labels and nothing else.
+   - No start moved any, and some "already used it": `ENCRYPTION_KEY` is still the key from before. Set the two settings
+     the other way round and start again. If your copies gave the names in this order, change their labels too.
+   - Every start says "moved 0" and "0 already used it": there are no accounts yet, and the log cannot tell the keys
+     apart. Make a new key, set it as `ENCRYPTION_KEY`, remove `PREVIOUS_ENCRYPTION_KEY`, and keep a copy.
    - A copy gives neither name: it is not the key in the settings. Keep the value from the settings as your copy before
      you change anything.
    - There is no such line and no error: the settings did not reach the service.

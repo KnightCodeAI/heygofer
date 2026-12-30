@@ -30,7 +30,8 @@ after it is still the same code. The state cannot do this job, since whoever wri
 it. A code brought to any address below the callback counts as well: GitHub may send one there. An address that names
 two codes or two states, or a code with a space or anything but visible ASCII in it, is nobody's sign-in, and spends the
 first eight and the last eight codes in it: a provider adds its own at one end, and without a limit one request could
-store two thousand rows. The rows are written in one order, so two such requests wait for each other and neither is undone.
+store two thousand rows. The rows are written in one order, so two such requests wait for each other and neither is
+undone.
 
 A callback whose cookie does not match also deletes the stored state, and leaves the cookie. With two tabs, the last one
 started works.
