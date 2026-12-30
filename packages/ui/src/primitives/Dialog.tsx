@@ -19,6 +19,7 @@ export interface DialogProps {
 	className?: string;
 	dataRef?: string;
 	onOpenAutoFocus?: (event: Event) => void;
+	focusNext?: () => HTMLElement | null | undefined;
 	closeSize?: 28 | 32;
 }
 
@@ -34,11 +35,12 @@ export function Dialog({
 	className,
 	dataRef,
 	onOpenAutoFocus,
+	focusNext,
 	closeSize = 32,
 }: DialogProps) {
 	const style: CSSProperties = { width, height };
 	const layer = useTopLayer(open);
-	const returnFocus = useReturnFocus(open);
+	const returnFocus = useReturnFocus(open, layer);
 	useEscapeLayer(() => onOpenChange(false), open);
 	return (
 		<DialogPrimitive.Root open={open && layer !== undefined} onOpenChange={onOpenChange}>
@@ -49,7 +51,10 @@ export function Dialog({
 					style={style}
 					data-ref={dataRef}
 					aria-describedby={undefined}
-					onCloseAutoFocus={returnFocus}
+					onCloseAutoFocus={(event) => {
+						focusNext?.()?.focus();
+						returnFocus(event);
+					}}
 					onEscapeKeyDown={(event) => {
 						event.preventDefault();
 						closeTopEscapeLayer(event);

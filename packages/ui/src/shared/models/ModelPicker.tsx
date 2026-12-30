@@ -1,6 +1,6 @@
 import type { Account, ModelOption, ModelRef } from "@heygofer/protocol";
 import { ChevronDown, Monitor, Plus, Star, UserRound } from "../../primitives/icons/index.ts";
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useId, useRef, useState } from "react";
 import { cx } from "../../primitives/cx.ts";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
@@ -17,7 +17,7 @@ import {
 	toggleFavorite,
 } from "./model-list.ts";
 import { providerMark } from "./provider-marks.ts";
-import { useDerivedState, useEventListener, useLayoutMeasure } from "../../framework/hooks.ts";
+import { useDerivedState, useEventListener, useLayoutMeasure, usePointerMoved } from "../../framework/hooks.ts";
 import { flushSync } from "react-dom";
 
 export const THINKING_LABELS: Record<string, string> = { off: "Off", low: "Low", medium: "Medium", high: "High" };
@@ -285,6 +285,7 @@ function ModelList({
 			pick(highlight);
 		}
 	};
+	const pointerMoved = usePointerMoved();
 	const optionId = (index: number) => `${id}-option-${index}`;
 	const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Enter" : "Ctrl+Enter";
 
@@ -339,7 +340,7 @@ function ModelList({
 							label={none}
 							selected={!value}
 							highlighted={highlight === 0}
-							onHover={() => setHighlight(0)}
+							onHover={(event) => pointerMoved(event) && setHighlight(0)}
 							onPick={() => pick(0)}
 						/>
 					)}
@@ -360,7 +361,7 @@ function ModelList({
 								}
 								selected={value !== null && modelKey(value) === modelKey(model)}
 								highlighted={highlight === index}
-								onHover={() => setHighlight(index)}
+								onHover={(event) => pointerMoved(event) && setHighlight(index)}
 								onPick={() => pick(index)}
 								star={{
 									on: starred,
@@ -471,7 +472,7 @@ function Row({
 	provider?: { id: string; name: string; signIn: boolean };
 	selected: boolean;
 	highlighted: boolean;
-	onHover: () => void;
+	onHover: (event: MouseEvent) => void;
 	onPick: () => void;
 	star?: { on: boolean; name: string; shortcut: string; toggle: () => void };
 }) {

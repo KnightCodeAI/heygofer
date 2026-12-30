@@ -31,7 +31,7 @@ export function Sheet({
 	dataRef,
 }: SheetProps) {
 	const layer = useTopLayer(open);
-	const returnFocus = useReturnFocus(open);
+	const returnFocus = useReturnFocus(open, layer);
 	useEscapeLayer(() => onOpenChange(false), open);
 	return (
 		<DialogPrimitive.Root open={open && layer !== undefined} onOpenChange={onOpenChange}>

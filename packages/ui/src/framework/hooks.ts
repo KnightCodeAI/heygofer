@@ -42,6 +42,15 @@ export function useEventListener<E extends Event = Event>(
 	}, [target, type, capture, passive, once, latest]);
 }
 
+export function usePointerMoved(): (event: { clientX: number; clientY: number }) => boolean {
+	const last = useRef<{ x: number; y: number }>(undefined);
+	return ({ clientX: x, clientY: y }) => {
+		const from = last.current;
+		last.current = { x, y };
+		return from !== undefined && (from.x !== x || from.y !== y);
+	};
+}
+
 export function useInterval(callback: () => void, ms: number | null): void {
 	const latest = useLatest(callback);
 	useEffect(() => {

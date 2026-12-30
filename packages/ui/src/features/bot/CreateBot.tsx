@@ -1,4 +1,4 @@
-import { useMoment } from "../../framework/hooks.ts";
+import { useMediaQuery, useMoment } from "../../framework/hooks.ts";
 import { ApiError, AVATAR_COLORS, type Avatar, type Template } from "@heygofer/protocol";
 import { ChevronLeft } from "../../primitives/icons/index.ts";
 import { useRef, useState } from "react";
@@ -10,7 +10,7 @@ import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Tabs } from "../../primitives/Tabs.tsx";
 import { navigate } from "../../framework/routes.ts";
-import { BOTS, useStore } from "../../client/store.ts";
+import { BOTS, type BotList, useStore } from "../../client/store.ts";
 import { ImportAgent } from "./ImportAgent.tsx";
 import { Templates } from "./Templates.tsx";
 import { flushSync } from "react-dom";
@@ -27,6 +27,8 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	const [error, setError] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	const nameField = useRef<HTMLInputElement>(null);
+	const made = useRef(false);
+	const touch = useMediaQuery("(pointer: coarse)");
 	const [isTyping, onType] = useMoment();
 	const [reaction, react] = useAvatarReaction();
 	const pickAvatar = (next: Avatar) => {
@@ -41,7 +43,12 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 		setError(undefined);
 		try {
 			const bot = await store.api.createBot({ name: name.trim(), avatar, templateId: template?.id });
+			store.set<BotList>(
+				BOTS,
+				(list) => list && { ...list, bots: [...list.bots.filter((other) => other.id !== bot.id), bot] },
+			);
 			store.reload(BOTS);
+			made.current = true;
 			navigate({ name: "bot", botId: bot.id, pane: "closed" });
 		} catch (cause) {
 			setError(describeError(cause));
@@ -82,6 +89,9 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 				event.preventDefault();
 				if (tab === "create") nameField.current?.focus();
 			}}
+			focusNext={() =>
+				made.current && !touch ? document.querySelector<HTMLElement>('[data-ref="prompt-field"]') : undefined
+			}
 			footer={
 				tab === "import" ? undefined : (
 					<>

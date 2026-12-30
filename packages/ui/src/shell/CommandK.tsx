@@ -22,7 +22,7 @@ import { useBots } from "../client/store.ts";
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type Hit, useSearch } from "./Search.tsx";
 import { Shortcuts } from "./Shortcuts.tsx";
-import { useDerivedState, useEventListener, pageWindow } from "../framework/hooks.ts";
+import { useDerivedState, useEventListener, usePointerMoved, pageWindow } from "../framework/hooks.ts";
 
 export interface CommandKProps {
 	open: boolean;
@@ -53,9 +53,10 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const { hits, searching } = useSearch(query);
 	const route = useRoute();
 	const layer = useTopLayer(open);
-	const returnFocus = useReturnFocus(open);
+	const returnFocus = useReturnFocus(open, layer);
 	const close = () => onOpenChange(false);
 	useEscapeLayer(close, open);
+	const pointerMoved = usePointerMoved();
 	const choice = useRef<() => void>(undefined);
 	const go = (to: Route) => () => navigate(to);
 	const actions = useMemo<Row[]>(() => {
@@ -174,7 +175,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 										role="option"
 										aria-selected={i === selected}
 										tabIndex={-1}
-										onMouseMove={() => setSelected(i)}
+										onMouseMove={(event) => pointerMoved(event) && setSelected(i)}
 										onClick={() => run(row)}
 									>
 										<span className="kb-palette__lead">{row.lead}</span>

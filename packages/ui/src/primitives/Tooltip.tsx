@@ -1,6 +1,7 @@
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import type { ReactElement, ReactNode } from "react";
 import { cx } from "./cx.ts";
+import { openOnlyByKeyboard } from "../framework/document.ts";
 import { useLayer } from "../framework/layer.tsx";
 
 export interface TooltipProps {
@@ -15,12 +16,7 @@ export function Tooltip({ content, children, side = "bottom", className }: Toolt
 	return (
 		<TooltipPrimitive.Provider delayDuration={400} skipDelayDuration={200}>
 			<TooltipPrimitive.Root>
-				<TooltipPrimitive.Trigger
-					asChild
-					onFocus={(event) => {
-						if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
-					}}
-				>
+				<TooltipPrimitive.Trigger asChild onFocus={openOnlyByKeyboard}>
 					{children}
 				</TooltipPrimitive.Trigger>
 				<TooltipPrimitive.Portal container={layer}>

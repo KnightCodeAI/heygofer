@@ -69,7 +69,7 @@ export function ImageLightbox({
 	onClose: () => void;
 }) {
 	const layer = useTopLayer(true);
-	const returnFocus = useReturnFocus(true);
+	const returnFocus = useReturnFocus(true, layer);
 	return (
 		<DialogPrimitive.Root open={layer !== undefined} onOpenChange={(open) => !open && onClose()}>
 			<DialogPrimitive.Portal container={layer}>
