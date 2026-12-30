@@ -41,7 +41,7 @@ import {
 	mailThread,
 	type InboundAttachment,
 } from "@heygofer/core/channels";
-import { addHostEntry, isQuiet } from "@heygofer/core/threads";
+import { addHostEntry, endsQuiet, isQuiet } from "@heygofer/core/threads";
 import { type FileStore, getFile } from "@heygofer/core/files";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
@@ -395,7 +395,8 @@ export async function deliverReplies(
 				: undefined;
 		if (once && delivered.has(once)) continue;
 		if (once) delivered.add(once);
-		if (!answer || ((!text || isQuiet(text)) && audio.length === 0)) {
+		const quiet = row.link.mode === "listen" ? endsQuiet(text) : isQuiet(text);
+		if (!answer || ((!text || quiet) && audio.length === 0)) {
 			if (row.link.channel === "api")
 				await config.senders.api
 					.send(row.link, { text: "", purpose: "reply" })
@@ -426,7 +427,7 @@ export async function deliverReplies(
 		const reply: OutgoingReply = {
 			requestId: row.requestId,
 			link: row.link,
-			text: isQuiet(text) ? "" : text,
+			text: quiet ? "" : text,
 			...(row.replyTo ? { replyTo: row.replyTo } : {}),
 			...(row.references ? { references: row.references } : {}),
 			...(row.subject ? { subject: row.subject } : {}),
@@ -597,9 +598,10 @@ export async function sendProgress(
 	line: string,
 ): Promise<void> {
 	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId)))
-		await config.senders[link.channel]
-			.send(link, { text: line, purpose: "progress" })
-			.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
+		if (link.mode !== "listen")
+			await config.senders[link.channel]
+				.send(link, { text: line, purpose: "progress" })
+				.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
 }
 
 export function emailWriteAdapter(
