@@ -1,4 +1,12 @@
-import { type Page, type PageBlock, PageSchema, type PageSummary, parse, ProtocolError } from "@heygofer/protocol";
+import {
+	type Page,
+	type PageBlock,
+	PageSchema,
+	type PageSummary,
+	parse,
+	ProtocolError,
+	jsonbText,
+} from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { randomToken } from "../auth/util.ts";
 
@@ -104,7 +112,7 @@ export class PageStore {
 		const name = title.trim().slice(0, 200) || "Untitled";
 		await this.#sql.query(
 			"INSERT INTO pages (id, account_id, title, icon, owner_bot, version, blocks, updated_at) VALUES ($1, $2, $3, $4, $5, 1, $6::jsonb, $7)",
-			[id, this.#accountId, name, cleanIcon(icon) ?? null, ownerBotId, JSON.stringify(checked), now],
+			[id, this.#accountId, name, cleanIcon(icon) ?? null, ownerBotId, jsonbText(checked), now],
 		);
 		await this.#addVersion(id, 1, name, checked, author, now);
 		return (await this.get(id))!;
@@ -150,7 +158,7 @@ export class PageStore {
 		const icon = change.icon === undefined ? (current.icon ?? null) : (cleanIcon(change.icon) ?? null);
 		await this.#sql.query(
 			"UPDATE pages SET title = $1, icon = $2, version = $3, blocks = $4::jsonb, updated_at = $5 WHERE id = $6",
-			[title, icon, version, JSON.stringify(blocks), now, id],
+			[title, icon, version, jsonbText(blocks), now, id],
 		);
 		await this.#addVersion(id, version, title, blocks, editor.kind === "user" ? "user" : editor.botId, now);
 		return (await this.get(id))!;
@@ -212,7 +220,7 @@ export class PageStore {
 	#addVersion(id: string, version: number, title: string, blocks: PageBlock[], author: string, at: number) {
 		return this.#sql.query(
 			"INSERT INTO page_versions (account_id, page_id, version, title, blocks, author, at) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)",
-			[this.#accountId, id, version, title, JSON.stringify(blocks), author, at],
+			[this.#accountId, id, version, title, jsonbText(blocks), author, at],
 		);
 	}
 }

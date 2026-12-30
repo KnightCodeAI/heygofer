@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
@@ -64,9 +65,9 @@ export async function recordChannelReply(
 			requestId,
 			accountId,
 			link.botId,
-			JSON.stringify(link),
+			jsonbText(link),
 			inbound.messageId ?? null,
-			inbound.references ? JSON.stringify(inbound.references) : null,
+			inbound.references ? jsonbText(inbound.references) : null,
 			inbound.subject ?? null,
 			Date.now(),
 		],

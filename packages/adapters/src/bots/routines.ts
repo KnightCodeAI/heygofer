@@ -613,7 +613,7 @@ export async function routineInputAdmitted(
 				bot.accountId,
 				bot.botId,
 				submissionId,
-				input.grant ? JSON.stringify(input.grant) : null,
+				input.grant ? jsonbText(input.grant) : null,
 				Date.now(),
 			],
 		);

@@ -27,6 +27,7 @@ import {
 	updateApprovalSettings,
 } from "@heygofer/core/approvals";
 import { noteBotSaid, noteOwnerRequest, noteRoutineRequest, ownerWords, SettingsStore } from "@heygofer/core/bots";
+import { PageStore } from "@heygofer/core/pages";
 import type { Grant, Rule } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { scopedDatabase } from "@heygofer/db";
@@ -111,6 +112,28 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		]);
 		expect(results.sort()).toEqual(["ok", "used"]);
 		expect(sent.filter((to) => to === "a@b.c")).toHaveLength(1);
+	});
+
+	it("keeps a card, a bot's settings and a page whose text was cut inside an emoji or holds a zero character", async () => {
+		const cut = "Paid \u{1f389}".slice(0, 6);
+		const sent: string[] = [];
+		const approval = await createTestApproval(sendEmail(`${cut}\0@b.c`));
+		expect(await answerApproval(context(slowMail(sent)), approval.id, "allow")).toBe("ok");
+		expect(sent).toEqual(["Paid \ufffd@b.c"]);
+
+		const settings = await withSql(async (sql) => {
+			const store = new SettingsStore(sql, ACCOUNT, BOT);
+			const before = await store.read();
+			await store.write({ ...before, instructions: cut });
+			await store.write({ ...before, instructions: `${cut}\0` });
+			return store.undo();
+		});
+		expect(settings?.instructions).toBe("Paid \ufffd");
+
+		const page = await withSql((sql) =>
+			new PageStore(sql, ACCOUNT).create(BOT, "Prices", [{ id: "one", type: "text", text: `${cut}\0` }], BOT),
+		);
+		expect(JSON.stringify(page.blocks)).toContain("Paid \ufffd");
 	});
 
 	it("refuses a card made before the owner changed the bot's approval settings or permissions", async () => {

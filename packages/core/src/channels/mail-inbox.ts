@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import { defineTool } from "@knightcode/durable";
 import type { Database, Sql } from "@heygofer/ports";
 import { arr, num, obj, opt, str } from "@knightcode/schema";
@@ -71,7 +72,7 @@ export async function keepMail(
 			(mail.references ?? []).join(" "),
 			mail.started,
 			now,
-			JSON.stringify(mail.files ?? []),
+			jsonbText(mail.files ?? []),
 		],
 	);
 	return id;
