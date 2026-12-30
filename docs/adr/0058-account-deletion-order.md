@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Code: `packages/adapters/src/account/delete-account.ts` (`deleteAccount`, `finishDeletion`, `sweepDeletions`),
+  `packages/core/src/connectors/mcp-servers.ts` (`signOutAll`),
   `packages/adapters/src/bots/billing.ts` (`revokeBilling`, `applyStripeEvent`),
   `packages/adapters/src/bots/computers.ts` (`ensureRunning`, `computerAlarm`, `withComputer`),
   `packages/adapters/src/providers/answer-within.ts`, `packages/core/src/routines/app-events.ts` (`connectionOwner`),
@@ -29,12 +30,13 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
 2. The Stripe customers are removed first, since the person can no longer sign in to cancel: all of them, because every
    plan checkout makes a new customer, and a plan paid in two tabs gives two (`stripeCustomers`). Then every bot is
    stopped, all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A
-   bot that no process holds is not woken just to be told to stop. Then the integration connections are revoked and the
-   computers destroyed, while the credentials to do so still exist. Each of these, and each customer, connection and
-   computer, is tried on every pass, also when one before it failed: a connection that cannot be revoked must not keep a
-   plan billing. The exception is a connection with a registered event that could not be removed, and every connection
-   when the events could not be listed. They wait for the next pass, because the provider lists only active events and
-   may stop naming one whose connection is gone. They wait for a day after the closing and are then revoked anyway: a
+   bot that no process holds is not woken just to be told to stop. Then the sign-ins to MCP servers are ended at their
+   services (`signOutAll`, ADR 0139), the integration connections revoked and the computers destroyed, while the
+   credentials to do so still exist. Each of these, and each customer, sign-in, connection and computer, is tried on
+   every pass, also when one before it failed: a connection that cannot be revoked must not keep a plan billing.
+   The exception is a connection with a registered event that could not be removed, and every connection when the events
+   could not be listed. They wait for the next pass, because the provider lists only active events and may stop naming
+   one whose connection is gone. They wait for a day after the closing and are then revoked anyway: a
    connection can read the person's data and an event without one cannot. The rows that name them all stay until the
    end, so a pass after one that failed finds everything again. A computer is destroyed under its lease, so a save or an
    update under way ends first. The pass waits up to two minutes for a lease that another process holds, and in its own
