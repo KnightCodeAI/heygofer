@@ -17,7 +17,7 @@ import {
 } from "@heygofer/core/approvals";
 import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { cardAsked, type ChannelLink, someoneWaitsOnCard, waitingChats } from "@heygofer/core/channels";
+import { cardAsked, type ChannelLink, waitingChats, waitingOnCard } from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -202,7 +202,8 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 						if (ended.state === "sent" || ended.state === "confirmed") {
 							if (
 								!afterCutOff &&
-								((await cardNoteQueued(sql, botId, ended.id)) || !(await someoneWaitsOnCard(sql, botId, ended.id)))
+								((await cardNoteQueued(sql, botId, ended.id)) ||
+									(await waitingOnCard(sql, botId, ended.id)).length === 0)
 							)
 								return false;
 							await queue(

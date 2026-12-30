@@ -243,7 +243,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			hop: number;
 			result_sent: boolean;
 		}>(
-			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL",
+			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked",
 			[botId],
 		),
 	);
@@ -263,7 +263,11 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			if (await config.database.account(accountId, (sql) => moveToCardRun(sql, "bot_requests", botId, row.request_id)))
+			if (
+				(await config.database.account(accountId, (sql) =>
+					moveToCardRun(sql, "bot_requests", botId, row.request_id),
+				)) === "moved"
+			)
 				again = true;
 			continue;
 		}

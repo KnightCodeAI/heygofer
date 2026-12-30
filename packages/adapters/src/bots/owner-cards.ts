@@ -1,6 +1,7 @@
 import { meta, ownerSpokeAt, setMeta } from "@heygofer/core/bots";
 import { blockedAdvice, noteSignIn, otherRoutesHint } from "@heygofer/core/computers";
 import { answeredCard, answerNote, ownerCardTools } from "@heygofer/core/inbox";
+import { cardsEnded } from "@heygofer/core/channels";
 import { cardAnswerNote, hostEntries, patchCard } from "@heygofer/core/threads";
 import type { Card } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
@@ -238,6 +239,7 @@ export async function answerOpenQuestions(
 		for (const entry of await hostEntries(sql, botId))
 			if (entry.kind === "card" && answer(entry.card) && (await patchCard(sql, botId, entry.id, answer)))
 				ids.push(entry.id);
+		await cardsEnded(sql, botId, ids);
 		return ids;
 	});
 	for (const entryId of answered) await resolveInboxItem(config.inbox, accountId, { entryId });

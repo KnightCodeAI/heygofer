@@ -52,7 +52,11 @@ export const laneOf = (harness: Harness, conversationId: string): Promise<string
 export async function askingTurn(harness: Harness | undefined): Promise<string[]> {
 	if (!harness) return [];
 	const { id } = await harness.root(BACKGROUND_CONTEXT);
-	if ((await callingLane(harness)) !== String(id)) return [];
+	return (await callingLane(harness)) === String(id) ? turnInputs(harness) : [];
+}
+
+export async function turnInputs(harness: Harness): Promise<string[]> {
+	const { id } = await harness.root(BACKGROUND_CONTEXT);
 	return ((await harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.run?.inputs ?? []).map(String);
 }
 

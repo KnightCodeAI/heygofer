@@ -1,10 +1,11 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { WriteAdapter } from "@heygofer/core/actions";
 import { apiTaskStarted } from "@heygofer/core/api";
-import { markOutside } from "@heygofer/core/approvals";
+import { expireApprovals, markOutside } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
+	cardsEnded,
 	BOT_TURNS_MAX,
 	botTurn,
 	type ChannelCommand,
@@ -373,7 +374,10 @@ export async function deliverReplies(
 	bot: RunningBot,
 ): Promise<boolean> {
 	const { accountId, botId, harness } = bot;
-	const pending = await database.account(accountId, (sql) => pendingReplies(sql, botId));
+	const pending = await database.account(accountId, async (sql) => {
+		await cardsEnded(sql, botId, await expireApprovals(sql, botId, "due"));
+		return pendingReplies(sql, botId);
+	});
 	if (pending.length === 0) return false;
 	const root = await harness.root(context);
 	let again = false;
@@ -394,9 +398,11 @@ export async function deliverReplies(
 			.join("");
 		const audio = answer ? await voiceNotesFor(database, config, bot, row) : [];
 		if (answer && !text && audio.length === 0) {
-			if (await database.account(accountId, (sql) => moveToCardRun(sql, "channel_replies", botId, row.requestId)))
-				again = true;
-			continue;
+			const next = await database.account(accountId, (sql) =>
+				moveToCardRun(sql, "channel_replies", botId, row.requestId),
+			);
+			if (next === "moved") again = true;
+			if (next !== "over") continue;
 		}
 		await database.account(accountId, (sql) => replyDone(sql, botId, row.requestId));
 		const once =
@@ -409,7 +415,12 @@ export async function deliverReplies(
 		if (!answer || ((!text || quiet) && audio.length === 0)) {
 			if (row.link.channel === "api")
 				await config.senders.api
-					.send(row.link, { text: "", purpose: "reply" })
+					.send(
+						row.link,
+						answer && !text
+							? { text: "The bot stopped without an answer.", purpose: "refused" }
+							: { text: "", purpose: "reply" },
+					)
 					.catch((error: unknown) => console.error(`bot ${botId}: api reply`, error));
 			else if (
 				record?.status === "unanswered" &&
@@ -604,9 +615,10 @@ export async function sendProgress(
 	config: BotChannelsConfig,
 	accountId: string,
 	botId: string,
+	turn: readonly string[],
 	line: string,
 ): Promise<void> {
-	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId)))
+	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId, turn)))
 		if (link.mode !== "listen")
 			await config.senders[link.channel]
 				.send(link, { text: line, purpose: "progress" })

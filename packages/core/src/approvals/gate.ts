@@ -27,6 +27,7 @@ import { NOTE_REVIEW_INSTRUCTIONS, noteReviewInput, quoteFound } from "./note-re
 import type { NoteCheck } from "../memory/tools.ts";
 import { type BotSettings, SettingsStore } from "../bots/settings.ts";
 import { APPROVAL_TTL_MS } from "../inbox/inbox.ts";
+import { cardsEnded } from "../channels/replies.ts";
 import {
 	type ConsumeResult,
 	clientApproval,
@@ -319,7 +320,10 @@ export async function answerApproval(
 	});
 	if (!found || found.approval.botId !== context.botId) return "revoked";
 	if (decision === "deny") {
-		await database.account(accountId, (sql) => denyApproval(sql, approvalId));
+		await database.account(accountId, async (sql) => {
+			if ((await denyApproval(sql, approvalId)) && found.record.intent.tool !== "computer.use")
+				await cardsEnded(sql, context.botId, [approvalId]);
+		});
 		return "revoked";
 	}
 	if (found.record.intent.spend) return "revoked";
@@ -333,6 +337,7 @@ export async function answerApproval(
 			await currentPolicyVersion(sql, accountId, context.botId),
 		);
 		if (consumed === "ok") await markApproved(sql, found.record.id);
+		if (consumed === "expired" || consumed === "revoked") await cardsEnded(sql, context.botId, [approvalId]);
 		return consumed;
 	});
 	if (result === "ok") {
