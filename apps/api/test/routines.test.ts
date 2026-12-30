@@ -1185,7 +1185,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await routines.database.account(accountId, async (sql) => {
 			const store = new RoutineStore(sql, accountId, bot.id);
 			const long = `<${"m".repeat(5_000)}@mail.example>`;
-			await store.recordRun(routine, { firedAt: Date.now(), title: "Mail", startedBy: "email", lateMs: 0, delivery: long }, "routine:long-mail");
+			await store.recordRun(routine, { firedAt: Date.now(), title: "Mail", startedBy: "email", lateMs: 0, delivery: long }, "routine:long-mail", false);
 			expect(await store.ranDelivery(routine.id, long)).toBe(true);
 			expect(await store.ranDelivery(routine.id, long.replace("m@", "n@"))).toBe(false);
 		});
@@ -1203,7 +1203,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect
 				.poll(async () => (await harness.database.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%bot_meta%'")).rowCount, { timeout: 10_000 })
 				.toBeGreaterThan(0);
-			await new RoutineStore(sql, accountId, bot.id).recordRun(routine, { firedAt: Date.now(), title: "Retry of Ping", startedBy: "routine", lateMs: 0 }, "routine:crossed:retry1");
+			await new RoutineStore(sql, accountId, bot.id).recordRun(routine, { firedAt: Date.now(), title: "Retry of Ping", startedBy: "routine", lateMs: 0 }, "routine:crossed:retry1", false);
 		});
 		expect(await (await posted!).json()).toEqual({ ok: true, fired: 1 });
 		expect(await runsOf(client, routine.id)).toHaveLength(2);
@@ -1236,6 +1236,50 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await fireDue(routines, accountId, bot.id);
 		}
 		expect(await runsOf(client, routine.id)).toHaveLength(7);
+	}, 60_000);
+
+	it("runs a routine at its time although a Test, an event, a chain or a retry started it when that time had come", async () => {
+		let now = Date.UTC(2026, 0, 5, 8, 0);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Punctual");
+		const daily = { kind: "schedule" as const, cron: "0 9 * * *", timeZone: "UTC" };
+		const make = (name: string, extra: object = {}) => create(client, bot.id, { name, prompt: "Say ok.", triggers: [daily], grant: noGrant, ...extra } as never);
+		const tested = await make("Tested");
+		const hooked = await make("Hooked", { triggers: [daily, { kind: "webhook" }] });
+		const chained = await make("Chained on");
+		const retried = await make("Retried");
+		const last = await make("Last day", { endsAt: Date.UTC(2026, 0, 5, 12, 0) });
+		const reminder = await make("Call mum", { triggers: [{ kind: "schedule", at: Date.UTC(2026, 0, 5, 9, 0), timeZone: "UTC" }] });
+		const { url } = (await (await client.post(`/api/routines/${hooked.id}/webhook`, {})).json()) as { url: string };
+		const read = async (id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
+		const titles = async (id: string) => (await runsOf(client, id)).map((run) => run.title).sort();
+		const test = (id: string) => client.post(`/api/routines/${id}/test`, {});
+		await test(reminder.id);
+		expect(await read(reminder.id)).toMatchObject({ active: true, nextRunAt: Date.UTC(2026, 0, 5, 9, 0) });
+
+		now = Date.UTC(2026, 0, 5, 9, 0, 10);
+		for (const { id } of [tested, last]) await test(id);
+		await fetch(`${front}${new URL(url).pathname}`, { method: "POST", body: "{}" });
+		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0 };
+		await fireRoutine(routines, accountId, chained, { ...after, after: { name: "Digest", hops: 1, runId: "run_digest" } });
+		await scopedDatabase(pool).account(accountId, (sql) =>
+			sql.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 1, $4, $5)", [retried.id, accountId, bot.id, now, JSON.stringify(after)]),
+		);
+		await fireDue(routines, accountId, bot.id);
+		await fireDue(routines, accountId, bot.id);
+
+		expect(await Promise.all([tested, hooked, chained, retried, last, reminder].map(({ id }) => titles(id)))).toEqual([
+			["Scheduled run of Tested", "Test run of Tested"],
+			["Scheduled run of Hooked", expect.stringContaining("Webhook")],
+			["After Digest", "Scheduled run of Chained on"],
+			["Retry of Retried", "Scheduled run of Retried"],
+			["Scheduled run of Last day", "Test run of Last day"],
+			["Scheduled run of Call mum", "Test run of Call mum"],
+		]);
+		expect(await read(tested.id)).toMatchObject({ active: true, nextRunAt: Date.UTC(2026, 0, 6, 9, 0) });
+		expect(await read(last.id)).toMatchObject({ active: false, ended: "Its end date passed" });
+		expect(await read(reminder.id)).toMatchObject({ active: false });
+		await expect.poll(async () => (await Promise.all([tested, hooked, chained, retried, last, reminder].map(({ id }) => runsOf(client, id)))).flat().filter((run) => run.endedAt === undefined).length, { timeout: 30_000 }).toBe(0);
 	}, 60_000);
 
 	it("sends a test event through the saved routine's webhook, matching its type and filters", async () => {
