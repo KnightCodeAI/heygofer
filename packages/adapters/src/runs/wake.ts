@@ -54,7 +54,11 @@ export type BotInput =
 
 export type RoutineStart = { routineId: string; run: RoutineRunSpec; ownerRequest: string; outside: OutsideSource[] };
 
-export const RECALL_TEXT_MAX = 2000;
+const RECALL_TEXT_MAX = 2000;
+export const recallText = (text: string): string =>
+	text.length <= RECALL_TEXT_MAX
+		? text
+		: `${text.slice(0, RECALL_TEXT_MAX / 2).toWellFormed()}\n${text.slice(1 - RECALL_TEXT_MAX / 2).toWellFormed()}`;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 

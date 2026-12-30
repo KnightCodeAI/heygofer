@@ -10,7 +10,7 @@ import { previewLine, storedText } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
@@ -159,7 +159,7 @@ export async function receiveBotMessage(
 	await noteBotMessage(config, accountId, message.toBot, "from", message);
 	await wakeRun(config.pool, config.runner(), accountId, message.toBot, {
 		requestId,
-		recall: message.text.slice(0, RECALL_TEXT_MAX),
+		recall: recallText(message.text),
 		content: `${botMessageInput(message.fromName, message.intent, message.text)}${await receiveFiles(config, accountId, message)}`,
 		whenBusy: "followUp",
 	});
