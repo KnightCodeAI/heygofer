@@ -134,10 +134,10 @@ row, the last can stay until the text is redacted again. A private key is looked
 second, two unrelated lines left close together could look like its two ends.
 
 In a text that is JSON, a line break is the two characters `\n`, so its `n` stood right before a secret at the start of
-a line and hid it. The same goes for `\u53f7` and other escapes, and for the last letter of a terminal's `ESC [`
-sequences, such as the `m` that ends a colour. A token or a card may now start right after any of them. Two are not
-known: other notations, such as `\033[31m` written out, and a terminal's shorter escapes without the `[`, such as `ESC
-7`.
+a line and hid it. The same goes for `\u53f7` and other escapes, and for the last character of a terminal's `ESC [`
+sequences, such as the `m` that ends a colour. A token, a card or a word like `password:` may now start right after any
+of them. Not known are other notations, such as `\033[31m` written out, and a terminal's escapes without the `[`: `ESC`
+and a digit, or the one-byte U+009B.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 

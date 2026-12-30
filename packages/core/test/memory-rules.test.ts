@@ -28,6 +28,8 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["\x1b[01;31m\x1b[Ksk-ant-abcdefghijklmnopqrstu\x1b[m", "\x1b[01;31m\x1b[K[redacted]\x1b[m"],
 		["\\u001b[31m4242 4242 4242 4242", "\\u001b[31m[redacted]"],
 		["\\u53f7sk-ant-abcdefghijklmnopqrstu", "\\u53f7[redacted]"],
+		["Login\\npassword: hunter2xyz", "Login\\npassword: [redacted]"],
+		["\\tapi_key=abcdef123456", "\\tapi_key=[redacted]"],
 		[
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255mAKIAABCDEFGHIJKLMNOP",
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255m[redacted]",
@@ -89,7 +91,7 @@ it("keeps the lines between the two ends of a private key too far apart to be on
 	expect(redactSecrets(log)).toBe(log.replace(/sk-ant-x+/g, "[redacted]"));
 });
 
-it("cuts secrets from 250,000 characters made to be slow in time that grows with their length", () => {
+it("cuts secrets from 250,000 characters made to be slow in under ten seconds", () => {
 	for (const unit of ["a-", "eyJ-", "-----BEGIN PRIVATE KEY-----", "4242 ", "4242-", "1.", "12345678 "]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {

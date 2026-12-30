@@ -14,8 +14,8 @@ const TOKENS = [
 	/Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/,
 ].map(({ source }) => new RegExp(`(?:\\b|${ESCAPED_BREAK})${source}`, "g"));
 
-const LABELLED =
-	/\b(password|passwd|passcode|pwd|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)(\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi;
+const LABELS = /(password|passwd|passcode|pwd|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)/;
+const LABELLED = new RegExp(`(?:\\b|${ESCAPED_BREAK})${LABELS.source}(\\s*[:=]\\s*)("[^"]*"|'[^']*'|\\S+)`, "gi");
 
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
 const QUERY =

@@ -82,7 +82,13 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 
 	async function startProcess(
 		world: World,
-		options: { leaseTtlMs?: number; idleMs?: number; withInputs?: boolean; hooks?: InputHooks } = {},
+		options: {
+			leaseTtlMs?: number;
+			idleMs?: number;
+			withInputs?: boolean;
+			hooks?: InputHooks;
+			opened?: () => Promise<unknown>;
+		} = {},
 	): Promise<Process> {
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 6 });
 		const fanout = await openFanout({ connectionString: database.runtimeUrl });
@@ -95,6 +101,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			onOpen: async (bot: RunningBot) => {
 				await bot.harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
 				await inputs?.onOpen(bot);
+				await options.opened?.();
 			},
 			onClose: (bot) => inputs?.onClose(bot),
 			onWake: (_bot, wake) => void wakes.push(wake),
@@ -477,6 +484,31 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(failures).toBe(-1);
 	}, 30_000);
 
+	it("tries again to take the inputs another process announced", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("seen")])]);
+		let failures = 0;
+		const { pool, runner } = await startProcess(world, {
+			idleMs: 60_000,
+			withInputs: true,
+			hooks: {
+				beforeSubmit: async () => {
+					if (failures++ === 0) throw new Error("no database");
+				},
+			},
+		});
+		await runner.wake("announced", ACCOUNT);
+		const elsewhere = await startProcess(world);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await wakeRun(elsewhere.pool, elsewhere.runner, ACCOUNT, "announced", { requestId: "a-1", content: "hello" });
+			await expect.poll(() => stored(pool, "a-1"), { timeout: 10_000 }).toBe(0);
+		} finally {
+			logged.mockRestore();
+		}
+		expect(failures).toBe(2);
+	}, 30_000);
+
 	it("says that a Retry did not run when other work came first, and takes what was stored after it", async () => {
 		const world = botWorld();
 		let release!: () => void;
@@ -624,6 +656,50 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 				: message!.role,
 		);
 		expect(texts).toContain("answered after the restart");
+	}, 30_000);
+
+	it("gives a tool its bot while the bot is still opening, so the tool finds the run's limits", async () => {
+		const world = botWorld();
+		const seen: boolean[] = [];
+		let holds = (): boolean => false;
+		const ran = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		const look = defineTool({
+			name: "look",
+			description: "Look",
+			parameters: obj({}),
+			replay: "safe",
+			execute: async () => {
+				seen.push(holds());
+				ran[seen.length - 1]!.resolve();
+				return seen.length === 1 ? new Promise<never>(() => undefined) : { output: [{ type: "text", text: "seen" }] };
+			},
+		});
+		world.registry.install(defineExtension({ name: "looks", tools: [look] }));
+		world.faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("look", {}, { id: "c1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("looked")]),
+		]);
+		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		holds = () => doomed.runner.held("opening") !== undefined;
+		await doomed.runner.wake("opening", ACCOUNT, async (bot) => {
+			const root = await bot.harness.root(context);
+			await root.submit({ type: "input", content: "look", requestId: "m1" }, context);
+		});
+		await ran[0]!.promise;
+		await doomed.kill();
+
+		const survivor = await startProcess(world, {
+			leaseTtlMs: 1_000,
+			idleMs: 60_000,
+			withInputs: true,
+			opened: () => ran[1]!.promise,
+		});
+		holds = () => survivor.runner.held("opening") !== undefined;
+		await expect
+			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
+			.toContain("opening");
+		await survivor.runner.wake("opening", ACCOUNT, (bot) => bot.harness.waitForIdle(context));
+		expect(seen).toEqual([true, true]);
 	}, 30_000);
 
 	it("never sends an outward action again when its outcome is unknown after a crash", async () => {
