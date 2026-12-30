@@ -109,6 +109,31 @@ it("takes the account's country from the billing address Stripe reports at any c
 	).toBeUndefined();
 });
 
+it("credits a top-up whose bank debit arrives days after the checkout, and names no payment without Stripe's time", async () => {
+	const session = {
+		metadata: { account: "a", kind: "topup" },
+		amount_total: 500,
+		payment_intent: "pi_debit",
+	};
+	const read = (type: string, status: string, created?: number) =>
+		billingChanges(event(type, { ...session, payment_status: status }, created), {
+			fee: async () => 45,
+			charge: noCharge,
+		});
+	expect(await read("checkout.session.completed", "unpaid", 1)).toBeUndefined();
+	const grant = { type: "grant", cents: 413, key: "topup:pi_debit", receipt: { amount: 500, fee: 45 } };
+	expect((await read("checkout.session.async_payment_succeeded", "paid", 9))!.changes).toEqual([
+		{ ...grant, payment: { at: 9_000, intent: "pi_debit" } },
+	]);
+	expect((await read("checkout.session.completed", "paid"))!.changes).toEqual([grant]);
+	const invoice = { id: "in_2", amount_paid: 1000, metadata: { account: "a" }, payment_intent: "pi_plan" };
+	const paid = async (created?: number) =>
+		(await billingChanges(event("invoice.paid", invoice, created), { fee: async () => 0, charge: noCharge }))!
+			.changes[1];
+	expect(await paid(3)).toMatchObject({ payment: { at: 3_000, invoice: "in_2", intent: "pi_plan" } });
+	expect(await paid()).not.toHaveProperty("payment");
+});
+
 it("reads a subscription's trial, renewal and ending, and gives the trial its computer hours once", async () => {
 	const created = await billingChanges(
 		event(
@@ -145,7 +170,12 @@ it("reads a subscription's trial, renewal and ending, and gives the trial its co
 	);
 	expect(paid!.changes).toEqual([
 		{ type: "plan", status: "active", at: 2000 },
-		{ type: "grant", cents: computerHoursCredits(PLAN.includedComputerHours), key: "invoice:in_1" },
+		{
+			type: "grant",
+			cents: computerHoursCredits(PLAN.includedComputerHours),
+			key: "invoice:in_1",
+			payment: { at: 2000, invoice: "in_1" },
+		},
 	]);
 	expect(
 		await billingChanges(event("invoice.paid", { id: "in_0", amount_paid: 0, metadata: { account: "a" } }), {
