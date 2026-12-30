@@ -7,6 +7,7 @@ export {
 	type DeliveryResult,
 	dispatch,
 	getAction,
+	giveUp,
 	markApproved,
 	isApproved,
 	OutcomeUnknown,
