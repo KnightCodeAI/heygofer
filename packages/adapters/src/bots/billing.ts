@@ -1,4 +1,4 @@
-import { eachOf, readDoc } from "@heygofer/core/account";
+import { eachOf, readDoc, staysOpen } from "@heygofer/core/account";
 import { closedAt } from "@heygofer/core/auth";
 import { applyBilling, type BillingChange, billingState, stripeCustomers } from "@heygofer/core/billing";
 import type { Database } from "@heygofer/ports";
@@ -31,10 +31,10 @@ export async function applyStripeEvent(
 	accountId: string,
 	changes: readonly BillingChange[],
 ): Promise<void> {
-	const closing = () => database.system("stripe: deleted?", (sql) => closedAt(sql, accountId));
-	if ((await closing()) === undefined)
-		await database.account(accountId, (sql) => applyBilling(sql, accountId, changes));
-	const closed = await closing();
+	await database.account(accountId, async (sql) => {
+		if (await staysOpen(sql, accountId)) await applyBilling(sql, accountId, changes);
+	});
+	const closed = await database.system("stripe: deleted?", (sql) => closedAt(sql, accountId));
 	if (closed === undefined) return;
 	const billing = (step: string) => {
 		const found = stripeBillingFor(stripe);
@@ -49,11 +49,11 @@ export async function applyStripeEvent(
 		const paidLate = payment.at >= Math.floor(closed / 1_000) * 1_000;
 		if (!paidLate && ("invoice" in payment || !(await neverCredited(database, accountId, change.key)))) return;
 		const refunds = billing("refund a payment");
-		const paid = payment.intent
-			? [{ payment_intent: payment.intent }]
+		const { paid, elsewhere } = payment.intent
+			? { paid: [{ payment_intent: payment.intent }], elsewhere: [] }
 			: "invoice" in payment
 				? await refunds.invoicePayments(payment.invoice)
-				: [];
+				: { paid: [], elsewhere: [] };
 		if (!paid.length) {
 			const unnamed = `Stripe names no payment of ${change.key}, paid for the deleted account ${accountId}`;
 			if (Date.now() - payment.at < NAMES_PAYMENT_WITHIN_MS) throw new Error(unnamed);
@@ -67,6 +67,10 @@ export async function applyStripeEvent(
 				`account ${accountId}: refunded ${id}, ${paidLate ? "paid after it closed" : "paid before it closed and never credited"}`,
 			);
 		});
+		if (elsewhere.length)
+			console.error(
+				`account ${accountId}: ${elsewhere.join(", ")}, a part of ${change.key} paid outside Stripe after the account closed, was not refunded. Look in Stripe.`,
+			);
 	});
 }
 

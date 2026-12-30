@@ -6,8 +6,8 @@
   `packages/adapters/src/bots/billing.ts` (`revokeBilling`, `applyStripeEvent`),
   `packages/adapters/src/bots/computers.ts` (`ensureRunning`, `computerAlarm`, `withComputer`),
   `packages/adapters/src/providers/answer-within.ts`, `packages/core/src/routines/app-events.ts` (`connectionOwner`),
-  `apps/api/src/app.ts` (`servePanel`), `packages/core/src/account/deletion.ts` (`closeAccount`, `revokeIntegrations`,
-  `deleteAccountRows`)
+  `apps/api/src/app.ts` (`servePanel`), `packages/core/src/account/deletion.ts` (`staysOpen`, `closeAccount`,
+  `revokeIntegrations`, `deleteAccountRows`)
 
 ## Context
 
@@ -30,10 +30,16 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
    they are there. When they go, the tombstone keeps the names of the top-ups that were credited (`credited_top_ups`),
    which are Stripe's payment ids and nothing else. An account whose rows went before that column existed cannot tell:
    nothing is refunded and the log names the payment. A period paid for late, after the closing, is refunded too,
-   although it was used. When Stripe names no payment of a paid invoice, the hook fails for a day, so that Stripe sends
+   although it was used. A credit and the closing never overlap: a Stripe event takes a shared lock on the account's row
+   and looks for the tombstone before it credits (`staysOpen`), and `closeAccount` takes a lock that waits for it. So an
+   event that Stripe delivers twice while the account closes is credited or refunded, not both. `deleteAccountRows`
+   locks the row too before it reads the credits, so one still being written is in the list. Stripe gives the time of a
+   payment in whole seconds: a payment in the second of the closing counts as late and is refunded, also when it was
+   credited just before. When Stripe names no payment of a paid invoice, the hook fails for a day, so that Stripe sends
    the event again. After that the payment is logged and left, since an invoice that was settled outside Stripe may
-   never get one. The account is looked up again after an event is stored: when it closed in between, the deletion may
-   have read the customers before this one was there.
+   never get one. A part of an invoice that was paid outside Stripe, next to a part that is refunded, is logged too. The
+   account is looked up again after an event is stored: when it closed in between, the deletion may have read the
+   customers before this one was there.
 2. The Stripe customers are removed first, since the person can no longer sign in to cancel: all of them, because every
    plan checkout makes a new customer, and a plan paid in two tabs gives two (`stripeCustomers`). Then every bot is
    stopped, all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A

@@ -141,8 +141,10 @@ export class StripeBilling {
 		return response.ok || response.status === 404;
 	}
 
-	async invoicePayments(invoiceId: string): Promise<Refundable[]> {
-		type Paid = { payment?: { payment_intent?: string | null; charge?: string | null } };
+	async invoicePayments(invoiceId: string): Promise<{ paid: Refundable[]; elsewhere: string[] }> {
+		type Paid = {
+			payment?: { payment_intent?: string | null; charge?: string | null; payment_record?: string | null };
+		};
 		const { data } = await answerWithin("Stripe", ANSWER_WAIT_S, (signal) =>
 			this.#call<{ data: Paid[] }>(
 				"GET",
@@ -151,13 +153,13 @@ export class StripeBilling {
 				signal,
 			),
 		);
-		return data.flatMap(({ payment }): Refundable[] =>
-			payment?.payment_intent
-				? [{ payment_intent: payment.payment_intent }]
-				: payment?.charge
-					? [{ charge: payment.charge }]
-					: [],
-		);
+		const paid: Refundable[] = [];
+		const elsewhere: string[] = [];
+		for (const { payment } of data)
+			if (payment?.payment_intent) paid.push({ payment_intent: payment.payment_intent });
+			else if (payment?.charge) paid.push({ charge: payment.charge });
+			else elsewhere.push(payment?.payment_record ?? "a payment without a name");
+		return { paid, elsewhere };
 	}
 
 	async refund(payment: Refundable, accountId: string): Promise<boolean> {

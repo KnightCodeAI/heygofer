@@ -1,5 +1,5 @@
-import { applyBilling, balance, billingChanges, billingView, computerHoursCredits, PLAN, plan, recordUsage, reserveFor, type StripeEvent, usageReport, usageSummary, usageTool } from "@heygofer/core/billing";
-import { deleteAccountRows } from "@heygofer/core/account";
+import { applyBilling, balance, billingChanges, billingView, computerHoursCredits, grantCredits, PLAN, plan, recordUsage, reserveFor, type StripeEvent, usageReport, usageSummary, usageTool } from "@heygofer/core/billing";
+import { closeAccount, deleteAccountRows } from "@heygofer/core/account";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { applyStripeEvent } from "@heygofer/adapters";
@@ -225,7 +225,84 @@ describe.skipIf(!testServerUrl)("billing", () => {
 				logged.mockRestore();
 			}
 			expect(asked.filter((request) => request.startsWith("POST"))).toHaveLength(1);
+			asked.length = 0;
+			answers = { "/v1/invoice_payments": { data: [{ payment: { type: "payment_record", payment_record: "pr_1" } }, { payment: { type: "payment_intent", payment_intent: "pi_part" } }] } };
+			const partly = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			try {
+				await happened(gone, ...invoice("in_mixed"), 2_000);
+				expect(partly.mock.calls).toEqual([[expect.stringMatching(/pr_1.*invoice:in_mixed.*Look in Stripe/)]]);
+			} finally {
+				partly.mockRestore();
+			}
+			expect(asked.slice(1)).toEqual([refund(gone, "pi_part")]);
 			expect(await credits(gone)).toBe(0);
+		}, 60_000);
+
+		const heldOpen = () => {
+			const database = scopedDatabase(pool);
+			const written = Promise.withResolvers<void>();
+			const commit = Promise.withResolvers<void>();
+			const held: ReturnType<typeof scopedDatabase> = {
+				...database,
+				system: (label, work) => database.system(label, work),
+				account: (id, work) =>
+					database.account(id, async (sql) => {
+						const result = await work(sql);
+						written.resolve();
+						await commit.promise;
+						return result;
+					}),
+			};
+			return { held, written: written.promise, commit: commit.resolve };
+		};
+		const forAMoment = (work: Promise<unknown>) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, 500))]);
+
+		it("lists a top-up whose credit is still being written when its rows are deleted", async () => {
+			const { accountId: gone } = await accountWithBot(front, "Overlapping payer");
+			await happened(gone, ...topUp("pi_old"), 900);
+			await close(gone, 1_000_500);
+			const { held, written, commit } = heldOpen();
+			const credit = held.account(gone, (sql) => grantCredits(sql, gone, 413, "topup:pi_new"));
+			await written;
+			const deletion = scopedDatabase(pool).system("test: rows", (sql) => deleteAccountRows(sql, gone));
+			await forAMoment(deletion);
+			commit();
+			await Promise.all([credit, deletion]);
+			const { rows } = await harness.database.query("SELECT credited_top_ups FROM deleted_accounts WHERE account_id = $1", [gone]);
+			expect((rows[0] as { credited_top_ups: string[] }).credited_top_ups.sort()).toEqual(["topup:pi_new", "topup:pi_old"]);
+			await happened(gone, ...topUp("pi_new"), 900);
+			expect(asked).toEqual([]);
+		}, 60_000);
+
+		it("is credited or refunded, never both, when the event comes twice while the account closes", async () => {
+			const { accountId: gone } = await accountWithBot(front, "Twice told");
+			const { held, written, commit } = heldOpen();
+			const first = happened(gone, ...topUp("pi_twice"), 900, settings, held);
+			await written;
+			const closing = scopedDatabase(pool).system("test: close", (sql) => closeAccount(sql, gone));
+			await forAMoment(closing);
+			const second = happened(gone, ...topUp("pi_twice"), 900);
+			await forAMoment(second);
+			commit();
+			await Promise.all([first, closing, second]);
+			expect(await credits(gone)).toBe(413);
+			expect(asked).toEqual([]);
+		}, 60_000);
+
+		it("gets no credit once it is closed, also when the event was read before", async () => {
+			const { accountId: gone } = await accountWithBot(front, "Closed first");
+			const database = scopedDatabase(pool);
+			const closedJustBefore: typeof database = {
+				...database,
+				system: (label, work) => database.system(label, work),
+				account: async (id, work) => {
+					await close(gone, 1_000_500);
+					return database.account(id, work);
+				},
+			};
+			await happened(gone, ...topUp("pi_after"), 900, settings, closedJustBefore);
+			expect(await credits(gone)).toBe(0);
+			expect(asked).toEqual([refund(gone, "pi_after")]);
 		}, 60_000);
 
 		it("gets back what is written down while it closes, and its customer goes", async () => {
