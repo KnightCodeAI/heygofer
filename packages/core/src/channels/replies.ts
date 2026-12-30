@@ -2,7 +2,7 @@ import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
-import type { ChannelLink, InboundMessage } from "./contract.ts";
+import type { AnsweringChat, ChannelLink, InboundMessage } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
 	telegram: "Telegram",
@@ -209,6 +209,17 @@ export async function waitingChats(sql: Sql, botId: string): Promise<ChannelLink
 	const links = new Map<string, ChannelLink>();
 	for (const { link } of rows) links.set(`${link.channel}:${link.externalChat}`, link);
 	return [...links.values()];
+}
+
+export async function answeringChats(sql: Sql, botId: string): Promise<AnsweringChat[]> {
+	const { rows } = await sql.query<{ link: ChannelLink; reply_to: string | null }>(
+		`SELECT link, reply_to FROM channel_replies r WHERE bot_id = $1 AND NOT after_card AND link ->> 'mode' <> 'listen' AND ${LINKED} ORDER BY created_at`,
+		[botId],
+	);
+	const chats = new Map<string, AnsweringChat>();
+	for (const { link, reply_to } of rows)
+		chats.set(`${link.channel}:${link.externalChat}`, { link, ...(reply_to ? { messageId: reply_to } : {}) });
+	return [...chats.values()];
 }
 
 export function waitingNotice(

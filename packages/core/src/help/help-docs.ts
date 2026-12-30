@@ -110,6 +110,9 @@ desktop apps.
   looks at it but takes no orders from it, so say what you want done with it. On
   Telegram, your own messages stay yours when you forward them, and so does one
   you forward with the sender's name hidden.
+- While a bot works on your message, Telegram, WhatsApp, Discord and Microsoft
+  Teams show it typing. It stops when the bot answers or waits for you. On
+  WhatsApp your message is marked as read at the same time.
 - In your direct chat with a bot, reply yes or no to answer the approval it is
   waiting on; /status, /stop, /pause, /resume, /usage and /memory answer at
   once. Rooms never answer cards.

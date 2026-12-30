@@ -32,6 +32,8 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		((await (await client.post(`/api/channels/apps/${app}/code`, {})).json()) as { code: string }).code;
 	const sentTo = (app: string, to: string) => apps.sent.filter((one) => one.app === app && one.to === to).map((one) => one.text);
 
+	const typing = (app: string) => apps.typing.filter((one) => one.app === app).map((one) => one.to);
+
 	it("lists the apps set up here, with where each code goes", async () => {
 		const { client } = await accountWithBot(front, "Lister");
 		const channels = (await (await client.get("/api/channels")).json()) as Channels;
@@ -51,6 +53,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await expect.poll(() => sentTo("discord", "c-dm-1"), { timeout: 20_000 }).toContain("hi from discord");
 		const reply = apps.sent.find((one) => one.text === "hi from discord")!;
 		expect(reply.body).toMatchObject({ message_reference: { message_id: "m2" }, allowed_mentions: { parse: [] } });
+		expect(typing("discord")).toContain("c-dm-1");
 
 		const roomCode = await code(client, "discord");
 		apps.discordMessage({ id: "g1", channel_id: "g-chan", guild_id: "guild", author: { id: "u-owner" }, content: `<@${DISCORD_BOT_ID}> ${roomCode}`, mentions: [{ id: DISCORD_BOT_ID }] });
@@ -140,6 +143,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await expect.poll(() => userMessages("Whats"), { timeout: 20_000 }).toContain("Can you **confirm** the booking?");
 		await expect.poll(() => sentTo("whatsapp", "15551234567"), { timeout: 20_000 }).toContain("*Sure*, done.");
 		expect(apps.sent.findLast((one) => one.app === "whatsapp")?.body).toMatchObject({ messaging_product: "whatsapp", context: { message_id: "w2" } });
+		expect(typing("whatsapp")).toContain("w2");
 	}, 60_000);
 
 	it("WhatsApp: a question's choices go out as reply buttons, and a tap answers it", async () => {
@@ -215,6 +219,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await post(activity("What's next?", "t2"));
 		await expect.poll(() => sentTo("teams", "a:personal-1"), { timeout: 20_000 }).toContain("Here is **the plan**.");
 		expect(apps.sent.findLast((one) => one.app === "teams")?.body).toMatchObject({ type: "message", textFormat: "markdown", replyToId: "t2" });
+		expect(typing("teams")).toContain("a:personal-1");
 		const links = ((await (await client.get("/api/channels")).json()) as Channels).links;
 		expect(links.find((link) => link.channel === "teams")?.externalId).toBe("user:aad-owner");
 		await post({

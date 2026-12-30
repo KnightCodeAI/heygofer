@@ -21,6 +21,7 @@ export {
 	usageText,
 } from "./commands.ts";
 export {
+	type AnsweringChat,
 	type ChannelDelivery,
 	type ChannelId,
 	type ChannelLink,
@@ -102,6 +103,7 @@ export {
 	chatsWaitingAfterCard,
 	waitAfterCard,
 	type WaitingReply,
+	answeringChats,
 	waitingChats,
 	waitingNotice,
 } from "./replies.ts";

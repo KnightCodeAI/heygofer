@@ -47,7 +47,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect(await (await made.client.post("/api/account/handle", { handle })).json()).toEqual({ result: "ok" });
 		return { ...made, handle };
 	};
-	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; say?: string; delayMs?: number })[]) =>
+	const answering = (bot: string, replies: (string | { text: string; delayMs: number } | { tool: string; args: Record<string, unknown>; say?: string; delayMs?: number })[]) =>
 		harness.models.script({ forBot: { [bot]: replies } });
 	const userMessages = async (bot: string, raw = false) => {
 		const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; user: string }[] };
@@ -350,6 +350,43 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postTelegramUpdate(front, 581, "how do I take my coffee?");
 		await expect.poll(seen, { timeout: 20_000 }).toBeGreaterThan(0);
 	}, 60_000);
+
+	it("shows typing in a Telegram chat while the bot works on its message, and not once it answered, in a room it listens in, or while a card waits", async () => {
+		const { bot, accountId } = await owner("Typist");
+		await withoutAddress(accountId);
+		for (const [chat, mode] of [["701", "direct"], ["-702", "listen"], ["-703", "mentions"]] as const) await setLink(accountId, bot.id, "telegram", chat, mode);
+		const typed = async (chat: string) => ((await (await fetch(`${telegram.url}/test/typing`)).json()) as { chat_id: string; at: number }[]).filter((one) => one.chat_id === chat).map((one) => one.at);
+		const answer = (chat: number, text: string) => expect.poll(async () => (await telegramSent(chat)).map((message) => message.text), { timeout: 30_000 }).toContain(text);
+		const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+		await answering("Typist", [{ text: "It is at nine.", delayMs: 9_000 }]);
+		await postTelegramUpdate(front, 701, "when is the standup?");
+		await answer(701, "It is at nine.");
+		const shown = await typed("701");
+		expect(shown.length).toBeGreaterThanOrEqual(2);
+		expect(shown.length).toBeLessThanOrEqual(4);
+		for (const [index, at] of shown.slice(1).entries()) expect(at - shown[index]!).toBeGreaterThan(3_500);
+		await pause(5_000);
+		expect(await typed("701")).toEqual(shown);
+
+		await answering("Typist", [{ text: "Lunch is at one.", delayMs: 3_000 }]);
+		await postTelegramUpdate(front, -702, "lunch, anyone?", undefined, { type: "group", from: 77 });
+		await answer(-702, "Lunch is at one.");
+		expect(await typed("-702")).toEqual([]);
+
+		await answering("Typist", [{ text: "Room two.", delayMs: 3_000 }]);
+		await postTelegramUpdate(front, -703, "@kc_test_bot where do we meet?", undefined, { type: "group", from: 77, entities: [{ type: "mention", offset: 0, length: 12 }] });
+		await answer(-703, "Room two.");
+		expect((await typed("-703")).length).toBeGreaterThanOrEqual(1);
+
+		await answering("Typist", [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, ""]);
+		await postTelegramUpdate(front, 701, "Mail Dana");
+		await expect.poll(async () => (await telegramSent(701)).some((message) => message.text.startsWith("Email dana@example.com")), { timeout: 20_000 }).toBe(true);
+		await expect.poll(async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value, { timeout: 20_000 }).toBe("idle");
+		const waiting = await typed("701");
+		await pause(6_000);
+		expect(await typed("701")).toEqual(waiting);
+	}, 120_000);
 
 	it("tells a Telegram chat where to answer when its run stops for an approval, then sends the answer that follows", async () => {
 		const { client, bot, accountId } = await owner("Asker");

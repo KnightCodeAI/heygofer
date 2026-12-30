@@ -86,7 +86,7 @@ export function teams(config: TeamsConfig, database: Database) {
 		return { token: body.access_token, expiresIn: body.expires_in };
 	});
 
-	const post = async (externalChat: string, body: Record<string, unknown>) => {
+	const post = async (externalChat: string, body: Record<string, unknown>, signal?: AbortSignal) => {
 		const address = await chatAddress<{ serviceUrl: string; conversationId: string }>(database, "teams", externalChat);
 		if (!address) throw new Error("Teams has not been heard from in this chat yet");
 		return fetch(
@@ -95,6 +95,7 @@ export function teams(config: TeamsConfig, database: Database) {
 				method: "POST",
 				headers: { authorization: `Bearer ${await token()}`, "content-type": "application/json" },
 				body: JSON.stringify({ type: "message", ...body }),
+				...(signal ? { signal } : {}),
 			},
 		);
 	};
@@ -139,6 +140,10 @@ export function teams(config: TeamsConfig, database: Database) {
 				};
 			}
 			return { ok: true, ...(first ? { messageId: first } : {}) };
+		},
+		typing: {
+			everyMs: 4_000,
+			show: ({ link }, signal) => post(link.externalChat, { type: "typing" }, signal),
 		},
 	};
 
