@@ -934,6 +934,11 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["issues"] });
 		const read = await turn(client, bot.id, "List the issues", "issues_list_issues", { repo: "owner/repo" });
 		expect(read.result).toContain("First issue in owner/repo");
+		const long = await turn(client, bot.id, "List every issue", "issues_list_issues", { repo: "owner/long" });
+		const [, id] = /cut at character 40000 of 45019\. To read on, call read_result with id "([^"]+)" and offset 40000/.exec(long.result) ?? [];
+		expect(id).toBeDefined();
+		const rest = await turn(client, bot.id, "And the rest", "read_result", { id, offset: 40_000 });
+		expect(rest.result).toContain("and the last issue");
 		const write = await turn(client, bot.id, "Open one", "issues_create_issue", { repo: "owner/repo", title: "T" }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "issues.create_issue" } } } });
 		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool)).toEqual(["issues.create_issue"]);

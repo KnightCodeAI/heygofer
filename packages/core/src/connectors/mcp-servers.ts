@@ -86,7 +86,6 @@ const PENDING_TTL_MS = 15 * 60_000;
 const CHECK_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 5 * 60_000;
 const TOOLS_MAX = 200;
-const RESULT_MAX = 40_000;
 const DOCUMENT_MAX = 5 * 1024 * 1024;
 const FORBIDDEN_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|cookie|accept|mcp-.*)$/i;
 
@@ -759,7 +758,7 @@ export class McpServers {
 			);
 			const structured =
 				result.structuredContent && parts.length === 0 ? [JSON.stringify(result.structuredContent)] : [];
-			const text = [...parts, ...structured].join("\n").slice(0, RESULT_MAX) || "(no content)";
+			const text = [...parts, ...structured].join("\n") || "(no content)";
 			const app = config.tools?.find((candidate) => candidate.name === tool)?.app;
 			const html = app ? await this.#panelHtml(client, app.resourceUri) : undefined;
 			return { text, isError: result.isError === true, ...(html !== undefined ? { result, panel: { html } } : {}) };
@@ -845,7 +844,7 @@ export class McpServers {
 			? answer.errors.map((error) => error?.message ?? "error").join("; ")
 			: "";
 		const text = (errors ? `Errors: ${errors}\n` : "") + (answer.data === undefined ? "" : JSON.stringify(answer.data));
-		return { text: text.slice(0, RESULT_MAX) || "(no content)", isError: errors !== "" && answer.data == null };
+		return { text: text || "(no content)", isError: errors !== "" && answer.data == null };
 	}
 
 	async #callOpenApi(
@@ -871,7 +870,7 @@ export class McpServers {
 			},
 			{ ...this.policy(), sameOrigin: true },
 		);
-		const text = (await response.text()).slice(0, RESULT_MAX) || "(no content)";
+		const text = (await response.text()) || "(no content)";
 		return { text: response.ok ? text : `HTTP ${response.status}: ${text}`, isError: !response.ok };
 	}
 
