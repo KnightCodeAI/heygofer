@@ -9,7 +9,7 @@ import {
 } from "../src/bots/index.ts";
 import { currentTimeText } from "../src/bots/index.ts";
 import { REPEAT_LIMIT, RepeatGuard } from "../src/agent/index.ts";
-import { isQuiet } from "../src/threads/index.ts";
+import { endsQuiet, isQuiet } from "../src/threads/index.ts";
 import {
 	clip,
 	decodeBody,
@@ -101,13 +101,45 @@ it("lets a call repeat while its result keeps changing (waiting for a page to lo
 });
 
 it("reads PASS as the bot staying quiet, and nothing else", () => {
-	expect(["PASS", " PASS.\n", "pass", "PASS on that one", "I will pass"].map(isQuiet)).toEqual([
-		true,
-		true,
-		false,
-		false,
-		false,
-	]);
+	for (const quiet of ["PASS", " PASS.\n", "**PASS**", "`PASS`", '"PASS."'])
+		expect([quiet, isQuiet(quiet)]).toEqual([quiet, true]);
+	for (const said of ["pass", "PASS on that one", "I will pass", "Not for me. PASS", "BYPASS", ""])
+		expect([said, isQuiet(said)]).toEqual([said, false]);
+});
+
+it("reads one plain sentence that ends in PASS as staying quiet, and never a heading, a list or a code block", () => {
+	for (const quiet of [
+		"PASS",
+		"They are only chatting. PASS",
+		"Nothing for me here.\n\n**PASS**",
+		"(Dana has it.) PASS.",
+		"私宛てではありません。PASS",
+		"یہ میرے لیے نہیں ہے۔ PASS",
+	])
+		expect([quiet, endsQuiet(quiet)]).toEqual([quiet, true]);
+	for (const said of [
+		"Checkout: PASS",
+		"Login test:\nPASS",
+		"Smoke test (staging) PASS",
+		"Login (Chrome) PASS\nCheckout (Firefox) PASS",
+		"**Verdict**\n\nPASS",
+		"Ran all three.\nLogin works.\nPASS",
+		"Here it is.\n```\nlint ok.\nPASS\n```",
+		"Ran the tests.\n```\nPASS\n```",
+		"```\nPASS\n```",
+		"### Status: green.\nPASS",
+		"- All 3 suites green.\nPASS",
+		"**All 12 tests passed.**\n\nPASS",
+		`${"Every suite ran. ".repeat(20)}PASS`,
+		"You need a boarding PASS",
+		"I will not BYPASS",
+		"PASS on it",
+		"",
+	])
+		expect([said, endsQuiet(said)]).toEqual([said, false]);
+	const started = performance.now();
+	endsQuiet(`Start.${"\n".repeat(200_000)}Nothing for me. PASS`);
+	expect(performance.now() - started).toBeLessThan(200);
 });
 
 it("searches with Exa, keyless unless a key is set, and reads its answer whether JSON or server-sent events", async () => {
