@@ -31,6 +31,31 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["Login\\npassword: hunter2xyz", "Login\\npassword: [redacted]"],
 		["\\tapi_key=abcdef123456", "\\tapi_key=[redacted]"],
 		[
+			String.raw`{"c":"a\npassword: one\nsecret: two three"}`,
+			String.raw`{"c":"a\npassword: [redacted]\nsecret: [redacted] three"}`,
+		],
+		[String.raw`{"a":"x\npassword: hunter2","b":1}`, String.raw`{"a":"x\npassword: [redacted]","b":1}`],
+		[String.raw`["\npassword=abc","token: xyz"]`, String.raw`["\npassword=[redacted]","token: [redacted]"]`],
+		[String.raw`{"a":"password: hun\"ter\\n2\u0026z next"}`, `{"a":"password: [redacted] next"}`],
+		[String.raw`{"cmd":"password=\"hun ter\" -u"}`, `{"cmd":"password=[redacted] -u"}`],
+		['password=a"b\\cd e', "password=[redacted] e"],
+		["C:\\Npassword=abc", "C:\\Npassword=abc"],
+		[String.raw`"x?key=abc\npassword: one two"`, String.raw`"x?key=[redacted]\npassword: [redacted] two"`],
+		["\x1b[31mhttps://me:hunter2@proxy.test", "\x1b[31mhttps://me:[redacted]@proxy.test"],
+		["\\u001b[0mpostgres://u:pw@db/x", "\\u001b[0mpostgres://u:[redacted]@db/x"],
+		['{"password":"hunter2xyz"}', '{"password":"[redacted]"}'],
+		[String.raw`{"Password": "hun\"ter 2", "user":"me"}`, '{"Password": "[redacted]", "user":"me"}'],
+		[
+			String.raw`{"body":"{\"api_key\":\"ab\\\"c d\",\"x\":1}"}`,
+			String.raw`{"body":"{\"api_key\":\"[redacted]\",\"x\":1}"}`,
+		],
+		["{'token': 'a b', 'n': 1}", "{'token': '[redacted]', 'n': 1}"],
+		['{"password":12345,"n":1}', '{"password":"[redacted]","n":1}'],
+		[
+			'{"token":null,"secret":true,"password":"","tokens":"5"}',
+			'{"token":null,"secret":true,"password":"","tokens":"5"}',
+		],
+		[
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255mAKIAABCDEFGHIJKLMNOP",
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255m[redacted]",
 		],
@@ -67,8 +92,10 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["AKIAABCDEFGHIJKLMNOPsk-ant-abcdefghijklmnopqrstu", "[redacted][redacted]"],
 		["4242424242424242.4242424242424242", "[redacted].[redacted]"],
 		["4242 4242 4242 4242Dec 2027", "4242 4242 4242 4242Dec 2027"],
-	] as const)
+	] as const) {
 		expect(redactSecrets(written)).toBe(kept);
+		expect(redactSecrets(kept)).toBe(kept);
+	}
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
 		"Authorization: [redacted] [redacted]",
 	);
@@ -92,7 +119,18 @@ it("keeps the lines between the two ends of a private key too far apart to be on
 });
 
 it("cuts secrets from 250,000 characters made to be slow in under ten seconds", () => {
-	for (const unit of ["a-", "eyJ-", "-----BEGIN PRIVATE KEY-----", "4242 ", "4242-", "1.", "12345678 "]) {
+	for (const unit of [
+		"a-",
+		"eyJ-",
+		"-----BEGIN PRIVATE KEY-----",
+		"4242 ",
+		"4242-",
+		"1.",
+		"12345678 ",
+		"password:",
+		'"password":"',
+		"password=\\",
+	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
 			const start = performance.now();

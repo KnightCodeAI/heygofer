@@ -135,9 +135,18 @@ second, two unrelated lines left close together could look like its two ends.
 
 In a text that is JSON, a line break is the two characters `\n`, so its `n` stood right before a secret at the start of
 a line and hid it. The same goes for `\u53f7` and other escapes, and for the last character of a terminal's `ESC [`
-sequences, such as the `m` that ends a colour. A token, a card or a word like `password:` may now start right after any
-of them. Not known are other notations, such as `\033[31m` written out, and a terminal's escapes without the `[`: `ESC`
-and a digit, or the one-byte U+009B.
+sequences, such as the `m` that ends a colour. A token, a card, a link with a login or a word like `password:` may now
+start right after any of them. Not known are other notations, such as `\033[31m` written out, and a terminal's escapes
+without the `[`, such as `ESC 7`, `ESC M` or `ESC ( B`, and the one-byte U+009B.
+
+For the same reason a value ran on to the next space, over the end of its line, and could take the next label with it:
+in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, and at a
+quote that closes a JSON text. Otherwise it still runs to the next space, so a backslash in a password does not end it.
+In plain text, a password that itself holds a quote and then a comma or a closing bracket keeps what follows.
+
+A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
+quoting. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are, and so
+does a key that only contains a label, such as `my_password`.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -254,9 +263,10 @@ encoded by a reference encoder, decode to the same bytes. The codes match RFC 62
 The order is fixed patterns, query values, URL passwords, card numbers (Luhn), then labelled values. Each replaces a
 match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
 which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them,
-every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token must start on a word boundary or
-right after an escape, and a card after an escape or anything but a letter or digit; text may follow both directly. C10
-names what is kept.
+every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token, a label or a link with a login must
+start on a word boundary or right after an escape, and a card after an escape or anything but a letter or digit; text
+may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with a secret in it, such as
+the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and `{"password": "<yours>"}`.
 
 ### P14. Expired or malformed signed tokens are refused
 

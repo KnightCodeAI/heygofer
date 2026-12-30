@@ -14,13 +14,25 @@ const TOKENS = [
 	/Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/,
 ].map(({ source }) => new RegExp(`(?:\\b|${ESCAPED_BREAK})${source}`, "g"));
 
-const LABELS = /(password|passwd|passcode|pwd|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)/;
-const LABELLED = new RegExp(`(?:\\b|${ESCAPED_BREAK})${LABELS.source}(\\s*[:=]\\s*)("[^"]*"|'[^']*'|\\S+)`, "gi");
+const LABEL =
+	/(password|passwd|passcode|pwd|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)/.source.replace(
+		/[a-z]/g,
+		(letter) => `[${letter}${letter.toUpperCase()}]`,
+	);
+const VALUE_END = `(?<!\\\\)"\\s*(?:[,:\\]}]|$)|(?:\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|["'])${LABEL}\\\\*["']?\\s*[:=]`;
+const LABELLED = new RegExp(
+	`(?:\\b|${ESCAPED_BREAK})${LABEL}(\\s*[:=]\\s*)("[^"]*"|\\\\"[^"]*"|'[^']*'|(?:(?!${VALUE_END})\\S)+)`,
+	"g",
+);
+const LABELLED_KEY = new RegExp(
+	`(?:\\b|${ESCAPED_BREAK})${LABEL}(\\\\*["'])(\\s*:\\s*)(?:\\2(?!\\2)[\\s\\S]*?(?<!\\\\)(?:\\2|$)|\\d[^\\s,}\\]]*)`,
+	"g",
+);
 
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
 const QUERY =
-	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>]+/gi;
-const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
+	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>\\]+/gi;
+const URL_LOGIN = new RegExp(`(?:\\b|${ESCAPED_BREAK})([a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^\\s:/@"']+:)[^\\s@/"']+@`, "g");
 const GAP = "[ \\t\\u00a0\\u2007\\u2009\\u202f\\u3000\\u2010-\\u2014\\u2212\\uff0d.-]";
 const CARD = new RegExp(
 	[
@@ -79,7 +91,13 @@ export function redactSecrets(text: string): string {
 		);
 	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
 	const out = once === text ? once : pass(once);
-	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
+	return out
+		.replace(
+			LABELLED_KEY,
+			(_match, label: string, quote: string, separator: string) =>
+				`${label}${quote}${separator}${quote}${REDACTED}${quote}`,
+		)
+		.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
 }
 
 export function redactedStart(text: string, max: number, read = max + 2 * SECRET_MAX): string {
