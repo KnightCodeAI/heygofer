@@ -691,6 +691,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const post = (fields: Record<string, string>) => ({ kind: "slack" as const, routeKey: "THOLD", title: "Slack message", text: "", fields: { type: "message", channel: "C1", ...fields } });
 		const bots = ["Sentry", "CI"].map((name) => dispatchEvent(routines, post({ fromBot: "1", author: `the bot ${name}`, text: `${name} is red` })));
 		expect(await Promise.all(bots)).toMatchObject([{ fired: 1 }, { fired: 1 }]);
+		const build = { fromBot: "1", author: "the bot Builds", files: "build-41.log", delivery: "C1:0.9" };
+		for (const type of ["message", "mention"]) await dispatchEvent(routines, post({ ...build, type }));
 		const { database } = routines;
 		const [crossed, letGo] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
 		let asked = 0;
@@ -710,6 +712,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const { rows } = await harness.database.query<{ content: string }>("SELECT input::json->>'content' AS content FROM bot_inputs WHERE bot_id = $1", [bot.id]);
 		const said = [...rows.map((row) => row.content), ...(await harness.database.query<{ frame: string }>("SELECT frame::text AS frame FROM bot_frames WHERE bot_id = $1", [bot.id])).rows.map((row) => row.frame)].join("\n");
 		for (const name of ["Sentry", "CI"]) expect(said).toContain(`the bot ${name}: ${name} is red`);
+		expect(said.split("the bot Builds: (files: build-41.log)")).toHaveLength(2);
 	}, 60_000);
 
 	it("puts a notice from an event in the chat of a bot nobody has open, once", async () => {
