@@ -332,6 +332,14 @@ export type SearchHit = Static<typeof SearchHitSchema>;
 export const isReminder = (triggers: readonly Trigger[]): boolean =>
 	triggers.length > 0 && triggers.every((t) => t.kind === "schedule" && !t.cron && t.at !== undefined);
 
+export const hasReminded = ({
+	triggers,
+	lastRunAt = 0,
+}: {
+	triggers: readonly Trigger[];
+	lastRunAt?: number;
+}): boolean => isReminder(triggers) && triggers.every((t) => t.kind === "schedule" && t.at! <= lastRunAt);
+
 /** The GitHub events a routine can listen for: the API's event names, with the label the editor shows. */
 export const GITHUB_EVENTS: readonly (readonly [string, string])[] = [
 	["pr.opened", "PR opened"],

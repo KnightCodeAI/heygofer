@@ -1,5 +1,5 @@
 import {
-	isReminder,
+	hasReminded,
 	asStored,
 	type Routine,
 	type RoutineChain,
@@ -60,7 +60,7 @@ function describe(routine: Routine, all: readonly ChainRoutine[] = []): string {
 		? `ended: ${routine.ended}`
 		: routine.active
 			? "on"
-			: isReminder(routine.triggers) && routine.lastRunAt
+			: hasReminded(routine)
 				? "done"
 				: "paused";
 	const ends = routine.endsAt ? `; ends ${new Date(routine.endsAt).toISOString()}` : "";

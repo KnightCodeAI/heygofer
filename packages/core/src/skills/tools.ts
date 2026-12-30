@@ -1,4 +1,4 @@
-import { asStored, isReminder, type Skill } from "@heygofer/protocol";
+import { asStored, hasReminded, type Skill } from "@heygofer/protocol";
 import type { ExecutionEnv } from "@knightcode/durable/env";
 import type { Database } from "@heygofer/ports";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
@@ -237,7 +237,7 @@ export function skillTools(context: AbilitiesContext): {
 						...(routines.length
 							? routines.map(
 									(routine) =>
-										`- ${routine.name} (${routine.active ? "on" : isReminder(routine.triggers) && routine.lastRunAt ? "done" : "off"}; ${routine.triggers.map((trigger) => (trigger.kind === "schedule" ? (trigger.cron ? `schedule ${trigger.cron} ${trigger.timeZone}` : "once") : trigger.kind)).join(", ") || "no trigger"}${routine.nextRunAt ? `; next ${when(routine.nextRunAt)}` : ""})`,
+										`- ${routine.name} (${routine.active ? "on" : hasReminded(routine) ? "done" : "off"}; ${routine.triggers.map((trigger) => (trigger.kind === "schedule" ? (trigger.cron ? `schedule ${trigger.cron} ${trigger.timeZone}` : "once") : trigger.kind)).join(", ") || "no trigger"}${routine.nextRunAt ? `; next ${when(routine.nextRunAt)}` : ""})`,
 								)
 							: ["- none"]),
 						`Apps you may use (${apps.length}):`,
