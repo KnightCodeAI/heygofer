@@ -134,8 +134,10 @@ row, the last can stay until the text is redacted again. A private key is looked
 second, two unrelated lines left close together could look like its two ends.
 
 In a text that is JSON, a line break is the two characters `\n`, so its `n` stood right before a secret at the start of
-a line and hid it. The same goes for `\u53f7` and other escapes, and for the `m` that ends a terminal colour. A token or
-a card may now start right after any of them. Escapes in other notations, such as `\033[31m` written out, are not known.
+a line and hid it. The same goes for `\u53f7` and other escapes, and for the last letter of a terminal's `ESC [`
+sequences, such as the `m` that ends a colour. A token or a card may now start right after any of them. Two are not
+known: other notations, such as `\033[31m` written out, and a terminal's shorter escapes without the `[`, such as `ESC
+7`.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -250,10 +252,11 @@ encoded by a reference encoder, decode to the same bytes. The codes match RFC 62
 ### P13. Redaction removes every known shape
 
 The order is fixed patterns, query values, URL passwords, card numbers (Luhn), then labelled values. Each replaces a
-match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password
-forms, which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between
-them, every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token must start on a word boundary
-and a card after anything but a letter or digit; text may follow both directly. C10 names what is kept.
+match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
+which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them,
+every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token must start on a word boundary or
+right after an escape, and a card after an escape or anything but a letter or digit; text may follow both directly. C10
+names what is kept.
 
 ### P14. Expired or malformed signed tokens are refused
 

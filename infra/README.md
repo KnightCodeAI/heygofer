@@ -285,9 +285,10 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
    - The first start of `api` or `worker` moved some keys: the settings are right. If your copies give the names the
      other way round, change their labels and nothing else.
    - No start you can read moved any: the log cannot tell which key is which. `ENCRYPTION_KEY` may still be the key from
-     before, an earlier start may have moved the keys, or there are no accounts yet. Do not swap the two settings. Make
-     another new key and do steps 2 to 4 again, with `PREVIOUS_ENCRYPTION_KEY` set to the value `ENCRYPTION_KEY` has in
-     the settings, not to one of your copies. Keep a copy of every key.
+     before, an earlier start may have moved the keys, or no account has a key yet. Do not swap the two settings. Make
+     another new key and do steps 2 to 4 once more, with `PREVIOUS_ENCRYPTION_KEY` set to the value `ENCRYPTION_KEY` has
+     in the settings, not to one of your copies. Then go on to step 6, even if again no start you can read moved any.
+     Keep a copy of every key.
    - A copy gives neither name: it is not the key in the settings. Keep the value from the settings as your copy before
      you change anything.
    - There is no such line and no error: the settings did not reach the service.
@@ -295,8 +296,9 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
    Later starts say "moved 0", once no old process is left.
 6. When no process with the old settings is left, restart both until both say "moved 0". On Kubernetes, on Railway and
    in a panel an old one may run on for a minute. If no line says that accounts open with neither key, remove
-   `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. Keep your copy of the
-   old key as long as you keep backups made with it.
+   `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. If a line does say so,
+   set `PREVIOUS_ENCRYPTION_KEY` to the key you kept from before the first change and start both as in step 4. Keep your
+   copy of the old key as long as you keep backups made with it.
 
 A service that finds the wrong keys does not start, says why, and changes nothing. While an old process runs beside the
 new ones it cannot read what they moved, and an account it makes still gets the old key; the restart in step 6 moves it.
