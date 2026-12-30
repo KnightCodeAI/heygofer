@@ -72,7 +72,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 				return { output: [] };
 			},
 		} as unknown as ToolRegistration);
-		await tool.execute({}, { conversationId } as never, undefined as never);
+		await tool.execute({}, { conversationId } as never, {} as never);
 		return found;
 	};
 	const beside = (record: object) =>
