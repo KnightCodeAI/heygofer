@@ -25,11 +25,12 @@ matched any word of two letters or more, whole words only.
   "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
   taken for a form of another: "WA" must not find "was", nor "wills" find "will". A name and the same name with an s
   find each other ("Pari" and "Paris"): nothing tells them from a plural.
-- Postgres keeps the number after a hyphen as a negative one ("LH-441" holds "-441"), so a number right after a
-  hyphen is looked for both ways. Any other number is not: "gate 14", "10.0.0.14" and "$12.14" must not find every
-  date on the 14th. Nor is one in text with @, a dot or a slash, such as a file name, a host or an address, since
-  Postgres keeps those whole. An emoji's invisible second character is dropped, or an address written right after one
-  is not found. After a letter or a digit it stays, as Postgres keeps it there.
+- An emoji's invisible second character is dropped, or an address written right after one is not found. After a letter
+  or a digit it stays, as Postgres keeps it there.
+- A number after a hyphen is not looked for with its sign. Postgres often keeps it as a negative number ("LH-441" holds
+  "-441"), and we tried to look for both. But each such number also finds every date and id that ends the same way, and
+  whether Postgres split the text is not known from the question: "db-02" in "db-02.prod.acme.example" is one word with
+  the rest, so "Is db-02 down?" ranked a date in February level with it.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain

@@ -596,14 +596,6 @@ ${TEXTING_NOTE}`,
 				text: `Both cities want a permit. ${"The rest is about the van and its papers. ".repeat(30)}`,
 				at: 9_000,
 			},
-			{ role: "user", text: "Flight LH-441 leaves at nine.", at: 10_000 },
-			{ role: "user", text: "LH and 441 are both codes.", at: 11_000 },
-			{ role: "user", text: "Gate 14 opens at six.", at: 12_000 },
-			{ role: "user", text: "The gate opens again on 2026-03-14.", at: 13_000 },
-			{ role: "user", text: "Paid the $12.99 invoice.", at: 14_000 },
-			{ role: "user", text: "The invoice from 2026-12-05 is due.", at: 15_000 },
-			{ role: "user", text: "db-02.prod.acme.example went down again.", at: 16_000 },
-			{ role: "user", text: "The server went down on 2026-02-10.", at: 17_000 },
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
@@ -615,21 +607,6 @@ ${TEXTING_NOTE}`,
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
 				expect.objectContaining({ excerpt: text }),
 			]);
-		const codes = (await callTool("namesake", "search_history", { query: "LH-441" })) as { hits: Hit[] };
-		expect(codes.hits.map((hit) => hit.excerpt)).toEqual([
-			"Flight LH-441 leaves at nine.",
-			"LH and 441 are both codes.",
-		]);
-		const gate = (await callTool("namesake", "search_history", { query: "Gate 14 opens" })) as { hits: Hit[] };
-		expect(gate.hits[0]!.excerpt).toBe("Gate 14 opens at six.");
-		for (const [query, text] of [
-			["$12.99 invoice", "Paid the $12.99 invoice."],
-			["LH-441 441", "Flight LH-441 leaves at nine."],
-			["Is db-02.prod.acme.example down?", "db-02.prod.acme.example went down again."],
-		] as const)
-			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]!.excerpt).toBe(
-				text,
-			);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");

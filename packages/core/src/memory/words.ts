@@ -21,7 +21,6 @@ export interface SearchTerm {
 	within: boolean;
 	forms: string[];
 	part?: boolean;
-	signed?: boolean;
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
@@ -38,8 +37,6 @@ function endingsOf(word: string): string[] {
 	return word.length > 3 && /[^s]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
 }
 
-const KEPT_WHOLE = /[@./]/;
-
 function formsOf(word: string): string[] {
 	return STOP_WORDS.has(word) ? [word] : endingsOf(word).filter((form) => form === word || !STOP_WORDS.has(form));
 }
@@ -48,14 +45,13 @@ export function searchTerms(query: string): SearchTerm[] {
 	const text = normal(query.slice(0, SEARCH_TEXT_MAX));
 	const terms: SearchTerm[] = [];
 	const held = new Map<string, SearchTerm>();
-	const add = (word: string, within: boolean, forms: string[], part = false, signed = false) => {
+	const add = (word: string, within: boolean, forms: string[], part = false) => {
 		const common = STOP_WORDS.has(word);
 		const same = common ? held.get(` ${word}`) : forms.map((form) => held.get(form)).find((term) => term);
-		const term = same ?? { word, within, forms, part, signed };
+		const term = same ?? { word, within, forms, part };
 		if (!same) terms.push(term);
 		term.forms = [...new Set([...term.forms, ...forms])];
 		term.part &&= part;
-		term.signed ||= signed;
 		for (const form of common ? [` ${word}`] : forms) if (!held.has(form)) held.set(form, term);
 	};
 	const joined = [...text.matchAll(JOINED)].map(({ 0: word, index }) => ({
@@ -66,9 +62,8 @@ export function searchTerms(query: string): SearchTerm[] {
 	for (const { word } of joined) add(word, true, [word]);
 	for (const { 0: run, index } of text.matchAll(RUNS)) {
 		if (!WITHOUT_SPACES.test(run)) {
-			const whole = joined.find(({ from, to }) => index >= from && index < to);
-			const signed = whole !== undefined && text[index - 1] === "-" && !KEPT_WHOLE.test(whole.word);
-			if ([...run].length > 1) add(run, false, formsOf(run), whole !== undefined, signed);
+			const part = joined.some(({ from, to }) => index >= from && index < to);
+			if ([...run].length > 1) add(run, false, formsOf(run), part);
 			continue;
 		}
 		for (const { segment, isWordLike } of segmenter.segment(run))
@@ -123,14 +118,13 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 	};
 }
 
-export function spellings({ forms, signed }: SearchTerm): string[] {
+export function spellings({ forms }: SearchTerm): string[] {
 	const base = forms.reduce((a, b) => (b.length < a.length ? b : a));
 	const plural = /[^aeiou]y$/.test(base)
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
 	const single = !STOP_WORDS.has(base) && !/..[^s]s$/.test(base);
-	const known = single && formsOf(plural).includes(base) ? [...new Set([...forms, plural])] : forms;
-	return known.flatMap((form) => (signed && /^\p{N}+$/u.test(form) ? [form, `-${form}`] : [form]));
+	return single && formsOf(plural).includes(base) ? [...new Set([...forms, plural])] : forms;
 }
 
 export const tsqueryOf = (term: SearchTerm): string =>
