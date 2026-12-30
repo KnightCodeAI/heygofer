@@ -6,7 +6,6 @@ export { IMPORT_PROMPT, importNotes } from "./import.ts";
 export { INDEX_MAX_LINES, memoryText, SHARED_MAX_NOTES, sharedText } from "./index-file.ts";
 export { recallNotes } from "./memory.ts";
 export {
-	anyWord,
 	lastDayEverywhere,
 	LET_GO_KEPT_MS,
 	type LetGoReason,

@@ -3,6 +3,7 @@ import type { Sql } from "@heygofer/ports";
 import { SettingsStore } from "../bots/settings.ts";
 import { Inbox } from "../inbox/inbox.ts";
 import { redactSecrets } from "./redact.ts";
+import { askedTerms, matchingNotes } from "./words.ts";
 
 export type LetGoReason = NoteLetGo["reason"];
 
@@ -97,11 +98,6 @@ export function siteOf(value: string): string | undefined {
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
-export function anyWord(query: string): string | undefined {
-	const words = query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-	return words.length > 0 ? [...new Set(words)].join(" | ") : undefined;
-}
 
 const pendingNoteEntry = (botId: string, name: string) => `note:${botId}:${name}`;
 
@@ -214,15 +210,15 @@ export class NotesStore {
 	}
 
 	async past(query: string | undefined, limit: number, now = Date.now()): Promise<StoredNote[]> {
-		const words = query ? anyWord(query) : undefined;
 		const { rows } = await this.#sql.query<Row>(
 			`SELECT ${COLUMNS} FROM notes WHERE bot_id = $1 AND NOT pending
 			 AND (archived_reason IN ('ended', 'contradicted') OR (archived_at IS NULL AND ends_on < $2))
-			 ${words ? "AND search @@ to_tsquery('simple', $4)" : ""}
-			 ORDER BY COALESCE(archived_at, updated_at) DESC LIMIT $3`,
-			[this.#botId, lastDayEverywhere(now), limit, ...(words ? [words] : [])],
+			 ORDER BY COALESCE(archived_at, updated_at) DESC`,
+			[this.#botId, lastDayEverywhere(now)],
 		);
-		return rows.map(toNote);
+		const notes = rows.map(toNote);
+		const found = query === undefined ? notes : matchingNotes(notes, askedTerms(query)).map((match) => match.note);
+		return found.slice(0, limit);
 	}
 
 	async letGoEnded(now = Date.now()): Promise<string[]> {
@@ -273,16 +269,6 @@ export class NotesStore {
 		return (await this.active())
 			.map((note) => `- ${note.name}: ${note.description}${note.endsOn ? ` (until ${note.endsOn})` : ""}`)
 			.join("\n");
-	}
-
-	async keywordMatches(query: string, limit: number): Promise<{ name: string; rank: number }[]> {
-		const words = anyWord(query);
-		if (!words) return [];
-		const { rows } = await this.#sql.query<{ name: string; rank: number }>(
-			`SELECT name, ts_rank(search, to_tsquery('simple', $2)) AS rank FROM notes WHERE bot_id = $1 AND ${VISIBLE.replace("$today", "$4")} AND search @@ to_tsquery('simple', $2) ORDER BY rank DESC LIMIT $3`,
-			[this.#botId, words, limit, lastDayEverywhere()],
-		);
-		return rows.map((row) => ({ name: row.name, rank: Number(row.rank) }));
 	}
 
 	async vector(name: string, version: number, model: string): Promise<number[] | undefined> {

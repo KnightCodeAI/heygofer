@@ -6,7 +6,7 @@ import type { Database } from "@heygofer/ports";
 import { withoutRoomNotes } from "../threads/live-view.ts";
 import { fenceSafe } from "../web/outside-fence.ts";
 import { ROUTINE_RUN_ENTRY } from "../threads/routine-runs.ts";
-import { anyWord } from "./notes.ts";
+import { askedTerms, tsqueryOf } from "./words.ts";
 import { redactSecrets } from "./redact.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -124,17 +124,37 @@ export class HistoryIndex {
 		cursor?: string;
 	}): Promise<{ hits: HistoryHit[]; next?: string }> {
 		await this.sync();
-		const words = args.query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-		const query = anyWord(args.query);
-		if (!query) return { hits: [] };
+		const terms = askedTerms(args.query);
+		if (terms.length === 0) return { hits: [] };
 		const offset = Math.max(0, Number(args.cursor ?? 0) || 0);
 		const { rows } = await this.#database.account(this.#accountId, (sql) =>
 			sql.query<{ entry: string; role: "user" | "assistant"; at: string; text: string }>(
-				`SELECT entry, role, at, text FROM history_search WHERE bot_id = $1 AND search @@ to_tsquery('simple', $2) AND at >= $3 AND at <= $4
-				 ORDER BY entry DESC LIMIT $5 OFFSET $6`,
-				[this.#botId, query, args.from ?? 0, args.to ?? Number.MAX_SAFE_INTEGER, SEARCH_LIMIT + 1, offset],
+				`WITH messages AS NOT MATERIALIZED (SELECT * FROM history_search WHERE bot_id = $1),
+				 found AS (
+				   SELECT entry, term FROM jsonb_array_elements_text($2::jsonb) term
+				     JOIN messages ON search @@ to_tsquery('simple', term)
+				   UNION ALL
+				   SELECT entry, term FROM jsonb_array_elements_text($3::jsonb) term
+				     JOIN messages ON position(term IN lower(text)) > 0
+				 ),
+				 weights AS (
+				   SELECT term, ln(1 + (SELECT count(*) FROM messages)::numeric / count(*)) AS weight FROM found GROUP BY term
+				 ),
+				 scores AS (SELECT entry, sum(weight) AS score FROM found JOIN weights USING (term) GROUP BY entry)
+				 SELECT entry, role, at, text FROM messages JOIN scores USING (entry) WHERE at >= $4 AND at <= $5
+				 ORDER BY score DESC, entry DESC LIMIT $6 OFFSET $7`,
+				[
+					this.#botId,
+					JSON.stringify(terms.filter((term) => !term.within).map(tsqueryOf)),
+					JSON.stringify(terms.filter((term) => term.within).map((term) => term.word)),
+					args.from ?? 0,
+					args.to ?? Number.MAX_SAFE_INTEGER,
+					SEARCH_LIMIT + 1,
+					offset,
+				],
 			),
 		);
+		const words = terms.map((term) => term.prefix ?? term.word);
 		const hits = rows.slice(0, SEARCH_LIMIT).map((row) => ({
 			ref: `${this.#botId}:${row.entry}`,
 			role: row.role,
@@ -195,7 +215,7 @@ export function historyTools(history: HistoryIndex) {
 		defineTool({
 			name: "search_history",
 			description:
-				"Search older messages by keyword; newest first (later corrections first). Check before claiming to remember.",
+				"Search older messages by keyword; best match first, and the newest of equal ones. A later message can correct an earlier one. Check before claiming to remember.",
 			parameters: obj({
 				query: str(),
 				from: opt(num({ description: "Earliest time, epoch milliseconds" })),

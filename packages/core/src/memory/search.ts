@@ -1,4 +1,5 @@
 import type { NotesStore, StoredNote } from "./notes.ts";
+import { mainPoint, matchingNotes, searchTerms, telling } from "./words.ts";
 
 export interface Embedder {
 	model: string;
@@ -53,29 +54,41 @@ async function vectorsFor(store: NotesStore, notes: StoredNote[], embedder: Embe
 
 export async function searchNotes(
 	store: NotesStore,
-	query: string,
+	message: string,
 	options: { limit: number; embedder?: Embedder; now?: number },
 ): Promise<NoteHit[]> {
-	const now = options.now ?? Date.now();
-	const notes = new Map((await store.active()).map((note) => [note.name, note]));
-	const scores = new Map<string, number>();
-	const keyword = await store.keywordMatches(query, Math.max(options.limit * 4, 20));
-	const best = keyword[0]?.rank;
-	for (const { name, rank } of keyword) scores.set(name, best ? rank / best : 1);
-	if (options.embedder && notes.size > 0) {
+	const notes = await store.active();
+	if (notes.length === 0) return [];
+	const point = mainPoint(message);
+	const queries = point === undefined ? [message] : [point, message];
+	const similar = queries.map(() => new Map<string, number>());
+	if (options.embedder) {
 		try {
-			const vectors = await vectorsFor(store, [...notes.values()], options.embedder);
-			const [queryVector] = await options.embedder.embed([query]);
-			if (queryVector)
+			const vectors = await vectorsFor(store, notes, options.embedder);
+			for (const [index, wanted] of (await options.embedder.embed(queries)).entries())
 				for (const [name, vector] of vectors) {
-					const similarity = cosine(queryVector, vector);
-					if (similarity >= MIN_SIMILARITY) scores.set(name, (scores.get(name) ?? 0) + similarity);
+					const similarity = cosine(wanted, vector);
+					if (similarity >= MIN_SIMILARITY) similar[index]?.set(name, similarity);
 				}
 		} catch {}
 	}
+	const now = options.now ?? Date.now();
+	const ranked = queries.map((query, index) => ranking(notes, query, similar[index]!, now));
+	const hits = new Map<string, NoteHit>();
+	for (let place = 0; place < notes.length; place++)
+		for (const hit of ranked.flatMap((list) => list[place] ?? [])) if (!hits.has(hit.name)) hits.set(hit.name, hit);
+	return [...hits.values()].slice(0, options.limit);
+}
+
+function ranking(notes: StoredNote[], query: string, similar: Map<string, number>, now: number): NoteHit[] {
+	const scores = new Map(similar);
+	const matches = matchingNotes(notes, telling(searchTerms(query)));
+	for (const { note, score } of matches)
+		scores.set(note.name, (scores.get(note.name) ?? 0) + score / matches[0]!.score);
+	const named = new Map(notes.map((note) => [note.name, note]));
 	return [...scores]
 		.map(([name, score]) => {
-			const note = notes.get(name)!;
+			const note = named.get(name)!;
 			return {
 				name,
 				description: note.description,
@@ -84,9 +97,7 @@ export async function searchNotes(
 				score: score * recency(note, now),
 			};
 		})
-		.filter((hit) => notes.has(hit.name))
-		.sort((a, b) => b.score - a.score)
-		.slice(0, options.limit);
+		.sort((a, b) => b.score - a.score);
 }
 
 export function openAiCompatibleEmbedder(input: { baseUrl: string; apiKey: string; modelId: string }): Embedder {
