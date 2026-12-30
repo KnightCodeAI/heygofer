@@ -15,9 +15,11 @@ export interface WebSocketLike {
 	readonly readyState: number;
 	send(data: string): void;
 	close(code?: number, reason?: string): void;
-	addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+	addEventListener(type: "open" | "error", listener: () => void): void;
+	addEventListener(type: "close", listener: (event: { code?: number }) => void): void;
 	addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-	removeEventListener(type: "open" | "close" | "error", listener: () => void): void;
+	removeEventListener(type: "open" | "error", listener: () => void): void;
+	removeEventListener(type: "close", listener: (event: { code?: number }) => void): void;
 	removeEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
 }
 

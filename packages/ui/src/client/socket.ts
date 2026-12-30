@@ -23,6 +23,10 @@ type Watch = {
 const OPEN = 1;
 const RECONNECT_MS = [250, 500, 1_000, 2_000, 5_000];
 export const ACK_MS = 10_000;
+const SIGN_IN_ENDED = 4401;
+
+type Once = "stop" | "retry";
+const isOnce = (type: string): type is Once => type === "stop" || type === "retry";
 
 type Acked = Extract<ClientFrame, { type: "submit" | "answer" }>;
 const isAcked = (frame: ClientFrame): frame is Acked => frame.type === "submit" || frame.type === "answer";
@@ -48,7 +52,9 @@ export class ThreadSocket {
 	private attempts = 0;
 	private closed = false;
 	private ended = false;
-	private lostStop = false;
+	private readonly lost = new Set<Once>();
+	private lostUnsaid = false;
+	private sentOnce: { type: Once; at: number }[] = [];
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly watches = new Map<string, Watch>();
 	private readonly eventListeners = new Set<(event: ServerEvent) => void>();
@@ -100,8 +106,8 @@ export class ThreadSocket {
 		return this.ended;
 	}
 
-	get unsent(): { message: boolean; stop: boolean } {
-		return { message: this.unacked.size > 0, stop: this.lostStop };
+	get unsent(): { message: boolean; lost: Once[] } {
+		return { message: this.unacked.size > 0, lost: [...this.lost] };
 	}
 
 	onSignedOut(listener: () => void): () => void {
@@ -196,7 +202,10 @@ export class ThreadSocket {
 		const socket = this.socket;
 		if (!this.ready || !socket || socket.readyState !== OPEN) return;
 		const frames = this.queue.splice(0);
-		for (const frame of frames) socket.send(encodeFrame(frame));
+		for (const frame of frames) {
+			socket.send(encodeFrame(frame));
+			if (isOnce(frame.type)) this.sentOnce.push({ type: frame.type, at: performance.now() });
+		}
 		const waiting = frames.filter(isAcked).map((frame) => frame.requestId);
 		if (waiting.length === 0) return;
 		setTimeout(() => {
@@ -212,6 +221,7 @@ export class ThreadSocket {
 		const socket = this.connect();
 		this.socket = socket;
 		this.ready = false;
+		this.sentOnce = [];
 		let started = false;
 		const start = async () => {
 			if (started) return;
@@ -225,7 +235,11 @@ export class ThreadSocket {
 			socket.close();
 		};
 		socket.addEventListener("message", (event) => socket === this.socket && this.receive(String(event.data)));
-		socket.addEventListener("close", () => this.reconnect(socket));
+		socket.addEventListener("close", ({ code }) => {
+			if (socket === this.socket && code === SIGN_IN_ENDED)
+				for (const { type, at } of this.sentOnce) if (performance.now() - at < ACK_MS) this.lose(type);
+			this.reconnect(socket);
+		});
 		socket.addEventListener("open", () => void start());
 		if (socket.readyState === OPEN) await start();
 	}
@@ -242,8 +256,14 @@ export class ThreadSocket {
 		this.ended = true;
 		const dropped = this.queue.splice(0);
 		this.queue.push(...dropped.filter(isAcked));
-		this.lostStop ||= dropped.some((frame) => frame.type === "stop");
+		for (const { type } of dropped) if (isOnce(type)) this.lost.add(type);
+		this.lostUnsaid = false;
 		for (const listener of this.signedOutListeners) listener();
+	}
+
+	private lose(type: Once): void {
+		this.lost.add(type);
+		this.lostUnsaid = true;
 	}
 
 	private reconnect(socket: WebSocketLike): void {
@@ -268,7 +288,9 @@ export class ThreadSocket {
 		if (frame.type === "ready") {
 			this.ready = true;
 			this.attempts = 0;
-			this.lostStop = false;
+			if (this.lostUnsaid) for (const listener of this.errorListeners) listener("dropped");
+			this.lostUnsaid = false;
+			this.lost.clear();
 			this.flush();
 			const resumed = this.wasReady;
 			this.wasReady = true;
@@ -281,6 +303,8 @@ export class ThreadSocket {
 			const waiting = this.unacked.get(frame.requestId);
 			this.unacked.delete(frame.requestId);
 			waiting?.refuse(refusal(waiting.frame.type, frame.code));
+		} else if (frame.type === "error" && (frame.code === "dropped_stop" || frame.code === "dropped_retry")) {
+			this.lose(frame.code === "dropped_stop" ? "stop" : "retry");
 		} else if (frame.type === "error") {
 			for (const listener of this.errorListeners) listener(frame.code);
 		} else if (frame.type === "view" || frame.type === "ops") this.applyThread(frame);

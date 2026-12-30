@@ -11,7 +11,8 @@ const MESSAGE_WAITS =
 	"What you sent may not have arrived. Copy it before you sign in, and send it again if the chat does not have it.";
 const IN_BOX =
 	"Signing in empties your message boxes, in every chat. Copy the text first, and attach files again after.";
-const STOP_LOST = "Your Stop did not go through. Press it again once you have signed in.";
+const lostText = (lost: readonly ("stop" | "retry")[]) =>
+	`Your ${lost.map((type) => (type === "stop" ? "Stop" : "Retry")).join(" and ")} may not have gone through`;
 
 export function useUnhandledRefusals(): void {
 	const store = useStore();
@@ -26,10 +27,9 @@ export function useUnhandledRefusals(): void {
 	};
 	const refusedAt = useRef(-SIGNED_OUT_MS);
 	const saySignedOut = (reason?: string) => {
-		const { message, stop } = store.socket.unsent;
-		const detail = [reason, message && MESSAGE_WAITS, store.desks.anyDraft && IN_BOX, stop && STOP_LOST]
-			.filter(Boolean)
-			.join(" ");
+		const { message, lost } = store.socket.unsent;
+		const again = lost.length > 0 && `${lostText(lost)}. Press it again once you have signed in.`;
+		const detail = [reason, message && MESSAGE_WAITS, store.desks.anyDraft && IN_BOX, again].filter(Boolean).join(" ");
 		say({
 			text: "You are signed out",
 			detail: detail || "Sign in again to go on.",
@@ -40,6 +40,12 @@ export function useUnhandledRefusals(): void {
 	useSignedOut(() => saySignedOut());
 	useSocketErrors((code) => {
 		if (code === "failed") say({ text: "That did not work", detail: "Try again.", tone: "error" });
+		if (code === "dropped")
+			say({
+				text: lostText(store.socket.unsent.lost),
+				detail: "If the button is still there, press it again.",
+				tone: "warning",
+			});
 	});
 	useEventListener<PromiseRejectionEvent>(pageWindow, "unhandledrejection", ({ reason }) => {
 		if (!(reason instanceof ApiError)) return;

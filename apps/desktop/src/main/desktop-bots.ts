@@ -22,6 +22,7 @@ const EXCHANGE_TIMEOUT_MS = 30_000;
 const SIGNED_OUT = "You signed out of HeyGofer.";
 const SESSION_ENDED = "Your HeyGofer session ended. Sign in again.";
 const EXPIRED = "That sign-in took too long. Press Sign in to start again.";
+const UNKEPT = "Your sign-in could not be saved on this computer. Press Sign in to try again.";
 const UNREACHED = "HeyGofer could not be reached. Press Sign in to try again.";
 
 export interface BotsStatus {
@@ -36,8 +37,8 @@ interface PendingSignIn {
 	resolve: (status: BotsStatus) => void;
 	reject: (error: Error) => void;
 	tabs: number;
-	expired: Set<string>;
-	signedOut?: boolean;
+	failedCodes: Set<string>;
+	over?: boolean;
 	timer?: NodeJS.Timeout;
 	exchange?: Promise<boolean>;
 }
@@ -99,7 +100,7 @@ export class DesktopBots {
 		if (this.status().signedIn) return Promise.resolve(this.status());
 		const pending = this.#pending ?? this.#startSignIn();
 		if (pending.exchange)
-			return pending.exchange.then((signedIn) => (signedIn || pending.signedOut ? pending.done : this.signIn()));
+			return pending.exchange.then((signedIn) => (signedIn || pending.over ? pending.done : this.signIn()));
 		pending.tabs++;
 		clearTimeout(pending.timer);
 		pending.timer = setTimeout(
@@ -123,6 +124,12 @@ export class DesktopBots {
 		return pending.done;
 	}
 
+	#failCode(pending: PendingSignIn, code: string, error: Error): void {
+		if (pending.failedCodes.has(code)) return;
+		pending.failedCodes.add(code);
+		this.#dropTab(pending, error);
+	}
+
 	#dropTab(pending: PendingSignIn, error: Error): void {
 		pending.tabs--;
 		if (pending.tabs === 0) this.#failSignIn(pending, error);
@@ -131,8 +138,13 @@ export class DesktopBots {
 	#startSignIn(): PendingSignIn {
 		const { promise: done, resolve, reject } = Promise.withResolvers<BotsStatus>();
 		done.catch(() => undefined);
-		this.#pending = { state: randomBytes(24).toString("base64url"), done, resolve, reject, tabs: 0, expired: new Set() };
+		this.#pending = { state: randomBytes(24).toString("base64url"), done, resolve, reject, tabs: 0, failedCodes: new Set() };
 		return this.#pending;
+	}
+
+	#endSignIn(pending: PendingSignIn | undefined, error: Error): void {
+		if (pending) pending.over = true;
+		this.#failSignIn(pending, error);
 	}
 
 	#failSignIn(pending: PendingSignIn | undefined, error: Error): void {
@@ -148,7 +160,7 @@ export class DesktopBots {
 		const pending = this.#pending;
 		if (!pending || !code || url.searchParams.get("state") !== pending.state) return false;
 		while (pending.exchange) await pending.exchange;
-		if (this.#pending !== pending || pending.expired.has(code)) return false;
+		if (this.#pending !== pending) return false;
 		pending.exchange = this.#exchange(pending, code).finally(() => {
 			pending.exchange = undefined;
 		});
@@ -164,14 +176,12 @@ export class DesktopBots {
 				signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
 			});
 			if (response.ok) return (await response.json()) as { token: string; accountId: string };
-			if (response.status === 401) {
-				pending.expired.add(code);
-				this.#dropTab(pending, new Error(EXPIRED));
-			} else if (response.status === 409) this.#failSignIn(pending, new Error("This account is being deleted."));
+			if (response.status === 401) this.#failCode(pending, code, new Error(EXPIRED));
+			else if (response.status === 409) this.#endSignIn(pending, new Error("This account is being deleted."));
 			else throw new Error(`the server answered ${response.status}`);
 		} catch (error) {
 			console.error("sign-in: no answer to use from the server", error);
-			this.#dropTab(pending, new Error(UNREACHED));
+			this.#failCode(pending, code, new Error(UNREACHED));
 		}
 		return undefined;
 	}
@@ -185,8 +195,8 @@ export class DesktopBots {
 				await this.#session.revoke(token);
 				return false;
 			}
-			if (this.#lastAccount() !== accountId) this.#computer?.disable();
 			try {
+				if (this.#lastAccount() !== accountId) this.#computer?.disable();
 				this.#session.save(token);
 				writeFileSync(this.#accountFile, accountId, { mode: 0o600 });
 			} catch (error) {
@@ -200,7 +210,8 @@ export class DesktopBots {
 			this.#computer?.start().catch((error: unknown) => console.error("computer link: not connected yet", error));
 			return true;
 		} catch (error) {
-			this.#failSignIn(pending, error instanceof Error ? error : new Error(String(error)));
+			console.error("sign-in: the session could not be kept", error);
+			this.#endSignIn(pending, error instanceof Error && !("code" in error) ? error : new Error(UNKEPT));
 			return false;
 		}
 	}
@@ -296,10 +307,11 @@ export class DesktopBots {
 			settings: {
 				read: () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as LinkSettings) : {}),
 				write: (settings) => {
+					if (!settings.onFor) {
+						policy.reset();
+						screenPolicy.reset();
+					}
 					writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
-					if (settings.onFor) return;
-					policy.reset();
-					screenPolicy.reset();
 				},
 			},
 			account: () => this.status().accountId,
@@ -316,6 +328,7 @@ export class DesktopBots {
 					run: (command) => runInShell(command, { cwd: deps.home }),
 					...(deps.screen ? { screen: { deps: deps.screen, policy: screenPolicy } } : {}),
 					dropped,
+					allowed: () => this.#computer?.enabled === true,
 					egress: {
 						policy: async () => {
 							const response = await this.#fetch(`${this.#origin}/api/settings/home-routing`, {
@@ -348,11 +361,14 @@ export class DesktopBots {
 
 	#leave(why: string): void {
 		const left = new Error(why);
-		if (this.#pending) this.#pending.signedOut = true;
-		this.#failSignIn(this.#pending, left);
+		this.#endSignIn(this.#pending, left);
 		for (const run of this.#providerSignIns.values()) run.stop.abort(left);
-		this.#computer?.disable();
 		rmSync(this.#accountFile, { force: true });
+		try {
+			this.#computer?.disable();
+		} catch (error) {
+			console.error("computer link: closed, but turning it off was not saved", error);
+		}
 	}
 }
 

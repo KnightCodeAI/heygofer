@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -379,12 +379,13 @@ test("a tab whose code expired leaves the wait to the other tabs, and the last o
 test("the same expired link twice, or a server that fails once, does not end the wait of another tab", async () => {
 	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 	try {
-		const answers = [Response.json({}, { status: 401 }), Response.json({}, { status: 502 }), exchanged("one", "acc-1")];
-		const { bots, calls, link } = await signedOutApp(() => answers.shift()!);
+		const refused = (status: number) => Response.json({}, { status });
+		const answers = [refused(401), refused(401), refused(502), refused(401), exchanged("one", "acc-1")];
+		const { bots, link } = await signedOutApp(() => answers.shift()!);
 		const presses = [bots.signIn(), bots.signIn(), bots.signIn()];
-		const sent = [await link("expired"), await link("expired"), await link("unlucky"), await link("good")];
-		expect(sent).toEqual([false, false, false, true]);
-		expect(calls).toHaveLength(3);
+		const sent = [];
+		for (const code of ["expired", "expired", "unlucky", "unlucky", "good"]) sent.push(await link(code));
+		expect(sent).toEqual([false, false, false, false, true]);
 		expect(await Promise.all(presses)).toHaveLength(3);
 	} finally {
 		logged.mockRestore();
@@ -402,6 +403,29 @@ test("pressing Sign in while a code is checked opens the browser again when that
 	await expect.poll(() => states.length).toBe(2);
 	await bots.complete(`heygofer://signin?code=good&state=${states[1]}`);
 	expect(await second).toMatchObject({ signedIn: true });
+});
+
+test.each([
+	["an account being deleted", true, "is being deleted"],
+	["a session that cannot be kept", false, "keychain is not available"],
+])("pressing Sign in while a code is checked opens nothing more after %s", async (_case, keychain, said) => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const answer = Promise.withResolvers<Response>();
+		const { bots, states, link } = await signedOutApp(
+			(path) => (path === "/auth/desktop/exchange" ? answer.promise : Response.json({ ok: true })),
+			keychain,
+		);
+		const presses = [bots.signIn()];
+		void link("good");
+		presses.push(bots.signIn());
+		const ended = Promise.all(presses.map((press) => expect(press).rejects.toThrow(said)));
+		answer.resolve(keychain ? Response.json({}, { status: 409 }) : exchanged("unkept", "acc-1"));
+		await ended;
+		expect(states).toHaveLength(1);
+	} finally {
+		logged.mockRestore();
+	}
 });
 
 test("a browser that does not open again ends only that press", async () => {
@@ -444,10 +468,30 @@ test("a session that cannot be kept is ended on the server", async () => {
 		(path) => (path === "/auth/desktop/exchange" ? exchanged("unkept", "acc-1") : Response.json({ ok: true })),
 		false,
 	);
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 	const told = expect(bots.signIn()).rejects.toThrow("The system keychain is not available");
 	await link("good");
 	await told;
+	logged.mockRestore();
 	expect(calls).toEqual(["/auth/desktop/exchange null", "/auth/sign-out Bearer unkept"]);
+});
+
+test("a sign-in that cannot take away the last account's access ends its session, and says so in plain words", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { bots, calls, link } = await signedOutApp((path) =>
+			path === "/auth/desktop/exchange" ? exchanged("two", "acc-2") : Response.json({ ok: true }),
+		);
+		bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+		mkdirSync(join(dir!, "bots-computer.json"));
+		const told = expect(bots.signIn()).rejects.toThrow("Your sign-in could not be saved on this computer.");
+		await link("good");
+		await told;
+		expect(calls).toEqual(["/auth/desktop/exchange null", "/auth/sign-out Bearer two"]);
+		expect(bots.status().signedIn).toBe(false);
+	} finally {
+		logged.mockRestore();
+	}
 });
 
 test("signing out while the sign-in is being finished ends the session it would have opened", async () => {
@@ -550,6 +594,125 @@ test("a session lost while the app runs links its own account again, and never l
 	} finally {
 		vi.unstubAllGlobals();
 	}
+});
+
+test("a command that comes after the session was lost does not run, and the link opens again for its account", async () => {
+	const { bots, states } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signIn = async () => {
+		const signedIn = bots.signIn();
+		await bots.complete(`heygofer://signin?code=${states.length}&state=${states.at(-1)}`);
+		await signedIn;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	};
+	const sockets: Socket[] = [];
+	class Socket {
+		open = true;
+		readonly sent: string[] = [];
+		readonly #listeners = new Map<string, ((event?: unknown) => void)[]>();
+		constructor() {
+			sockets.push(this);
+		}
+		addEventListener(type: string, listener: (event?: unknown) => void) {
+			this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+		}
+		emit(type: string, event?: unknown) {
+			for (const listener of this.#listeners.get(type) ?? []) listener(event);
+		}
+		send(data: string) {
+			this.sent.push(data);
+		}
+		close() {
+			this.open = false;
+			setTimeout(() => this.emit("close"), 0);
+		}
+	}
+	const asked: string[] = [];
+	const command = (id: string) => ({
+		data: JSON.stringify({ kind: "exec", id, botId: "b", session: "s", command: "node -e 0" }),
+	});
+	vi.stubGlobal("WebSocket", Socket);
+	try {
+		await signIn();
+		const computer = bots.computerLink({
+			confirm: async () => true,
+			ask: async (input) => (asked.push(input.command), "allow-on-this-computer"),
+			home: tmpdir(),
+		});
+		await computer.enable();
+		sockets[0]!.emit("message", command("1"));
+		await expect.poll(() => sockets[0]!.sent.length, { timeout: 10_000 }).toBe(1);
+		rmSync(join(dir!, "bots-session"));
+		sockets[0]!.emit("message", command("2"));
+		expect(sockets[0]!.open).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(sockets[0]!.sent).toHaveLength(1);
+		expect(sockets).toHaveLength(1);
+		await signIn();
+		expect(computer.enabled).toBe(true);
+		expect(sockets.map((socket) => socket.open)).toEqual([false, true]);
+		expect(asked).toEqual(["node -e 0"]);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+test("turning access off closes the link and forgets what was allowed, also when it cannot be saved", async () => {
+	const { bots, link: finish } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signedIn = bots.signIn();
+	await finish("good");
+	await signedIn;
+	const listeners: ((event: { data: string }) => void)[] = [];
+	let closed = false;
+	vi.stubGlobal(
+		"WebSocket",
+		class {
+			addEventListener(type: string, listener: (event: { data: string }) => void) {
+				if (type === "message") listeners.push(listener);
+			}
+			send() {}
+			close() {
+				closed = true;
+			}
+		},
+	);
+	const reset = vi.spyOn(LocalComputerPolicy.prototype, "reset");
+	try {
+		const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+		await computer.enable();
+		const file = join(dir!, "bots-computer.json");
+		rmSync(file);
+		mkdirSync(file);
+		expect(() => computer.disable()).toThrow();
+		expect(closed).toBe(true);
+		expect(reset).toHaveBeenCalledTimes(2);
+	} finally {
+		reset.mockRestore();
+		vi.unstubAllGlobals();
+	}
+});
+
+test("two openings at once leave one link open, whichever answers last", async () => {
+	const opening = [Promise.withResolvers<{ close(): void }>(), Promise.withResolvers<{ close(): void }>()];
+	const open = [true, true];
+	let asked = 0;
+	const link = new ComputerLink({
+		settings: { read: () => ({ onFor: "a1" }), write: () => undefined },
+		account: () => "a1",
+		confirm: async () => true,
+		open: () => opening[asked++]!.promise,
+	});
+	const starts = [link.start(), link.start()];
+	for (const index of [1, 0]) {
+		opening[index]!.resolve({ close: () => void (open[index] = false) });
+		await starts[index];
+	}
+	expect(open).toEqual([false, true]);
+	link.disable();
+	expect(open).toEqual([false, false]);
 });
 
 test("an account that changed while the owner was asked is not the one that gets the link", async () => {

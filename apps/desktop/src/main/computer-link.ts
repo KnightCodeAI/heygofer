@@ -135,9 +135,9 @@ export class ComputerLink {
 		this.#turn++;
 		this.#asking.abort();
 		this.#asking = new AbortController();
-		this.#deps.settings.write({});
 		this.#socket?.close();
 		this.#socket = undefined;
+		this.#deps.settings.write({});
 	}
 
 	async start(): Promise<void> {
@@ -163,6 +163,7 @@ export async function connectComputerLink(input: {
 	egress?: { policy(): Promise<EgressPolicy>; localAddress?: string };
 	screen?: { deps: ScreenDeps; policy: LocalComputerPolicy };
 	dropped?: () => void;
+	allowed?: () => boolean;
 }): Promise<{ close(): void }> {
 	const url = `${input.origin.replace(/^http/, "ws")}/api/desktop/${encodeURIComponent(input.accountId)}/link`;
 	const ticket = await input.ticket();
@@ -175,6 +176,10 @@ export async function connectComputerLink(input: {
 			frame = JSON.parse(String(event.data)) as LinkFrame;
 		} catch {
 			return;
+		}
+		if (["exec", "screen", "proxy-open"].includes(frame.kind) && input.allowed?.() === false) {
+			end();
+			return socket.close();
 		}
 		if (frame.kind === "proxy-open") {
 			opening.set(frame.id, []);
