@@ -85,14 +85,21 @@ export class ComputerLink {
 	#socket: { close(): void } | undefined;
 	#turn = 0;
 	#asking = new AbortController();
+	#offUnsaved = false;
 
 	constructor(deps: LinkDeps) {
 		this.#deps = deps;
 	}
 
 	get enabled(): boolean {
-		const { onFor } = this.#deps.settings.read();
-		return onFor !== undefined && onFor === this.#deps.account();
+		if (this.#offUnsaved) return false;
+		try {
+			const { onFor } = this.#deps.settings.read();
+			return onFor !== undefined && onFor === this.#deps.account();
+		} catch (error) {
+			console.error("computer link: taken as off, since its setting could not be read", error);
+			return false;
+		}
 	}
 
 	async enable(): Promise<boolean> {
@@ -102,6 +109,7 @@ export class ComputerLink {
 		const allowed = await this.#deps.confirm(ACCESS_WARNING, signal);
 		if (!allowed || signal.aborted || this.enabled || this.#deps.account() !== account) return this.enabled;
 		this.#deps.settings.write({ onFor: account });
+		this.#offUnsaved = false;
 		await this.#open().catch((error: unknown) => {
 			if (!this.enabled) throw error;
 			console.error("computer link: not connected yet", error);
@@ -137,7 +145,9 @@ export class ComputerLink {
 		this.#asking = new AbortController();
 		this.#socket?.close();
 		this.#socket = undefined;
+		this.#offUnsaved = true;
 		this.#deps.settings.write({});
+		this.#offUnsaved = false;
 	}
 
 	async start(): Promise<void> {

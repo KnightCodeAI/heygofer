@@ -11,7 +11,7 @@ vi.mock("node:fs", async (real) => {
 	return {
 		...actual,
 		rmSync: ((path, options) => {
-			if (held.name && String(path).endsWith(held.name))
+			if (held.name && String(path).includes(held.name))
 				throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${path}'`), { code: "EBUSY" });
 			actual.rmSync(path, options);
 		}) as typeof fs.rmSync,
@@ -477,7 +477,8 @@ test.each([
 	}
 });
 
-test("a session that cannot be kept is ended on the server", async () => {
+test.each([undefined, "bots-session"])("a session that cannot be kept is ended on the server, also while %s cannot be removed", async (file) => {
+	held.name = file;
 	const { bots, calls, link } = await signedOutApp(
 		(path) => (path === "/auth/desktop/exchange" ? exchanged("unkept", "acc-1") : Response.json({ ok: true })),
 		false,
@@ -710,7 +711,9 @@ test.each([
 		await computer.enable();
 		held.name = file;
 		ended = how !== "a sign-out";
-		await (ended ? bots.ticket("api") : bots.signOut()).catch(() => undefined);
+		if (ended) await expect(bots.ticket("api")).rejects.toThrow("The HeyGofer session ended; sign in again.");
+		else await bots.signOut();
+		expect(bots.status().signedIn).toBe(false);
 		expect(closed).toEqual([true]);
 		if (!ended) expect(calls.at(-1)).toBe("/auth/sign-out Bearer one");
 		held.name = undefined;
@@ -722,6 +725,75 @@ test.each([
 	} finally {
 		logged.mockRestore();
 		vi.unstubAllGlobals();
+	}
+});
+
+test("the app is signed out when neither file can be removed, and access stays off when that cannot be saved either", async () => {
+	const { bots, states } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signIn = async () => {
+		const signedIn = bots.signIn();
+		await bots.complete(`heygofer://signin?code=${states.length}&state=${states.at(-1)}`);
+		await signedIn;
+	};
+	const socket = vi.fn(function () {
+		return { addEventListener() {}, send() {}, close() {} };
+	});
+	vi.stubGlobal("WebSocket", socket);
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		await signIn();
+		const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+		await computer.enable();
+		const setting = join(dir!, "bots-computer.json");
+		const saved = readFileSync(setting);
+		rmSync(setting);
+		mkdirSync(setting);
+		held.name = "bots-";
+		await bots.signOut();
+		expect(bots.status().signedIn).toBe(false);
+		held.name = undefined;
+		rmSync(setting, { recursive: true });
+		writeFileSync(setting, saved);
+		await signIn();
+		expect(bots.status().accountId).toBe("acc-1");
+		expect(computer.enabled).toBe(false);
+		expect(socket).toHaveBeenCalledOnce();
+		await computer.enable();
+		expect(computer.enabled).toBe(true);
+		expect(socket).toHaveBeenCalledTimes(2);
+	} finally {
+		logged.mockRestore();
+		vi.unstubAllGlobals();
+	}
+});
+
+test("access counts as off while its setting cannot be read, also when a dropped link would connect again", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		let read = () => ({ onFor: "a1" });
+		let drop = () => {};
+		const open = vi.fn(async (dropped: () => void) => {
+			drop = dropped;
+			return { close() {} };
+		});
+		const link = new ComputerLink({
+			settings: { read: () => read(), write: () => undefined },
+			account: () => "a1",
+			confirm: async () => true,
+			open,
+			retryMs: 10,
+		});
+		await link.start();
+		read = () => JSON.parse("");
+		drop();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(link.enabled).toBe(false);
+		expect(open).toHaveBeenCalledOnce();
+		expect(logged).toHaveBeenCalledWith(expect.stringContaining("could not be read"), expect.any(SyntaxError));
+	} finally {
+		logged.mockRestore();
 	}
 });
 

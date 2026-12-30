@@ -15,6 +15,7 @@ export class BotsSession {
 	readonly #origin: string;
 	readonly #fetch: typeof fetch;
 	readonly #ended: (() => void) | undefined;
+	#left: string | undefined;
 
 	constructor(input: {
 		path: string;
@@ -35,12 +36,14 @@ export class BotsSession {
 			throw new Error("The system keychain is not available, so the session is not kept.");
 		mkdirSync(dirname(this.#path), { recursive: true });
 		writeFileSync(this.#path, this.#keychain.encryptString(token), { mode: 0o600 });
+		this.#left = undefined;
 	}
 
 	#token(): string | undefined {
 		if (!existsSync(this.#path)) return undefined;
 		try {
-			return this.#keychain.decryptString(readFileSync(this.#path));
+			const token = this.#keychain.decryptString(readFileSync(this.#path));
+			return token === this.#left ? undefined : token;
 		} catch {
 			return undefined;
 		}
@@ -51,16 +54,18 @@ export class BotsSession {
 	}
 
 	signOut(): void {
-		rmSync(this.#path, { force: true });
+		this.#left = this.#token() ?? this.#left;
+		try {
+			rmSync(this.#path, { force: true });
+		} catch (error) {
+			console.error("sign-out: the stored session was not removed", error);
+		}
 	}
 
 	async end(): Promise<void> {
 		const token = this.#token();
-		try {
-			this.signOut();
-		} finally {
-			if (token) await this.revoke(token);
-		}
+		this.signOut();
+		if (token) await this.revoke(token);
 	}
 
 	async revoke(token: string): Promise<void> {
