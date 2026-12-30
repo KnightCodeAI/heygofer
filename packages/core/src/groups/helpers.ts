@@ -70,8 +70,17 @@ export function startHelperTool(deps: {
 			}, context);
 			await deps.inherit(String(childId));
 			const title = (args.preset ? `${args.preset}: ${args.task}` : args.task).slice(0, 200);
-			const card = (state: "running" | "completed" | "failed", result?: string) =>
-				deps.card?.(String(childId), { title, state, ...(result ? { result: result.slice(0, 2000) } : {}) });
+			const card = async (state: "running" | "completed" | "failed", result?: string) => {
+				try {
+					await deps.card?.(String(childId), {
+						title,
+						state,
+						...(result ? { result: result.slice(0, 2000) } : {}),
+					});
+				} catch (error) {
+					console.error(`helper ${childId}: its card was not stored as ${state}`, error);
+				}
+			};
 			await api.details({ helper: String(childId), status: "running" }, context);
 			await card("running");
 			const child = await api.conversation(childId, context);

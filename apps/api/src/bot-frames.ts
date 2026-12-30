@@ -10,6 +10,7 @@ import {
 	ownerSpoke,
 	transcribeFile,
 	wakeBot,
+	recallText,
 	wakeRun,
 } from "@heygofer/adapters";
 import type { Principal } from "@heygofer/core/auth";
@@ -30,7 +31,7 @@ import { addHostEntry, hostEntry, viewOfFrames, withReplyContext } from "@heygof
 import { framesSince } from "@heygofer/db";
 import type { Database } from "@heygofer/ports";
 import type { Bot, ClientFrame, RoutineRunEntry } from "@heygofer/protocol";
-import { RoutineStore } from "@heygofer/core/routines";
+import { RoutineStore, STOPPED_BY_HAND } from "@heygofer/core/routines";
 import type pg from "pg";
 
 export interface BotWork {
@@ -87,11 +88,11 @@ export async function botFrame(
 		await wakeRun(work.pool, work.runner, accountId, botId, {
 			requestId: frame.requestId,
 			content,
-			recall: frame.text,
+			recall: recallText(frame.text),
 			typed: true,
 			...(frame.later ? { whenBusy: "followUp" as const } : {}),
 		});
-	} else if (frame.type === "stop") await wakeRun(work.pool, work.runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID() });
+	} else if (frame.type === "stop") await wakeRun(work.pool, work.runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID(), why: STOPPED_BY_HAND });
 	else if (frame.type === "answer") await answerOwnerCard(work.cards, accountId, botId, frame.entryId, frame.value);
 	else if (frame.type === "retry") await retryRun(work, accountId, botId, frame.entryId);
 	return true;

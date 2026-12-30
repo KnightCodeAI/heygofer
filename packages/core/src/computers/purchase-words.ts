@@ -1,3 +1,5 @@
+import { storedText } from "@heygofer/protocol";
+
 const AMOUNT_SHAPE = String.raw`[$\u20ac\u00a3\u20b9\u00a5]\s?\d|\d[\d.,]*\s?(?:[\u20ac\u00a3\u20b9\u00a5]|(?:usd|eur|gbp|inr|jpy|cad|aud|chf|sek|nok|dkk|pln|brl|mxn)\b)`;
 const AMOUNT = new RegExp(AMOUNT_SHAPE, "i");
 
@@ -80,7 +82,7 @@ export function purchaseScope(page: Page): string {
 	const address = addressOf(page);
 	const host = hostOfPage(page);
 	if (!address || !SHARED_CHECKOUTS.test(host)) return host;
-	const session = SESSION_PARTS.map((part) => address.searchParams.get(part)).find(Boolean) ?? "";
+	const session = SESSION_PARTS.map((part) => storedText(address.searchParams.get(part) ?? "")).find(Boolean) ?? "";
 	return `${host}${address.pathname}${session && `#${session}`}`;
 }
 
