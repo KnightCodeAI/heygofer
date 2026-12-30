@@ -91,6 +91,10 @@ it("tells a schedule's last run before its end date that it is the last, and no 
 	const thursday = await routineInput({ ...routine, nextRunAt: monday + 3 * DAY }, run(monday + 3 * DAY));
 	expect(thursday.content).toMatch(/last run: its end date comes before the next one/);
 	expect(withoutRoomNotes(thursday.content)).toBe('Routine "Standup" is running now: Post the standup.');
+	const waiting = { ...routine, nextRunAt: monday + 3 * DAY };
+	const chained = { ...run(monday + DAY), after: { name: "Digest", hops: 1 } };
+	expect((await routineInput(waiting, chained)).content).not.toMatch(/last run/);
+	expect((await routineInput(waiting, run(monday + 3 * DAY), 1)).content).not.toMatch(/last run/);
 	const tested = (
 		await routineInput({ ...routine, nextRunAt: monday + 3 * DAY }, { ...run(monday + 3 * DAY), test: true })
 	).content;

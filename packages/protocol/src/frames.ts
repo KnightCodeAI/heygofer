@@ -15,13 +15,16 @@ export interface WebSocketLike {
 	readonly readyState: number;
 	send(data: string): void;
 	close(code?: number, reason?: string): void;
-	addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+	addEventListener(type: "open" | "error", listener: () => void): void;
+	addEventListener(type: "close", listener: (event: { code?: number }) => void): void;
 	addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-	removeEventListener(type: "open" | "close" | "error", listener: () => void): void;
+	removeEventListener(type: "open" | "error", listener: () => void): void;
+	removeEventListener(type: "close", listener: (event: { code?: number }) => void): void;
 	removeEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
 }
 
 const Id = Type.String({ minLength: 1 });
+const ClientId = Type.String({ pattern: "^[^:]+$" });
 export const MAX_MESSAGE_CHARS = 100_000;
 
 const threaded = <T extends string, P extends TProperties>(type: T, properties: P) =>
@@ -39,7 +42,7 @@ export const ClientFrameSchema = Type.Union([
 	threaded("unsubscribe", {}),
 	threaded("submit", {
 		text: Type.String({ maxLength: MAX_MESSAGE_CHARS }),
-		requestId: Id,
+		requestId: ClientId,
 		attachments: Type.Optional(Type.Array(Id)),
 		replyTo: Type.Optional(Id),
 		quote: Type.Optional(Type.String()),

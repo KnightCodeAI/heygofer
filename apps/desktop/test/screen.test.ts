@@ -245,6 +245,15 @@ describe("using the screen", () => {
 		expect(acting).toBe(true);
 	});
 
+	it("says that the link closed, not that the owner declined, when it closes while they are asked", async () => {
+		const link = new AbortController();
+		const deps = depsWith(fakeDriver({ front: [] }).driver, { ask: async () => (link.abort(), "deny") });
+		expect(await handleScreen(frame([]), new LocalComputerPolicy(), deps, link.signal)).toEqual({
+			ok: false,
+			error: "The link to this computer closed.",
+		});
+	});
+
 	it("refuses bad steps before asking the owner anything", async () => {
 		let asked = false;
 		const deps = depsWith(fakeDriver({ front: [] }).driver, { ask: async () => ((asked = true), "allow") });

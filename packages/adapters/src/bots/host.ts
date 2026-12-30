@@ -21,12 +21,12 @@ import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObse
 import {
 	rearmBot,
 	routineInputAdmitted,
-	placedRunInputs,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
+import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -78,6 +78,7 @@ export interface BotHostConfig {
 	adapters?: BotActionsConfig["adapters"];
 	jobs: BotActionsConfig["jobs"];
 	tellBot?: BotActionsConfig["tellBot"];
+	wakeBot?: BotActionsConfig["wakeBot"];
 	connectors?: Omit<ConnectorsConfig, "database" | "storage">;
 	channels?: BotChannelsConfig;
 	runner(): BotRunner;
@@ -147,7 +148,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				}
 				await offerFleet(actions, bot, input);
 				await recallBeforeInput(memoryConfig, bot, input);
+				await inputLimits(database, bot, input);
 			},
+			beforeRetry: (bot, input) => retryLimits(database, bot, input),
 			observe: async (bot, input) => {
 				if (!observers.has(bot.botId)) await extensionsOf(bot.botId, bot.accountId);
 				await startObserverCheck(nudges, bot, input, observers.get(bot.botId)!);
@@ -236,9 +239,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			void resumeObserverCheck(nudges, bot).catch((error: unknown) =>
 				console.error(`bot ${botId}: preparation check`, error),
 			);
-			void resumeAlongside(alongsideFor(bot.accountId), bot).catch((error: unknown) =>
-				console.error(`bot ${botId}: routine beside the chat`, error),
-			);
+			void resumeAlongside(alongsideFor(bot.accountId), bot);
 			const model = await database.account(accountId, (sql) => botModel(sql, botId));
 			const settings = await settingsOf(botId, accountId);
 			const root = await harness.root(context, {
@@ -402,7 +403,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				})
 				.then(async (continued) => {
 					if (continued) return { continued };
-					const routineId = await routineOutcome(routines, bot, reply);
+					const routineId = await routineOutcome(routines, bot);
 					byRoutine = routineId !== undefined;
 					if (routineId || bySomeBot) return { routineId };
 					const more = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {

@@ -12,6 +12,7 @@ export {
 	type BotInput,
 	inputHooks,
 	type InputHooks,
+	noteInput,
 	queueInput,
 	recallText,
 	takeInputs,

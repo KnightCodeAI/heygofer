@@ -293,6 +293,7 @@ const CLIENT_TYPES = new Set(["auth", "subscribe", "unsubscribe", "submit", "sto
 const isClientFrame = (frame: ClientFrame | ServerFrame): frame is ClientFrame => CLIENT_TYPES.has(frame.type);
 
 type MessageListener = (event: { data: unknown }) => void;
+type CloseListener = (event: { code?: number }) => void;
 
 class FakeSocket implements WebSocketLike {
 	readyState = OPEN;
@@ -303,7 +304,7 @@ class FakeSocket implements WebSocketLike {
 	private readonly onClose: () => void;
 	private readonly listeners = {
 		open: new Set<() => void>(),
-		close: new Set<() => void>(),
+		close: new Set<CloseListener>(),
 		error: new Set<() => void>(),
 		message: new Set<MessageListener>(),
 	};
@@ -322,12 +323,12 @@ class FakeSocket implements WebSocketLike {
 		this.onSend(data);
 	}
 
-	close(_code?: number, _reason?: string): void {
+	close(code?: number, _reason?: string): void {
 		if (this.readyState === CLOSED) return;
 		this.readyState = CLOSED;
 		this.onClose();
 		this.clock.setTimeout(() => {
-			for (const listener of this.listeners.close) listener();
+			for (const listener of this.listeners.close) listener({ code });
 		}, 0);
 	}
 
@@ -339,15 +340,17 @@ class FakeSocket implements WebSocketLike {
 		}, 0);
 	}
 
-	addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+	addEventListener(type: "open" | "error", listener: () => void): void;
+	addEventListener(type: "close", listener: CloseListener): void;
 	addEventListener(type: "message", listener: MessageListener): void;
-	addEventListener(type: "open" | "close" | "error" | "message", listener: (() => void) | MessageListener): void {
+	addEventListener(type: keyof FakeSocket["listeners"], listener: CloseListener | MessageListener): void {
 		(this.listeners[type] as Set<typeof listener>).add(listener);
 	}
 
-	removeEventListener(type: "open" | "close" | "error", listener: () => void): void;
+	removeEventListener(type: "open" | "error", listener: () => void): void;
+	removeEventListener(type: "close", listener: CloseListener): void;
 	removeEventListener(type: "message", listener: MessageListener): void;
-	removeEventListener(type: "open" | "close" | "error" | "message", listener: (() => void) | MessageListener): void {
+	removeEventListener(type: keyof FakeSocket["listeners"], listener: CloseListener | MessageListener): void {
 		(this.listeners[type] as Set<typeof listener>).delete(listener);
 	}
 }

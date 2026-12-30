@@ -13,10 +13,11 @@ const profiles: string[] = [];
 let running: ElectronApplication | undefined;
 let serving: Server | undefined;
 
-async function serve(): Promise<{ origin: string; heard: string[] }> {
+async function serve(): Promise<{ origin: string; heard: string[]; holdNext(): { arrived: Promise<void>; refuse(): void } }> {
 	const seed = defaultSeed();
 	const fake = createFakeBackend(seed);
 	const heard: string[] = [];
+	let held: { arrive(): void; refused: Promise<void> } | undefined;
 	const answer = (path: string, init: RequestInit): Promise<Response> | Response => {
 		if (path === "/healthz" || path === "/auth/sign-out") return Response.json({ ok: true });
 		if (path === "/auth/desktop/exchange") return Response.json({ token: "desktop-session", accountId: seed.account.id });
@@ -29,6 +30,13 @@ async function serve(): Promise<{ origin: string; heard: string[] }> {
 		const path = request.url ?? "/";
 		if (path === "/auth/sign-out") await new Promise((resolve) => setTimeout(resolve, 500));
 		if (response.destroyed) return;
+		if (path === "/auth/desktop/exchange" && held) {
+			const { arrive, refused } = held;
+			held = undefined;
+			arrive();
+			await refused;
+			return void response.writeHead(401, { "content-type": "application/json" }).end("{}");
+		}
 		if (path.startsWith("/auth/")) heard.push(`${path} ${request.headers.authorization}`);
 		const cors = {
 			"access-control-allow-origin": "*",
@@ -46,10 +54,18 @@ async function serve(): Promise<{ origin: string; heard: string[] }> {
 	});
 	serving = server;
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-	return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, heard };
+	const holdNext = () => {
+		const arrived = Promise.withResolvers<void>();
+		const refused = Promise.withResolvers<void>();
+		held = { arrive: arrived.resolve, refused: refused.promise };
+		return { arrived: arrived.promise, refuse: refused.resolve };
+	};
+	return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, heard, holdNext };
 }
 
-async function startSignIn(app: ElectronApplication): Promise<{ urls: string[]; state: string }> {
+const openedBy = (app: ElectronApplication) => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+
+async function startSignIn(app: ElectronApplication, presses = 2): Promise<{ urls: string[]; state: string }> {
 	const page = await app.firstWindow();
 	await app.evaluate(({ shell, safeStorage }) => {
 		const opened: string[] = [];
@@ -57,12 +73,11 @@ async function startSignIn(app: ElectronApplication): Promise<{ urls: string[]; 
 		shell.openExternal = async (url: string) => void opened.push(url);
 		if (process.platform === "linux") safeStorage.setUsePlainTextEncryption(true);
 	});
-	const opened = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
 	await page.getByRole("button", { name: "Sign in", exact: true }).click();
-	await page.getByRole("button", { name: "Open the browser again" }).click();
-	await expect.poll(async () => (await opened()).length).toBe(2);
+	for (let press = 1; press < presses; press++) await page.getByRole("button", { name: "Open the browser again" }).click();
+	await expect.poll(async () => (await openedBy(app)).length).toBe(presses);
 	await expect(page.getByRole("alert")).toHaveCount(0);
-	const urls = await opened();
+	const urls = await openedBy(app);
 	return { urls, state: new URL(urls[0]!).searchParams.get("state")! };
 }
 
@@ -158,6 +173,24 @@ test("signs in with the first of two browser tabs, and signs out on the server f
 	expect(heard).toEqual([exchange, signedOut, exchange, signedOut]);
 });
 
+test("a sign-in that fails while a newer press waits on its own tab does not say to start again", async () => {
+	const { origin, holdNext } = await serve();
+	const app = await launch({ HEYGOFER_ORIGIN: origin });
+	const page = await app.firstWindow();
+	const { state } = await startSignIn(app, 1);
+	const check = holdNext();
+	await finishSignIn(app, state);
+	await check.arrived;
+	await page.getByRole("button", { name: "Open the browser again" }).click();
+	check.refuse();
+	await expect.poll(async () => (await openedBy(app)).length).toBe(2);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Open the browser again" })).toBeVisible();
+	await page.screenshot({ path: join(appDir, "test-results", "newer-press.png") });
+	await finishSignIn(app, new URL((await openedBy(app)).at(-1)!).searchParams.get("state")!);
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+});
+
 test("a window reloaded while the browser signs in opens signed in", async () => {
 	const { origin } = await serve();
 	const app = await launch({ HEYGOFER_ORIGIN: origin });
@@ -196,14 +229,17 @@ test("signs out of the in-memory backend and back in", async () => {
 	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 });
 
-test("says why bots cannot use this computer when the switch is refused", async () => {
-	const app = await launch({ HEYGOFER_FAKE: "1" });
+test("says why bots cannot use this computer when the switch is refused because the session was lost", async () => {
+	const { origin } = await serve();
+	const app = await launch({ HEYGOFER_ORIGIN: origin });
 	const page = await app.firstWindow();
-	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+	await signInThroughBrowser(app);
 	await page.keyboard.press("Control+k");
 	await page.keyboard.type("Settings: Computer");
 	await page.keyboard.press("Enter");
 	const access = page.getByRole("switch", { name: "Let bots use this computer" });
+	await expect(access).not.toBeChecked();
+	rmSync(join(profiles.at(-1)!, "bots-session"));
 	await access.click();
 	await expect(page.getByRole("alert")).toHaveText("Sign in to HeyGofer first.");
 	await expect(access).not.toBeChecked();
