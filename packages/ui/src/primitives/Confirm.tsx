@@ -29,6 +29,7 @@ export function Confirm({
 	title,
 	action,
 	pending,
+	keep = "Cancel",
 	danger,
 	onConfirm,
 	onClose,
@@ -37,6 +38,7 @@ export function Confirm({
 	title: string;
 	action: string;
 	pending: string;
+	keep?: string;
 	danger?: boolean;
 	onConfirm: () => Promise<unknown>;
 	onClose: () => void;
@@ -69,7 +71,7 @@ export function Confirm({
 			footer={
 				<>
 					<Button ref={cancel} variant="secondary" disabled={busy} onClick={onClose}>
-						Cancel
+						{keep}
 					</Button>
 					<Button
 						variant={danger ? "secondary" : "primary"}
