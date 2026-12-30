@@ -29,6 +29,7 @@ export const SLACK_BRIEF_TTL_MS = 60_000;
 const SLACK_NAMES_HELD = 5_000;
 const MEMBER_PAGES_MAX = 20;
 const LOOKUP_WAIT_MS = 5_000;
+const LOOKUP_TRIES = 2;
 
 export type SlackInstall =
 	| {
@@ -64,36 +65,46 @@ export function slack(config: SlackConfig) {
 
 	const reader = async (accountId: string, team: string | undefined) => {
 		const token = team ? await config.token(accountId, team) : undefined;
-		return token ? (path: string) => read(token, path) : undefined;
+		if (!token) return undefined;
+		const signal = AbortSignal.timeout(LOOKUP_WAIT_MS);
+		return (path: string) => read(token, path, signal);
 	};
-	const read = async (token: string, path: string): Promise<unknown> => {
-		const response = await fetch(`${api}/${path}`, {
-			headers: { authorization: `Bearer ${token}` },
-			signal: AbortSignal.timeout(LOOKUP_WAIT_MS),
-		}).catch(() => undefined);
-		const body = (await response?.json().catch(() => ({}))) as { ok?: boolean } | undefined;
-		return body?.ok ? body : undefined;
+	const read = async (token: string, path: string, signal: AbortSignal): Promise<unknown> => {
+		for (let tries = 0; tries < LOOKUP_TRIES && !signal.aborted; tries++) {
+			const response = await fetch(`${api}/${path}`, {
+				headers: { authorization: `Bearer ${token}` },
+				signal,
+			}).catch(() => undefined);
+			const body = (await response?.json().catch(() => undefined)) as { ok?: boolean } | undefined;
+			if (body) return body.ok ? body : undefined;
+		}
+		return undefined;
 	};
 
-	const answers = new Map<string, { until: number; answer: Promise<unknown> }>();
-	const kept = <T>(
+	const answers = new Map<string, { until: number; found: unknown }>();
+	const running = new Map<string, Promise<unknown>>();
+	const kept = async <T>(
+		accountId: string,
 		key: string,
 		look: () => Promise<T | undefined>,
 		keepFor: (found: T) => number = () => SLACK_NAME_TTL_MS,
 	): Promise<T | undefined> => {
 		const now = Date.now();
 		const held = answers.get(key);
-		if (held && held.until > now) return held.answer as Promise<T | undefined>;
-		answers.delete(key);
-		if (answers.size >= SLACK_NAMES_HELD) answers.delete(answers.keys().next().value!);
-		const answer = look();
-		const entry = { until: now + SLACK_NAME_TTL_MS, answer };
-		answers.set(key, entry);
-		const forget = () => void (answers.get(key) === entry && answers.delete(key));
-		answer.then((found) => {
-			if (found === undefined) forget();
-			else entry.until = now + keepFor(found);
-		}, forget);
+		if (held && held.until > now) return held.found as T;
+		const own = `${accountId} ${key}`;
+		const asked = running.get(own) as Promise<T | undefined> | undefined;
+		if (asked) return asked;
+		const answer = look()
+			.then((found) => {
+				if (found === undefined) return undefined;
+				answers.delete(key);
+				if (answers.size >= SLACK_NAMES_HELD) answers.delete(answers.keys().next().value!);
+				answers.set(key, { until: now + keepFor(found), found });
+				return found;
+			})
+			.finally(() => running.delete(own));
+		running.set(own, answer);
 		return answer;
 	};
 	const conversation = async (accountId: string, externalChat: string) => {
@@ -220,10 +231,11 @@ export function slack(config: SlackConfig) {
 			return new Uint8Array(await response.arrayBuffer());
 		},
 		async channelName(accountId: string, externalChat: string): Promise<string | undefined> {
-			return kept(`${externalChat}:name`, async () => (await conversation(accountId, externalChat))?.name);
+			return kept(accountId, `${externalChat}:name`, async () => (await conversation(accountId, externalChat))?.name);
 		},
 		async isPublic(accountId: string, externalChat: string): Promise<boolean> {
 			const isPrivate = await kept(
+				accountId,
 				`${externalChat}:private`,
 				async () => (await conversation(accountId, externalChat))?.is_private,
 				() => SLACK_BRIEF_TTL_MS,
@@ -246,13 +258,13 @@ export function slack(config: SlackConfig) {
 				}
 				return false;
 			};
-			const member = await kept(`${externalChat}:member:${user}`, look, (found) =>
+			const member = await kept(accountId, `${externalChat}:member:${user}`, look, (found) =>
 				found ? SLACK_NAME_TTL_MS : SLACK_BRIEF_TTL_MS,
 			);
 			return member ?? false;
 		},
 		async userName(accountId: string, team: string, user: string): Promise<string | undefined> {
-			return kept(`${team}:user:${user}`, async () => {
+			return kept(accountId, `${team}:user:${user}`, async () => {
 				const ask = await reader(accountId, team);
 				const body = (await ask?.(`users.info?user=${encodeURIComponent(user)}`)) as
 					{ user?: { real_name?: string; profile?: { display_name?: string } } } | undefined;

@@ -82,7 +82,7 @@ export const outsideSourceOf = (event: TriggerEvent): OutsideSource =>
 
 const heldPostsKey = (routine: Routine) => `bot_posts:${routine.id}`;
 const heldPosts = async (sql: Sql, routine: Routine) =>
-	JSON.parse((await meta(sql, routine.botId, heldPostsKey(routine))) || "[]") as string[];
+	JSON.parse((await meta(sql, routine.botId, heldPostsKey(routine))) || "[]") as { post: string; delivery?: string }[];
 
 export const holdsPost = (routine: Routine, { fields }: TriggerEvent): boolean =>
 	fields.fromBot === "1" &&
@@ -90,8 +90,11 @@ export const holdsPost = (routine: Routine, { fields }: TriggerEvent): boolean =
 		"include";
 
 export async function holdPost(sql: Sql, accountId: string, routine: Routine, { fields }: TriggerEvent): Promise<void> {
-	const post = `${fields.author}: ${String(fields.text ?? "").slice(0, 600)}`;
-	const held = [...(await heldPosts(sql, routine)), post].slice(-HELD_BOT_POSTS);
+	const { author, text, files, delivery } = fields;
+	const before = await heldPosts(sql, routine);
+	if (delivery && before.some((one) => one.delivery === delivery)) return;
+	const post = `${author}: ${[text?.slice(0, 600), files && `(files: ${files})`].filter(Boolean).join(" ")}`;
+	const held = [...before, { post, delivery }].slice(-HELD_BOT_POSTS);
 	await setMeta(sql, accountId, routine.botId, heldPostsKey(routine), JSON.stringify(held));
 }
 
@@ -106,7 +109,7 @@ export async function withHeldPosts(
 	await setMeta(sql, accountId, routine.botId, heldPostsKey(routine), "");
 	return {
 		...event,
-		text: `${event.text}\n\nPosts by other bots since the last message:\n${asOutsideText("other bots in the channel", held.map((line) => `- ${line}`).join("\n"))}`,
+		text: `${event.text}\n\nPosts by other bots since the last message:\n${asOutsideText("other bots in the channel", held.map(({ post }) => `- ${post}`).join("\n"))}`,
 	};
 }
 
