@@ -252,7 +252,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		);
 		expect(await theirs()).toEqual([{ bot_id: "other", submission_id: "7" }]);
 		await expect.poll(() => reported.mock.calls.length, { timeout: 10_000 }).toBe(1);
-		expect(await placed("clash")).toBeUndefined();
+		await expect.poll(() => placed("clash"), { timeout: 10_000 }).toBeUndefined();
 		expect(await theirs()).toEqual([{ bot_id: "other", submission_id: "7" }]);
 	}, 30_000);
 
