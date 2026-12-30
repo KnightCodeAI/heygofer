@@ -11,7 +11,7 @@ import {
 } from "../../primitives/icons/index.ts";
 import { useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
-import { Confirm } from "../../primitives/Confirm.tsx";
+import { Confirm, DiscardChanges } from "../../primitives/Confirm.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input, Textarea } from "../../primitives/Input.tsx";
 import { Menu, MenuItem, MenuSeparator } from "../../primitives/Menu.tsx";
@@ -55,6 +55,20 @@ export function SkillEditor({ skill, onClose, onSaved }: { skill?: Skill; onClos
 	const picker = useRef<HTMLInputElement>(null);
 	const target = useRef<SkillFolder>("references");
 	const readOnly = skill?.scope === "catalog" || skill?.scope === "app";
+	const [leaving, setLeaving] = useState(false);
+	const dirty =
+		!readOnly &&
+		(name !== (skill?.name ?? "") ||
+			description !== (skill?.description ?? "") ||
+			content !== (skill?.content ?? "") ||
+			ownerOnly !== (skill?.ownerOnly === true) ||
+			removed.length > 0 ||
+			files.some((entry) => entry.upload));
+	const leave = () => {
+		if (saving) return;
+		if (dirty) setLeaving(true);
+		else onClose();
+	};
 	const done = () => {
 		onSaved();
 		onClose();
@@ -136,7 +150,7 @@ export function SkillEditor({ skill, onClose, onSaved }: { skill?: Skill; onClos
 	return (
 		<Dialog
 			open
-			onOpenChange={(next) => !next && onClose()}
+			onOpenChange={(next) => !next && leave()}
 			title={skill ? skill.name : "New skill"}
 			width={600}
 			footer={
@@ -149,14 +163,15 @@ export function SkillEditor({ skill, onClose, onSaved }: { skill?: Skill; onClos
 					{skill?.scope === "bot" && (
 						<Button
 							variant="secondary"
-							disabled={saving}
+							disabled={saving || dirty}
+							title={dirty ? "Save your changes first" : undefined}
 							onClick={() => void store.api.shareSkill({ id: skill.id }).then(done)}
 						>
 							Share with all bots
 						</Button>
 					)}
 					<span className="kb-create__spacer" />
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={leave}>
 						{readOnly ? "Close" : "Cancel"}
 					</Button>
 					{!readOnly && (
@@ -327,6 +342,11 @@ export function SkillEditor({ skill, onClose, onSaved }: { skill?: Skill; onClos
 					onSave={put}
 					onClose={() => setViewing(undefined)}
 				/>
+			)}
+			{leaving && (
+				<DiscardChanges onDiscard={onClose} onClose={() => setLeaving(false)}>
+					What you wrote in this skill has not been saved.
+				</DiscardChanges>
 			)}
 			{skill && deleting && (
 				<Confirm

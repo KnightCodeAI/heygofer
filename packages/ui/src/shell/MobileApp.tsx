@@ -1,9 +1,11 @@
 import { Copy } from "../primitives/icons/index.ts";
 import { Button } from "../primitives/Button.tsx";
 import { Dialog } from "../primitives/Dialog.tsx";
+import { useCopy } from "../primitives/use-copy.ts";
 
 export function MobileApp({ onClose }: { onClose: () => void }) {
 	const address = location.host;
+	const copyText = useCopy();
 	return (
 		<Dialog
 			open
@@ -24,7 +26,7 @@ export function MobileApp({ onClose }: { onClose: () => void }) {
 						type="button"
 						className="kb-hover-actions__button"
 						aria-label="Copy the address"
-						onClick={() => void navigator.clipboard?.writeText(`https://${address}`)}
+						onClick={() => void copyText(`https://${address}`)}
 					>
 						<Copy size={14} />
 					</button>
