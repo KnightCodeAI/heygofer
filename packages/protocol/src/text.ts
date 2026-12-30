@@ -55,9 +55,11 @@ export const jsonbText = (value: unknown): string =>
 	JSON.stringify(value, (_key, part: unknown) => {
 		if (typeof part === "string") return storedText(part);
 		if (!part || typeof part !== "object" || Array.isArray(part)) return part;
-		return Object.keys(part).some((key) => UNSTORABLE.test(key))
-			? Object.fromEntries(Object.entries(part).map(([key, held]) => [storedText(key), held]))
-			: part;
+		const names = Object.keys(part);
+		if (!names.some((name) => UNSTORABLE.test(name))) return part;
+		if (new Set(names.map(storedText)).size < names.length)
+			throw new Error("Two fields have the same name once zero characters and broken emoji are taken out.");
+		return Object.fromEntries(Object.entries(part).map(([name, held]) => [storedText(name), held]));
 	});
 
 export const asStored = <Value>(value: Value): Value =>

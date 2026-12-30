@@ -134,9 +134,10 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect(settings?.instructions).toBe("Paid \ufffd");
 
 		const page = await withSql((sql) =>
-			new PageStore(sql, ACCOUNT).create(BOT, "Prices", [{ id: "one", type: "text", text: `${cut}\0` }], BOT),
+			new PageStore(sql, ACCOUNT).create(BOT, "Pri\0ces", [{ id: "one", type: "text", text: `${cut}\0` }], BOT),
 		);
 		expect(JSON.stringify(page.blocks)).toContain("Paid \ufffd");
+		expect(page.title).toBe("Prices");
 	});
 
 	it("checks the rules against the text that is sent, and tells the owner of a card whose title held a zero character", async () => {
@@ -151,12 +152,15 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 				ask: [{ id: "r-ceo", kind: "tool", value: "email.send", target: "ceo@team.example" }],
 			}),
 		);
-		expect(await gate(actions, mail("rival@co\0rp.com"))).toMatchObject({ decision: "refuse" });
-		expect(await explainAction(actions, mail("rival@co\0rp.com"))).toMatchObject({ outcome: "refused" });
-		expect(await gate(actions, mail("ceo\0@team.example"))).toMatchObject({ decision: "ask" });
-		expect(told).toEqual(["Email ceo@team.example"]);
-		expect(sent).toEqual([]);
-		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask", block: [], ask: [] }));
+		try {
+			expect(await gate(actions, mail("rival@co\0rp.com"))).toMatchObject({ decision: "refuse" });
+			expect(await explainAction(actions, mail("rival@co\0rp.com"))).toMatchObject({ outcome: "refused" });
+			expect(await gate(actions, mail("ceo\0@team.example"))).toMatchObject({ decision: "ask" });
+			expect(told).toEqual(["Email ceo@team.example"]);
+			expect(sent).toEqual([]);
+		} finally {
+			await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask", block: [], ask: [] }));
+		}
 	});
 
 	it("refuses a card made before the owner changed the bot's approval settings or permissions", async () => {

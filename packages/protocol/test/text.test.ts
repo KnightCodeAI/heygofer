@@ -56,4 +56,5 @@ it("cleans the names of fields as it cleans their text", () => {
 		at: at.toISOString(),
 	});
 	expect(asStored(undefined)).toBeUndefined();
+	expect(() => asStored({ args: { account: "Personal", "account\0": "Work" } })).toThrow(/same name/);
 });

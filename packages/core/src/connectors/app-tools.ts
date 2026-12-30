@@ -1,5 +1,6 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { IntegrationProvider, IntegrationTool } from "@heygofer/ports";
+import { asStored } from "@heygofer/protocol";
 import type { ActionIntent } from "../actions/actions.ts";
 import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
 import { OutcomeUnknown } from "../actions/actions.ts";
@@ -88,12 +89,13 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 					description: `${app.name}: ${definition.description}${app.usageNote ? `\nOwner's usage note: ${app.usageNote}` : ""}`,
 					deferred: true,
 					parameters: withAccount as never,
-					execute: async (args) => {
+					execute: async (given) => {
 						try {
+							const args = asStored(given) as Record<string, unknown>;
 							const named = withAccount !== parameters ? accountOf(args) : undefined;
 							const current = await resolveTool(app.id, definition.slug, deps, named);
 							const schema = current.tool.input_parameters;
-							let input = args as Record<string, unknown>;
+							let input = args;
 							if (hasFileSlots(schema) && deps.readFile && provider.upload)
 								input = await pinFiles(schema, input, deps.readFile);
 							else if (hasFileSlots(schema) && (await givesFiles(schema, input)))

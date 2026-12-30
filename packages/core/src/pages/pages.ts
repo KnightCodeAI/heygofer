@@ -7,6 +7,7 @@ import {
 	ProtocolError,
 	asStored,
 	jsonbText,
+	storedText,
 } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { randomToken } from "../auth/util.ts";
@@ -56,7 +57,7 @@ export function validateBlocks(given: unknown): PageBlock[] {
 }
 
 const cleanIcon = (icon: string | undefined) => {
-	const trimmed = icon?.trim();
+	const trimmed = icon && storedText(icon).trim();
 	return trimmed && [...trimmed].length <= 4 && !/[<>]/.test(trimmed) ? trimmed : undefined;
 };
 
@@ -111,7 +112,7 @@ export class PageStore {
 		const checked = validateBlocks(blocks);
 		const id = `page_${crypto.randomUUID()}`;
 		const now = Date.now();
-		const name = title.trim().slice(0, 200) || "Untitled";
+		const name = storedText(title).trim().slice(0, 200) || "Untitled";
 		await this.#sql.query(
 			"INSERT INTO pages (id, account_id, title, icon, owner_bot, version, blocks, updated_at) VALUES ($1, $2, $3, $4, $5, 1, $6::jsonb, $7)",
 			[id, this.#accountId, name, cleanIcon(icon) ?? null, ownerBotId, jsonbText(checked), now],
@@ -154,7 +155,10 @@ export class PageStore {
 		if (change.baseVersion !== undefined && change.baseVersion !== current.version)
 			throw new PageRefused("the page changed since it was read");
 		const blocks = change.blocks === undefined ? current.blocks : validateBlocks(change.blocks);
-		const title = change.title?.trim().slice(0, 200) || current.title;
+		const title =
+			storedText(change.title ?? "")
+				.trim()
+				.slice(0, 200) || current.title;
 		const version = current.version + 1;
 		const now = Date.now();
 		const icon = change.icon === undefined ? (current.icon ?? null) : (cleanIcon(change.icon) ?? null);
