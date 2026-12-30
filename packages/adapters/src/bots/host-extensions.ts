@@ -449,10 +449,9 @@ export function hostExtensions(ctx: HostContext) {
 				const inChat = harness && conversationId === entry?.root;
 				if (line && channels && inChat && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
 					progressAt.set(botId, Date.now());
-					const turn = await turnInputs(harness);
-					void sendProgress(database, channels, accountId, botId, turn, line).catch((error: unknown) =>
-						console.error(`bot ${botId}: progress`, error),
-					);
+					void turnInputs(harness)
+						.then((turn) => sendProgress(database, channels, accountId, botId, turn, line))
+						.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
 				}
 				if (!entry) return;
 				const side =

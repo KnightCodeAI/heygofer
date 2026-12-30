@@ -263,13 +263,11 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			if (
-				(await config.database.account(accountId, (sql) =>
-					moveToCardRun(sql, "bot_requests", botId, row.request_id),
-				)) === "moved"
-			)
-				again = true;
-			continue;
+			const waits = await config.database.account(accountId, (sql) =>
+				moveToCardRun(sql, "bot_requests", botId, row.request_id),
+			);
+			if (waits === "moved") again = true;
+			if (waits !== "over") continue;
 		}
 		await config.database.account(accountId, (sql) =>
 			sql.query("DELETE FROM bot_requests WHERE bot_id = $1 AND request_id = $2", [botId, row.request_id]),

@@ -54,6 +54,7 @@ import {
 	postFiles,
 	RUN_KEY,
 } from "./actions.ts";
+import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
 	type BotComputersConfig,
@@ -396,16 +397,18 @@ async function askForComputer(
 	const askedAt = (approval: { expiresAt: number }) => approval.expiresAt - APPROVAL_TTL_MS;
 	const asked = pending.find((approval) => Date.now() - askedAt(approval) < COMPUTER_REASK_MS);
 	if (asked) {
-		await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
+		const chats = await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
+		if (actions.channels)
+			await tellWaitingChats(actions.channels, botId, chats, asked.action.title, "approval", ["Yes", "No"]);
 		return waiting;
 	}
 	for (const stale of pending) {
 		await actions.database.account(accountId, async (sql) => {
-			await sql.query("UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'", [
-				Date.now(),
-				stale.id,
-			]);
-			await cardsEnded(sql, botId, [stale.id]);
+			const { rowCount } = await sql.query(
+				"UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'",
+				[Date.now(), stale.id],
+			);
+			if (rowCount) await cardsEnded(sql, botId, [stale.id]);
 		});
 		await resolveInboxItem(actions, accountId, { approvalId: stale.id });
 	}

@@ -639,6 +639,20 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect((await telegramSent(5161)).map((m) => m.text)).toEqual(["Opening the two pages", "Both open."]);
 	}, 60_000);
 
+	it("posts progress only to the chat whose message the bot is working on, not to one that waits its turn", async () => {
+		const { bot, accountId } = await owner("Queuer");
+		await answering("Queuer", [{ tool: "set_status", args: { status: "Reading your bank statement" }, delayMs: 5_000 }, "The rent is paid."]);
+		for (const chat of ["5164", "5165"]) await setLink(accountId, bot.id, "telegram", chat);
+		const admitted = async () => (await harness.database.query("SELECT 1 FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL", [bot.id])).rowCount;
+		await postTelegramUpdate(front, 5164, "Is my rent paid?");
+		await expect.poll(admitted, { timeout: 20_000 }).toBe(1);
+		await postTelegramUpdate(front, 5165, "Good morning");
+		await expect.poll(admitted, { timeout: 4_000 }).toBe(2);
+		const sent = async (chat: number) => (await telegramSent(chat)).map((message) => message.text);
+		await expect.poll(() => sent(5164), { timeout: 30_000 }).toEqual(["Reading your bank statement", "The rent is paid."]);
+		await expect.poll(() => sent(5165), { timeout: 30_000 }).toEqual(["The rent is paid."]);
+	}, 60_000);
+
 	it("moves a linked Telegram chat to another account when its code is sent", async () => {
 		const first = await owner("First");
 		const next = await owner("Second");
