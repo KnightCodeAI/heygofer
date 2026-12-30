@@ -1,18 +1,29 @@
+const FORMATS = {
+	date: ["en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }],
+	day: ["en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }],
+	time: ["en-US", { hour: "numeric", minute: "2-digit" }],
+} satisfies Record<string, [string, Intl.DateTimeFormatOptions]>;
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+export function dateFormat(name: keyof typeof FORMATS, timeZone?: string): Intl.DateTimeFormat {
+	const key = `${name} ${timeZone ?? new Date().getTimezoneOffset()}`;
+	const known = formatters.get(key);
+	if (known) return known;
+	const [locale, options] = FORMATS[name];
+	const made = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+	formatters.set(key, made);
+	return made;
+}
+
 export function formatDay(at: number, timeZone?: string): string {
-	const parts = new Intl.DateTimeFormat("en-US", {
-		timeZone,
-		weekday: "short",
-		month: "short",
-		day: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-	}).formatToParts(at);
+	const parts = dateFormat("day", timeZone).formatToParts(at);
 	const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
 	return `${get("weekday")}, ${get("month")} ${get("day")} ${get("hour")}:${get("minute")} ${get("dayPeriod")}`;
 }
 
 export function formatStamp(at: number, now = Date.now(), timeZone?: string): string {
-	const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+	const day = dateFormat("date", timeZone);
 	if (day.format(at) === day.format(now)) return `Today ${formatTime(at, timeZone)}`;
 	if (day.format(at) === day.format(now - 86_400_000)) return `Yesterday ${formatTime(at, timeZone)}`;
 	return formatDay(at, timeZone);
@@ -39,7 +50,7 @@ export function libraryGroup(at: number, now = Date.now()): "today" | "week" | "
 }
 
 export function formatTime(at: number, timeZone?: string): string {
-	return new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(at);
+	return dateFormat("time", timeZone).format(at);
 }
 
 export function delay(ms: number, signal?: AbortSignal): Promise<void> {

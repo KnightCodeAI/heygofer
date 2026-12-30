@@ -1,0 +1,89 @@
+import type { Page } from "@playwright/test";
+import { expect, REAL, test } from "./fixtures.ts";
+
+interface Fiber {
+	flags: number;
+	type: { name?: string } | null;
+	memoizedProps: { entry?: { id: string } } | null;
+	child: Fiber | null;
+	sibling: Fiber | null;
+	alternate: Fiber | null;
+}
+
+async function countDraws(page: Page) {
+	await page.addInitScript(() => {
+		const draws: Record<string, number> = {};
+		const visit = (fiber: Fiber) => {
+			if (/^Message\d*$/.test(fiber.type?.name ?? "") && fiber.flags & 1) {
+				const id = fiber.memoizedProps!.entry!.id;
+				draws[id] = (draws[id] ?? 0) + 1;
+			}
+			const before = new Set<Fiber>();
+			for (let child = fiber.alternate?.child ?? null; child; child = child.sibling) before.add(child);
+			for (let child = fiber.child; child; child = child.sibling) if (!before.has(child)) visit(child);
+		};
+		Object.assign(window, {
+			draws,
+			__REACT_DEVTOOLS_GLOBAL_HOOK__: {
+				supportsFiber: true,
+				renderers: new Map(),
+				inject: () => 1,
+				onCommitFiberRoot: (_: number, root: { current: Fiber }) => visit(root.current),
+				onCommitFiberUnmount: () => undefined,
+				onPostCommitFiberRoot: () => undefined,
+			},
+		});
+	});
+	return {
+		reset: () => page.evaluate(() => { const { draws } = window as unknown as { draws: Record<string, number> }; for (const id of Object.keys(draws)) delete draws[id]; }),
+		read: () => page.evaluate(() => ({ ...(window as unknown as { draws: Record<string, number> }).draws })),
+	};
+}
+
+test("a streamed reply draws only itself again, and typing draws no message", async ({ page }) => {
+	test.skip(REAL, "counts what the fake backend streams");
+	const draws = await countDraws(page);
+	await page.goto("/bots/reviewer?pane=closed");
+	await expect(page.getByRole("log").getByText("I left both as review comments.")).toBeVisible();
+	const old = await page.locator(".kb-transcript [data-entry]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-entry")!));
+	expect(old.length).toBeGreaterThan(2);
+	const box = page.getByRole("textbox", { name: "Message" });
+	await box.fill("Carry on");
+	await page.waitForTimeout(500);
+	await draws.reset();
+	await box.pressSequentially(" now, please");
+	expect(await draws.read()).toEqual({});
+	await box.press("Enter");
+	await expect(page.getByTestId("streaming")).toBeVisible();
+	await draws.reset();
+	await expect(page.getByText(/the tests I added\./)).toBeVisible();
+	await expect(page.getByTestId("streaming")).toHaveCount(0);
+	const drawn = await draws.read();
+	expect(Math.max(...Object.values(drawn))).toBeGreaterThan(5);
+	for (const id of old) expect(drawn[id] ?? 0).toBeLessThanOrEqual(1);
+});
+
+test("a message still follows what changes around it", async ({ page }) => {
+	await page.goto("/bots/reviewer?pane=closed");
+	const message = page.locator(".kb-transcript .kb-entry--message:not(.kb-entry--user)").first();
+	const menu = async (item: string) => {
+		await message.hover();
+		await message.getByRole("button", { name: "More message actions" }).click();
+		await page.getByRole("menuitem", { name: item, exact: true }).click();
+	};
+	await menu("Pin");
+	await menu("Unpin");
+	await message.hover();
+	await message.getByRole("button", { name: "More message actions" }).click();
+	await expect(page.getByRole("menuitem", { name: "Pin", exact: true })).toBeVisible();
+});
+
+test("the bar stays over the chat while bots' messages to each other are open", async ({ page }) => {
+	await page.goto("/bots/reviewer?pane=closed");
+	await page.getByRole("button", { name: /^Open exchange with/ }).first().click();
+	await expect(page.locator(".kb-exchange-sheet")).toBeVisible();
+	await expect(page.locator(".kb-chat > .kb-toolbar")).toHaveCSS("z-index", "4");
+	await page.keyboard.press("Escape");
+	await expect(page.locator(".kb-exchange-sheet")).toHaveCount(0);
+	await expect(page.locator(".kb-chat > .kb-toolbar")).not.toHaveCSS("z-index", "4");
+});

@@ -6,6 +6,7 @@ import {
 	type SetStateAction,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -22,6 +23,25 @@ export function useLatest<T>(value: T): RefObject<T> {
 		ref.current = value;
 	});
 	return ref;
+}
+
+export function useSteady<T extends object>(handlers: T): T {
+	const latest = useLatest(handlers);
+	const names = Object.keys(handlers)
+		.filter((name) => typeof handlers[name as keyof T] === "function")
+		.join();
+	return useMemo(() => {
+		const steady = Object.fromEntries(
+			names
+				.split(",")
+				.map((name) => [
+					name,
+					(...given: unknown[]) =>
+						(latest.current as Record<string, (...args: unknown[]) => unknown>)[name]?.(...given),
+				]),
+		);
+		return steady as T;
+	}, [names, latest]);
 }
 
 export function useEventListener<E extends Event = Event>(
