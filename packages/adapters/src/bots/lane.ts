@@ -149,7 +149,7 @@ const NOTHING: Grant = { actions: [], targets: [], limits: {} };
 
 const UNSURE: RoutineLimits = { ...NOTHING, tellOnly: true, unsure: true };
 
-const notFound = (at: number): RunLimits => ({ grant: UNSURE, at });
+export const notFound = (at: number): RunLimits => ({ grant: UNSURE, at });
 
 const UNUSED_MS = 7 * 24 * 60 * 60_000;
 
@@ -178,24 +178,10 @@ export async function keepLimits(
 		now,
 	]);
 	if (!kept.rowCount && grant)
-		throw new Error(`bot ${botId}: the limits of ${requestId} were not kept, because another bot has that id`);
+		throw new LimitsNotKept(`bot ${botId}: the limits of ${requestId} were not kept, because another bot has that id`);
 }
 
-export const inputLimits = (
-	database: Database,
-	{ accountId, botId }: RunningBot,
-	input: { requestId: string; grant?: Grant },
-): Promise<void> =>
-	database.account(accountId, (sql) =>
-		keepLimits(sql, accountId, botId, input.requestId, { grant: input.grant ?? null, at: Date.now() }),
-	);
-
-export const retryLimits = (
-	database: Database,
-	{ accountId, botId }: RunningBot,
-	input: { requestId: string },
-): Promise<void> =>
-	database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, notFound(Date.now())));
+export class LimitsNotKept extends Error {}
 
 export const limitsAdmitted = (sql: Sql, botId: string, requestId: string, submissionId: string) =>
 	sql.query("UPDATE run_inputs SET submission_id = $1 WHERE request_id = $2 AND bot_id = $3", [
@@ -220,7 +206,7 @@ export async function runGrant(
 ): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined> {
 	const beside = await database.account(accountId, (sql) => runningBeside(sql, botId));
 	if (beside?.conversationId !== undefined && (await callingLane(harness)) === beside.conversationId) {
-		const grant = beside.grant ?? (await storedGrant(database, accountId, beside.requestId));
+		const grant = beside.grant ?? (await storedGrant(database, accountId, botId, beside.requestId));
 		return grantOf(grant ?? UNSURE, beside.startedAt ?? Date.now());
 	}
 	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
@@ -230,11 +216,11 @@ export async function runGrant(
 	return limits?.grant ? grantOf(limits.grant, limits.at) : undefined;
 }
 
-const storedGrant = (database: Database, accountId: string, requestId: string) =>
+const storedGrant = (database: Database, accountId: string, botId: string, requestId: string) =>
 	database.account(accountId, async (sql) => {
 		const { rows } = await sql.query<Pick<RunInputRow, "grant_json" | "at">>(
-			"SELECT grant_json, at FROM run_inputs WHERE request_id = $1",
-			[requestId],
+			"SELECT grant_json, at FROM run_inputs WHERE request_id = $1 AND bot_id = $2",
+			[requestId, botId],
 		);
 		return rows[0] && limitsOf(rows[0]).grant;
 	});
