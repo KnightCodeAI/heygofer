@@ -28,6 +28,7 @@ export type WriteAdapter = {
 	kind: "idempotent" | "reconcilable" | "neither";
 	send(action: ActionRecord): Promise<DeliveryResult>;
 	answersCall?: true;
+	tellsDone?: true;
 	check?(action: ActionRecord): Promise<"done" | "not_done" | "unknown">;
 };
 

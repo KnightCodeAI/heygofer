@@ -97,6 +97,7 @@ function purchaseConfirmedAdapter(config: BotActionsConfig, accountId: string, b
 	return {
 		id: PURCHASE_ACTION,
 		kind: "neither",
+		tellsDone: true,
 		send: async (action) => {
 			await config.tellBot?.(
 				accountId,
@@ -185,10 +186,10 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			return model && { models: countedModels(config, accountId, botId), model };
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
-		queueDelivery: (actionId) =>
+		queueDelivery: (actionId, failures) =>
 			config.jobs.add(
 				"action-delivery",
-				{ botId, accountId, actionId },
+				{ botId, accountId, actionId, ...(failures ? { failures } : {}) },
 				{ jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) },
 			),
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),

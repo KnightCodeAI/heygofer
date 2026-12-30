@@ -244,6 +244,37 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		}
 	}, 60_000);
 
+	it("counts a delivery that throws and leaves its retry to the next run, until it has failed 25 times", async () => {
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-throws', 'acct-throws', 0)");
+		await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('bot-throws', 'acct-throws', 'Bot', '', 0)");
+		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
+		const adder = await openJobAdder(database.runtimeUrl);
+		const adapters = { get: () => { throw new Error("the connection was lost"); } };
+		const actions = { pool, database: scopedDatabase(pool), models: {}, kek: undefined as never, jobs: adder, adapters: adapters as never };
+		const runner = await startWorker({ connectionString: database.runtimeUrl, handlers: jobHandlers({ ran: () => undefined }, { wake: async () => ({ where: "elsewhere" }) }, actions) });
+		try {
+			const { id: actionId } = await actions.database.account("acct-throws", async (sql) => {
+				const action = await recordAction(sql, "acct-throws", "bot-throws", { tool: "test.throws", title: "post", target: "x", args: {} });
+				await markApproved(sql, action.id);
+				return action;
+			});
+			const jobKey = `action-delivery:bot-throws:${actionId}`;
+			const job = { botId: "bot-throws", accountId: "acct-throws", actionId };
+			const jobs = async () => (await owner.query("SELECT key, attempts, payload->'failures' AS failures FROM graphile_worker._private_jobs WHERE payload->>'actionId' = $1", [actionId])).rows;
+			await adder.add("action-delivery", job, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 1 }]);
+			await adder.add("action-delivery", { ...job, failures: 24 }, { jobKey });
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
+		} finally {
+			await runner.stop();
+			await adder.close();
+			await pool.end();
+			await owner.end();
+		}
+	}, 60_000);
+
 	it("indexes the plugin marketplaces on the daily crontab, asking GitHub with a User-Agent", async () => {
 		expect(parseCrontab(CRONTAB).map((item) => item.task)).toEqual(["plugin-index", "deletion-sweep"]);
 		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 2 });

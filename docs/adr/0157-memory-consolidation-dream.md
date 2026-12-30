@@ -1,7 +1,8 @@
 # 0157. Daily consolidation merges notes without laundering their origin
 
 - Status: accepted
-- Code: `packages/core/src/memory/dream.ts` (`dream`, `mergedKeeps`, `absoluteDates`)
+- Code: `packages/core/src/memory/dream.ts` (`dream`, `mergedKeeps`), `absoluteDates` and `NotesStore.bringBack` in
+  `packages/core/src/memory/notes.ts`
 
 ## Context
 
@@ -13,6 +14,19 @@ Once a day, when enough runs finished, a pass lets go of ended notes, rewrites r
 newest of exact duplicates and asks the model to merge and drop contradicted notes. The model call runs outside any
 transaction. A merged note keeps the newest owner quote, an end day only when every source had one, and the outside
 mark when any source had it, so merging never makes a borrowed fact look like the owner's or a passing one permanent.
+
+The model can think for a minute, and the owner can correct a note meanwhile. So its plan is carried out only for notes
+that are still as it read them: a merge with a source that changed, was let go or was deleted is dropped, and so is one
+that would take the name of a note it does not merge. When any note changed or was added meanwhile, nothing is deleted
+as contradicted: the model does not say which note contradicts, and that one may be gone. The next day's pass sees the
+notes as they are then.
+
+The pass and bringing a note back both lock the bot's notes before they read them, so a save at the same moment waits
+and then wins.
+
+A note the owner brings back counts as written at that moment. Otherwise the next pass would find it older than the note
+that had replaced it, and let it go again. The price is that words such as "next Tuesday", which are not turned into
+dates, count from the new day.
 
 ## Consequences
 

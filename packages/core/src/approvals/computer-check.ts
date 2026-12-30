@@ -106,7 +106,7 @@ export const actsOnOwnersComputer = (tool: string, args: Record<string, unknown>
 		(args.actions as Record<string, unknown>[]).some((step) => !LOOKS.has(step.kind)));
 
 export const ONLY_TELLS_REFUSAL =
-	"Not done: a routine that only tells the owner what it finds is in this work, so nothing runs, clicks or types on their own computer. Tell the owner what you meant to do and why, and do it in a later turn once they say so.";
+	"Not done: a routine that only tells the owner what it finds is in this work, or this work's limits were not found, so nothing runs, clicks or types on their own computer. Tell the owner what you meant to do and why, and do it in a later turn once they say so.";
 
 const typesIntoPage = (step: Record<string, unknown>) =>
 	(step.do === "type" || (step.do === "accept" && step.text !== undefined)) && !step.vaultItem;

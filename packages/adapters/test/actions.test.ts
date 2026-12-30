@@ -17,6 +17,7 @@ import {
 	decide,
 	deliverAction,
 	digestOf,
+	gate,
 	type GateContext,
 	getApproval,
 	inherit,
@@ -113,6 +114,20 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		]);
 		expect(results.sort()).toEqual(["ok", "used"]);
 		expect(sent.filter((to) => to === "a@b.c")).toHaveLength(1);
+	});
+
+	it("gives the routine as the reason on a card only when a routine that only tells is known to be in the work", async () => {
+		const grant = { actions: [], targets: [], limits: {} };
+		const why = async (to: string, run: { unsure?: boolean }) => {
+			const asked = await gate(
+				{ ...context(undefined), runGrant: async () => ({ grant, since: 0, tellOnly: true, ...run }) },
+				sendEmail(to),
+			);
+			if (asked.decision !== "ask") throw new Error(asked.decision);
+			return withSql(async (sql) => (await getApproval(sql, asked.approvalId))?.why?.kind);
+		};
+		expect(await why("tells@b.c", {})).toBe("tell");
+		expect(await why("unsure@b.c", { unsure: true })).toBe("always");
 	});
 
 	it("refuses a card made before the owner changed the bot's approval settings or permissions", async () => {
@@ -545,11 +560,14 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect([await notes(done.id), woken.length]).toEqual([[], 2]);
 	});
 
-	it("tells that a write it called cut off went through after all, unless its adapter tells that itself", async () => {
-		const late = async (answersCall?: true) => {
+	it("tells what came of a write it called cut off, unless its adapter tells that itself", async () => {
+		const late = async (
+			tells: Pick<WriteAdapter, "answersCall" | "tellsDone"> = {},
+			options: { inCall?: true; approved?: true; answer?: DeliveryResult } = {},
+		) => {
 			const sending = Promise.withResolvers<DeliveryResult>();
 			const send = vi.fn(() => sending.promise);
-			const adapter: WriteAdapter = { id: "test.late", kind: "neither", send, ...(answersCall ? { answersCall } : {}) };
+			const adapter: WriteAdapter = { id: "test.late", kind: "neither", send, ...tells };
 			const deliver = gateContext(
 				{
 					database: first,
@@ -563,19 +581,26 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			const { id } = await withSql((sql) =>
 				recordAction(sql, ACCOUNT, BOT, { tool: "test.late", title: "Post it", target: "x", args: {} }),
 			);
-			const ended = deliverAction(deliver, id);
+			if (options.approved)
+				await withSql((sql) => sql.query("UPDATE actions SET approval_id = 'ap-late' WHERE id = $1", [id]));
+			const ended = deliverAction(deliver, id, options.inCall ? { answersCall: true } : {});
 			await vi.waitFor(() => expect(send).toHaveBeenCalled());
 			await withSql((sql) => sql.query("UPDATE actions SET sending_until = 1 WHERE id = $1", [id]));
 			expect(await deliverAction(deliver, id)).toBe("unknown");
-			sending.resolve({ ok: true });
-			expect(await ended).toBe("sent");
+			sending.resolve(options.answer ?? { ok: true });
+			expect(await ended).toBe(options.answer ? "failed" : "sent");
 			const { rows } = await withSql((sql) =>
 				sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE id LIKE $1", [`%:${id}`]),
 			);
 			return rows.map((row) => row.id.replace(`:${id}`, "").replace(/^.*action-/, "")).sort();
 		};
+		const refused = { ok: false, error: "no such page", retryable: false } as const;
 		expect(await late()).toEqual(["done", "unknown"]);
-		expect(await late(true)).toEqual(["unknown"]);
+		expect(await late({}, { inCall: true })).toEqual(["done", "unknown"]);
+		expect(await late({ answersCall: true }, { inCall: true })).toEqual(["done", "unknown"]);
+		expect(await late({ answersCall: true }, { inCall: true, answer: refused })).toEqual(["failed", "unknown"]);
+		expect(await late({ answersCall: true }, { approved: true })).toEqual(["unknown"]);
+		expect(await late({ tellsDone: true })).toEqual(["unknown"]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

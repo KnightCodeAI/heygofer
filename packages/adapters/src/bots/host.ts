@@ -402,7 +402,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					return continued;
 				})
 				.then(async (continued) => {
-					if (continued) return;
+					if (continued) {
+						goingOn = true;
+						return;
+					}
 					routine = await routineOutcome(routines, bot);
 					if (routine || bySomeBot) return;
 					goingOn = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
