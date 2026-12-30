@@ -91,6 +91,9 @@ it("looks in messages for a word and its plural, not for another word that start
 	expect(looked("cans")).toBe("cans");
 	expect(looked("441")).toBe("441 | 441s");
 	expect(searchTerms("LH-441").map(tsqueryOf)).toContain("441 | -441 | 441s");
+	expect(searchTerms("LH-441 441").map(tsqueryOf)).toContain("441 | -441 | 441s");
+	expect(searchTerms("$12.99").map(tsqueryOf)).toContain("12");
+	expect(searchTerms("invoice-2026-03.pdf").map(tsqueryOf)).toContain("03");
 	expect(looked("passes")).toBe("passes:* | pass | passe");
 	for (const word of ["API", "GPU", "taxi", "menu"]) expect(looked(word)).toBe(`${word} | ${word}s`.toLowerCase());
 	for (const word of ["ly", "ty", "ha", "hi", "ui", "us", "wa", "doe", "thi", "thu", "you"])

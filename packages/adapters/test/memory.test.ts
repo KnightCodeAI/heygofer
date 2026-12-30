@@ -602,6 +602,8 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "The gate opens again on 2026-03-14.", at: 13_000 },
 			{ role: "user", text: "Paid the $12.99 invoice.", at: 14_000 },
 			{ role: "user", text: "The invoice from 2026-12-05 is due.", at: 15_000 },
+			{ role: "user", text: "db-02.prod.acme.example went down again.", at: 16_000 },
+			{ role: "user", text: "The server went down on 2026-02-10.", at: 17_000 },
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
@@ -623,6 +625,7 @@ ${TEXTING_NOTE}`,
 		for (const [query, text] of [
 			["$12.99 invoice", "Paid the $12.99 invoice."],
 			["LH-441 441", "Flight LH-441 leaves at nine."],
+			["Is db-02.prod.acme.example down?", "db-02.prod.acme.example went down again."],
 		] as const)
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]!.excerpt).toBe(
 				text,

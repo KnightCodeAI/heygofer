@@ -27,8 +27,9 @@ matched any word of two letters or more, whole words only.
   find each other ("Pari" and "Paris"): nothing tells them from a plural.
 - Postgres keeps the number after a hyphen as a negative one ("LH-441" holds "-441"), so a number right after a
   hyphen is looked for both ways. Any other number is not: "gate 14", "10.0.0.14" and "$12.14" must not find every
-  date on the 14th. An emoji's invisible second character is dropped, or an address written right after one is not
-  found. After a letter or a digit it stays, as Postgres keeps it there.
+  date on the 14th. Nor is one in text with @, a dot or a slash, such as a file name, a host or an address, since
+  Postgres keeps those whole. An emoji's invisible second character is dropped, or an address written right after one
+  is not found. After a letter or a digit it stays, as Postgres keeps it there.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain

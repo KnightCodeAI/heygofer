@@ -38,6 +38,8 @@ function endingsOf(word: string): string[] {
 	return word.length > 3 && /[^s]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
 }
 
+const KEPT_WHOLE = /[@./]/;
+
 function formsOf(word: string): string[] {
 	return STOP_WORDS.has(word) ? [word] : endingsOf(word).filter((form) => form === word || !STOP_WORDS.has(form));
 }
@@ -64,8 +66,9 @@ export function searchTerms(query: string): SearchTerm[] {
 	for (const { word } of joined) add(word, true, [word]);
 	for (const { 0: run, index } of text.matchAll(RUNS)) {
 		if (!WITHOUT_SPACES.test(run)) {
-			const part = joined.some(({ from, to }) => index >= from && index < to);
-			if ([...run].length > 1) add(run, false, formsOf(run), part, part && text[index - 1] === "-");
+			const whole = joined.find(({ from, to }) => index >= from && index < to);
+			const signed = whole !== undefined && text[index - 1] === "-" && !KEPT_WHOLE.test(whole.word);
+			if ([...run].length > 1) add(run, false, formsOf(run), whole !== undefined, signed);
 			continue;
 		}
 		for (const { segment, isWordLike } of segmenter.segment(run))
