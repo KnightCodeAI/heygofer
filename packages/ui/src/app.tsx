@@ -128,6 +128,8 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	useEventListener(pageWindow, "keydown", () => markActive());
 
 	const view = mainView(route, catchUp, onboarding);
+	const noBots =
+		data !== undefined && !firstBot && (route.name !== "home" || (catchUp === null && onboarding === null));
 	const botId = route.name === "bot" ? route.botId : isOverlay(route) || view ? (lastBot ?? firstBot?.id) : undefined;
 	const bot = data?.bots.find((b) => b.id === botId);
 	const group = route.name === "group" ? data?.groups.find((g) => g.id === route.groupId) : undefined;
@@ -160,7 +162,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 					) : bot && route.name !== "home" ? (
 						<ChatView bot={bot} paneOpen={shownPane !== "closed"} />
 					) : (
-						<MainView route={route} loading={!data} error={error} onRetry={reload} />
+						<MainView route={route} loading={!data} noBots={noBots} error={error} onRetry={reload} />
 					)}
 				</main>
 				{group ? (
@@ -288,11 +290,13 @@ function isOverlay(route: Route): boolean {
 function MainView({
 	route,
 	loading,
+	noBots,
 	error,
 	onRetry,
 }: {
 	route: Route;
 	loading: boolean;
+	noBots?: boolean;
 	error: Error | undefined;
 	onRetry: () => void;
 }) {
@@ -318,5 +322,18 @@ function MainView({
 				</div>
 			</div>
 		);
-	return null;
+	if (!noBots) return null;
+	return (
+		<div className="kb-view">
+			<div className="kb-view__inner kb-view__inner--narrow">
+				<h1 className="kb-view__title">You have no bots</h1>
+				<p className="kb-view__lead">Create one to start. Bots you archived can be brought back.</p>
+				<div>
+					<Button variant="primary" onClick={() => navigate({ name: "new", tab: "create" })}>
+						New bot
+					</Button>
+				</div>
+			</div>
+		</div>
+	);
 }

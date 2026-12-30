@@ -103,4 +103,19 @@ test.describe("a place with nothing in it", () => {
 		await page.getByRole("menuitem", { name: "Archived bots" }).click();
 		await expect(page.getByText("Bots you archive show up here.")).toBeVisible();
 	});
+
+	test("offers a new bot when there is none and setup was skipped", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const menus = page.locator(".kb-sidebar").getByRole("button", { name: / actions$/ });
+		await expect(menus).toHaveCount(7);
+		for (let left = 7; left > 0; left--) {
+			await menus.first().press("Enter");
+			await page.getByRole("menuitem", { name: "Archive" }).click();
+			await expect(menus).toHaveCount(left - 1);
+		}
+		await page.getByRole("button", { name: "Skip for now" }).click();
+		await expect(page.getByRole("heading", { name: "You have no bots" })).toBeVisible();
+		await page.locator("main").getByRole("button", { name: "New bot" }).click();
+		await expect(page.getByRole("dialog", { name: "Create new bot" })).toBeVisible();
+	});
 });
