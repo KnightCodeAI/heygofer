@@ -581,6 +581,8 @@ ${TEXTING_NOTE}`,
 				text: `Both cities want a permit. ${"The rest is about the van and its papers. ".repeat(30)}`,
 				at: 9_000,
 			},
+			{ role: "user", text: "Flight LH-441 leaves at nine.", at: 10_000 },
+			{ role: "user", text: "LH and 441 are both codes.", at: 11_000 },
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
@@ -592,6 +594,11 @@ ${TEXTING_NOTE}`,
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
 				expect.objectContaining({ excerpt: text }),
 			]);
+		const codes = (await callTool("namesake", "search_history", { query: "LH-441" })) as { hits: Hit[] };
+		expect(codes.hits.map((hit) => hit.excerpt)).toEqual([
+			"Flight LH-441 leaves at nine.",
+			"LH and 441 are both codes.",
+		]);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");

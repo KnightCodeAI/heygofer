@@ -85,11 +85,15 @@ it("looks in messages for a word and its plural, not for another word that start
 	expect(looked("John")).toBe("john | johns");
 	expect(looked("invoices")).toBe("invoices:* | invoice");
 	expect(looked("uses")).toBe("uses | use");
-	expect(looked("wills").split(" | ")).not.toContain("will");
-	expect(looked("needs").split(" | ")).not.toContain("need");
+	expect(looked("APIs")).toBe("apis | api");
+	expect(looked("menus")).toBe("menus:* | menu");
+	expect(looked("wills")).toBe("wills:*");
+	expect(looked("cans")).toBe("cans");
+	expect(looked("441")).toBe("441 | -441 | 441s");
 	expect(looked("passes")).toBe("passes:* | pass | passe");
 	for (const word of ["API", "GPU", "taxi", "menu"]) expect(looked(word)).toBe(`${word} | ${word}s`.toLowerCase());
-	for (const word of ["ly", "ty", "ha", "hi", "ui", "us", "wa", "doe", "thi"]) expect(looked(word)).toBe(word);
+	for (const word of ["ly", "ty", "ha", "hi", "ui", "us", "wa", "doe", "thi", "thu", "you"])
+		expect(looked(word)).toBe(word);
 	expect(searchTerms("us uses").map((term) => term.word)).toEqual(["us", "uses"]);
 });
 
@@ -143,6 +147,8 @@ it("finds an address, a date or an id written against text without spaces or bef
 	const korean = wholeFirst(askedTerms("2026-03-14에 서울에서 부산으로 가는 열차")).map((term) => term.word);
 	expect([korean[0], korean.slice(-3)]).toEqual(["2026-03-14", ["2026", "03", "14에"]]);
 	expect(first("2026-03-14에 출발하는 비행기")).toBe("2026-03-14");
+	expect(first("\u2709\uFE0F:billing@acme.example")).toBe("billing@acme.example");
+	expect(first("\u2708\uFE0FLH-441")).toBe("lh-441");
 	expect(first("भारत-पाकिस्तान मैच कब है")).toBe("भारत-पाकिस्तान");
 	expect(first("https://acme.example/a_b-c")).toBe("acme.example/a_b-c");
 });

@@ -11,7 +11,7 @@ const LONG_MESSAGE = 200;
 export const SEARCH_TEXT_MAX = 2_000;
 
 const STOP_WORDS = new Set(
-	"a about after all also am an and any anything are as at be been before but by can could did didn do does doesn don for from get go had has have he her here him his how i if in into is isn it its just know let like ll me more much my need no not now of on only or our out please re really said say see she should so some something tell than that the their them then there these they thing things think this those to too up us ve want was we were what when where which who why will with won would you your".split(
+	"a about after all also am an and any anything are as at be been before but by can could did didn do does doesn don for from get go had has have he her here him his how i if in into is isn it its just know let like ll me more much my need no not now of on only or our out please re really said say see she should so some something tell than that the their them then there these they thing things think this those thus to too up us ve want was we were what when where which who why will with won would you your".split(
 		" ",
 	),
 );
@@ -24,13 +24,17 @@ export interface SearchTerm {
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-const normal = (text: string) => text.normalize("NFC").toLowerCase();
+const normal = (text: string) =>
+	text
+		.normalize("NFC")
+		.toLowerCase()
+		.replace(/[\p{Variation_Selector}\p{Me}]/gu, "");
 
 function endingsOf(word: string): string[] {
 	if (word === "news") return [word];
 	if (word.length > 4 && /[^aeiou]ies$/.test(word)) return [word, `${word.slice(0, -3)}y`, word.slice(0, -1)];
 	if (/..(?:[sxz]|[cs]h)es$/.test(word)) return [word, word.slice(0, -2), word.slice(0, -1)];
-	return word.length > 3 && /[^sui]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
+	return word.length > 3 && /[^s]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
 }
 
 function formsOf(word: string): string[] {
@@ -119,8 +123,9 @@ export function spellings({ forms }: SearchTerm): string[] {
 	const plural = /[^aeiou]y$/.test(base)
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
-	const leadsBack = /..[iu]$/.test(base) ? !STOP_WORDS.has(plural) : formsOf(plural).includes(base);
-	return leadsBack && !forms.includes(plural) ? [...forms, plural] : forms;
+	const single = !STOP_WORDS.has(base) && !/..[^s]s$/.test(base);
+	const known = single && formsOf(plural).includes(base) ? [...new Set([...forms, plural])] : forms;
+	return known.flatMap((form) => (/^\p{N}+$/u.test(form) ? [form, `-${form}`] : [form]));
 }
 
 export const tsqueryOf = (term: SearchTerm): string =>
