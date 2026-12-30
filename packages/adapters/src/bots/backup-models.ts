@@ -156,14 +156,18 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	}
 	const requestId = `backup:${botId}:${String(failure.taskId)}`;
 	const routine = await failedRoutine(database, bot, failure.inputs);
-	try {
-		await database.account(accountId, async (sql) => {
+	const keepRun = () =>
+		database.account(accountId, async (sql) => {
 			await keepLimits(sql, accountId, botId, requestId, limits);
 			if (routine)
 				await setMeta(sql, accountId, botId, ROUTINE_INPUT, JSON.stringify({ ...routine, carriedOn: requestId }));
 		});
+	try {
+		await keepRun().catch(keepRun);
 	} catch (error) {
-		await giveUp(`${failedName} ${why}${detail}.`);
+		await giveUp(`${failedName} ${why}${detail}.`).catch((giving: unknown) =>
+			console.error(`bot ${botId}: a failed model was not reported`, giving),
+		);
 		throw error;
 	}
 	await say(`${failedName} ${why}. Carrying on with ${nameOf(next)}.`);

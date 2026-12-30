@@ -147,7 +147,7 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
-	refused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
+	limitsRefused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
@@ -301,7 +301,7 @@ async function retryRun(
 	input: Extract<BotInput, { kind: "retry" }>,
 	hooks?: InputHooks,
 ): Promise<void> {
-	if (await hooks?.refused?.(bot, input)) return;
+	if (await hooks?.limitsRefused?.(bot, input)) return;
 	const root = await bot.harness.root(context);
 	const submission = await root
 		.submit({ type: "continue", requestId: input.requestId }, context)
@@ -336,7 +336,7 @@ async function submitInput(
 	const root = await bot.harness.root(context);
 	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
 	if (busy && input.whenBusy === "idle") return false;
-	if (await hooks?.refused?.(bot, input)) return true;
+	if (await hooks?.limitsRefused?.(bot, input)) return true;
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(

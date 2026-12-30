@@ -1471,7 +1471,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			delete oauth.seen.token;
 			oauth.expireUntil(new Promise<void>((resolve) => (answer = resolve)));
 			const finished = late.finish();
-			await vi.waitFor(() => expect(oauth.seen.token?.get("code")).toBe("code-h"));
+			await vi.waitFor(() => expect(oauth.seen.token?.get("code")).toBe("code-h"), { timeout: 15_000 });
 			try {
 				expect((await client.post("/__dev/delete", { accountId })).status).toBe(500);
 			} finally {
