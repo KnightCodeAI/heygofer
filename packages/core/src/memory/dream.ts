@@ -1,23 +1,12 @@
 import type { Database, Sql } from "@heygofer/ports";
-import { type NoteInput, NotesStore, type StoredNote } from "./notes.ts";
+import { absoluteDates, isoDay, type NoteInput, NotesStore, type StoredNote } from "./notes.ts";
 import type { Helper } from "./recall.ts";
-
-const DAY = 86_400_000;
 
 export async function countRun(sql: Sql, accountId: string, botId: string): Promise<void> {
 	await sql.query(
 		"INSERT INTO memory_dream_state (bot_id, account_id, last_at, runs) VALUES ($1, $2, 0, 1) ON CONFLICT (bot_id) DO UPDATE SET runs = memory_dream_state.runs + 1",
 		[botId, accountId],
 	);
-}
-
-const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
-
-export function absoluteDates(text: string, writtenAt: number): string {
-	return text
-		.replace(/\byesterday\b/gi, `on ${isoDay(writtenAt - DAY)}`)
-		.replace(/\btomorrow\b/gi, `on ${isoDay(writtenAt + DAY)}`)
-		.replace(/\btoday\b/gi, `on ${isoDay(writtenAt)}`);
 }
 
 type Plan = { delete?: string[]; merge?: { name: string; description: string; body: string; from: string[] }[] };
@@ -79,13 +68,18 @@ export async function dream(
 					.join("\n\n"),
 			),
 		);
-		const names = new Set(notes.map((note) => note.name));
+		const read = new Map(notes.map((note) => [note.name, note.version]));
 		await inBot(async (store) => {
+			await store.lock();
+			const asRead = async (name: string) => {
+				const note = read.has(name) ? await store.get(name) : undefined;
+				return note && note.version === read.get(name) && !note.letGo && !note.pending ? note : undefined;
+			};
 			for (const merge of plan.merge ?? []) {
-				const from = (merge.from ?? []).filter((name) => names.has(name));
+				const from = [...new Set(merge.from ?? [])].filter((name) => read.has(name));
 				if (from.length === 0 || typeof merge.name !== "string" || typeof merge.body !== "string") continue;
-				const sources = (await Promise.all(from.map((name) => store.get(name)))).filter((note) => note !== undefined);
-				if (sources.length === 0) continue;
+				const sources = (await Promise.all(from.map(asRead))).filter((note) => note !== undefined);
+				if (sources.length < from.length || (!from.includes(merge.name) && (await store.get(merge.name)))) continue;
 				const newest = Math.max(...sources.map((note) => note.updatedAt));
 				for (const name of from) if (name !== merge.name) await store.letGo(name, "merged", now);
 				await store.write(
@@ -95,7 +89,7 @@ export async function dream(
 				merged.push(merge.name);
 			}
 			for (const name of plan.delete ?? [])
-				if (names.has(name) && (await store.get(name))) {
+				if (await asRead(name)) {
 					await store.letGo(name, "contradicted", now);
 					deleted.push(name);
 				}
@@ -109,8 +103,8 @@ export async function dream(
 }
 
 export function mergedKeeps(
-	sources: readonly Pick<StoredNote, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "updatedAt">[],
-): Pick<NoteInput, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "pending"> {
+	sources: readonly Pick<StoredNote, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "site" | "updatedAt">[],
+): Pick<NoteInput, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "site" | "pending"> {
 	const newestFirst = [...sources].sort((a, b) => b.updatedAt - a.updatedAt);
 	const quote = newestFirst.find((note) => note.quote)?.quote;
 	const ends = sources.every((note) => note.endsOn)
@@ -120,8 +114,10 @@ export function mergedKeeps(
 				.at(-1)
 		: undefined;
 	const type = sources.every((note) => note.type === sources[0]!.type) ? sources[0]!.type : newestFirst[0]!.type;
+	const site = sources[0]!.site;
 	return {
 		type,
+		...(site && sources.every((note) => note.site === site) ? { site } : {}),
 		...(sources.every((note) => note.evergreen) ? { evergreen: true } : {}),
 		...(ends ? { endsOn: ends } : {}),
 		...(quote ? { quote } : {}),

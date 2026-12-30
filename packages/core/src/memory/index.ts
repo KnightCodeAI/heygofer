@@ -1,11 +1,12 @@
 export { oldMessageShortener } from "./context-rules.ts";
-export { absoluteDates, countRun, dream } from "./dream.ts";
+export { countRun, dream } from "./dream.ts";
 export { extractAfterRun, NOTE_FORMAT, parseNotes } from "./extract.ts";
 export { HistoryIndex, historyTools, NotFound } from "./history.ts";
 export { IMPORT_PROMPT, importNotes } from "./import.ts";
 export { INDEX_MAX_LINES, memoryText, SHARED_MAX_NOTES, sharedText } from "./index-file.ts";
 export { recallNotes } from "./memory.ts";
 export {
+	absoluteDates,
 	anyWord,
 	lastDayEverywhere,
 	LET_GO_KEPT_MS,
