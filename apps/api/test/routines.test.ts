@@ -1,5 +1,5 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
@@ -255,6 +255,60 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const counted = async () => (await harness.database.query("SELECT routine_id, helper FROM usage WHERE bot_id = $1 AND NOT helper ORDER BY at", [bot.id])).rows;
 		await expect.poll(counted, { timeout: 10_000 }).toEqual([{ routine_id: routine.id, helper: false }, { routine_id: null, helper: false }]);
 		socket.ws.close();
+	}, 90_000);
+
+	it("shows a run beside the chat as failed when one app could not be read, also when two processes settle it", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 58);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Besideunread");
+		const routine = await create(client, bot.id, { name: "Mail check", prompt: "Look for urgent mail.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant });
+		await answering("Besideunread", [
+			{ tool: "set_status", args: { status: "Starting the long job" } },
+			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
+			"Finished the long job.",
+		]);
+		await harness.models.script({ forText: { 'Routine "Mail check" is running now': "PASS" } });
+		await harness.database.query(`
+			CREATE FUNCTION unread_run() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				IF NEW.request_id LIKE 'routine:${routine.id}:%' THEN
+					INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES (NEW.account_id, NEW.bot_id, 'routine_reads:' || NEW.request_id, '{"Calendar": "", "Gmail": "the sign-in ended."}');
+				END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER unread_run BEFORE INSERT ON routine_runs FOR EACH ROW EXECUTE FUNCTION unread_run();`);
+		const other = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
+		const holder = await other.connect();
+		try {
+			const socket = await uiSocket(front, await socketTicket(client));
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+			now = Date.UTC(2026, 0, 5, 11, 0, 30);
+			await fireDue(routines, accountId, bot.id);
+			const requestId = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1", [routine.id])).rows[0]!.request_id;
+			await holder.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`settle:${requestId}`]);
+			const waiting = async () => (await harness.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).rowCount;
+			await expect.poll(waiting, { timeout: 20_000 }).toBe(1);
+			const held = routines.runner().held(bot.id)!;
+			const harnessCopy = new Proxy(held.harness, { get: (target, key) => { const value = Reflect.get(target, key, target) as unknown; return typeof value === "function" ? value.bind(target) : value; } });
+			await resumeAlongside({ ...routines, told: (botId, text) => notifyOwner(routines, accountId, botId, "input", text, "routines") }, { ...held, harness: harnessCopy } as never);
+			await expect.poll(waiting, { timeout: 10_000 }).toBe(2);
+			await holder.query("SELECT pg_advisory_unlock_all()");
+			await expect.poll(waiting, { timeout: 10_000 }).toBe(0);
+			const row = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "routine-run" && entry.name === "Mail check");
+			await expect.poll(() => row(), { timeout: 15_000 }).toMatchObject({ status: "failed", messages: [] });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+			expect(row()).toMatchObject({ status: "failed", messages: [] });
+			expect((socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []))).toEqual(['Routine "Mail check" could not check everything. Gmail: the sign-in ended.']);
+			expect((await runsOf(client, routine.id))[0]).toMatchObject({ status: "failed", summary: "Could not check everything. Gmail: the sign-in ended." });
+			expect((await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows).toEqual([{ kind: "input", topic: "routines" }]);
+			socket.ws.close();
+		} finally {
+			holder.release(true);
+			await other.end();
+			await harness.database.query("DROP TRIGGER unread_run ON routine_runs; DROP FUNCTION unread_run");
+		}
 	}, 90_000);
 
 	it("runs a routine beside the chat once although recording its start failed", async () => {

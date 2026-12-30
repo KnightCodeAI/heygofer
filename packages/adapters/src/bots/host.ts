@@ -78,6 +78,7 @@ export interface BotHostConfig {
 	adapters?: BotActionsConfig["adapters"];
 	jobs: BotActionsConfig["jobs"];
 	tellBot?: BotActionsConfig["tellBot"];
+	wakeBot?: BotActionsConfig["wakeBot"];
 	connectors?: Omit<ConnectorsConfig, "database" | "storage">;
 	channels?: BotChannelsConfig;
 	runner(): BotRunner;
@@ -402,7 +403,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				})
 				.then(async (continued) => {
 					if (continued) return { continued };
-					const routineId = await routineOutcome(routines, bot, reply);
+					const routineId = await routineOutcome(routines, bot);
 					byRoutine = routineId !== undefined;
 					if (routineId || bySomeBot) return { routineId };
 					const more = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {

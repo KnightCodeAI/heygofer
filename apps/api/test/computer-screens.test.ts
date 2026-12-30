@@ -22,7 +22,7 @@ import { type Fanout, openFanout, scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Sql } from "@heygofer/ports";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { accountWithBot, type ApiHarness, openApiHarness } from "./support/api-harness.ts";
 
@@ -130,6 +130,17 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			await inAccount(computer, (sql) => signOutDevices(sql, undefined));
 			expect(await screens.check(token)).toBeUndefined();
 			expect(await screens.open(token)).toEqual({ status: 403, reason: "expired" });
+		});
+
+		it("refuses the screen URL of a deleted account, and asks the database once for each check", async () => {
+			const { accountId: computer } = await account("Deletedscreen", 0);
+			const token = tokenOf((await issue(computer, "b1", "view")).url);
+			const scopes = [vi.spyOn(config.database, "account"), vi.spyOn(config.database, "system")];
+			expect(await screens.check(token)).toBeDefined();
+			expect(scopes.map((scope) => scope.mock.calls.length)).toEqual([0, 1]);
+			for (const scope of scopes) scope.mockRestore();
+			await config.database.system("test", (sql) => sql.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [computer]));
+			expect(await screens.check(token)).toBeUndefined();
 		});
 
 		it("expires screen URLs, revokes them, and never lets a view send input", async () => {

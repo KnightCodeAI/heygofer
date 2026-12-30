@@ -67,6 +67,7 @@ export function jobHandlers(
 			if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
 			const context = gateContext(actions, accountId, botId);
 			const state = await deliverAction(context, actionId);
+			await cardsChanged(actions.pool, botId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
 			const kind = context.adapterFor((await getActionTool(actions, accountId, actionId)) ?? "")?.kind;
 			if (state === "pending" || (state === "unknown" && kind !== undefined && kind !== "neither"))
 				await actions.jobs.add("action-delivery", { botId, accountId, actionId }, { jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) });
