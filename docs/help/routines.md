@@ -11,6 +11,10 @@ A routine can stop on its own: give it a last day, or an outcome it runs until
 in the chat. Turn on "Only tell me what it finds" for a routine that should only
 report: every action it tries asks you first.
 
+A run with nothing to tell you stays quiet. That does not hide a broken
+sign-in: when it could not read one of your apps and has nothing to report,
+it shows as failed with the app's reason.
+
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes
 with something to say (with no schedule of its own), or hand its report to

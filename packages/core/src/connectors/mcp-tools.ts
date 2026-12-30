@@ -2,7 +2,7 @@ import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
 import { toldFailure } from "./mcp-failures.ts";
-import { gateMessage, type GateResult, gateResult } from "../actions/action-tools.ts";
+import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
 import { cleanSchema, type ServerTool } from "./mcp-servers.ts";
 
 export interface McpToolDeps {
@@ -14,6 +14,7 @@ export interface McpToolDeps {
 		options: { alwaysAsk: boolean | "app"; reason?: string; read?: boolean },
 	): Promise<GateResult>;
 	takeResult(actionId: string): string | undefined;
+	readDone?(app: string, failure?: string): Promise<void>;
 }
 
 /** Providers accept letters, digits, "_" and "-" in a tool name, up to 64 characters. */
@@ -40,6 +41,9 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 			const name = toolName(server.appId, tool.name);
 			if (taken.has(name)) continue;
 			taken.add(name);
+			const readDone = async (failure?: string) => {
+				if (tool.read) await deps.readDone?.(server.name, failure);
+			};
 			tools.push(
 				defineTool({
 					name,
@@ -55,7 +59,10 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 									true,
 								);
 							const permission = await deps.permission(server.appId, tool.name);
-							if (permission === undefined) return text(`${server.name} needs to be connected again.`, true);
+							if (permission === undefined) {
+								await readDone("it needs to be connected again.");
+								return text(`${server.name} needs to be connected again.`, true);
+							}
 							if (permission === "blocked")
 								return text(`${tool.name} is blocked in ${server.name}'s permissions.`, true);
 							const result = await deps.gate(
@@ -73,9 +80,12 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
+							await readDone(readFailure(result.state, response));
 							return response === undefined ? text(gateMessage(result).text, true) : text(response);
 						} catch (error) {
-							return text(toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error), true);
+							const said = toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error);
+							await readDone(said);
+							return text(said, true);
 						}
 					},
 				}) as ToolRegistration,

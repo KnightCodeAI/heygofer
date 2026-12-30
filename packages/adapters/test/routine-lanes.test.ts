@@ -6,6 +6,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ALONGSIDE, claimBeside, inItsConversation, keepBeside, runningBeside } from "../src/bots/lane.ts";
 import { runGrant } from "../src/bots/routines.ts";
+import { noteAppRead, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -117,6 +118,37 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		expect(await place("one", "")).toBe(true);
 		expect(await held()).toBeUndefined();
 		expect(await place("two", record("two"))).toBe(true);
+	});
+
+	it("fails a silent run for each app that no read of worked, and leaves one that said something", async () => {
+		const reads = (...notes: [app: string, failure?: string][]) =>
+			database.account(ACCOUNT, async (sql) => {
+				for (const [app, failure] of notes) await noteAppRead(sql, ACCOUNT, "lanes", "run-9", app, failure);
+			});
+		const take = (silent: boolean) => database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-9", silent));
+
+		await reads(["Gmail", "the sign-in\n ended"], ["Calendar"], ["Gmail", "a later reason"]);
+		expect(await take(true)).toEqual({ failed: "Gmail: the sign-in ended", unsaid: true });
+		expect(await take(true)).toBeUndefined();
+
+		await reads(
+			["Gmail", "not found"],
+			["Slack", "x".repeat(900)],
+			["Gmail"],
+			["Gmail", "too late"],
+			["Drive", "\u0000"],
+		);
+		const { failed } = (await take(true)) as { failed: string };
+		expect(failed).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
+		expect(failed.length).toBeLessThanOrEqual(300);
+
+		await reads(["Gmail", "not found"]);
+		expect(await take(false)).toBeUndefined();
+		await reads(["Gmail", "not found"]);
+		await database.account(ACCOUNT, (sql) =>
+			setRunVerdict(sql, ACCOUNT, "lanes", "run-9", { failed: "I could not sign in." }),
+		);
+		expect(await take(true)).toEqual({ failed: "I could not sign in." });
 	});
 
 	it("lets one of two routines that come due at once run beside the chat", async () => {

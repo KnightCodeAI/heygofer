@@ -6,7 +6,7 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { ALONGSIDE, callingLane, inItsConversation } from "./lane.ts";
+import { callingLane, inItsConversation, routineRunIn } from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -53,7 +53,7 @@ import {
 } from "@heygofer/core/files";
 import { fleetTools, messageBotTool, startHelperTool, teamText } from "@heygofer/core/groups";
 import { pageTools } from "@heygofer/core/pages";
-import { myRoutinesTool } from "@heygofer/core/routines";
+import { myRoutinesTool, noteAppRead } from "@heygofer/core/routines";
 import { prepareSkill, skillTools } from "@heygofer/core/skills";
 import { addCard, addReaction, isKept, isQuiet, latestOwnerEntry, patchCard, reactTool } from "@heygofer/core/threads";
 import { accountCredentials } from "@heygofer/core/vault";
@@ -83,8 +83,20 @@ export function hostExtensions(ctx: HostContext) {
 	} = ctx;
 	const shorteners = new Map<string, ReturnType<typeof oldMessageShortener>>();
 	const extensionsOf = async (botId: string, accountId: string) => {
+		const readDone = async (app: string, failure?: string) => {
+			const harness = config.runner().held(botId)?.harness;
+			const lane = harness && (await callingLane(harness));
+			if (!harness || lane === undefined) return;
+			const run = await routineRunIn(database, accountId, botId, lane, String((await harness.root(context)).id));
+			if (run)
+				await database.account(accountId, (sql) => noteAppRead(sql, accountId, botId, run.requestId, app, failure));
+		};
 		const apps = connectors
-			? await botApps(connectors, actions, accountId, botId).catch((error: unknown) => {
+			? await botApps(connectors, actions, accountId, botId, (app, failure) =>
+					readDone(app, failure).catch((error: unknown) =>
+						console.error(`bot ${botId}: noting a read of ${app}`, error),
+					),
+				).catch((error: unknown) => {
 					console.error(`bot ${botId}: its apps were not loaded`, error);
 					return undefined;
 				})
@@ -317,35 +329,7 @@ export function hostExtensions(ctx: HostContext) {
 					routineRun: async (conversationId) => {
 						const held = config.runner().held(botId);
 						const chat = held ? String((await held.harness.root(context)).id) : undefined;
-						return database.account(accountId, async (sql) => {
-							const beside = JSON.parse((await meta(sql, botId, ALONGSIDE)) || "null") as {
-								requestId: string;
-								routineId: string;
-								conversationId?: string;
-							} | null;
-							if (beside?.conversationId === conversationId)
-								return {
-									requestId: beside.requestId,
-									routineId: beside.routineId,
-									test: false,
-									lane: "alongside" as const,
-								};
-							if (chat !== undefined && conversationId !== chat) return undefined;
-							const pending = JSON.parse((await meta(sql, botId, "routine_input")) || "null") as {
-								requestId: string;
-								routineId: string;
-								submission?: string;
-								run?: { test?: boolean };
-							} | null;
-							return pending?.submission
-								? {
-										requestId: pending.requestId,
-										routineId: pending.routineId,
-										test: pending.run?.test === true,
-										lane: "chat" as const,
-									}
-								: undefined;
-						});
+						return routineRunIn(database, accountId, botId, conversationId, chat);
 					},
 					...(connectors
 						? {

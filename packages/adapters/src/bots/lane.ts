@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { meta } from "@heygofer/core/bots";
+import { addHostEntry, UNREAD_EVENT } from "@heygofer/core/threads";
 import type { Grant } from "@heygofer/protocol";
-import type { Sql } from "@heygofer/ports";
+import type { RoutineRunHere } from "@heygofer/core/routines";
+import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { ConversationId, Harness, ToolRegistration } from "@knightcode/durable";
 
@@ -35,6 +37,30 @@ export async function callingLane(harness: Harness): Promise<string | undefined>
 	}, BACKGROUND_CONTEXT);
 }
 
+export async function routineRunIn(
+	database: Database,
+	accountId: string,
+	botId: string,
+	conversationId: string,
+	chat: string | undefined,
+): Promise<RoutineRunHere | undefined> {
+	return database.account(accountId, async (sql) => {
+		const beside = await runningBeside(sql, botId);
+		if (beside?.conversationId === conversationId)
+			return { requestId: beside.requestId, routineId: beside.routineId, test: false, lane: "alongside" };
+		if (chat !== undefined && conversationId !== chat) return undefined;
+		const pending = JSON.parse((await meta(sql, botId, "routine_input")) || "null") as {
+			requestId: string;
+			routineId: string;
+			submission?: string;
+			run?: { test?: boolean };
+		} | null;
+		if (!pending?.submission) return undefined;
+		const { requestId, routineId } = pending;
+		return { requestId, routineId, test: pending.run?.test === true, lane: "chat" };
+	});
+}
+
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
 	...tool,
 	execute: (args, api, context) =>
@@ -43,6 +69,26 @@ export const inItsConversation = (tool: ToolRegistration): ToolRegistration => (
 
 export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {
 	return (await meta(sql, botId, "status")) === "working" || Boolean(await meta(sql, botId, ALONGSIDE));
+}
+
+export const lockSettling = (sql: Sql, requestId: string) =>
+	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`settle:${requestId}`]);
+
+export async function tellUnread(
+	sql: Sql,
+	accountId: string,
+	botId: string,
+	run: { requestId: string; name: string },
+	reason: string,
+): Promise<string> {
+	const text = `Routine "${run.name}" could not check everything. ${reason}`;
+	await addHostEntry(sql, accountId, botId, {
+		kind: "event",
+		id: `${UNREAD_EVENT}${run.requestId}`,
+		text,
+		createdAt: Date.now(),
+	});
+	return text;
 }
 
 export const lockLane = (sql: Sql, botId: string) =>

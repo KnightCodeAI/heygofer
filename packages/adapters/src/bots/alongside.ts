@@ -9,7 +9,7 @@ import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
-import { keepBeside, type RunningBeside, runningBeside } from "./lane.ts";
+import { keepBeside, lockSettling, type RunningBeside, runningBeside, tellUnread } from "./lane.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -224,10 +224,13 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	}
 	const ok = settled?.status === "done";
 	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
+	if (isQuiet(text)) text = "";
 	let followUp: (() => Promise<void>) | undefined;
-	await config.database.account(accountId, async (sql) => {
+	const settledHere = await config.database.account(accountId, async (sql) => {
+		await lockSettling(sql, running.requestId);
+		if ((await runningBeside(sql, botId))?.requestId !== running.requestId) return false;
 		const store = new RoutineStore(sql, accountId, botId);
-		const verdict = await takeRunVerdict(sql, botId, running.requestId);
+		const verdict = await takeRunVerdict(sql, botId, running.requestId, ok && !text);
 		await settleRunItems(
 			sql,
 			accountId,
@@ -236,7 +239,9 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			running.requestId,
 			ok && !(verdict && "failed" in verdict),
 		);
-		if (ok && ((verdict && "quiet" in verdict) || isQuiet(text))) text = "";
+		if (verdict && ("quiet" in verdict || verdict.unsaid)) text = "";
+		if (verdict && "failed" in verdict && verdict.unsaid)
+			await tellUnread(sql, accountId, botId, running, verdict.failed);
 		if (ok) {
 			await store.markEnded(running.requestId, false, Date.now(), !text);
 			await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [running.routineId]);
@@ -265,7 +270,9 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 				entryKind: "routine-result",
 				text: `[Routine "${running.name}" ran beside this chat and posted:]\n${text.slice(0, 8_000)}`,
 			});
+		return true;
 	});
+	if (!settledHere) return;
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);

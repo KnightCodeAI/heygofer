@@ -1,7 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { IntegrationProvider, IntegrationTool } from "@heygofer/ports";
 import type { ActionIntent } from "../actions/actions.ts";
-import { gateMessage, type GateResult, gateResult } from "../actions/action-tools.ts";
+import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
 import { OutcomeUnknown } from "../actions/actions.ts";
 import type { AccountConnectors } from "./account.ts";
 import {
@@ -29,6 +29,7 @@ interface ToolDeps extends AppToolContext {
 		options: { alwaysAsk: boolean | "app"; reason?: string; read?: boolean },
 	): Promise<GateResult>;
 	takeResult(actionId: string): string | undefined;
+	readDone?(app: string, failure?: string): Promise<void>;
 }
 
 const definitionsCache = new WeakMap<
@@ -78,6 +79,9 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 				accountParameter && !parameters.properties?.[ACCOUNT_ARG]
 					? { ...parameters, properties: { ...parameters.properties, [ACCOUNT_ARG]: accountParameter } }
 					: parameters;
+			const readDone = async (failure?: string) => {
+				if (definition.tags.includes("readOnlyHint")) await deps.readDone?.(app.name, failure);
+			};
 			tools.push(
 				defineTool({
 					name: definition.slug,
@@ -110,9 +114,12 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
+							await readDone(readFailure(result.state, response));
 							return response === undefined ? text(gateMessage(result).text, true) : text(response);
 						} catch (error) {
-							return text(error instanceof Error ? error.message : String(error), true);
+							const said = error instanceof Error ? error.message : String(error);
+							await readDone(said);
+							return text(said, true);
 						}
 					},
 				}) as ToolRegistration,
