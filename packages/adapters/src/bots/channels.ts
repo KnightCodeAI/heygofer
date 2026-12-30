@@ -1,9 +1,11 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { WriteAdapter } from "@heygofer/core/actions";
 import { apiTaskStarted } from "@heygofer/core/api";
+import { expireApprovals } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
+	cardsEnded,
 	BOT_TURNS_MAX,
 	botTurn,
 	type ChannelCommand,
@@ -34,6 +36,7 @@ import {
 	replyAdmitted,
 	replyAfterCard,
 	replyDone,
+	waitingChats,
 	waitingNotice,
 	mailThread,
 	moveToCardRun,
@@ -52,7 +55,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, noteInput, queueInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, noteInput, queueInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
 import { cardsChanged, ownerSpoke } from "./actions.ts";
 import { MODEL_FAILURES } from "./lane.ts";
@@ -254,7 +257,7 @@ async function hearMessage(
 	const input: BotInput = {
 		requestId,
 		outside: !outside && !inbound.shared ? null : inbound.channel === "email" ? "email" : "channel",
-		...(said.text.trim() && !outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
+		...(said.text.trim() && !outside ? { recall: recallText(said.text) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
 	};
 	await database.account(accountId, async (sql) => {
@@ -316,7 +319,11 @@ async function answerCommand(
 	}));
 	if (command === "stop") {
 		if (!state.working) return `${state.name} is not working on anything.`;
-		await wakeRun(pool, runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID() });
+		await wakeRun(pool, runner, accountId, botId, {
+			kind: "stop",
+			requestId: crypto.randomUUID(),
+			why: `Stopped from ${CHANNEL_TITLES[link.channel] ?? link.channel}.`,
+		});
 		return `Stopped ${state.name}.`;
 	}
 	if (state.archived) return state.archived;
@@ -364,7 +371,10 @@ export async function deliverReplies(
 	bot: RunningBot,
 ): Promise<boolean> {
 	const { accountId, botId, harness } = bot;
-	const pending = await database.account(accountId, (sql) => pendingReplies(sql, botId));
+	const pending = await database.account(accountId, async (sql) => {
+		await cardsEnded(sql, botId, await expireApprovals(sql, botId, "due"));
+		return pendingReplies(sql, botId);
+	});
 	if (pending.length === 0) return false;
 	const root = await harness.root(context);
 	let again = false;
@@ -385,9 +395,11 @@ export async function deliverReplies(
 			.join("");
 		const audio = answer ? await voiceNotesFor(database, config, bot, row) : [];
 		if (answer && !text && audio.length === 0) {
-			if (await database.account(accountId, (sql) => moveToCardRun(sql, "channel_replies", botId, row.requestId)))
-				again = true;
-			continue;
+			const next = await database.account(accountId, (sql) =>
+				moveToCardRun(sql, "channel_replies", botId, row.requestId),
+			);
+			if (next === "moved") again = true;
+			if (next !== "over") continue;
 		}
 		await database.account(accountId, (sql) => replyDone(sql, botId, row.requestId));
 		const once =
@@ -400,7 +412,12 @@ export async function deliverReplies(
 		if (!answer || ((!text || quiet) && audio.length === 0)) {
 			if (row.link.channel === "api")
 				await config.senders.api
-					.send(row.link, { text: "", purpose: "reply" })
+					.send(
+						row.link,
+						answer && !text
+							? { text: "The bot stopped without an answer.", purpose: "refused" }
+							: { text: "", purpose: "reply" },
+					)
 					.catch((error: unknown) => console.error(`bot ${botId}: api reply`, error));
 			else if (
 				record?.status === "unanswered" &&
@@ -591,12 +608,14 @@ export async function tellWaitingChats(
 }
 
 export async function sendProgress(
+	database: Database,
 	config: BotChannelsConfig,
+	accountId: string,
 	botId: string,
-	chats: readonly ChannelLink[],
+	turn: readonly string[],
 	line: string,
 ): Promise<void> {
-	for (const link of chats)
+	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId, turn)))
 		if (link.mode !== "listen")
 			await config.senders[link.channel]
 				.send(link, { text: line, purpose: "progress" })

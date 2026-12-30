@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Code: `packages/core/src/channels/replies.ts` (`channelRequestId`, `cardAsked`, `replyAfterCard`, `moveToCardRun`,
-  `someoneWaitsOnCard`, `voiceNotesAnswering`), `packages/adapters/src/bots/actions.ts` (`noteCard`)
+  `cardsEnded`, `waitingOnCard`, `voiceNotesAnswering`), `packages/adapters/src/bots/actions.ts` (`noteCard`)
 
 ## Context
 
@@ -23,7 +23,12 @@ at once.
   about the action is queued already. An action that needed no card has no such row, and its outcome went back to the
   tool call. Counting anyone who waits for the bot was tried: it started a run after every write, and it could send a
   line about one person's action to another.
-- The notice that a card waits goes to the chats of the run that showed it, not to every chat the bot owes an answer.
+- A card can also end without a note: declined, out of time, answered by typing, or cleared with the chat. Its ids are
+  taken off the rows then (`cardsEnded`; approvals that ran out are found when the bot goes idle). A row whose run ended
+  without a word and that waits on no card is finished: the chat hears nothing, and a task sent through the API ends as
+  failed. A row that does wait is `parked`, so it is not read again each time the bot goes idle.
+- The notice that a card waits, and the lines a bot says between its steps, go to the chats of the run they come from,
+  not to every chat the bot owes an answer. The lines of a helper or of a routine beside the chat go to none.
 - One approval can be waited on by several chats, because the same action is asked only once. Each chat gets a run of
   its own: the first note moves the first chat's rows, and a second note is queued for the next chat.
 - A `status` or `result` the asked bot sends itself is its answer to that request, also when an approval is still open.
@@ -43,4 +48,5 @@ at once.
 
 Picking voice notes by time would send one chat's note to another chat; a random request id would answer a
 redelivered message twice; dropping `card_run` strands a chat when the owner answers quickly. When one run shows two
-cards, the first answer settles its chat, and what follows the second is said in the bot's own chat only.
+cards, the first answer settles its chat, or the last one when both came before that run ended. What follows the other
+card is said in the bot's own chat only.

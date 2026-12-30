@@ -169,6 +169,20 @@ describe.skipIf(!testServerUrl)("public api", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("ends without an answer when the owner declines what it asked for", async () => {
+		const { client, bot } = await accountWithBot(front, "Declined");
+		await takeHandle(client);
+		await answering("Declined", [mailTo("no@example.com"), "Hello."]);
+		const { key } = await makeKey(client, { name: "Agent", scope: "work" });
+		const send = async (text: string) => ((await (await v1(front, key, `/v1/bots/${bot.id}/work`, { method: "POST", body: { text, wait: 30 } })).json()) as { work: { id: string; status: string } }).work;
+		const work = await send("Mail them");
+		expect(work.status).toBe("waiting");
+		const [approval] = ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
+		expect((await client.post(`/api/approvals/${approval!.id}`, { decision: "deny" })).status).toBe(200);
+		expect(await send("Say hello")).toMatchObject({ status: "done", reply: "Hello." });
+		await expect.poll(() => workNow(key, work.id), withinKeyLimit).toMatchObject({ status: "failed", note: "The bot stopped without an answer." });
+	}, 60_000);
+
 	it("does not hear about an action someone else asked for, and still gets the answer of its own card", async () => {
 		const { client, bot } = await accountWithBot(front, "Private");
 		await takeHandle(client);

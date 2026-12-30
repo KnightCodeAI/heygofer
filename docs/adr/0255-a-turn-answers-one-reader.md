@@ -1,7 +1,7 @@
 # 0255. A turn of the chat answers one reader
 
 - Status: accepted
-- Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `chatsOfTurn`, `noteWhoSpeaks`),
+- Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `noteWhoSpeaks`),
   `packages/core/src/channels/replies.ts` (`readerOf`, `readersOf`, `waitingChats`),
   `packages/adapters/src/runs/wake.ts` (`submitInput`, `takeStored`), `packages/adapters/src/bots/host.ts` (`onWake`)
 

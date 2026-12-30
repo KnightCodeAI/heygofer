@@ -11,7 +11,7 @@ import { previewLine, storedText } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
@@ -159,7 +159,7 @@ export async function receiveBotMessage(
 	await noteBotMessage(config, accountId, message.toBot, "from", message);
 	await wakeRun(config.pool, config.runner(), accountId, message.toBot, {
 		requestId,
-		recall: message.text.slice(0, RECALL_TEXT_MAX),
+		recall: recallText(message.text),
 		content: `${botMessageInput(message.fromName, message.intent, message.text)}${await receiveFiles(config, accountId, message)}`,
 		whenBusy: "followUp",
 		outside: "bot",
@@ -243,7 +243,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			hop: number;
 			result_sent: boolean;
 		}>(
-			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL",
+			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked",
 			[botId],
 		),
 	);
@@ -263,7 +263,11 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			if (await config.database.account(accountId, (sql) => moveToCardRun(sql, "bot_requests", botId, row.request_id)))
+			if (
+				(await config.database.account(accountId, (sql) =>
+					moveToCardRun(sql, "bot_requests", botId, row.request_id),
+				)) === "moved"
+			)
 				again = true;
 			continue;
 		}

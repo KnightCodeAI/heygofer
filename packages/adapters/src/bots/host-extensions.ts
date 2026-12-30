@@ -6,10 +6,17 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { callingLane, inItsConversation, lockSettling, routineRunIn, runGrant, runningBeside } from "./lane.ts";
+import {
+	callingLane,
+	inItsConversation,
+	lockSettling,
+	routineRunIn,
+	runGrant,
+	runningBeside,
+	turnInputs,
+} from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
-import { chatsOfTurn } from "../channels/turn-chats.ts";
 import { followComputerUse } from "./computer-model.ts";
 import { accountConnectors, botApps, checkBotTool } from "./connectors.ts";
 import { fleetDeps } from "./fleet.ts";
@@ -438,17 +445,16 @@ export function hostExtensions(ctx: HostContext) {
 				const line = progressLine(message);
 				const channels = config.channels;
 				const entry = hosted.get(botId);
-				const bot = conversationId === entry?.root ? config.runner().held(botId) : undefined;
-				if (line && channels && bot && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
+				const harness = config.runner().held(botId)?.harness;
+				const inChat = harness && conversationId === entry?.root;
+				if (line && channels && inChat && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
 					progressAt.set(botId, Date.now());
-					const chats = await chatsOfTurn(database, bot).catch((error: unknown) => {
-						console.error(`bot ${botId}: progress`, error);
-						return [];
-					});
-					void sendProgress(channels, botId, chats, line);
+					const turn = await turnInputs(harness);
+					void sendProgress(database, channels, accountId, botId, turn, line).catch((error: unknown) =>
+						console.error(`bot ${botId}: progress`, error),
+					);
 				}
 				if (!entry) return;
-				const harness = config.runner().held(botId)?.harness;
 				const side =
 					conversationId === entry.root || !harness
 						? undefined

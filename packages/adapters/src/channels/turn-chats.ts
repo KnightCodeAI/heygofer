@@ -1,5 +1,5 @@
 import { clearOutside, type OutsideSource } from "@heygofer/core/approvals";
-import { type ChannelLink, readerOfInput, readersOf, waitingChats } from "@heygofer/core/channels";
+import { readerOfInput, readersOf } from "@heygofer/core/channels";
 import { hostNote } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
@@ -68,12 +68,4 @@ export async function waitsForOtherChat(
 	if ((await submissionsOf(harness, [input.requestId])).size > 0) return false;
 	if (!running && firstQueued !== undefined) await answerKept(harness, firstQueued);
 	return true;
-}
-
-export async function chatsOfTurn(
-	database: Database,
-	{ accountId, botId, harness }: RunningBot,
-): Promise<ChannelLink[]> {
-	const { placed } = await openInputs(harness);
-	return placed.length === 0 ? [] : database.account(accountId, (sql) => waitingChats(sql, botId, placed));
 }

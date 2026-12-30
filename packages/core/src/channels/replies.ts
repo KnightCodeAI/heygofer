@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
@@ -77,9 +78,9 @@ export async function recordChannelReply(
 			requestId,
 			accountId,
 			link.botId,
-			JSON.stringify(link),
+			jsonbText(link),
 			inbound.messageId ?? null,
-			inbound.references ? JSON.stringify(inbound.references) : null,
+			inbound.references ? jsonbText(inbound.references) : null,
 			inbound.subject ?? null,
 			Date.now(),
 		],
@@ -120,7 +121,29 @@ const readerOf = (link: ChannelLink | null) =>
 		? "owner"
 		: `${link.channel}:${link.externalChat}`;
 
-async function waitingOnCard(sql: Sql, botId: string, card: string) {
+const inList = (ids: string) => `ARRAY(SELECT jsonb_array_elements_text(${ids}::jsonb))`;
+
+async function withItsPair(sql: Sql, cards: readonly string[]): Promise<string> {
+	const { rows } = await sql.query<{ id: string }>(
+		`SELECT approval_id AS id FROM actions WHERE id = ANY(${inList("$1")}) AND approval_id IS NOT NULL
+			UNION ALL SELECT action_id FROM approvals WHERE id = ANY(${inList("$1")})`,
+		[JSON.stringify(cards)],
+	);
+	return JSON.stringify([...cards, ...rows.map((row) => row.id)]);
+}
+
+export async function cardsEnded(sql: Sql, botId: string, cards: readonly string[]): Promise<void> {
+	if (cards.length === 0) return;
+	const ended = await withItsPair(sql, cards);
+	for (const table of WAITING_TABLES)
+		await sql.query(
+			`UPDATE ${table} SET cards = cards - ${inList("$2")}, parked = parked AND cards - ${inList("$2")} <> '[]'
+				WHERE bot_id = $1 AND cards ?| ${inList("$2")}`,
+			[botId, ended],
+		);
+}
+
+export async function waitingOnCard(sql: Sql, botId: string, card: string) {
 	const { rows } = await sql.query<{ request_id: string; link: ChannelLink | null }>(
 		`SELECT request_id, link, created_at FROM channel_replies WHERE bot_id = $1 AND cards ? $2::text
 			UNION ALL SELECT request_id, NULL, NULL FROM bot_requests WHERE bot_id = $1 AND cards ? $2::text AND NOT result_sent
@@ -130,9 +153,6 @@ async function waitingOnCard(sql: Sql, botId: string, card: string) {
 	return rows;
 }
 
-export const someoneWaitsOnCard = async (sql: Sql, botId: string, card: string): Promise<boolean> =>
-	(await waitingOnCard(sql, botId, card)).length > 0;
-
 export async function replyAfterCard(
 	sql: Sql,
 	botId: string,
@@ -141,11 +161,12 @@ export async function replyAfterCard(
 ): Promise<"answered" | "others wait"> {
 	const waiting = await waitingOnCard(sql, botId, card);
 	const answered = waiting.filter((row) => readerOf(row.link) === readerOf(waiting[0]!.link));
+	const ended = await withItsPair(sql, [card]);
 	for (const table of WAITING_TABLES)
 		await sql.query(
-			`UPDATE ${table} SET card_run = $3, cards = cards - $4::text
-				WHERE bot_id = $1 AND request_id IN (SELECT jsonb_array_elements_text($2::jsonb))`,
-			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, card],
+			`UPDATE ${table} SET card_run = $3, cards = cards - ${inList("$4")}, parked = false
+				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
+			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, ended],
 		);
 	return answered.length < waiting.length ? "others wait" : "answered";
 }
@@ -173,12 +194,14 @@ export async function moveToCardRun(
 	table: (typeof WAITING_TABLES)[number],
 	botId: string,
 	requestId: string,
-): Promise<boolean> {
-	const { rowCount } = await sql.query(
-		`UPDATE ${table} SET submission_id = card_run, card_run = NULL WHERE bot_id = $1 AND request_id = $2 AND card_run IS NOT NULL`,
+): Promise<"moved" | "waits" | "over"> {
+	const { rows } = await sql.query<{ parked: boolean; cards: string[] }>(
+		`UPDATE ${table} SET submission_id = COALESCE(card_run, submission_id), parked = card_run IS NULL, card_run = NULL
+			WHERE bot_id = $1 AND request_id = $2 RETURNING parked, cards`,
 		[botId, requestId],
 	);
-	return rowCount === 1;
+	const [row] = rows;
+	return row && !row.parked ? "moved" : row?.cards.length ? "waits" : "over";
 }
 
 export async function moveReplies(sql: Sql, botId: string, requestIds: string[], submissionId: string): Promise<void> {
@@ -205,7 +228,7 @@ export async function pendingReplies(sql: Sql, botId: string): Promise<WaitingRe
 		subject: string | null;
 		created_at: string;
 	}>(
-		"SELECT request_id, submission_id, link, reply_to, refs, subject, created_at FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL ORDER BY created_at",
+		"SELECT request_id, submission_id, link, reply_to, refs, subject, created_at FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked ORDER BY created_at",
 		[botId],
 	);
 	return rows.map((row) => ({

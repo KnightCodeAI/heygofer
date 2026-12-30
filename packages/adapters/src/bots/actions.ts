@@ -17,7 +17,7 @@ import {
 } from "@heygofer/core/approvals";
 import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { cardAsked, type ChannelLink, someoneWaitsOnCard, waitingChats } from "@heygofer/core/channels";
+import { cardAsked, type ChannelLink, waitingChats, waitingOnCard } from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -63,7 +63,7 @@ export interface BotActionsConfig {
 	devVaultOrigins?: readonly string[];
 }
 
-export const DELIVERY_BACKUP_MS = 2 * 60_000;
+const DELIVERY_BACKUP_MS = 2 * 60_000;
 
 const NOT_SET_UP: Record<string, string> = {
 	"email.send": "email sending is not set up",
@@ -97,6 +97,7 @@ function purchaseConfirmedAdapter(config: BotActionsConfig, accountId: string, b
 	return {
 		id: PURCHASE_ACTION,
 		kind: "neither",
+		tellsDone: true,
 		send: async (action) => {
 			await config.tellBot?.(
 				accountId,
@@ -185,21 +186,25 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			return model && { models: countedModels(config, accountId, botId), model };
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
-		queueDelivery: (actionId) =>
+		queueDelivery: (actionId, failures) =>
 			config.jobs.add(
 				"action-delivery",
-				{ botId, accountId, actionId },
+				{ botId, accountId, actionId, ...(failures ? { failures } : {}) },
 				{ jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) },
 			),
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),
 		...(config.wakeBot
 			? {
-					tell: async (sql: Sql, ended: ActionRecord) => {
+					tell: async (sql: Sql, ended: ActionRecord, afterCutOff?: boolean) => {
 						const { title } = ended.intent;
 						const queue = (note: string, requestId: string) =>
 							queueInput(sql, accountId, botId, noteInput(cardAnswerNote(note), requestId));
 						if (ended.state === "sent" || ended.state === "confirmed") {
-							if ((await cardNoteQueued(sql, botId, ended.id)) || !(await someoneWaitsOnCard(sql, botId, ended.id)))
+							if (
+								!afterCutOff &&
+								((await cardNoteQueued(sql, botId, ended.id)) ||
+									(await waitingOnCard(sql, botId, ended.id)).length === 0)
+							)
 								return false;
 							await queue(
 								`"${title}" was allowed and is done. Tell the owner in one short line.`,

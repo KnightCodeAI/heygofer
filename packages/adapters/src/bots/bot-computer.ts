@@ -7,6 +7,7 @@ import {
 	markOutside,
 	siteChecker,
 } from "@heygofer/core/approvals";
+import { cardsEnded } from "@heygofer/core/channels";
 import { END_TURN, type WriteAdapter } from "@heygofer/core/actions";
 import { botEntity, meta, SettingsStore, setMeta, TAB_RECORDING_KEY } from "@heygofer/core/bots";
 
@@ -399,12 +400,13 @@ async function askForComputer(
 		return waiting;
 	}
 	for (const stale of pending) {
-		await actions.database.account(accountId, (sql) =>
-			sql.query("UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'", [
+		await actions.database.account(accountId, async (sql) => {
+			await sql.query("UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'", [
 				Date.now(),
 				stale.id,
-			]),
-		);
+			]);
+			await cardsEnded(sql, botId, [stale.id]);
+		});
 		await resolveInboxItem(actions, accountId, { approvalId: stale.id });
 	}
 	const result = await gate(gateContext(actions, accountId, botId), {
@@ -421,6 +423,7 @@ export function computerUseAdapter(actions: BotActionsConfig, accountId: string,
 	return {
 		id: "computer.use",
 		kind: "neither",
+		tellsDone: true,
 		send: async (action) => {
 			await actions.database.account(accountId, (sql) =>
 				markOutside(sql, accountId, botId, COMPUTER_ALLOWED_KEY, "web"),
