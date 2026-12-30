@@ -177,6 +177,7 @@ describe.skipIf(!testServerUrl)("billing", () => {
 			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 			try {
 				await close("acct-without-rows", 1_000_500);
+				await scopedDatabase(pool).system("test: a left-over deletion", (sql) => deleteAccountRows(sql, "acct-without-rows"));
 				await happened("acct-without-rows", ...topUp("pi_unknown"), 900);
 				expect(asked).toHaveLength(1);
 				expect(logged).toHaveBeenCalledWith(expect.stringContaining("topup:pi_unknown was paid before it closed"));

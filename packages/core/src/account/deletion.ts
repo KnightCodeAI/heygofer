@@ -199,7 +199,7 @@ export async function deleteAccountRows(sql: Sql, accountId: string): Promise<De
 	);
 	await sql.query(
 		`UPDATE deleted_accounts SET credited_top_ups = ARRAY(SELECT key FROM credit_grants WHERE account_id = $1 AND key LIKE 'topup:%')
-		 WHERE account_id = $1 AND credited_top_ups IS NULL`,
+		 WHERE account_id = $1 AND credited_top_ups IS NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = $1)`,
 		[accountId],
 	);
 	for (const { storage_key } of storages)
