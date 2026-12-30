@@ -25,12 +25,15 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
    seconds (`apps/api/src/sockets/serve.ts`). An event from a connected app is dropped. A late Stripe event for the
    account changes nothing here: a customer it names, from a checkout paid after the closing, is removed, and a top-up
    or a plan period paid after the closing is refunded. A payment made before it is not, like any credit that is left,
-   with one exception: a top-up that was never credited. The credit rows tell, so it is refunded only while the
-   deletion is not finished. Example: it was paid at 10:00, the hook failed, the account closed at 10:05 and the
-   deletion waits for Composio when Stripe sends the event again at 10:30. Most deletions finish within minutes; then
-   the rows are gone, nothing is refunded and the log names the payment. A period paid for late, after the closing, is
-   refunded too, although it was used. The account is looked up again after an event is stored: when it closed in
-   between, the deletion may have read the customers before this one was there.
+   with one exception: a top-up that was never credited. Example: it was paid at 10:00, the hook failed, the account
+   closed at 10:05, its rows were gone at 10:07, and Stripe sends the event again at 10:30. The credit rows tell while
+   they are there. When they go, the tombstone keeps the names of the top-ups that were credited (`credited_top_ups`),
+   which are Stripe's payment ids and nothing else. An account whose rows went before that column existed cannot tell:
+   nothing is refunded and the log names the payment. A period paid for late, after the closing, is refunded too,
+   although it was used. When Stripe names no payment of a paid invoice, the hook fails for a day, so that Stripe sends
+   the event again. After that the payment is logged and left, since an invoice that was settled outside Stripe may
+   never get one. The account is looked up again after an event is stored: when it closed in between, the deletion may
+   have read the customers before this one was there.
 2. The Stripe customers are removed first, since the person can no longer sign in to cancel: all of them, because every
    plan checkout makes a new customer, and a plan paid in two tabs gives two (`stripeCustomers`). Then every bot is
    stopped, all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A
@@ -41,14 +44,14 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
    exception is a connection with a registered event that could not be removed, and every connection when the events
    could not be listed. They wait for the next pass, because the provider lists only active events and may stop naming
    one whose connection is gone. They wait for a day after the closing and are then revoked anyway: a connection can
-   read the person's data and an event without one cannot. From then on an event Composio still refuses to remove is
-   logged and the deletion goes on: waiting for it would keep the person's chats and files for good. The rows that name
-   them all stay until the end, so a pass after one that failed finds everything again. A computer is destroyed under
-   its lease, so a save or an update under way ends first. The pass waits up to two minutes for a lease that another
-   process holds, and in its own process for as long as the work before it takes. When the wait is not enough, the next
-   pass destroys what the update left. Each request to Stripe and Composio is given up after 30 seconds, and each
-   removal of a computer after 60: a service that takes connections and never answers would hold one of the worker's
-   four slots for most of an hour.
+   read the person's data and an event without one cannot. From then on the deletion goes on without the events, and the
+   log says whether Composio refused to remove some or could not list them. Waiting would keep the person's chats and
+   files for good. The rows that name them all stay until the end, so a pass after one that failed finds everything
+   again. A computer is destroyed under its lease, so a save or an update under way ends first. The pass waits up to two
+   minutes for a lease that another process holds, and in its own process for as long as the work before it takes. When
+   the wait is not enough, the next pass destroys what the update left. Each request to Stripe and Composio is given up
+   after 30 seconds, and each removal of a computer after 60: a service that takes connections and never answers would
+   hold one of the worker's four slots for most of an hour.
 3. Only when all of them worked are the stored objects deleted, then every account row. No bot of the account runs
    anywhere by then, so no run writes after its rows are gone.
 

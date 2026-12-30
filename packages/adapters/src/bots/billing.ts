@@ -23,6 +23,8 @@ export async function revokeBilling(
 	return { stripe: unique.length };
 }
 
+const NAMES_PAYMENT_WITHIN_MS = 24 * 60 * 60_000;
+
 export async function applyStripeEvent(
 	database: Database,
 	stripe: StripeSettings,
@@ -47,18 +49,22 @@ export async function applyStripeEvent(
 		const paidLate = payment.at >= Math.floor(closed / 1_000) * 1_000;
 		if (!paidLate && ("invoice" in payment || !(await neverCredited(database, accountId, change.key)))) return;
 		const refunds = billing("refund a payment");
-		const intents = payment.intent
-			? [payment.intent]
+		const paid = payment.intent
+			? [{ payment_intent: payment.intent }]
 			: "invoice" in payment
 				? await refunds.invoicePayments(payment.invoice)
 				: [];
-		if (!intents.length)
-			throw new Error(`Stripe names no payment of ${change.key}, paid for the deleted account ${accountId}`);
-		await eachOf(intents, async (intent) => {
-			if (!(await refunds.refund(intent, accountId)))
-				throw new Error(`Stripe did not refund ${intent}, paid for the deleted account ${accountId}`);
+		if (!paid.length) {
+			const unnamed = `Stripe names no payment of ${change.key}, paid for the deleted account ${accountId}`;
+			if (Date.now() - payment.at < NAMES_PAYMENT_WITHIN_MS) throw new Error(unnamed);
+			return console.error(`${unnamed}. It was not refunded and is not looked for again. Look in Stripe.`);
+		}
+		await eachOf(paid, async (one) => {
+			const [id] = Object.values(one);
+			if (!(await refunds.refund(one, accountId)))
+				throw new Error(`Stripe did not refund ${id}, paid for the deleted account ${accountId}`);
 			console.log(
-				`account ${accountId}: refunded ${intent}, ${paidLate ? "paid after it closed" : "paid before it closed and never credited"}`,
+				`account ${accountId}: refunded ${id}, ${paidLate ? "paid after it closed" : "paid before it closed and never credited"}`,
 			);
 		});
 	});
@@ -66,16 +72,17 @@ export async function applyStripeEvent(
 
 async function neverCredited(database: Database, accountId: string, key: string): Promise<boolean> {
 	const { rows } = await database.system("stripe: credited?", (sql) =>
-		sql.query<{ here: boolean; credited: boolean }>(
-			`SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1) AS here,
-			        EXISTS (SELECT 1 FROM credit_grants WHERE account_id = $1 AND key = $2) AS credited`,
+		sql.query<{ credited: boolean | null }>(
+			`SELECT CASE WHEN EXISTS (SELECT 1 FROM accounts WHERE id = $1)
+			             THEN EXISTS (SELECT 1 FROM credit_grants WHERE account_id = $1 AND key = $2)
+			             ELSE (SELECT $2 = ANY (credited_top_ups) FROM deleted_accounts WHERE account_id = $1) END AS credited`,
 			[accountId, key],
 		),
 	);
-	const { here, credited } = rows[0]!;
-	if (!here)
+	const { credited } = rows[0]!;
+	if (credited === null)
 		console.error(
 			`account ${accountId}: ${key} was paid before it closed, and its rows are gone, so whether it was credited is not known. Look in Stripe.`,
 		);
-	return here && !credited;
+	return credited === false;
 }

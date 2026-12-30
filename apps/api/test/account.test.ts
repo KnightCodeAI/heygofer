@@ -192,6 +192,7 @@ describe.skipIf(!testServerUrl)("account", () => {
 				asked.length = 0;
 				await finishDeletion({ ...deletion, integration: { ...integration, deleteConnection: async (id: string) => asked.push(id) > 0 } as typeof refusing }, stuck);
 				expect(asked).toEqual([`ca_${stuck}`]);
+				expect(logged).toHaveBeenCalledWith(expect.stringContaining(name === "refusing" ? "Composio did not remove 1 of its events" : "Composio did not list its events"), expect.any(Error));
 				expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [stuck])).rows).toHaveLength(0);
 			}
 

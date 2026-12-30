@@ -155,7 +155,11 @@ export async function revokeIntegrations(
 			kept = error;
 		});
 	await eachOf([removeOrKeepEvents, revokeConnections], (work) => work());
-	if (kept) console.error(`account ${accountId}: its app connections are gone, but Composio keeps an event`, kept);
+	if (kept)
+		console.error(
+			`account ${accountId}: its app connections are gone, but ${events ? `Composio did not remove ${events.size} of its events` : "Composio did not list its events, so any it has are left there"}`,
+			kept,
+		);
 	return rows.length;
 }
 
@@ -190,6 +194,11 @@ export async function deleteAccountRows(sql: Sql, accountId: string): Promise<De
 	);
 	const { rows: emails } = await sql.query<{ email: string }>(
 		"SELECT email FROM identities WHERE account_id = $1 AND email IS NOT NULL",
+		[accountId],
+	);
+	await sql.query(
+		`UPDATE deleted_accounts SET credited_top_ups = ARRAY(SELECT key FROM credit_grants WHERE account_id = $1 AND key LIKE 'topup:%')
+		 WHERE account_id = $1 AND credited_top_ups IS NULL`,
 		[accountId],
 	);
 	for (const { storage_key } of storages)
