@@ -21,6 +21,7 @@ export class BotsSession {
 	readonly #fetch: typeof fetch;
 	readonly #ended: (() => void) | undefined;
 	#left: string | undefined;
+	#unnamed = false;
 
 	constructor(input: {
 		path: string;
@@ -46,6 +47,11 @@ export class BotsSession {
 
 	#write(session: StoredSession): void {
 		writeFileSync(this.#path, this.#keychain.encryptString(JSON.stringify(session)), { mode: 0o600 });
+		this.#unnamed = false;
+	}
+
+	get leftWithoutServer(): boolean {
+		return this.#unnamed && existsSync(this.#path);
 	}
 
 	#stored(): StoredSession | undefined {
@@ -60,6 +66,7 @@ export class BotsSession {
 
 	#adopt(token: string): StoredSession {
 		const session = { origin: this.#origin, token };
+		this.#unnamed = true;
 		try {
 			this.#write(session);
 		} catch (error) {

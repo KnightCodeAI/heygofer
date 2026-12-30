@@ -358,7 +358,8 @@ export class DesktopBots {
 		const exchange = this.#pending?.exchange;
 		const ended = this.#session.end();
 		this.#leave(SIGNED_OUT);
-		const held = existsSync(this.#sessionFile) && existsSync(this.#accountFile);
+		const held =
+			(existsSync(this.#sessionFile) && existsSync(this.#accountFile)) || this.#session.leftWithoutServer;
 		await Promise.all([ended, exchange]);
 		if (held) throw new Error(FILES_HELD);
 	}

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 
-const held = vi.hoisted(() => ({ name: undefined as string | undefined }));
+const held = vi.hoisted(() => ({ name: undefined as string | undefined, unwritable: undefined as string | undefined }));
 vi.mock("node:fs", async (real) => {
 	const actual = await real<typeof fs>();
 	return {
@@ -15,6 +15,11 @@ vi.mock("node:fs", async (real) => {
 				throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${path}'`), { code: "EBUSY" });
 			actual.rmSync(path, options);
 		}) as typeof fs.rmSync,
+		writeFileSync: ((path, data, options) => {
+			if (held.unwritable && String(path).includes(held.unwritable))
+				throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${path}'`), { code: "EBUSY" });
+			actual.writeFileSync(path, data, options);
+		}) as typeof fs.writeFileSync,
 	};
 });
 vi.mock("node:dns/promises", async (real) => {
@@ -47,6 +52,7 @@ import { BotsSession } from "../src/main/session.ts";
 let dir: string | undefined;
 afterEach(() => {
 	held.name = undefined;
+	held.unwritable = undefined;
 	if (dir) rmSync(dir, { recursive: true, force: true });
 	dir = undefined;
 });
@@ -817,6 +823,24 @@ test("a session kept by an earlier version goes on at its server, and only there
 	expect(other.bots.status().signedIn).toBe(false);
 	await expect(other.bots.ticket("api")).rejects.toThrow("Not signed in to HeyGofer.");
 	expect(other.calls).toEqual([]);
+});
+
+test("a sign-out says so when it leaves a session that names no server, and works once the file is free", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { bots } = await signedOutApp(() => Response.json({ ok: true }));
+		writeFileSync(join(dir!, "bots-session"), "kept-before");
+		writeFileSync(join(dir!, "bots-account"), "acc-1");
+		held.name = held.unwritable = "bots-session";
+		expect(bots.status().signedIn).toBe(true);
+		await expect(bots.signOut()).rejects.toThrow("Another program is using the files of your sign-in");
+		expect(existsSync(join(dir!, "bots-account"))).toBe(false);
+		held.name = held.unwritable = undefined;
+		await bots.signOut();
+		expect(existsSync(join(dir!, "bots-session"))).toBe(false);
+	} finally {
+		logged.mockRestore();
+	}
 });
 
 test("Settings shows access as the next start will have it, and turning it off is saved as soon as it can be", async () => {
