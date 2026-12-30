@@ -14,12 +14,12 @@ import {
 	mergeCatalog,
 	sourceOf,
 } from "./catalog.ts";
-import { type FetchPolicy, guardedFetch } from "../web/guarded-fetch.ts";
-import { REGISTRY_QUERY, type RegistryServer, registrySearchUrl, registryServers } from "./registry.ts";
+import type { FetchPolicy } from "../web/guarded-fetch.ts";
+import { type RegistryServer, searchRegistry } from "./registry.ts";
 import { capped, panelKey, panelResource } from "./mcp-apps.ts";
 import { outcomeUnknown } from "./app-tools.ts";
 import { SignInNeeded } from "./mcp-failures.ts";
-import { McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
+import { ENDED_MEANWHILE, McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
 import { DEFAULT_PERMISSIONS, permissionFor } from "./permissions.ts";
 import { latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
 import { CATALOG_CACHE, integrationEntries, readGlobal } from "./catalog-cache.ts";
@@ -337,16 +337,18 @@ export class AccountConnectors {
 		return { entry: (await this.#entry(appId))!, ...(authorizeUrl ? { authorizeUrl } : {}) };
 	}
 
-	async #setConnection(appId: string, status: "connected" | "reconnect"): Promise<void> {
+	async #setConnection(appId: string, status: "connected" | "reconnect", onlyKnown = false): Promise<boolean> {
 		const first = status === "connected" && (await this.connections())[appId]?.status !== "connected";
-		if (first) await this.#log("app", `Connected ${await this.#appName(appId)}`);
-		await this.#scope(async (sql) => {
+		const set = await this.#scope(async (sql) => {
+			let gone = false;
 			await updateDoc(
 				sql,
 				this.#accountId,
 				CONNECTIONS,
 				() => ({}) as Record<string, Connection>,
 				(connections) => {
+					gone = onlyKnown && !connections[appId];
+					if (gone) return;
 					connections[appId] = {
 						...connections[appId],
 						status,
@@ -354,10 +356,15 @@ export class AccountConnectors {
 					};
 				},
 			);
+			if (gone) return false;
 			if (status === "connected") await markOnboarding(sql, this.#accountId, "app");
 			if (first) await giveAppToBots(sql, this.#accountId, appId);
+			return true;
 		});
-		if (first) this.#config.onConnected?.(this.#accountId, appId);
+		if (!first || !set) return set;
+		await this.#log("app", `Connected ${await this.#appName(appId)}`);
+		this.#config.onConnected?.(this.#accountId, appId);
+		return true;
 	}
 
 	async #appName(appId: string): Promise<string> {
@@ -391,21 +398,13 @@ export class AccountConnectors {
 	async finishServerSignIn(state: string, code: string, iss?: string): Promise<string> {
 		const appId = await this.servers().finishSignIn(state, code, iss);
 		await this.servers().check(appId);
-		await this.#setConnection(appId, "connected");
-		return appId;
+		if (await this.#setConnection(appId, "connected", true)) return appId;
+		await this.servers().signOut(appId);
+		throw new Error(ENDED_MEANWHILE);
 	}
 
-	async searchRegistry(query: string): Promise<RegistryServer[]> {
-		const words = query.trim();
-		if (words.length < REGISTRY_QUERY.min || words.length > REGISTRY_QUERY.max)
-			throw new Error(`Search with ${REGISTRY_QUERY.min} to ${REGISTRY_QUERY.max} characters.`);
-		const response = await guardedFetch(
-			registrySearchUrl(words),
-			{ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
-			this.servers().policy(),
-		);
-		if (!response.ok) throw new Error(`The MCP registry answered ${response.status}.`);
-		return registryServers(await response.json());
+	searchRegistry(query: string): Promise<RegistryServer[]> {
+		return searchRegistry(query, this.servers().policy());
 	}
 
 	testServer(

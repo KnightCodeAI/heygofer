@@ -24,7 +24,7 @@ import {
 } from "./mcp-failures.ts";
 import { type ConnectionSignIn, RotationSafeProvider, type SharedRenewal, sharedRenewal } from "./mcp-renewals.ts";
 import { Unreadable } from "../vault/envelope.ts";
-import { endSignIn, type SignInEnd } from "./mcp-revoke.ts";
+import { endSignIn, sharedTokens, type SignInEnd } from "./mcp-revoke.ts";
 import { importOpenApi, type OpenApiOperation, openApiRequest } from "./openapi.ts";
 import { mcpAppOf, PANEL_HTML_MAX, type ToolApp } from "./mcp-apps.ts";
 import type { CallToolResult, McpClient } from "@knightcode/mcp";
@@ -63,6 +63,9 @@ function secretOf(credential: Credential | undefined): ServerSecret {
 	} catch {}
 	return { token: key };
 }
+
+const withStoredTokens = (state: McpOAuthState, { oauth }: ServerSecret): McpOAuthState =>
+	state.tokens ? { ...state, tokens: oauth?.tokens, tokensExpireAt: oauth?.tokensExpireAt } : state;
 
 interface ServerSecret {
 	token?: string;
@@ -103,6 +106,8 @@ async function bodyOf(response: Response): Promise<{ text: string; tooLong: bool
 const FORBIDDEN_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|cookie|accept|mcp-.*)$/i;
 
 const UNREACHABLE_AFTER = 2;
+
+export const ENDED_MEANWHILE = "This app was disconnected before its sign-in was finished. Connect it again.";
 
 function readDocument(text: string, readYaml: (text: string) => unknown): unknown {
 	try {
@@ -442,6 +447,18 @@ export class McpServers {
 		}
 	}
 
+	async #endUnstored(
+		id: string,
+		config: ServerConfig,
+		clientSecret: string | undefined,
+		given: McpOAuthState,
+		stored: McpOAuthState | undefined,
+	): Promise<void> {
+		const shared = sharedTokens(given, stored);
+		if (shared === "all") return;
+		this.#noteKept(id, config, shared === "one" ? "kept" : await this.#endSignIn(given, config, clientSecret));
+	}
+
 	#endSignIn(
 		oauth: McpOAuthState | undefined,
 		config: ServerConfig | undefined,
@@ -474,7 +491,7 @@ export class McpServers {
 		signIn: string | undefined,
 		options: Partial<Pick<McpOAuthProviderOptions, "store" | "onRedirect">> = {},
 	): RotationSafeProvider {
-		return new RotationSafeProvider({
+		const provider: RotationSafeProvider = new RotationSafeProvider({
 			serverUrl: config.url,
 			redirectUrl: this.#deps.redirectUrl,
 			clientMetadata: { client_name: "HeyGofer", client_uri: new URL(this.#deps.redirectUrl).origin },
@@ -483,11 +500,16 @@ export class McpServers {
 				: {}),
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
-				save: (state) => this.#saveSecret(id, (current) => ({ ...current, oauth: state, signIn })),
+				save: (state) =>
+					this.#saveSecret(id, (current) => ({
+						...current,
+						...(provider.storingTokens ? { oauth: state, signIn } : { oauth: withStoredTokens(state, current) }),
+					})),
 			},
 			onRedirect: () => {},
 			...options,
 		});
+		return provider;
 	}
 
 	#renewal(id: string, config: ServerConfig, secret: ServerSecret): SharedRenewal {
@@ -508,14 +530,14 @@ export class McpServers {
 					return lasts(kept) ? kept.oauth : undefined;
 				},
 				save: async (state) => {
-					let over = false;
+					let replacedBy: ServerSecret | undefined;
 					await this.#saveSecret(id, (current) => {
-						over = !lasts(current);
-						return over ? undefined : { ...current, oauth: state };
+						replacedBy = lasts(current) ? undefined : current;
+						return replacedBy ? undefined : { ...current, oauth: state };
 					});
-					if (!over || !state.tokens) return;
-					const end = await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
-					this.#noteKept(id, config, end);
+					if (!replacedBy || !state.tokens) return;
+					const given = { ...secret.oauth, ...state };
+					await this.#endUnstored(id, config, secret.clientSecret, given, replacedBy.oauth);
 				},
 			},
 		});
@@ -621,12 +643,19 @@ export class McpServers {
 		const secret = await this.#secret(id);
 		const signIn = crypto.randomUUID();
 		let saved: McpOAuthState | undefined;
-		const provider = this.#oauth(id, config, secret, signIn, {
+		const provider: RotationSafeProvider = this.#oauth(id, config, secret, signIn, {
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
-				save: (state) => {
-					saved = state;
-					return this.#saveSecret(id, (current) => ({ ...current, oauth: state, signIn }));
+				save: async (next) => {
+					saved = { ...saved, ...next };
+					let ended = false;
+					await this.#saveSecret(id, (current) => {
+						ended = current.oauth?.oauthState !== state;
+						if (ended) return undefined;
+						if (!provider.storingTokens) return { ...current, oauth: withStoredTokens(next, current) };
+						return { ...current, oauth: { ...next, oauthState: undefined }, signIn };
+					});
+					if (ended && provider.storingTokens) throw new Error(ENDED_MEANWHILE);
 				},
 			},
 		});
@@ -645,6 +674,13 @@ export class McpServers {
 				),
 			);
 		};
+		const removeAll = async () => {
+			const stored = await this.#takeSecret(id, () => ({})).catch(() => undefined);
+			await endAll([secret.oauth, stored?.oauth, issued()]);
+			await this.#deps.credentials().delete(`app:${id}`);
+		};
+		const accountDeleted = () =>
+			this.#deps.database.system("server sign-in: account deleted?", (sql) => isDeleted(sql, this.#deps.accountId));
 		try {
 			await authorizeMcp(provider, {
 				serverUrl: config.url,
@@ -653,26 +689,20 @@ export class McpServers {
 				fetch: guardedFetcher(this.policy()),
 			});
 		} catch (error) {
-			const [before, given] = [secret.oauth?.tokens, provider.issued];
-			const sameGrant =
-				given?.access_token === before?.access_token ||
-				(given?.refresh_token !== undefined && given.refresh_token === before?.refresh_token);
-			if (!sameGrant) await endAll([issued()]);
+			const given = issued();
+			if (!given) throw error;
+			if (await accountDeleted().catch(() => false)) {
+				await removeAll().catch((left: unknown) => console.error(`app ${id}: its sign-in was not removed`, left));
+				throw error;
+			}
+			const stored = await this.#secret(id).catch(() => secret);
+			await this.#endUnstored(id, config, secret.clientSecret, given, stored.oauth);
 			throw error;
 		}
-		const deleted = await this.#deps.database.system("server sign-in: account deleted?", (sql) =>
-			isDeleted(sql, this.#deps.accountId),
-		);
-		if (deleted) {
-			const stored = await this.#takeSecret(id, () => ({})).catch(() => undefined);
-			await endAll([secret.oauth, stored?.oauth, issued()]);
-			await this.#deps.credentials().delete(`app:${id}`);
+		if (await accountDeleted()) {
+			await removeAll();
 			throw new Error("This account was deleted, so nothing was connected.");
 		}
-		await this.#saveSecret(id, (secret) => {
-			if (secret.oauth) delete secret.oauth.oauthState;
-			return secret;
-		});
 		return id;
 	}
 

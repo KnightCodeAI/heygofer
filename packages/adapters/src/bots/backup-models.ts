@@ -163,7 +163,10 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 				await setMeta(sql, accountId, botId, ROUTINE_INPUT, JSON.stringify({ ...routine, carriedOn: requestId }));
 		});
 	try {
-		await keepRun().catch(keepRun);
+		await keepRun().catch((error: unknown) => {
+			console.error(`bot ${botId}: the backup model's run was not written, trying once more`, error);
+			return keepRun();
+		});
 	} catch (error) {
 		await giveUp(`${failedName} ${why}${detail}.`).catch((giving: unknown) =>
 			console.error(`bot ${botId}: a failed model was not reported`, giving),

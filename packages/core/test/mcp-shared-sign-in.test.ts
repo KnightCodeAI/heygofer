@@ -8,6 +8,15 @@ const lost = () => Object.assign(new Error("the database did not answer"), { nam
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const METADATA = {
+	issuer: ORIGIN,
+	authorization_endpoint: `${ORIGIN}/authorize`,
+	token_endpoint: `${ORIGIN}/token`,
+	revocation_endpoint: `${ORIGIN}/revoke`,
+	response_types_supported: ["code"],
+	code_challenge_methods_supported: ["S256"],
+};
+
 type Step = (count: number) => Promise<void> | void;
 
 function world(name: string) {
@@ -44,6 +53,11 @@ function world(name: string) {
 		signInAgain: () => {
 			kept.key = JSON.stringify({ ...(JSON.parse(kept.key) as object), signIn: "two" });
 		},
+		discover: () => {
+			const discovery = { authorizationServerUrl: ORIGIN, authorizationServerMetadata: METADATA };
+			kept.key = JSON.stringify({ oauth: { ...oauth, discovery }, signIn: "one" });
+		},
+		stored: () => JSON.parse(kept.key) as object,
 		tokens: () => (JSON.parse(kept.key) as { oauth: { tokens?: { refresh_token: string } } }).oauth.tokens,
 		health: () => (docs["mcp-servers"] as { mine: { health?: ServerHealth } }).mine.health,
 	};
@@ -51,15 +65,7 @@ function world(name: string) {
 	const fetch = async (url: URL, init: RequestInit): Promise<Response> => {
 		if (url.pathname.startsWith("/.well-known/oauth-protected-resource"))
 			return json({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
-		if (url.pathname.startsWith("/.well-known/"))
-			return json({
-				issuer: ORIGIN,
-				authorization_endpoint: `${ORIGIN}/authorize`,
-				token_endpoint: `${ORIGIN}/token`,
-				revocation_endpoint: `${ORIGIN}/revoke`,
-				response_types_supported: ["code"],
-				code_challenge_methods_supported: ["S256"],
-			});
+		if (url.pathname.startsWith("/.well-known/")) return json(METADATA);
 		if (url.pathname === "/token") {
 			const sent = new URLSearchParams(String(init.body)).get("refresh_token") ?? "";
 			world.renewals.push(sent);
@@ -262,7 +268,72 @@ it("leaves the stored sign-in working when new tokens that share one with it can
 		};
 		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
 		expect([app.renewals.length, app.revoked]).toEqual([1, []]);
+		expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]);
+		warned.mockClear();
 	}
+});
+
+it("ends every token it knows when new ones cannot be stored because the account was deleted", async () => {
+	const app = world("shared-deleted");
+	Object.assign(app, { deleted: true, refresh: "refresh-1" });
+	app.beforeWrite = () => {
+		if (app.renewals.length > 0) throw lost();
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
+	expect(new Set(app.revoked)).toEqual(new Set(["access-1", "refresh-1", "access-2"]));
+});
+
+it("stays disconnected when Disconnect is pressed while a reconnect waits for its tokens, and ends those", async () => {
+	for (const refresh of ["refresh-1", "refresh-2"]) {
+		const app = world(`disconnected-${refresh}`);
+		app.refresh = refresh;
+		app.beforeTokens = async () => {
+			await (
+				await app.servers.signOut("mine")
+			).ended;
+		};
+		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This app was disconnected");
+		expect(app.stored()).toEqual({});
+		expect(new Set(app.revoked)).toEqual(new Set(["access-1", "refresh-1", "access-2", refresh]));
+	}
+});
+
+it("compares new tokens that cannot be stored with the ones a renewal has stored meanwhile", async () => {
+	const app = world("renewed-then-failed");
+	app.beforeTokens = () => app.store("access-2");
+	app.beforeWrite = () => {
+		if (app.renewals.length > 0) throw lost();
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
+	expect([app.renewals.length, app.revoked]).toEqual([1, []]);
+});
+
+it("leaves a newer sign-in alone that shares its refresh token with a renewal that came too late", async () => {
+	const app = world("late-renewal");
+	app.refresh = "refresh-1";
+	app.discover();
+	app.beforeTokens = () => {
+		app.store("access-9");
+		app.signInAgain();
+	};
+	await app.servers.check("mine");
+	expect(app.revoked).toEqual([]);
+	expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]);
+});
+
+it("keeps a renewal's tokens when the reconnect that ran beside it fails", async () => {
+	const app = world("renewed-beside");
+	const exchanging = Promise.withResolvers<void>();
+	app.beforeTokens = async (count) => {
+		if (count === 1) return exchanging.promise;
+		exchanging.resolve();
+		expect((await renewing).status).toBe("ok");
+		app.answer = (asked) => (asked === "tokens" ? json({ error: "server_error" }, 500) : undefined);
+	};
+	const renewing = app.servers.check("mine");
+	await expect.poll(() => app.renewals).toEqual(["refresh-1"]);
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow();
+	expect([app.tokens()?.refresh_token, app.revoked]).toEqual(["refresh-2", []]);
 });
 
 it("names the service in the log when it keeps a sign-in that ended while it was renewed", async () => {

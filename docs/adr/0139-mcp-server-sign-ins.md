@@ -41,7 +41,16 @@ hides it from the deletion. Two sign-ins are the same only when the access token
 because a service may keep one and change the other. New tokens that cannot be stored are revoked at once, also when the
 database fails before they are written. Only tokens the code exchange itself brought count as new; a renewal may have
 stored others meanwhile, and those stay in use. New tokens that share one with the stored sign-in are left alone:
-revoking the shared one would end the sign-in that still works.
+revoking the shared one would end the sign-in that still works. The same goes for a renewal that comes too late. They
+are compared with the sign-in stored at that moment, of the same client. The other new token may stay valid at the
+service, so that is logged. When the account is closed, there is nothing to protect, and every known token is ended.
+
+A sign-in that is being finished belongs to the `state` stored when it began. Disconnect removes it, so tokens that come
+back later find no `state`: they are revoked and not stored, and the owner reads that the app was disconnected. When
+Disconnect comes after the tokens are stored, while the server's tools are read, the app has no connection any more, and
+the sign-in is ended then. Only the write of new tokens replaces tokens and gives the sign-in its new id. Whatever else
+such a sign-in writes on its way keeps the stored tokens, so one that fails leaves the old sign-in and its renewals
+working.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

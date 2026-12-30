@@ -671,6 +671,42 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 60_000);
 
+	it("stays disconnected when Disconnect is pressed while a sign-in is being finished, whichever step it is at", async () => {
+		const { client, accountId } = await accountWithBot(front, "Two tabs owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Two tabs hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const start = async () => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			return () => client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-t`);
+		};
+		const left = async () => (await harness.database.query("SELECT provider FROM provider_credentials WHERE account_id = $1", [accountId])).rows;
+		let listed = 0;
+		const steps = [
+			{ hold: oauth.expireUntil, reached: () => oauth.seen.token?.get("code") === "code-t", endedAfter: ["refresh-1", "access-1"] },
+			{ hold: oauth.listToolsAfter, reached: () => oauth.listed() > listed, endedAfter: [] },
+		];
+		for (const { hold, reached, endedAfter } of steps) {
+			const finish = await start();
+			const answer = Promise.withResolvers<void>();
+			listed = oauth.listed();
+			delete oauth.seen.token;
+			hold(answer.promise);
+			try {
+				const finished = finish();
+				await expect.poll(reached, { timeout: 15_000 }).toBe(true);
+				expect(await (await client.delete(`/api/connections/${id}`)).json()).toEqual({ ok: true });
+				oauth.seen.revoked.length = 0;
+				answer.resolve();
+				expect(decodeURIComponent((await finished).headers.get("location")!).replaceAll("+", " ")).toContain("This app was disconnected before its sign-in was finished");
+			} finally {
+				answer.resolve();
+				hold(undefined);
+			}
+			expect((await entryOf(client, id))!.connection).toBeUndefined();
+			expect(await left()).toEqual([]);
+			expect(oauth.seen.revoked.map(({ token }) => token)).toEqual(endedAfter);
+		}
+	}, 60_000);
+
 	it("disconnects an app whose sign-in cannot be read, takes a new client ID for it, and changes nothing when the database fails", async () => {
 		const { client, accountId } = await accountWithBot(front, "Damaged owner");
 		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
