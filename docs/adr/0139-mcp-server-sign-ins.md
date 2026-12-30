@@ -32,8 +32,10 @@ may go on longer than its request, and a retry would need the tokens. The help p
 a failed read or write stops the deletion, and its next pass takes the sign-ins that are left.
 
 A sign-in that finishes while the account is being deleted looks at the account again once its tokens are stored. When
-the account is closed, it ends that sign-in itself, because the deletion may have passed that step already. New tokens
-that cannot be stored are revoked at once.
+the account is closed, it ends that sign-in itself, because the deletion may have passed that step already. It ends the
+tokens stored before the sign-in too: a service may hand out the same token again, and removing the stored sign-in here
+hides it from the deletion. New tokens that cannot be stored are revoked at once. Only tokens the code exchange itself
+brought count as new; a renewal may have stored others meanwhile, and those stay in use.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

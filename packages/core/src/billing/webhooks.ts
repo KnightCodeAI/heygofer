@@ -17,13 +17,15 @@ export async function verifyStripeSignature(
 	return parts.some(([key, value]) => key === "v1" && sameSignature(value, expected));
 }
 
+export type Payment = { at: number; intent: string } | { at: number; invoice: string; intent?: string };
+
 export type BillingChange =
 	| {
 			type: "grant";
 			cents: number;
 			key: string;
 			receipt?: { amount: number; fee: number };
-			payment?: { intent: string; at: number };
+			payment?: Payment;
 	  }
 	| { type: "refund"; chargeId: string; refundedTotal: number; amount: number; credited: number }
 	| { type: "plan"; status: PlanStatus; at: number; dates?: PlanDates }
@@ -41,6 +43,8 @@ const accountOf = (object: StripeObject): string | undefined => {
 		{ metadata?: Record<string, string> } | undefined;
 	return object.metadata?.account ?? details?.metadata?.account;
 };
+
+const paidWith = ({ payment_intent: intent }: StripeObject) => (typeof intent === "string" ? { intent } : {});
 
 const planStatus = (status: unknown): PlanStatus =>
 	status === "trialing"
@@ -63,6 +67,7 @@ export async function billingChanges(
 	const at = event.created !== undefined ? event.created * 1000 : Date.now();
 	if (!accountId) return undefined;
 	switch (event.type) {
+		case "checkout.session.async_payment_succeeded":
 		case "checkout.session.completed": {
 			const country = (object.customer_details as { address?: { country?: unknown } } | undefined)?.address?.country;
 			const changes: BillingChange[] =
@@ -78,7 +83,7 @@ export async function billingChanges(
 						cents,
 						key: `topup:${intent}`,
 						receipt: { amount, fee },
-						payment: { intent, at },
+						...(event.created !== undefined ? { payment: { at, intent } } : {}),
 					});
 			}
 			return changes.length > 0 ? { accountId, changes } : undefined;
@@ -114,7 +119,12 @@ export async function billingChanges(
 				accountId,
 				changes: [
 					{ type: "plan", status: "active", at },
-					{ type: "grant", cents: computerHoursCredits(PLAN.includedComputerHours), key: `invoice:${object.id}` },
+					{
+						type: "grant",
+						cents: computerHoursCredits(PLAN.includedComputerHours),
+						key: `invoice:${object.id}`,
+						...(event.created !== undefined ? { payment: { at, invoice: object.id, ...paidWith(object) } } : {}),
+					},
 				],
 			};
 		case "invoice.payment_failed":

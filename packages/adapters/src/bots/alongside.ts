@@ -4,7 +4,7 @@ import { addHostEntry, hostEntry, statusOf, viewOfFrames } from "@heygofer/core/
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
 import type { RoutineRunEntry } from "@heygofer/protocol";
-import type { Extension, SubmissionId } from "@knightcode/durable";
+import type { Extension, Harness, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
@@ -13,9 +13,10 @@ import {
 	answerText,
 	keepBeside,
 	keepLimits,
+	laneOf,
 	LimitsNotKept,
 	lockSettling,
-	onlyTells,
+	notFound,
 	type RunningBeside,
 	runningBeside,
 	tellUnread,
@@ -28,9 +29,17 @@ const RECENT = 8;
 
 export type AlongsideInput = Extract<BotInput, { kind: "alongside" }>;
 
-export async function sideRoutine(sql: Sql, botId: string, conversationId: string): Promise<string | undefined> {
-	const running = await runningBeside(sql, botId);
-	return running && (running.conversationId ?? conversationId) === conversationId ? running.routineId : undefined;
+export async function sideRoutine(
+	database: Database,
+	harness: Harness,
+	accountId: string,
+	botId: string,
+	conversationId: string,
+): Promise<{ routineId: string; lane: string } | undefined> {
+	const running = await database.account(accountId, (sql) => runningBeside(sql, botId));
+	if (running?.conversationId === undefined) return undefined;
+	const lane = await laneOf(harness, conversationId);
+	return lane === running.conversationId ? { routineId: running.routineId, lane } : undefined;
 }
 
 export interface AlongsideConfig {
@@ -79,6 +88,7 @@ export async function startAlongside(
 	const refuse = () =>
 		refuseRun(config, bot, input.requestId, {
 			why: "another routine was running beside the chat",
+			routineId: input.routineId,
 			said: `Routine "${input.name}" did not run, because another routine was running beside the chat.`,
 		});
 	if (begun && begun.requestId !== input.requestId) return refuse();
@@ -147,7 +157,7 @@ export async function refusedInput(
 	input: Extract<BotInput, { content: unknown } | { kind: "retry" }>,
 ): Promise<boolean> {
 	const { accountId, botId } = bot;
-	const limits = input.kind === "retry" ? onlyTells(Date.now()) : { grant: input.grant ?? null, at: Date.now() };
+	const limits = input.kind === "retry" ? notFound(Date.now()) : { grant: input.grant ?? null, at: Date.now() };
 	try {
 		await config.database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, limits));
 		return false;
@@ -156,6 +166,7 @@ export async function refusedInput(
 		const run = input.kind === "retry" ? "Retry" : "A routine";
 		await refuseRun(config, bot, input.requestId, {
 			why: "its limits could not be kept",
+			...(input.kind !== "retry" && input.routine ? { routineId: input.routine.routineId } : {}),
 			said: `${run} did not run, because its limits could not be kept.`,
 			error,
 		});
@@ -167,13 +178,14 @@ async function refuseRun(
 	{ database, pool }: Pick<AlongsideConfig, "database" | "pool">,
 	{ accountId, botId }: RunningBot,
 	requestId: string,
-	{ why, said, error }: { why: string; said: string; error?: Error },
+	{ why, said, routineId, error }: { why: string; said: string; routineId?: string; error?: Error },
 ): Promise<void> {
 	console.error(`bot ${botId}: ${requestId} did not start: ${why}`, ...(error ? [error] : []));
 	await database.account(accountId, async (sql) => {
 		const store = new RoutineStore(sql, accountId, botId);
 		await store.markEnded(requestId, false);
 		await store.markFailed(requestId, why);
+		if (routineId) await store.endRetry(routineId, requestId);
 		await sql.query("DELETE FROM bot_inputs WHERE id = $1", [requestId]);
 		await addHostEntry(sql, accountId, botId, {
 			kind: "event",
@@ -313,14 +325,13 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			unread = await tellUnread(sql, accountId, botId, running, verdict.unread);
 		if (ok) {
 			await store.markEnded(running.requestId, false, Date.now(), !text);
-			await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [running.routineId]);
 			if (verdict && "failed" in verdict) await store.markFailed(running.requestId, verdict.failed);
 			else if (text) followUp = await config.reported?.(sql, store, running, text);
 		} else {
 			await store.markEnded(running.requestId, stopped);
-			if (stopped) await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [running.routineId]);
-			else await store.markFailed(running.requestId);
+			if (!stopped) await store.markFailed(running.requestId);
 		}
+		await store.endRetry(running.routineId, running.requestId);
 		await sql.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [running.requestId, botId]);
 		await keepBeside(sql, accountId, botId, running, "");
 		const row = await hostEntry(sql, botId, runRowId(running.requestId));

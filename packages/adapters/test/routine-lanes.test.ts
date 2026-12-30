@@ -12,7 +12,7 @@ import {
 	keepBeside,
 	keepLimits,
 	limitsAdmitted,
-	onlyTells,
+	notFound,
 	runGrant,
 	runningBeside,
 } from "../src/bots/lane.ts";
@@ -92,7 +92,12 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 
 	it("takes the grant kept with the run when its record has none, and allows nothing when neither has one", async () => {
 		await beside({ startedAt: 40 });
-		expect(await grantAt(6)).toEqual({ grant: { actions: [], targets: [], limits: {} }, since: 40, tellOnly: true });
+		expect(await grantAt(6)).toEqual({
+			grant: { actions: [], targets: [], limits: {} },
+			since: 40,
+			tellOnly: true,
+			unsure: true,
+		});
 		await database.account(ACCOUNT, (sql) =>
 			sql.query(
 				"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ('run-1', $1, 'lanes', NULL, $2, 40)",
@@ -141,7 +146,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			await sql.query("UPDATE run_inputs SET at = $1 WHERE request_id = 'retry:unrecorded'", [Date.now() - 8 * day]);
 		});
 		await database.account(ACCOUNT, async (sql) => {
-			await keepLimits(sql, ACCOUNT, "late", "retry:unrecorded", onlyTells(Date.now()));
+			await keepLimits(sql, ACCOUNT, "late", "retry:unrecorded", notFound(Date.now()));
 			await keepLimits(sql, ACCOUNT, "late", "steered", { grant: null, at: Date.now() });
 		});
 		expect(await grantAt(CHAT, "late")).toEqual({ grant, since: began, tellOnly: true });
