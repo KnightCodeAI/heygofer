@@ -3,7 +3,7 @@ import { mayRetry, routineNow, RoutineStore, settleRunItems, takeRunVerdict } fr
 import { addHostEntry, hostEntry, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
-import type { RoutineRunEntry } from "@heygofer/protocol";
+import { jsonbText, type RoutineRunEntry } from "@heygofer/protocol";
 import { type Extension, type Harness, LiveDoc, type SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
@@ -13,8 +13,11 @@ import {
 	answerText,
 	endBeside,
 	keepBeside,
+	keepLimits,
 	laneOf,
+	LimitsNotKept,
 	lockSettling,
+	notFound,
 	pendingRoutine,
 	routineRecord,
 	type RunningBeside,
@@ -87,7 +90,13 @@ export async function startAlongside(
 		);
 		return;
 	}
-	if (begun && begun.requestId !== input.requestId) return refuse(config, bot, input);
+	const refuse = () =>
+		refuseRun(config, bot, input.requestId, {
+			why: "another routine was running beside the chat",
+			routineId: input.routineId,
+			said: `Routine "${input.name}" did not run, because another routine was running beside the chat.`,
+		});
+	if (begun && begun.requestId !== input.requestId) return refuse();
 	const kept =
 		begun?.conversationId !== undefined
 			? await harness.conversation(Number(begun.conversationId) as never, context)
@@ -107,20 +116,20 @@ export async function startAlongside(
 		conversationId: String(conversation.id),
 	};
 	const keep = (sql: Sql, record: RunningBeside) => keepBeside(sql, accountId, botId, record, JSON.stringify(record));
-	if (!(await config.database.account(accountId, (sql) => keep(sql, running)))) return refuse(config, bot, input);
+	if (!(await config.database.account(accountId, (sql) => keep(sql, running)))) return refuse();
 	const submission = await conversation.submit(
 		{ type: "input", content, requestId: input.requestId, whenBusy: "followUp" },
 		context,
 	);
 	const started = config.database.account(accountId, async (sql) => {
 		await sql.query(
-			"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (request_id) DO UPDATE SET submission_id = excluded.submission_id",
+			"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (request_id) DO UPDATE SET submission_id = excluded.submission_id WHERE run_inputs.bot_id = excluded.bot_id",
 			[
 				input.requestId,
 				accountId,
 				botId,
 				String(submission.id),
-				input.grant ? JSON.stringify(input.grant) : null,
+				input.grant ? jsonbText(input.grant) : null,
 				running.startedAt!,
 			],
 		);
@@ -147,26 +156,51 @@ export async function startAlongside(
 	);
 }
 
-async function refuse(config: AlongsideConfig, bot: RunningBot, input: AlongsideInput): Promise<void> {
+export async function refusedInput(
+	config: Pick<AlongsideConfig, "database" | "pool">,
+	bot: RunningBot,
+	input: Extract<BotInput, { content: unknown } | { kind: "retry" }>,
+): Promise<boolean> {
 	const { accountId, botId } = bot;
-	console.error(`bot ${botId}: another routine runs beside the chat, so ${input.requestId} did not start`);
-	await config.database.account(accountId, async (sql) => {
+	const limits = input.kind === "retry" ? notFound(Date.now()) : { grant: input.grant ?? null, at: Date.now() };
+	try {
+		await config.database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, limits));
+		return false;
+	} catch (error) {
+		if (!(error instanceof LimitsNotKept)) throw error;
+		const run = input.kind === "retry" ? "Retry" : "A routine";
+		await refuseRun(config, bot, input.requestId, {
+			why: "its limits could not be kept",
+			...(input.kind !== "retry" && input.routine ? { routineId: input.routine.routineId } : {}),
+			said: `${run} did not run, because its limits could not be kept.`,
+			error,
+		});
+		return true;
+	}
+}
+
+async function refuseRun(
+	{ database, pool }: Pick<AlongsideConfig, "database" | "pool">,
+	{ accountId, botId }: RunningBot,
+	requestId: string,
+	{ why, said, routineId, error }: { why: string; said: string; routineId?: string; error?: Error },
+): Promise<void> {
+	console.error(`bot ${botId}: ${requestId} did not start: ${why}`, ...(error ? [error] : []));
+	await database.account(accountId, async (sql) => {
 		const store = new RoutineStore(sql, accountId, botId);
-		await store.markEnded(input.requestId, false);
-		await store.markFailed(input.requestId, "another routine was running beside the chat");
-		await store.endRetry(input.routineId, input.requestId);
-		await sql.query("DELETE FROM bot_inputs WHERE id = $1", [input.requestId]);
+		await store.markEnded(requestId, false);
+		await store.markFailed(requestId, why);
+		if (routineId) await store.endRetry(routineId, requestId);
+		await sql.query("DELETE FROM bot_inputs WHERE id = $1", [requestId]);
 		await addHostEntry(sql, accountId, botId, {
 			kind: "event",
-			id: `refused-${input.requestId}`,
-			text: `Routine "${input.name}" did not run, because another routine was running beside the chat.`,
+			id: `refused-${requestId}`,
+			text: said,
 			createdAt: Date.now(),
 		});
 	});
-	await cardsChanged(config.pool, botId).catch((error: unknown) =>
-		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
-	);
-	await routinesChanged(config.pool, accountId, botId);
+	const failed = (failure: unknown) => console.error(`bot ${botId}: ${requestId} did not start, refresh`, failure);
+	await Promise.all([cardsChanged(pool, botId).catch(failed), routinesChanged(pool, accountId, botId).catch(failed)]);
 }
 
 const REREAD_TRIES = 15;
@@ -337,7 +371,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		const routine = ok || stopped ? undefined : await store.get(running.routineId);
 		if (routine && mayRetry(routine, routineNow()))
 			gaveUp = await giveUpFailing(sql, accountId, routine, failures, detail, settled?.reason ?? "it was lost");
-		await sql.query("DELETE FROM run_inputs WHERE request_id = $1", [running.requestId]);
+		await sql.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [running.requestId, botId]);
 		await keepBeside(sql, accountId, botId, running, "");
 		const row = await hostEntry(sql, botId, runRowId(running.requestId));
 		const failed = !ok || (verdict !== undefined && "failed" in verdict);

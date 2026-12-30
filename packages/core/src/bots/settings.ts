@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 
 export interface BotSettings {
@@ -61,7 +62,7 @@ export class SettingsStore {
 		await this.#sql.query("INSERT INTO bot_settings (account_id, bot_id, value) VALUES ($1, $2, $3::jsonb)", [
 			this.#accountId,
 			this.#botId,
-			JSON.stringify(settings),
+			jsonbText(settings),
 		]);
 	}
 
@@ -74,11 +75,11 @@ export class SettingsStore {
 		);
 		await this.#sql.query(
 			"INSERT INTO bot_settings_history (account_id, bot_id, version, value, at) VALUES ($1, $2, $3, $4::jsonb, $5)",
-			[this.#accountId, this.#botId, rows[0]!.next, JSON.stringify(previous), Date.now()],
+			[this.#accountId, this.#botId, rows[0]!.next, jsonbText(previous), Date.now()],
 		);
 		await this.#sql.query(
 			"INSERT INTO bot_settings (account_id, bot_id, value) VALUES ($1, $2, $3::jsonb) ON CONFLICT (bot_id) DO UPDATE SET value = excluded.value",
-			[this.#accountId, this.#botId, JSON.stringify(settings)],
+			[this.#accountId, this.#botId, jsonbText(settings)],
 		);
 	}
 
@@ -93,7 +94,7 @@ export class SettingsStore {
 		const restored = { ...DEFAULTS, ...last.value };
 		await this.#sql.query(
 			"INSERT INTO bot_settings (account_id, bot_id, value) VALUES ($1, $2, $3::jsonb) ON CONFLICT (bot_id) DO UPDATE SET value = excluded.value",
-			[this.#accountId, this.#botId, JSON.stringify(restored)],
+			[this.#accountId, this.#botId, jsonbText(restored)],
 		);
 		return restored;
 	}

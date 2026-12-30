@@ -3,7 +3,7 @@ import { meta, setMeta } from "@heygofer/core/bots";
 import { type RoutineRunHere, type RoutineRunSpec, RoutineStore } from "@heygofer/core/routines";
 import { addHostEntry, isQuiet, UNREAD_EVENT } from "@heygofer/core/threads";
 import { publish, topics } from "@heygofer/db";
-import { type Grant, storedText } from "@heygofer/protocol";
+import { type Grant, jsonbText, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { ConversationId, Harness, SubmissionRecord, ToolRegistration } from "@knightcode/durable";
@@ -150,7 +150,7 @@ const NOTHING: Grant = { actions: [], targets: [], limits: {} };
 
 const UNSURE: RoutineLimits = { ...NOTHING, tellOnly: true, unsure: true };
 
-const notFound = (at: number): RunLimits => ({ grant: UNSURE, at });
+export const notFound = (at: number): RunLimits => ({ grant: UNSURE, at });
 
 const UNUSED_MS = 7 * 24 * 60 * 60_000;
 
@@ -170,7 +170,7 @@ export async function keepLimits(
 	);
 	const added = await sql.query(
 		"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, NULL, $4, $5) ON CONFLICT (request_id) DO NOTHING",
-		[requestId, accountId, botId, grant ? JSON.stringify({ ...grant, since }) : null, now],
+		[requestId, accountId, botId, grant ? jsonbText({ ...grant, since }) : null, now],
 	);
 	if (added.rowCount) return;
 	const kept = await sql.query("UPDATE run_inputs SET at = $3 WHERE request_id = $1 AND bot_id = $2", [
@@ -179,24 +179,10 @@ export async function keepLimits(
 		now,
 	]);
 	if (!kept.rowCount && grant)
-		throw new Error(`bot ${botId}: the limits of ${requestId} were not kept, because another bot has that id`);
+		throw new LimitsNotKept(`bot ${botId}: the limits of ${requestId} were not kept, because another bot has that id`);
 }
 
-export const inputLimits = (
-	database: Database,
-	{ accountId, botId }: RunningBot,
-	input: { requestId: string; grant?: Grant },
-): Promise<void> =>
-	database.account(accountId, (sql) =>
-		keepLimits(sql, accountId, botId, input.requestId, { grant: input.grant ?? null, at: Date.now() }),
-	);
-
-export const retryLimits = (
-	database: Database,
-	{ accountId, botId }: RunningBot,
-	input: { requestId: string },
-): Promise<void> =>
-	database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, notFound(Date.now())));
+export class LimitsNotKept extends Error {}
 
 export const limitsAdmitted = (sql: Sql, botId: string, requestId: string, submissionId: string) =>
 	sql.query("UPDATE run_inputs SET submission_id = $1 WHERE request_id = $2 AND bot_id = $3", [
@@ -221,7 +207,7 @@ export async function runGrant(
 ): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined> {
 	const beside = await database.account(accountId, (sql) => runningBeside(sql, botId));
 	if (beside?.conversationId !== undefined && (await callingLane(harness)) === beside.conversationId) {
-		const grant = beside.grant ?? (await storedGrant(database, accountId, beside.requestId));
+		const grant = beside.grant ?? (await storedGrant(database, accountId, botId, beside.requestId));
 		return grantOf(grant ?? UNSURE, beside.startedAt ?? Date.now());
 	}
 	const placed = (await placedRunInputs(database, harness, accountId, botId)).filter(
@@ -231,11 +217,11 @@ export async function runGrant(
 	return limits?.grant ? grantOf(limits.grant, limits.at) : undefined;
 }
 
-const storedGrant = (database: Database, accountId: string, requestId: string) =>
+const storedGrant = (database: Database, accountId: string, botId: string, requestId: string) =>
 	database.account(accountId, async (sql) => {
 		const { rows } = await sql.query<Pick<RunInputRow, "grant_json" | "at">>(
-			"SELECT grant_json, at FROM run_inputs WHERE request_id = $1",
-			[requestId],
+			"SELECT grant_json, at FROM run_inputs WHERE request_id = $1 AND bot_id = $2",
+			[requestId, botId],
 		);
 		return rows[0] && limitsOf(rows[0]).grant;
 	});

@@ -181,7 +181,7 @@ describe("ThreadSocket without a connection", () => {
 		expect(socket.unsent).toMatchObject({ message: true, lost: [] });
 		socket.stop({ botId: "inbox" });
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(socket.unsent).toEqual({ message: true, lost: ["stop"], neverSent: true });
+		expect(socket.unsent).toEqual({ message: true, lost: ["stop"], unsure: false });
 	});
 
 	it.each([
@@ -219,7 +219,7 @@ describe("ThreadSocket without a connection", () => {
 		socket.stop({ botId: "inbox" });
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(said).toHaveBeenCalledOnce();
-		expect(socket.unsent).toEqual({ message: false, lost: ["stop"], neverSent: true });
+		expect(socket.unsent).toEqual({ message: false, lost: ["stop"], unsure: false });
 		signedIn = true;
 		socket.resume();
 		await vi.advanceTimersByTimeAsync(1_000);
@@ -232,22 +232,25 @@ describe("ThreadSocket without a connection", () => {
 	const pressed = async (ticket: () => Promise<string>) => {
 		const world = scripted(ticket);
 		const said: [string, string[]][] = [];
+		const words: boolean[] = [];
+		world.socket.onError(() => words.push(world.socket.unsent.unsure));
 		world.socket.onError((code) => said.push([code, world.socket.unsent.lost]));
 		world.socket.onSignedOut(() => said.push(["signed out", world.socket.unsent.lost]));
 		world.socket.watch({ botId: "inbox" }, () => undefined);
 		await vi.advanceTimersByTimeAsync(1_000);
 		world.live()[0]!.say(ready);
-		return { ...world, said };
+		return { ...world, said, words };
 	};
 
 	it("says that a Stop on its way may be lost when the server ends the connection's sign-in, once a newer one is used", async () => {
-		const { socket, live, said } = await pressed(async () => "t");
+		const { socket, live, said, words } = await pressed(async () => "t");
 		socket.stop({ botId: "inbox" });
 		live()[0]!.socket.close(4401);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(said).toEqual([]);
 		live()[0]!.say(ready);
 		expect(said).toEqual([["dropped", ["stop"]]]);
+		expect(words).toEqual([true]);
 		live()[0]!.socket.close(4401);
 		await vi.advanceTimersByTimeAsync(1_000);
 		live()[0]!.say(ready);
@@ -268,28 +271,33 @@ describe("ThreadSocket without a connection", () => {
 		live()[0]!.socket.close(4401);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(said).toEqual([["signed out", ["stop", "retry"]]]);
+		expect(socket.unsent.unsure).toBe(false);
 	});
 
 	it.each([
 		["dropped_stop", "stop"],
 		["dropped_retry", "retry"],
-	])("says what the server dropped, however long before it was sent: %s", async (code, lost) => {
-		const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
-		try {
-			const { socket, live, said } = await pressed(async () => "t");
-			if (lost === "stop") socket.stop({ botId: "inbox" });
-			else socket.retry({ botId: "inbox" }, "e1");
-			now.mockReturnValue(1_000 + ACK_MS + 1_000);
-			live()[0]!.say({ type: "error", code, message: "the sign-in ended first" });
-			live()[0]!.socket.close(4401);
-			await vi.advanceTimersByTimeAsync(1_000);
-			live()[0]!.say(ready);
-			expect(said).toEqual([["dropped", [lost]]]);
-			expect(socket.unsent.lost).toEqual([]);
-		} finally {
-			now.mockRestore();
-		}
-	});
+	])(
+		"says that what the server dropped did not go through, however long before it was sent: %s",
+		async (code, lost) => {
+			const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+			try {
+				const { socket, live, said, words } = await pressed(async () => "t");
+				if (lost === "stop") socket.stop({ botId: "inbox" });
+				else socket.retry({ botId: "inbox" }, "e1");
+				now.mockReturnValue(1_000 + ACK_MS + 1_000);
+				live()[0]!.say({ type: "error", code, message: "the sign-in ended first" });
+				live()[0]!.socket.close(4401);
+				await vi.advanceTimersByTimeAsync(1_000);
+				live()[0]!.say(ready);
+				expect(said).toEqual([["dropped", [lost]]]);
+				expect(words).toEqual([false]);
+				expect(socket.unsent.lost).toEqual([]);
+			} finally {
+				now.mockRestore();
+			}
+		},
+	);
 
 	it("says nothing of a Stop on the connection in use when an older one closes late", async () => {
 		const { socket, sockets, live } = await pressed(async () => "t");
