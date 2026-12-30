@@ -5,7 +5,7 @@ import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts
 import type { InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, viewExtras } from "./actions.ts";
-import { resumeAlongside, startAlongside, stopAlongside } from "./alongside.ts";
+import { resumeAlongside, startAlongside, stopAlongside, stopOneRun } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
 import { returnFromComputer } from "./computer-model.ts";
@@ -161,6 +161,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
 			callingOff: routinesCalledOff,
+			stopRun: (bot, run, why) => stopOneRun(alongsideFor(bot.accountId), bot, run, why),
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);

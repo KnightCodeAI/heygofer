@@ -79,6 +79,17 @@ function renderWithRoutines(routines: Routine[] | undefined, node: ReactNode): s
 	return renderToStaticMarkup(createElement(StoreContext.Provider, { value: store }, node));
 }
 
+describe("the state on a run's row", () => {
+	it("says that a run was stopped, not that it failed", () => {
+		const row = renderWithRoutines(
+			[LIVE_ROUTINE],
+			createElement(RoutineRunRow, { runs: [runEntry({ status: "stopped" })] }),
+		);
+		expect(row).toContain("· stopped");
+		expect(row).not.toContain("failed");
+	});
+});
+
 describe("Open conversation for a routine run", () => {
 	const onOpen = () => {};
 

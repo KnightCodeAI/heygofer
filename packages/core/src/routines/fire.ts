@@ -247,10 +247,10 @@ export function routineRunData(
 	}
 }
 
-export function clientRuns(botId: string, runs: RoutineRun[], working: boolean): Run[] {
+export function clientRuns(botId: string, runs: RoutineRun[], open: ReadonlyMap<string, "queued" | "running">): Run[] {
 	return [...runs]
 		.sort((a, b) => b.firedAt - a.firedAt)
-		.map((run, index) => ({
+		.map((run) => ({
 			id: run.id,
 			botId,
 			routineId: run.routineId,
@@ -260,9 +260,8 @@ export function clientRuns(botId: string, runs: RoutineRun[], working: boolean):
 				? "stopped"
 				: run.failed
 					? "failed"
-					: index === 0 && working && run.endedAt === undefined
-						? "running"
-						: "succeeded") as RunStatus,
+					: (run.endedAt === undefined && run.requestId !== undefined && open.get(run.requestId)) ||
+						"succeeded") as RunStatus,
 			startedAt: run.firedAt,
 			...(run.failReason ? { summary: run.failReason } : {}),
 			...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),

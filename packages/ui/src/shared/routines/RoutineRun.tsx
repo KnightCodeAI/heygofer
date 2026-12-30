@@ -261,6 +261,7 @@ function RunState({ status }: { status: RoutineRunEntry["status"] }) {
 				<CircleAlert size={12} /> failed
 			</span>
 		);
+	if (status === "stopped") return <span className="kb-run-row__state">{"· stopped"}</span>;
 	return null;
 }
 

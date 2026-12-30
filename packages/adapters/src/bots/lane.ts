@@ -277,6 +277,16 @@ export type PendingRoutine = {
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
 	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
 
+export async function openRuns(sql: Sql, botId: string): Promise<ReadonlyMap<string, "queued" | "running">> {
+	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE bot_id = $1", [botId]);
+	const open = new Map<string, "queued" | "running">(rows.map((row) => [row.id, "queued"]));
+	const inChat = await pendingRoutine(sql, botId);
+	if (inChat) open.set(inChat.requestId, "running");
+	const beside = await runningBeside(sql, botId);
+	if (beside?.conversationId !== undefined) open.set(beside.requestId, "running");
+	return open;
+}
+
 export async function routineRecord(harness: Harness, pending: PendingRoutine): Promise<SubmissionRecord | undefined> {
 	const carried = pending.carriedOn
 		? (await submissionsOf(harness, [pending.carriedOn])).get(pending.carriedOn)
@@ -295,7 +305,7 @@ export async function failedRoutine(
 	return pending && record && inputs.map(String).includes(String(record.id)) ? pending : undefined;
 }
 
-async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
+export async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
 	if (requestIds.length === 0) return new Map();
 	const { id } = await harness.root(BACKGROUND_CONTEXT);
 	return harness.commit(async (tx) => {

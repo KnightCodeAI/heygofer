@@ -9,7 +9,17 @@ import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
-import { answerText, keepBeside, laneOf, lockSettling, type RunningBeside, runningBeside, tellUnread } from "./lane.ts";
+import {
+	answerText,
+	keepBeside,
+	laneOf,
+	lockSettling,
+	pendingRoutine,
+	type RunningBeside,
+	runningBeside,
+	submissionsOf,
+	tellUnread,
+} from "./lane.ts";
 import { routinesChanged } from "./routines.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -201,6 +211,45 @@ export async function stopAlongside(database: Database, bot: RunningBot): Promis
 	await conversation?.abort(context);
 }
 
+export async function stopOneRun(
+	config: Pick<AlongsideConfig, "pool" | "database">,
+	{ accountId, botId, harness }: RunningBot,
+	requestId: string,
+	why?: string,
+): Promise<boolean> {
+	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
+	const found = await config.database.account(accountId, async (sql) => {
+		if ((await pendingRoutine(sql, botId))?.requestId === requestId) return { inChat: true };
+		const store = new RoutineStore(sql, accountId, botId);
+		const beside = await runningBeside(sql, botId);
+		const conversation = beside?.requestId === requestId ? beside.conversationId : undefined;
+		if (conversation !== undefined && beside?.submissionId !== undefined) {
+			await store.noteStop(requestId, why);
+			return { conversation };
+		}
+		const { rows } = await sql.query<{ input: string }>(
+			"SELECT input FROM bot_inputs WHERE id = $1 AND bot_id = $2 FOR UPDATE",
+			[requestId, botId],
+		);
+		if (!rows[0]) return {};
+		if (placed) return { inChat: true };
+		const input = JSON.parse(rows[0].input) as BotInput;
+		const routineId =
+			input.kind === "alongside" ? input.routineId : "routine" in input ? input.routine?.routineId : undefined;
+		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
+		await store.noteStop(requestId, why);
+		await store.markEnded(requestId, true);
+		if (routineId) await store.endRetry(routineId, requestId);
+		if (beside?.requestId === requestId) await keepBeside(sql, accountId, botId, beside, "");
+		return { conversation, withdrawn: true };
+	});
+	if (found.inChat) return false;
+	if (found.conversation !== undefined)
+		await (await harness.conversation(Number(found.conversation) as never, context))?.abort(context);
+	if (found.withdrawn) await routinesChanged(config.pool, accountId, botId);
+	return true;
+}
+
 export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot, tries = 0): Promise<void> {
 	try {
 		const running = await config.database.account(bot.accountId, (sql) => runningBeside(sql, bot.botId));
@@ -298,7 +347,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			await addHostEntry(sql, accountId, botId, {
 				...row,
 				...(label ? { label } : {}),
-				status: failed ? "failed" : text ? "done" : "quiet",
+				status: stopped ? "stopped" : failed ? "failed" : text ? "done" : "quiet",
 				messages: text ? [{ id: `${row.id}-answer`, text, createdAt: Date.now() }] : [],
 			});
 		if (text)

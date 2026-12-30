@@ -394,7 +394,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine'", [bot.id])).rows[0]?.value ?? "", { timeout: 10_000 }).toContain("conversationId");
 		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) SELECT $1, request_id, $2, $3, 2, NULL, '{}' FROM routine_runs WHERE routine_id = $1", [routine.id, accountId, bot.id]);
 		socket.send({ type: "stop", botId: bot.id });
-		await expect.poll(() => row(), { timeout: 10_000 }).toMatchObject({ status: "failed", messages: [] });
+		await expect.poll(() => row(), { timeout: 10_000 }).toMatchObject({ status: "stopped", messages: [] });
 		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount).toBe(0);
 		const ran = await harness.database.query<{ stopped: boolean; failed: boolean; ended: boolean }>("SELECT stopped, failed, ended_at IS NOT NULL AS ended FROM routine_runs WHERE routine_id = $1", [routine.id]);
@@ -447,6 +447,55 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		});
 		expect((await latest())?.summary).toBeUndefined();
 		await stop();
+	}, 90_000);
+
+	it("stops only the run it is asked for: one that waits never starts, one beside the chat ends, and the owner's work goes on", async () => {
+		let now = Date.now();
+		setRoutineClock(() => now);
+		const { client, bot } = await owner("Onerun");
+		const make = (name: string, whenBusy?: "wait") => create(client, bot.id, { name, prompt: `${name} now.`, triggers: [], grant: noGrant, ...(whenBusy ? { whenBusy } : {}) });
+		const waits = await make("Waits", "wait");
+		const beside = await make("Beside");
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const said = (text: string) => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.text === text) === true;
+		const work = async (done: string) => {
+			await answering("Onerun", [{ tool: "set_status", args: { status: "Working" } }, { tool: "set_status", args: { status: "Still working" }, delayMs: 6_000 }, done]);
+			await harness.models.script({ forText: { 'Routine "Beside" is running now': { text: "Beside done.", delayMs: 30_000 } } });
+			socket.send({ type: "submit", botId: bot.id, text: `Do it, then say ${done}`, requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		};
+		const only = async (routineId: string) => {
+			const runs = await runsOf(client, routineId);
+			expect(runs).toHaveLength(1);
+			return runs[0]!;
+		};
+		const stop = (id: string) => client.post(`/api/runs/${id}/stop`, {});
+
+		await work("First done.");
+		await client.post(`/api/routines/${waits.id}/test`, {});
+		now += 1_000;
+		await client.post(`/api/routines/${beside.id}/test`, {});
+		await expect.poll(async () => (await only(beside.id)).status, { timeout: 10_000 }).toBe("running");
+		expect((await only(waits.id)).status).toBe("queued");
+		await stop((await only(waits.id)).id);
+		await expect.poll(async () => only(waits.id), { timeout: 5_000 }).toMatchObject({ status: "stopped", summary: "Stopped by hand." });
+		expect((await only(beside.id)).status).toBe("running");
+		await stop((await only(beside.id)).id);
+		await expect.poll(async () => only(beside.id), { timeout: 5_000 }).toMatchObject({ status: "stopped", summary: "Stopped by hand." });
+		expect(said("First done.")).toBe(false);
+		await expect.poll(() => said("First done."), { timeout: 20_000 }).toBe(true);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+		expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key IN ('routine_input', 'alongside_routine') AND value <> ''", [bot.id])).rowCount).toBe(0);
+
+		const over = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1", [waits.id])).rows[0]!.request_id;
+		await work("Second done.");
+		await wakeRun(pool, routines.runner(), (await harness.database.query<{ account_id: string }>("SELECT account_id FROM bots WHERE id = $1", [bot.id])).rows[0]!.account_id, bot.id, { kind: "stop", requestId: crypto.randomUUID(), run: over });
+		await expect.poll(() => said("Second done."), { timeout: 20_000 }).toBe(true);
+		expect(await only(waits.id)).toMatchObject({ status: "stopped" });
+		socket.ws.close();
 	}, 90_000);
 
 	it("posts nothing but its end line when a routine beside the chat finds nothing new", async () => {

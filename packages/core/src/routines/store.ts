@@ -48,6 +48,7 @@ export interface RoutineRun {
 	title: string;
 	startedBy: "routine" | "email" | "webhook" | "channel";
 	lateMs: number;
+	requestId?: string;
 	failed?: boolean;
 	failReason?: string;
 	endedAt?: number;
@@ -492,6 +493,7 @@ export class RoutineStore {
 			late_ms: string;
 			failed: boolean;
 			fail_reason: string | null;
+			request_id: string | null;
 			ended_at: string | null;
 			stopped: boolean;
 			quiet: boolean;
@@ -508,6 +510,7 @@ export class RoutineStore {
 			title: row.title,
 			startedBy: row.started_by,
 			lateMs: Number(row.late_ms),
+			...(row.request_id !== null ? { requestId: row.request_id } : {}),
 			...(row.failed ? { failed: true } : {}),
 			...(row.fail_reason ? { failReason: row.fail_reason } : {}),
 			...(row.ended_at !== null ? { endedAt: Number(row.ended_at) } : {}),
