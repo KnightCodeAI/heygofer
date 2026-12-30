@@ -8,6 +8,7 @@ import type {
 	IntegrationTriggerInstance,
 	IntegrationTriggerType,
 } from "@heygofer/ports";
+import { answerWithin } from "../../answer-within.ts";
 
 export const COMPOSIO_NOTICE =
 	"Connected through Composio, which holds this app's sign-in and passes the bot's requests on.";
@@ -20,6 +21,7 @@ export interface ComposioOptions {
 	wait?: (ms: number) => Promise<void>;
 }
 
+const ANSWER_WAIT_S = 30;
 const BUSY = new Set([429, 503]);
 const BUSY_WAIT_MAX_MS = 5_000;
 
@@ -125,11 +127,18 @@ export class ComposioClient implements IntegrationProvider {
 		return (await response.json()) as T;
 	}
 
-	async deleteConnection(id: string): Promise<boolean> {
-		const response = await (this.#options.fetch ?? fetch)(
-			`${this.#options.baseUrl ?? "https://backend.composio.dev/api/v3"}/connected_accounts/${encodeURIComponent(id)}`,
-			{ method: "DELETE", headers: { "x-api-key": this.#options.apiKey } },
+	#delete(path: string): Promise<Response> {
+		return answerWithin("Composio", ANSWER_WAIT_S, (signal) =>
+			(this.#options.fetch ?? fetch)(`${this.#options.baseUrl ?? "https://backend.composio.dev/api/v3"}${path}`, {
+				method: "DELETE",
+				headers: { "x-api-key": this.#options.apiKey },
+				signal,
+			}),
 		);
+	}
+
+	async deleteConnection(id: string): Promise<boolean> {
+		const response = await this.#delete(`/connected_accounts/${encodeURIComponent(id)}`);
 		return response.ok || response.status === 404;
 	}
 
@@ -285,13 +294,13 @@ export class ComposioClient implements IntegrationProvider {
 		return tools;
 	}
 
-	async #all<T>(path: string, again = true): Promise<T[]> {
+	async #all<T>(path: string, again = true, init: RequestInit = {}): Promise<T[]> {
 		const items: T[] = [];
 		let cursor: string | undefined;
 		for (let page = 0; page < 20; page++) {
 			const body = await this.#call<{ items: T[]; next_cursor?: string | null }>(
 				`${path}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-				{},
+				init,
 				again,
 			);
 			items.push(...body.items);
@@ -323,13 +332,15 @@ export class ComposioClient implements IntegrationProvider {
 	}
 
 	async triggerInstances(userId: string): Promise<ComposioTriggerInstance[]> {
-		const items = await this.#all<{
-			id: string;
-			trigger_name: string;
-			connected_account_id: string;
-			user_id?: string;
-			disabled_at?: string | null;
-		}>(`/trigger_instances/active?user_ids=${encodeURIComponent(userId)}`, false);
+		const items = await answerWithin("Composio", ANSWER_WAIT_S, (signal) =>
+			this.#all<{
+				id: string;
+				trigger_name: string;
+				connected_account_id: string;
+				user_id?: string;
+				disabled_at?: string | null;
+			}>(`/trigger_instances/active?user_ids=${encodeURIComponent(userId)}`, false, { signal }),
+		);
 		return items
 			.filter((item) => item.user_id === userId)
 			.map((item) => ({
@@ -353,10 +364,7 @@ export class ComposioClient implements IntegrationProvider {
 	}
 
 	async deleteTrigger(id: string): Promise<boolean> {
-		const response = await (this.#options.fetch ?? fetch)(
-			`${this.#options.baseUrl ?? "https://backend.composio.dev/api/v3"}/trigger_instances/manage/${encodeURIComponent(id)}`,
-			{ method: "DELETE", headers: { "x-api-key": this.#options.apiKey } },
-		);
+		const response = await this.#delete(`/trigger_instances/manage/${encodeURIComponent(id)}`);
 		return response.ok || response.status === 404 || response.status === 410;
 	}
 

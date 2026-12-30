@@ -26,4 +26,5 @@ export {
 	type VoiceConfig,
 	VOICES,
 } from "./voice/index.ts";
+export { applyStripeEvent } from "./bots/billing.ts";
 export { deleteAccount, type DeletionConfig, finishDeletion, sweepDeletions } from "./account/delete-account.ts";
