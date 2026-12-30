@@ -126,7 +126,7 @@ function PageRow({ page, bot }: { page: PageSummary; bot: Bot }) {
 					title={page.title}
 					bot={bot}
 					at={page.updatedAt}
-					privacy={share?.access === "link" ? "Anyone with the link" : "Private"}
+					privacy={share && (share.access === "link" ? "Anyone with the link" : "Private")}
 				/>
 			}
 			actions={

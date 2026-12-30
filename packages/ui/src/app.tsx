@@ -251,11 +251,11 @@ function useOnboarding(home: boolean): OnboardingItem[] | null | undefined {
 	const [skipped, setSkipped] = useState(onboardingSkipped);
 	useEventListener(pageWindow, ONBOARDING_SKIPPED, () => setSkipped(true));
 	const wanted = home && (forced || !skipped);
-	const { data, error } = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
+	const { data, error, retrying } = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
 	useReloadOnOpen(wanted ? ["onboarding"] : []);
 	if (!home) return undefined;
 	if (!wanted) return null;
-	if (data === undefined) return error ? null : undefined;
+	if (data === undefined) return error && !retrying ? null : undefined;
 	const open = openItems(data.items);
 	return open.length > 0 ? open : null;
 }
@@ -267,12 +267,12 @@ function useCatchUp(home: boolean): CatchUpData | null | undefined {
 		markActive();
 		return since;
 	});
-	const { data, error } = useResource(home && isAway(away ? awayFor(away) : gap) ? "catch-up" : null, (api) =>
+	const { data, error, retrying } = useResource(home && isAway(away ? awayFor(away) : gap) ? "catch-up" : null, (api) =>
 		api.getCatchUp({}),
 	);
 	if (!home) return undefined;
 	if (!isAway(away ? awayFor(away) : gap)) return null;
-	if (data === undefined) return error ? null : undefined;
+	if (data === undefined) return error && !retrying ? null : undefined;
 	return data.catchUp;
 }
 
@@ -322,12 +322,19 @@ function MainView({
 				</div>
 			</div>
 		);
-	if (!noBots) return null;
+	return noBots ? <NoBots /> : null;
+}
+
+function NoBots() {
+	const { data: archived } = useResource("bots:archived", (api) => api.listBots({ archived: true }));
 	return (
 		<div className="kb-view">
 			<div className="kb-view__inner kb-view__inner--narrow">
 				<h1 className="kb-view__title">You have no bots</h1>
-				<p className="kb-view__lead">Create one to start. Bots you archived can be brought back.</p>
+				<p className="kb-view__lead">
+					Create one to start.
+					{archived?.bots.length ? " The bots you archived are in the sidebar, under More, Archived bots." : ""}
+				</p>
 				<div>
 					<Button variant="primary" onClick={() => navigate({ name: "new", tab: "create" })}>
 						New bot

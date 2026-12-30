@@ -805,7 +805,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 
 function CalendarFeed() {
 	const store = useStore();
 	const toast = useToast();
-	const { data: state, reload } = useResource("routine-feed", (api) => api.routineFeed({}));
+	const { data: state, error, reload } = useResource("routine-feed", (api) => api.routineFeed({}));
 	const [url, setUrl] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	const [opened] = useState(Date.now);
@@ -873,16 +873,20 @@ function CalendarFeed() {
 							: ", and no calendar has read it yet"}
 						.
 					</p>
-				) : null}
+				) : (
+					!state && <NotLoaded error={error} onRetry={reload} what="whether a link is on" />
+				)}
 				<div className="kb-feed__actions">
 					{state?.on && (
 						<Button size="sm" variant="subtle" disabled={busy} onClick={() => void stop()}>
 							Turn off
 						</Button>
 					)}
-					<Button size="sm" variant="primary" disabled={busy} onClick={() => void make()}>
-						{state?.on ? "Make a new link" : "Make a calendar link"}
-					</Button>
+					{state && (
+						<Button size="sm" variant="primary" disabled={busy} onClick={() => void make()}>
+							{state.on ? "Make a new link" : "Make a calendar link"}
+						</Button>
+					)}
 				</div>
 			</div>
 		</Popover>

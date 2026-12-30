@@ -49,7 +49,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const [query, setQuery] = useDerivedState("", [open]);
 	const [selected, setSelected] = useDerivedState(0, [query]);
 	const [shortcuts, setShortcuts] = useState(false);
-	const { hits, searching, failed } = useSearch(query);
+	const { hits, searching, failed, retry } = useSearch(query);
 	const route = useRoute();
 	const layer = useTopLayer(open);
 	const close = () => onOpenChange(false);
@@ -158,7 +158,10 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 						</div>
 						{failed && (
 							<div className="kb-palette__empty" role="alert">
-								Could not search your messages, pages and skills
+								Could not search your messages, pages and skills.{" "}
+								<button type="button" className="kb-link-button" onClick={retry}>
+									Try again
+								</button>
 							</div>
 						)}
 						{rows.length === 0 ? (

@@ -55,7 +55,11 @@ export function Account() {
 	const store = useStore();
 	const toast = useToast();
 	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
-	const { data: signIn } = useResource("sign-in", (api) => api.listSignInMethods({}));
+	const {
+		data: signIn,
+		error: signInError,
+		reload: reloadSignIn,
+	} = useResource("sign-in", (api) => api.listSignInMethods({}));
 	const models = useModels();
 	const [name, setName] = useDerivedState(account?.name ?? "");
 	const [theme, setTheme] = useState<ThemePreference>(getThemePreference);
@@ -74,8 +78,8 @@ export function Account() {
 	const linkTried = useTakenParam("link", signIn !== undefined);
 	const update = (patch: Parameters<typeof store.api.updateAccount>[0]) =>
 		void store.api.updateAccount(patch).then(() => store.reload("account"));
-	const zone = account?.timeZone ?? "UTC";
-	const zones = ZONES.includes(zone) ? ZONES : [zone, ...ZONES];
+	const zone = account ? (account.timeZone ?? "UTC") : "";
+	const zones = !zone || ZONES.includes(zone) ? ZONES : [zone, ...ZONES];
 	const exportData = async () => {
 		if (desktop) return onWeb("Export your data");
 		try {
@@ -222,7 +226,8 @@ export function Account() {
 						control={
 							<Select
 								label="Talking style"
-								value={account?.talkingStyle ?? "native"}
+								value={account ? (account.talkingStyle ?? "native") : ""}
+								disabled={!account}
 								onValueChange={(next) => update({ talkingStyle: next as "native" | "warm" | "casual" })}
 								options={[
 									{ value: "native", label: "Plain" },
@@ -238,7 +243,7 @@ export function Account() {
 						control={
 							<Toggle
 								label="Quick updates while working"
-								checked={account?.quickUpdates !== false}
+								checked={account !== undefined && account.quickUpdates !== false}
 								disabled={!account}
 								onCheckedChange={(next) => update({ quickUpdates: next })}
 							/>
@@ -285,6 +290,7 @@ export function Account() {
 							<Select
 								label="Time zone"
 								value={zone}
+								disabled={!account}
 								options={zones.map((z) => ({ value: z, label: z.replace(/_/g, " ") }))}
 								onValueChange={(timeZone) => update({ timeZone })}
 							/>
@@ -294,10 +300,10 @@ export function Account() {
 						title="Model for new bots"
 						hint="Set from the first provider you connect. Change it any time."
 						control={
-							models.length > 0 ? (
+							account && models.length > 0 ? (
 								<ModelPicker
 									label="Model for new bots"
-									value={account?.defaultModel ?? null}
+									value={account.defaultModel ?? null}
 									onChange={(picked) => picked && update({ defaultModel: picked })}
 								/>
 							) : undefined
@@ -345,6 +351,7 @@ export function Account() {
 				</SettingsCard>
 			</SettingsSection>
 			<SettingsSection title="Sign-in">
+				<NotLoaded error={signIn ? undefined : signInError} onRetry={reloadSignIn} what="your sign-in methods" />
 				<SettingsCard>
 					{(signIn?.methods ?? []).map((method) => (
 						<SettingsRow

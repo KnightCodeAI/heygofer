@@ -13,7 +13,7 @@ export interface Hit {
 	route: Route | string;
 }
 
-export function useSearch(query: string): { hits: Hit[]; searching: boolean; failed: boolean } {
+export function useSearch(query: string): { hits: Hit[]; searching: boolean; failed: boolean; retry: () => void } {
 	const store = useStore();
 	const { data } = useBots();
 	const needle = query.trim().toLowerCase();
@@ -24,6 +24,7 @@ export function useSearch(query: string): { hits: Hit[]; searching: boolean; fai
 		},
 		needle.length >= 2 ? [store, needle] : null,
 	);
+	const { retry } = remote;
 	const failed = needle.length >= 2 && remote.error !== undefined;
 	const remoteHits = needle.length >= 2 && !failed ? remote.data : undefined;
 	const searching = needle.length >= 2 && remote.loading;
@@ -49,8 +50,8 @@ export function useSearch(query: string): { hits: Hit[]; searching: boolean; fai
 		const fromServer = (remoteHits ?? [])
 			.map((hit) => toHit(hit))
 			.filter((hit): hit is Hit => hit !== undefined && !seen.has(hit.key));
-		return { hits: [...local, ...fromServer], searching, failed };
-	}, [data, needle, remoteHits, searching, failed]);
+		return { hits: [...local, ...fromServer], searching, failed, retry };
+	}, [data, needle, remoteHits, searching, failed, retry]);
 }
 
 function toHit(hit: SearchHit): Hit | undefined {

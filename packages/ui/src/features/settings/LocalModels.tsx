@@ -57,8 +57,8 @@ export function LocalModels() {
 					/>
 				))}
 				<SettingsRow
-					title={servers.length === 0 ? "No local model servers" : "Another server"}
-					hint={servers.length === 0 ? "Add one to use models that run on your own hardware." : undefined}
+					title={!data ? "New server" : servers.length === 0 ? "No local model servers" : "Another server"}
+					hint={data?.servers.length === 0 ? "Add one to use models that run on your own hardware." : undefined}
 					control={
 						<Button variant="subtle" size="sm" onClick={() => setEditing("new")}>
 							<Plus size={14} aria-hidden /> Add a server

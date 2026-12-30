@@ -188,11 +188,14 @@ export function Usage() {
 		) : (
 			<NotLoaded error={usageError} onRetry={reloadUsage} what="what your bots used" />
 		);
+	const modelUse = bots && archived && (usage || usageError) && (
+		<ModelUse bots={bots.bots} archived={archived.bots} rows={usage?.rows} />
+	);
 	if (!billing.metered)
 		return (
 			<>
 				{chart}
-				{bots && archived && usage && <ModelUse bots={bots.bots} archived={archived.bots} rows={usage.rows} />}
+				{modelUse}
 			</>
 		);
 	const used = billing?.computerHours.used ?? 0;
@@ -265,7 +268,7 @@ export function Usage() {
 					</div>
 				</div>
 			</SettingsSection>
-			{bots && archived && usage && <ModelUse bots={bots.bots} archived={archived.bots} rows={usage.rows} />}
+			{modelUse}
 		</>
 	);
 }

@@ -127,7 +127,7 @@ export function SharePopover({
 		const next = await store.api.setPageShare({ id: page.id, access });
 		store.set(key, () => next);
 	};
-	const link = share?.url ?? `${location.origin}/pages/${encodeURIComponent(page.id)}`;
+	const link = share && (share.url ?? `${location.origin}/pages/${encodeURIComponent(page.id)}`);
 	return (
 		<Popover
 			label={`Share "${page.title}"`}
@@ -172,13 +172,14 @@ export function SharePopover({
 			<div className="kb-share__actions">
 				<Button
 					variant="secondary"
+					disabled={!link}
 					onClick={() =>
-						void navigator.clipboard.writeText(link).then(() => toast({ text: "Link copied", tone: "success" }))
+						link && void navigator.clipboard.writeText(link).then(() => toast({ text: "Link copied", tone: "success" }))
 					}
 				>
 					<Copy size={14} /> Copy link
 				</Button>
-				<Button variant="secondary" onClick={() => window.open(link, "_blank", "noopener,noreferrer")}>
+				<Button variant="secondary" disabled={!link} onClick={() => window.open(link, "_blank", "noopener,noreferrer")}>
 					<ExternalLink size={14} /> Open in browser
 				</Button>
 			</div>

@@ -48,7 +48,7 @@ export function ApiKeys() {
 						/>
 					))}
 					<SettingsRow
-						title={data?.keys.length === 0 ? "No keys yet" : "Another key"}
+						title={!data ? "New key" : keys.length === 0 ? "No keys yet" : "Another key"}
 						hint={
 							data?.keys.length === 0
 								? "Make one for each script or agent, so you can revoke one without the others."
