@@ -36,6 +36,8 @@ import {
 	type SignIn,
 	type SleepReason,
 	openWorkspace,
+	restoreWorkspace,
+	UnreadableSave,
 } from "@heygofer/core/computers";
 import { isDeleted } from "@heygofer/core/auth";
 import { billingView, reserveFor, settle } from "@heygofer/core/billing";
@@ -497,6 +499,7 @@ export async function computerClientState(config: BotComputersConfig, computer: 
 						},
 					}
 				: {}),
+			...((await computerMeta(sql, computer, "save_unreadable")) ? { saveUnreadable: true } : {}),
 			...(recordings.length > 0 ? { recordings } : {}),
 			hoursUsed: billing.computerHours.used,
 			hoursIncluded: billing.computerHours.included,
@@ -572,12 +575,8 @@ const isUnfilled = async (config: BotComputersConfig, computer: string) =>
 	(await inAccount(config, parseComputerName(computer).accountId, (sql) => computerMeta(sql, computer, "unfilled"))) !==
 	undefined;
 
-const setUnfilled = (config: BotComputersConfig, computer: string, unfilled: boolean) => {
-	const { accountId } = parseComputerName(computer);
-	return inAccount(config, accountId, (sql) =>
-		setComputerMeta(sql, accountId, computer, "unfilled", unfilled ? "1" : undefined),
-	);
-};
+const putAway = async (config: BotComputersConfig, computer: string, provider: ComputerProvider) =>
+	(await isUnfilled(config, computer).catch(() => false)) ? provider.destroy(computer) : provider.stop(computer);
 
 const holds = (config: BotComputersConfig, computer: string, botId: string) =>
 	inAccount(config, parseComputerName(computer).accountId, (sql) => holdsComputer(sql, computer, botId));
@@ -635,7 +634,7 @@ async function ensureRunning(config: BotComputersConfig, computer: string): Prom
 		return true;
 	} catch (error) {
 		try {
-			await provider.stop(computer);
+			await putAway(config, computer, provider);
 		} finally {
 			await inAccount(config, accountId, async (sql) => {
 				const block = await computerMeta(sql, computer, "block");
@@ -650,7 +649,8 @@ async function ensureRunning(config: BotComputersConfig, computer: string): Prom
 async function start(config: BotComputersConfig, computer: string, provider: ComputerProvider): Promise<void> {
 	if (await isUnfilled(config, computer)) {
 		await provider.destroy(computer);
-		await setUnfilled(config, computer, false);
+		const { accountId } = parseComputerName(computer);
+		await inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, "unfilled", undefined));
 	}
 	if (provider.resume && (await provider.resume(computer))) return awake(config, computer);
 	const plan = await coordinatorOf(config, computer).restorePlan();
@@ -660,28 +660,48 @@ async function start(config: BotComputersConfig, computer: string, provider: Com
 			return awake(config, computer);
 		} catch {}
 	}
-	await provisionUnfilled(config, computer, provider);
-	await fill(config, computer, provider, plan);
+	const attempt = await provisionUnfilled(config, computer, provider);
+	await fill(config, computer, provider, plan, attempt);
 	await awake(config, computer);
 }
 
 async function provisionUnfilled(config: BotComputersConfig, computer: string, provider: ComputerProvider) {
-	await setUnfilled(config, computer, true);
+	const { accountId } = parseComputerName(computer);
+	const attempt = crypto.randomUUID();
+	await inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, "unfilled", attempt));
 	await provider.provision(computer);
+	return attempt;
 }
+
+const SAVE_UNREADABLE =
+	"The computer's last save can't be read, so it can't start. The owner can choose Reset computer in the Computer tab: it goes back to an older save that can be read, or starts empty when there is none.";
 
 async function fill(
 	config: BotComputersConfig,
 	computer: string,
 	provider: ComputerProvider,
 	plan: RestorePlan,
+	attempt: string,
 ): Promise<void> {
 	const { accountId, botId } = parseComputerName(computer);
 	const generation =
 		plan.kind === "snapshot" ? plan.handle.generation : plan.kind === "archive" ? plan.generation : undefined;
 	if (generation !== undefined)
-		await provider.importWorkspace(computer, openWorkspace(config, accountId, generation, botId));
-	await setUnfilled(config, computer, false);
+		try {
+			await restoreWorkspace(config, provider, computer, accountId, generation, botId);
+		} catch (error) {
+			if (!(error instanceof UnreadableSave)) throw error;
+			await inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, "save_unreadable", "1"));
+			await changed(config, computer);
+			throw new Error(SAVE_UNREADABLE, { cause: error });
+		}
+	await inAccount(config, accountId, async (sql) => {
+		await sql.query("DELETE FROM computer_meta WHERE computer = $1 AND key = 'unfilled' AND value = $2", [
+			computer,
+			attempt,
+		]);
+		await setComputerMeta(sql, accountId, computer, "save_unreadable", undefined);
+	});
 	const script = await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "setup_script"));
 	if (script && provider.runSetup) {
 		const result = await provider.runSetup(computer, script);
@@ -700,6 +720,7 @@ async function fill(
 async function awake(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
 	await inAccount(config, accountId, async (sql) => {
+		if (await computerMeta(sql, computer, "unfilled")) throw new Error("Another start of the computer took over.");
 		await setComputerMeta(sql, accountId, computer, "state", "running");
 		await setComputerMeta(sql, accountId, computer, "stopped_reason", undefined);
 		await setComputerMeta(sql, accountId, computer, "awake_since", String(clock(config)));
@@ -862,15 +883,23 @@ export async function startMaintenance(
 }
 
 async function runJob(config: BotComputersConfig, computer: string, { kind, running, saved }: MaintenanceJob) {
-	const { accountId } = parseComputerName(computer);
+	const { accountId, botId } = parseComputerName(computer);
 	const provider = config.provider(computer);
 	const setMeta = (key: string, value: string | undefined) =>
 		inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, key, value));
 	const markSaved = () =>
 		setMeta("maintenance_job", JSON.stringify({ kind, running, saved: true } satisfies MaintenanceJob));
 	let steps = Promise.resolve();
+	let attempt = "";
 	try {
 		await setMeta("state", "maintenance");
+		if (
+			kind === "reset" &&
+			(await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "save_unreadable")))
+		)
+			await coordinatorOf(config, computer).giveUpUnreadable((generation) =>
+				openWorkspace(config, accountId, generation, botId),
+			);
 		await runMaintenance(kind, {
 			provider,
 			id: computer,
@@ -888,8 +917,11 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 				await saveComputer(config, computer, `maintenance:${kind}`);
 				await markSaved();
 			},
-			provision: () => provisionUnfilled(config, computer, provider),
-			restore: async () => fill(config, computer, provider, await coordinatorOf(config, computer).restorePlan()),
+			provision: async () => {
+				attempt = await provisionUnfilled(config, computer, provider);
+			},
+			restore: async () =>
+				fill(config, computer, provider, await coordinatorOf(config, computer).restorePlan(), attempt),
 			progress: (step) => {
 				steps = steps
 					.then(() => setMeta("step", step))
@@ -901,9 +933,9 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 		await steps;
 		const up = kind !== "stop" && running && !(await isUnfilled(config, computer));
 		if (kind !== "stop" && !up)
-			await provider
-				.stop(computer)
-				.catch((error: unknown) => console.error(`computer ${computer}: stop after job`, error));
+			await putAway(config, computer, provider).catch((error: unknown) =>
+				console.error(`computer ${computer}: stop after job`, error),
+			);
 		if (!up) await settleBlock(config, computer);
 		await inAccount(config, accountId, async (sql) => {
 			await setComputerMeta(sql, accountId, computer, "step", undefined);

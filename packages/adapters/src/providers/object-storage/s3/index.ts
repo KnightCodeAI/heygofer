@@ -143,6 +143,7 @@ export function createS3ObjectStorage(config: S3Config): ObjectStorage {
 
 function missing(error: unknown): boolean {
 	const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+	if (failure.name === "NoSuchBucket") return false;
 	return failure.name === "NoSuchKey" || failure.name === "NotFound" || failure.$metadata?.httpStatusCode === 404;
 }
 

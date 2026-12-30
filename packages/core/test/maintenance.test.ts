@@ -6,7 +6,6 @@ function steps(options: { running: boolean; wake?: boolean }) {
 	const did: string[] = [];
 	const provider = {
 		destroy: async () => void did.push("destroy"),
-		provision: async () => void did.push("provision"),
 	} as unknown as ComputerProvider;
 	return {
 		did,
