@@ -8,6 +8,7 @@ import {
 } from "@knightcode/mcp/oauth";
 import type { Database, Sql } from "@heygofer/ports";
 import { eachOf } from "../account/deletion.ts";
+import { isDeleted } from "../auth/accounts.ts";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
@@ -377,9 +378,7 @@ export class McpServers {
 			),
 		);
 		const taken = await this.#takeSecret(id, ({ clientSecret }) => (config && clientSecret ? { clientSecret } : {}));
-		const ended = taken
-			? this.#endSignIn(taken.oauth, config, taken.clientSecret)
-			: Promise.resolve<SignInEnd>(config?.auth === "oauth" ? "kept" : "none");
+		const ended = this.#endTaken(taken, config);
 		if (!config || !taken?.clientSecret) await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
 		return { ended };
@@ -388,18 +387,27 @@ export class McpServers {
 	async signOutAll(): Promise<void> {
 		const stored = (await this.#deps.credentials().list()).filter(({ providerId }) => providerId.startsWith("app:"));
 		const ending: Promise<void>[] = [];
+		const configOf = await this.reader();
 		await eachOf(stored, async ({ providerId }) => {
 			const id = providerId.slice("app:".length);
-			const { ended } = await this.signOut(id);
-			ending.push(
-				ended.then((end) => {
-					if (end === "kept")
-						console.warn(
-							`account ${this.#deps.accountId}: the service of app ${id} may still list HeyGofer as allowed`,
-						);
-				}),
-			);
+			const config = configOf(id);
+			const taken = await this.#takeSecret(id, () => ({}));
+			ending.push(this.#endTaken(taken, config).then((end) => this.#noteKept(id, config, end)));
+			await this.#deps.credentials().delete(providerId);
 		}).finally(() => Promise.all(ending));
+	}
+
+	#noteKept(id: string, config: ServerConfig | undefined, end: SignInEnd): void {
+		if (end === "kept")
+			console.warn(
+				`account ${this.#deps.accountId}: the service of app ${id}${config ? ` (${new URL(config.url).host})` : ""} may still list HeyGofer as allowed`,
+			);
+	}
+
+	#endTaken(taken: ServerSecret | undefined, config: ServerConfig | undefined): Promise<SignInEnd> {
+		return taken
+			? this.#endSignIn(taken.oauth, config, taken.clientSecret)
+			: Promise.resolve<SignInEnd>(config?.auth === "oauth" ? "kept" : "none");
 	}
 
 	async #takeSecret(id: string, leave: (secret: ServerSecret) => ServerSecret): Promise<ServerSecret | undefined> {
@@ -596,18 +604,53 @@ export class McpServers {
 			throw new Error("This sign-in has expired. Start it again.");
 		const config = await this.config(pending.id);
 		if (!config) throw new Error("The server was removed.");
-		const provider = this.#oauth(pending.id, config, await this.#secret(pending.id), crypto.randomUUID());
-		await authorizeMcp(provider, {
-			serverUrl: config.url,
-			authorizationCode: code,
-			...(iss ? { iss } : {}),
-			fetch: guardedFetcher(this.policy()),
+		const { id } = pending;
+		const secret = await this.#secret(id);
+		const signIn = crypto.randomUUID();
+		let issued: McpOAuthState | undefined;
+		const provider = this.#oauth(id, config, secret, signIn, {
+			store: {
+				load: async () => (await this.#secret(id)).oauth,
+				save: (state) => {
+					if (provider.storingTokens) issued = state;
+					return this.#saveSecret(id, (current) => ({ ...current, oauth: state, signIn }));
+				},
+			},
 		});
-		await this.#saveSecret(pending.id, (secret) => {
+		const endAll = async (states: readonly (McpOAuthState | undefined)[]) => {
+			const known: Partial<McpOAuthState> = Object.assign({}, secret.oauth, ...states);
+			const byToken = new Map(states.flatMap((state) => (state?.tokens ? [[state.tokens.access_token, state]] : [])));
+			await Promise.all(
+				[...byToken.values()].map(async (state) =>
+					this.#noteKept(id, config, await this.#endSignIn({ ...known, ...state }, config, secret.clientSecret)),
+				),
+			);
+		};
+		try {
+			await authorizeMcp(provider, {
+				serverUrl: config.url,
+				authorizationCode: code,
+				...(iss ? { iss } : {}),
+				fetch: guardedFetcher(this.policy()),
+			});
+		} catch (error) {
+			if (issued?.tokens?.access_token !== secret.oauth?.tokens?.access_token) await endAll([issued]);
+			throw error;
+		}
+		const deleted = await this.#deps.database.system("server sign-in: account deleted?", (sql) =>
+			isDeleted(sql, this.#deps.accountId),
+		);
+		if (deleted) {
+			const stored = await this.#takeSecret(id, () => ({})).catch(() => undefined);
+			await endAll([secret.oauth, stored?.oauth, issued]);
+			await this.#deps.credentials().delete(`app:${id}`);
+			throw new Error("This account was deleted, so nothing was connected.");
+		}
+		await this.#saveSecret(id, (secret) => {
 			if (secret.oauth) delete secret.oauth.oauthState;
 			return secret;
 		});
-		return pending.id;
+		return id;
 	}
 
 	async check(id: string): Promise<ServerHealth> {

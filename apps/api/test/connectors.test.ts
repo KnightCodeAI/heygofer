@@ -8,6 +8,8 @@ import { accountCredentials } from "@heygofer/core/vault";
 import pg from "pg";
 import { OutcomeUnknown } from "@heygofer/core/actions";
 import { fireRoutine } from "@heygofer/adapters";
+import { setPreviewsAllowed } from "@heygofer/core/inbox";
+import { PageStore } from "@heygofer/core/pages";
 import { RoutineStore } from "@heygofer/core/routines";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
@@ -1043,6 +1045,10 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const database = scopedDatabase(pool);
 		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
 		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: [], targets: [], limits: {} } } as never));
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await database.account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const widget = { type: "widget", id: "w1", title: "Inbox", source: { kind: "routine", ref: `${bot.id}/${routine.id}` }, view: "list" };
+		const page = await database.account(accountId, (sql) => new PageStore(sql, accountId).create(bot.id, "Mail", [widget as never], bot.id));
 		const socket = await uiSocket(front, await socketTicket(client));
 		try {
 			socket.send({ type: "subscribe", botId: bot.id });
@@ -1063,13 +1069,16 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			const silent = await run(read("nobody"), "PASS");
 			expect(silent).toMatchObject({ failed: true, failReason: expect.stringMatching(/^Could not check everything\. Gmail: .*Requested entity was not found/) });
 			expect(await store((routines) => routines.health(routine.id))).toMatch(/failed \(Could not check everything\.\)/);
-			const pushed = async () => (await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
-			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", topic: "routines" }]);
+			const pushed = async () => (await harness.database.query("SELECT kind, body FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
+			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", body: expect.stringContaining("could not check everything") }]);
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
 			expect(told()).toEqual([expect.stringMatching(/^Routine "Inbox check" could not check everything\. Gmail: .*not found/)]);
 
 			await run(read("nobody"), nothingNew, "I could not read your mail.");
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "done", messages: [{ text: "Let me check your inbox." }, { text: "I could not read your mail." }] });
+			await expect.poll(async () => (await pushed()).slice(1), { timeout: 10_000 }).toEqual([{ kind: "finish", body: "I could not read your mail." }]);
+			const shown = await database.account(accountId, (sql) => new PageStore(sql, accountId).get(page.id));
+			expect([shown!.version - page.version, JSON.stringify(shown!.blocks)]).toEqual([1, expect.stringContaining("I could not read your mail.")]);
 			const asked = ((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests;
 			expect(asked.findLast((request) => request.bot === "Checker")?.tool).toMatch(/This run could not read Gmail, so it cannot say that nothing is new\./);
 
@@ -1422,12 +1431,58 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect(await remove()).toBe(200);
 			expect(ended()).toEqual(["refresh-1", "access-1", "refresh-1", "access-1", "refresh-1"]);
 			expect(await left()).toBe(0);
-			const kept = warned.mock.calls.flatMap(([text]) => /the service of app (\S+) may still list HeyGofer/.exec(String(text))?.[1] ?? []);
-			expect(kept.sort()).toEqual([damaged, refusing].sort());
+			const kept = warned.mock.calls.flatMap(([text]) => /the service of app (.+) may still list HeyGofer/.exec(String(text))?.[1] ?? []);
+			expect(kept.sort()).toEqual([`${damaged} (${new URL(oauth.origin).host})`, `${refusing} (${new URL(closedOauth.origin).host})`].sort());
 		} finally {
 			warned.mockRestore();
 			logged.mockRestore();
 			closedOauth.answerRevocation(200);
+		}
+	}, 60_000);
+
+	it("ends a sign-in that finishes while its account is being deleted, and says which service kept one though a write failed", async () => {
+		const { client, accountId } = await accountWithBot(front, "Leaving in a hurry");
+		const start = async (name: string) => {
+			const { id } = (await (await client.post("/api/connections", { name, url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			return { id, finish: () => client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-h`) };
+		};
+		const query = (text: string) => harness.database.query(text);
+		const early = await start("Early hub");
+		await early.finish();
+		const late = await start("Late hub");
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let answer!: () => void;
+		try {
+			await query("CREATE FUNCTION staying() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+			await query(`CREATE TRIGGER staying BEFORE DELETE ON provider_credentials FOR EACH ROW WHEN (OLD.account_id = '${accountId}') EXECUTE FUNCTION staying()`);
+			oauth.seen.revoked.length = 0;
+			oauth.answerRevocation(503);
+			delete oauth.seen.token;
+			oauth.expireUntil(new Promise<void>((resolve) => (answer = resolve)));
+			const finished = late.finish();
+			await vi.waitFor(() => expect(oauth.seen.token?.get("code")).toBe("code-h"));
+			try {
+				expect((await client.post("/__dev/delete", { accountId })).status).toBe(500);
+			} finally {
+				await query("DROP TRIGGER staying ON provider_credentials");
+				await query("DROP FUNCTION staying()");
+			}
+			const kept = warned.mock.calls.map(([text]) => String(text)).filter((text) => text.includes("may still list HeyGofer"));
+			expect(kept).toEqual([expect.stringContaining(`${early.id} (${new URL(oauth.origin).host})`)]);
+			oauth.answerRevocation(200);
+			oauth.seen.revoked.length = 0;
+			answer();
+			expect((await finished).headers.get("location")).toContain("problem");
+			expect(oauth.seen.revoked.map(({ token }) => token)).toEqual(["refresh-1", "access-1"]);
+			expect((await query(`SELECT provider FROM provider_credentials WHERE account_id = '${accountId}'`)).rows).toEqual([{ provider: `app:${early.id}` }]);
+		} finally {
+			answer?.();
+			oauth.expireUntil(undefined);
+			oauth.answerRevocation(200);
+			warned.mockRestore();
+			logged.mockRestore();
 		}
 	}, 60_000);
 
