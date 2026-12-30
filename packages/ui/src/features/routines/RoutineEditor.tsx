@@ -17,6 +17,7 @@ import { Sheet } from "../../primitives/Sheet.tsx";
 import { Input, Textarea } from "../../primitives/Input.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useViewParam } from "../../framework/routes.ts";
 import { useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
 import { GrantEditor } from "./GrantEditor.tsx";
@@ -83,7 +84,11 @@ export function endedText(routine: Pick<Routine, "ended" | "endsAt">): string {
 }
 
 export function RoutineEditor({ bot, routineId, onClose }: { bot: Bot; routineId?: string; onClose: () => void }) {
-	const { data: existing } = useResource(`routine:${routineId ?? "new"}`, (api) =>
+	const {
+		data: existing,
+		error,
+		reload,
+	} = useResource(`routine:${routineId ?? "new"}`, (api) =>
 		routineId ? api.getRoutine({ id: routineId }) : Promise.resolve(undefined),
 	);
 	useReloadOnOpen(routineId ? [`routine:${routineId}`] : []);
@@ -103,6 +108,7 @@ export function RoutineEditor({ bot, routineId, onClose }: { bot: Bot; routineId
 			dataRef="routine-sheet"
 			footer={<div ref={setFooter} className="kb-routine__footer" />}
 		>
+			{!ready && <NotLoaded error={error} onRetry={reload} gone="This routine does not exist, or it was deleted." />}
 			{ready && (
 				<Editor
 					key={routineId ?? "new"}

@@ -233,12 +233,13 @@ function CopyAddress({ text }: { text: string }) {
 function RouterModel({ bots }: { bots: Bot[] }) {
 	const store = useStore();
 	const models = useModels();
-	const { data: account } = useResource("account", (api) => api.getAccount({}));
-	const current = account?.helperModels.router;
+	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
+	if (!account) return <NotLoaded error={error} onRetry={reload} what="the model that picks the bot" />;
+	const current = account.helperModels.router;
 	const main = bots.find((bot) => bot.main) ?? bots[0];
 	const option = current ? models.find((model) => modelKey(model) === modelKey(current)) : undefined;
 	const save = async (router: ModelRef | undefined) => {
-		const { router: _, ...others } = account?.helperModels ?? {};
+		const { router: _, ...others } = account.helperModels;
 		await store.api.updateAccount({ helperModels: router ? { ...others, router } : others });
 		store.reload("account");
 	};

@@ -9,6 +9,7 @@ import { useResource, useStore } from "../../client/store.ts";
 import { AppAccounts } from "./AppAccounts.tsx";
 import { catalogHref } from "./Catalog.tsx";
 import { AppTile } from "../../primitives/browser.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { ConnectFlow } from "./ConnectFlow.tsx";
 import { ConnectorPermissions } from "./ConnectorPermissions.tsx";
 import { USAGE_NOTE_MAX, UsageNote } from "./UsageNote.tsx";
@@ -42,7 +43,7 @@ function StillAllowed({ name, done, onClose }: { name: string; done: string; onC
 export function ConnectorPage({ appId }: { appId: string }) {
 	const store = useStore();
 	const key = `catalog:${appId}`;
-	const { data: entry } = useResource(key, (api) => api.getCatalogEntry({ appId }));
+	const { data: entry, error, reload } = useResource(key, (api) => api.getCatalogEntry({ appId }));
 	const [connecting, setConnecting] = useState(useViewParam("connect") !== null);
 	const [leaving, setLeaving] = useState(false);
 	const [stillAllowed, setStillAllowed] = useState(false);
@@ -53,7 +54,19 @@ export function ConnectorPage({ appId }: { appId: string }) {
 	};
 	const waiting = entry?.connection?.status === "reconnect";
 	useEventListener(waiting ? pageWindow : null, "focus", () => refresh());
-	if (!entry) return <div className="kb-browser__scroll" />;
+	const back = (
+		<button type="button" className="kb-browser__back" onClick={() => navigate(catalogHref())}>
+			<ChevronLeft size={14} />
+			<span>All apps</span>
+		</button>
+	);
+	if (!entry)
+		return (
+			<div className="kb-browser__scroll kb-connector">
+				{back}
+				<NotLoaded error={error} onRetry={reload} gone="This app does not exist, or it was removed." />
+			</div>
+		);
 	const connected = entry.connection?.status === "connected";
 	const disconnect = async () => {
 		setLeaving(true);
@@ -66,10 +79,7 @@ export function ConnectorPage({ appId }: { appId: string }) {
 	};
 	return (
 		<div className="kb-browser__scroll kb-connector">
-			<button type="button" className="kb-browser__back" onClick={() => navigate(catalogHref())}>
-				<ChevronLeft size={14} />
-				<span>All apps</span>
-			</button>
+			{back}
 			<div className="kb-connector__head">
 				<AppTile entry={entry} size={56} />
 				<div className="kb-connector__title">

@@ -5,6 +5,7 @@ import { formatStamp } from "../../framework/time.ts";
 import { Chips } from "../../primitives/browser.tsx";
 import { Button } from "../../primitives/Button.tsx";
 import { Menu, MenuItem } from "../../primitives/Menu.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
 import { INBOX, useBots, useResource, useStore } from "../../client/store.ts";
 import { TaskList } from "./TaskList.tsx";
@@ -42,8 +43,11 @@ export function groupInbox(
 
 export function Inbox() {
 	const store = useStore();
-	const { data } = useResource(INBOX, (api) => api.listInbox({}));
-	const { data: bots } = useBots();
+	const inbox = useResource(INBOX, (api) => api.listInbox({}));
+	const botList = useBots();
+	const { data } = inbox;
+	const { data: bots } = botList;
+	const missed = [inbox, botList].filter((read) => read.data === undefined);
 	const show = useViewParam("show");
 	const filter: Filter = show === "unread" || show === "done" ? show : "open";
 	const setFilter = (next: Filter) => setViewParam("show", next === "open" ? null : next, { replace: true });
@@ -84,7 +88,11 @@ export function Inbox() {
 						</Button>
 					)}
 				</div>
-				{data !== undefined && groups.length === 0 && (
+				<NotLoaded
+					error={missed.find((read) => read.error)?.error}
+					onRetry={() => missed.forEach((read) => read.reload())}
+				/>
+				{missed.length === 0 && groups.length === 0 && (
 					<p className="kb-settings__hint">{filter === "done" ? "Nothing done yet." : "Nothing is waiting on you."}</p>
 				)}
 				{groups.map((group) => (

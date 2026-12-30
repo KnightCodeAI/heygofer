@@ -21,7 +21,7 @@ import { signOut } from "../../client/sign-out.ts";
 import { importAccount, readAccountExport } from "./account-import.ts";
 import { DevicePush } from "./DevicePush.tsx";
 import { SignedInDevices } from "./Devices.tsx";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { playReplySound } from "../../framework/reply-sound.ts";
 import { useDerivedState, useLeave } from "../../framework/hooks.ts";
 
@@ -54,8 +54,12 @@ const notLinked = (reason: string, name: string) => {
 export function Account() {
 	const store = useStore();
 	const toast = useToast();
-	const { data: account } = useResource("account", (api) => api.getAccount({}));
-	const { data: signIn } = useResource("sign-in", (api) => api.listSignInMethods({}));
+	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
+	const {
+		data: signIn,
+		error: signInError,
+		reload: reloadSignIn,
+	} = useResource("sign-in", (api) => api.listSignInMethods({}));
 	const models = useModels();
 	const [name, setName] = useDerivedState(account?.name ?? "");
 	const [theme, setTheme] = useState<ThemePreference>(getThemePreference);
@@ -75,8 +79,8 @@ export function Account() {
 	const update = (patch: Parameters<typeof store.api.updateAccount>[0]) =>
 		void store.api.updateAccount(patch).then(() => store.reload("account"));
 	const leaveName = useLeave<HTMLInputElement>(() => name.trim() && update({ name: name.trim() }));
-	const zone = account?.timeZone ?? "UTC";
-	const zones = ZONES.includes(zone) ? ZONES : [zone, ...ZONES];
+	const zone = account ? (account.timeZone ?? "UTC") : "";
+	const zones = !zone || ZONES.includes(zone) ? ZONES : [zone, ...ZONES];
 	const exportData = async () => {
 		if (desktop) return onWeb("Export your data");
 		try {
@@ -156,11 +160,12 @@ export function Account() {
 					{notLinked(linkReason, tried)}
 				</Alert>
 			)}
+			<NotLoaded error={account ? undefined : error} onRetry={reload} />
 			<SettingsSection title="Account">
 				<SettingsCard>
 					<div className="kb-account-card">
 						<span className="kb-account-card__avatar" aria-hidden>
-							{(account?.name || account?.email || "?").slice(0, 1).toUpperCase()}
+							{account && (account.name || account.email || "?").slice(0, 1).toUpperCase()}
 						</span>
 						<div className="kb-account-card__body">
 							{account?.name ? (
@@ -222,7 +227,8 @@ export function Account() {
 						control={
 							<Select
 								label="Talking style"
-								value={account?.talkingStyle ?? "native"}
+								value={account ? (account.talkingStyle ?? "native") : ""}
+								disabled={!account}
 								onValueChange={(next) => update({ talkingStyle: next as "native" | "warm" | "casual" })}
 								options={[
 									{ value: "native", label: "Plain" },
@@ -238,7 +244,7 @@ export function Account() {
 						control={
 							<Toggle
 								label="Quick updates while working"
-								checked={account?.quickUpdates !== false}
+								checked={account !== undefined && account.quickUpdates !== false}
 								disabled={!account}
 								onCheckedChange={(next) => update({ quickUpdates: next })}
 							/>
@@ -285,6 +291,7 @@ export function Account() {
 							<Select
 								label="Time zone"
 								value={zone}
+								disabled={!account}
 								options={zones.map((z) => ({ value: z, label: z.replace(/_/g, " ") }))}
 								onValueChange={(timeZone) => update({ timeZone })}
 							/>
@@ -294,10 +301,10 @@ export function Account() {
 						title="Model for new bots"
 						hint="Set from the first provider you connect. Change it any time."
 						control={
-							models.length > 0 ? (
+							account && models.length > 0 ? (
 								<ModelPicker
 									label="Model for new bots"
-									value={account?.defaultModel ?? null}
+									value={account.defaultModel ?? null}
 									onChange={(picked) => picked && update({ defaultModel: picked })}
 								/>
 							) : undefined
@@ -345,6 +352,7 @@ export function Account() {
 				</SettingsCard>
 			</SettingsSection>
 			<SettingsSection title="Sign-in">
+				<NotLoaded error={signIn ? undefined : signInError} onRetry={reloadSignIn} what="your sign-in methods" />
 				<SettingsCard>
 					{(signIn?.methods ?? []).map((method) => (
 						<SettingsRow

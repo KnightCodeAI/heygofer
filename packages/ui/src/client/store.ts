@@ -28,6 +28,7 @@ type Entry = {
 	loader?: () => Promise<unknown>;
 	asked?: number;
 	shown?: number;
+	next?: ReturnType<typeof setTimeout>;
 };
 
 const LOAD_RETRIES = 3;
@@ -163,28 +164,32 @@ export class BotsStore {
 	private load(key: string, entry: Entry, attempt = 0): void {
 		const loader = entry.loader;
 		if (!loader || this.saves.has(key)) return;
+		clearTimeout(entry.next);
 		const asked = (entry.asked = (entry.asked ?? 0) + 1);
 		entry.pending = loader().then(
 			(data) => {
-				if (asked === entry.asked) entry.pending = undefined;
+				if (asked === entry.asked) entry.pending = entry.next = undefined;
 				if (asked <= (entry.shown ?? 0)) return;
 				entry.shown = asked;
 				entry.error = undefined;
 				this.confirm(entry, data);
 			},
 			(error: unknown) => {
-				if (asked === entry.asked) entry.pending = undefined;
+				if (asked !== entry.asked) return;
+				entry.pending = entry.next = undefined;
 				if (asked <= (entry.shown ?? 0)) return;
 				entry.error = error instanceof Error ? error : new Error(String(error));
-				this.changed();
 				const transient = !(error instanceof ApiError) || error.status >= 500 || error.code === "bad_response";
-				if (transient && attempt < LOAD_RETRIES)
-					setTimeout(
-						() => {
-							if (this.entries.get(key) === entry && !entry.pending) this.load(key, entry, attempt + 1);
-						},
-						1000 * 2 ** attempt,
-					);
+				entry.next =
+					transient && attempt < LOAD_RETRIES
+						? setTimeout(
+								() => {
+									if (this.entries.get(key) === entry && !entry.pending) this.load(key, entry, attempt + 1);
+								},
+								1000 * 2 ** attempt,
+							)
+						: undefined;
+				this.changed();
 			},
 		);
 	}
@@ -284,6 +289,7 @@ export interface Resource<T> {
 	data: T | undefined;
 	error: Error | undefined;
 	loading: boolean;
+	retrying: boolean;
 	reload: () => void;
 }
 
@@ -318,6 +324,7 @@ export function useResource<T>(key: string | null, loader: (api: ApiClient) => P
 		data: entry?.data as T | undefined,
 		error: entry?.error,
 		loading: Boolean(entry?.pending) && entry?.data === undefined,
+		retrying: entry?.error !== undefined && entry.next !== undefined,
 		reload,
 	};
 }

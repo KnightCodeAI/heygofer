@@ -14,6 +14,7 @@ Once a day, when enough runs finished, a pass lets go of ended notes, rewrites r
 newest of exact duplicates and asks the model to merge and drop contradicted notes. The model call runs outside any
 transaction. A merged note keeps the newest owner quote, an end day only when every source had one, and the outside
 mark when any source had it, so merging never makes a borrowed fact look like the owner's or a passing one permanent.
+It keeps its site when the sources that have one name the same site.
 
 The model can think for a minute, and the owner can correct a note meanwhile. So its plan is carried out only for notes
 that are still as it read them: a merge with a source that changed, was let go or was deleted is dropped, and so is one
@@ -26,7 +27,7 @@ and then wins.
 
 A note the owner brings back counts as written at that moment. Otherwise the next pass would find it older than the note
 that had replaced it, and let it go again. The price is that words such as "next Tuesday", which are not turned into
-dates, count from the new day.
+dates, count from the new day. A note from outside text that still waited for the owner's review comes back waiting.
 
 ## Consequences
 

@@ -5,6 +5,7 @@ import { Button } from "../../primitives/Button.tsx";
 import { IconButton } from "../../primitives/IconButton.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { isGone, NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { PageBlocks } from "./blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "./PageFrame.tsx";
@@ -12,7 +13,7 @@ import { useEventListener, pageWindow } from "../../framework/hooks.ts";
 import { useCopy } from "../../primitives/use-copy.ts";
 
 export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => void }) {
-	const { data: page, error } = useResource(`page:${pageId}`, (api) => api.getPage({ id: pageId }));
+	const { data: page, error, reload } = useResource(`page:${pageId}`, (api) => api.getPage({ id: pageId }));
 	useEventListener<KeyboardEvent>(
 		pageWindow,
 		"keydown",
@@ -25,19 +26,22 @@ export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => 
 				{page && <PageTitle page={page} />}
 				{page ? <ShareButton page={page} /> : <span />}
 			</header>
-			{error ? (
+			{isGone(error) ? (
 				<p className="kb-pane__empty">This page does not exist, or it was deleted.</p>
-			) : (
-				page &&
-				(pageCode(page) ? (
-					<PageFrame page={page} className="kb-page-stage__frame" />
-				) : (
-					<div className="kb-page-stage__blocks">
-						<div className="kb-view__inner">
-							<PageBlocks blocks={page.blocks} pageId={page.id} botId={page.ownerBotId} />
-						</div>
+			) : !page ? (
+				<div className="kb-page-stage__blocks">
+					<div className="kb-view__inner">
+						<NotLoaded error={error} onRetry={reload} />
 					</div>
-				))
+				</div>
+			) : pageCode(page) ? (
+				<PageFrame page={page} className="kb-page-stage__frame" />
+			) : (
+				<div className="kb-page-stage__blocks">
+					<div className="kb-view__inner">
+						<PageBlocks blocks={page.blocks} pageId={page.id} botId={page.ownerBotId} />
+					</div>
+				</div>
 			)}
 		</div>
 	);
@@ -120,12 +124,12 @@ export function SharePopover({
 	const copyText = useCopy();
 	const { data: account } = useResource("account", (api) => api.getAccount({}));
 	const key = `page-share:${page.id}`;
-	const { data: share } = useResource(key, (api) => api.getPageShare({ id: page.id }));
+	const { data: share, error, reload } = useResource(key, (api) => api.getPageShare({ id: page.id }));
 	const setAccess = async (access: "private" | "link") => {
 		const next = await store.api.setPageShare({ id: page.id, access });
 		store.set(key, () => next);
 	};
-	const link = share?.url ?? `${location.origin}/pages/${encodeURIComponent(page.id)}`;
+	const link = share && (share.url ?? `${location.origin}/pages/${encodeURIComponent(page.id)}`);
 	return (
 		<Popover
 			label={`Share "${page.title}"`}
@@ -143,6 +147,7 @@ export function SharePopover({
 				<span className="kb-share__who">{account?.email ?? account?.name}</span>
 				<span className="kb-share__role">Owner</span>
 			</div>
+			<NotLoaded error={share ? undefined : error} onRetry={reload} what="who can open this page" />
 			<div className="kb-share__access" role="radiogroup" aria-label="Who can open this page">
 				{(
 					[
@@ -154,7 +159,7 @@ export function SharePopover({
 						key={access}
 						type="button"
 						role="radio"
-						aria-checked={(share?.access ?? "private") === access}
+						aria-checked={share?.access === access}
 						className="kb-share__option"
 						onClick={() => void setAccess(access)}
 					>
@@ -169,13 +174,15 @@ export function SharePopover({
 			<div className="kb-share__actions">
 				<Button
 					variant="secondary"
+					disabled={!link}
 					onClick={() =>
+						link &&
 						void copyText(link, link).then((copied) => copied && toast({ text: "Link copied", tone: "success" }))
 					}
 				>
 					<Copy size={14} /> Copy link
 				</Button>
-				<Button variant="secondary" onClick={() => window.open(link, "_blank", "noopener,noreferrer")}>
+				<Button variant="secondary" disabled={!link} onClick={() => window.open(link, "_blank", "noopener,noreferrer")}>
 					<ExternalLink size={14} /> Open in browser
 				</Button>
 			</div>

@@ -37,6 +37,10 @@ describe("routes", () => {
 		}
 	});
 
+	it("treats an address that cannot be read as not found", () => {
+		expect(parseRoute("/bots/%")).toEqual({ name: "not-found", path: "/bots/%" } satisfies Route);
+	});
+
 	it("treats unknown paths as not found", () => {
 		expect(parseRoute("/nope")).toEqual({ name: "not-found", path: "/nope" } satisfies Route);
 		expect(parseRoute("/groups/launch/settings")).toEqual({

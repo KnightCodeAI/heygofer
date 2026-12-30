@@ -88,8 +88,8 @@ it("lets a helper work on when its card cannot be stored", async () => {
 		expect(answer).toEqual({ output: [{ type: "text", text: "Found it" }] });
 		expect(states).toEqual(["running", "completed"]);
 		expect(logged.mock.calls.map(([text]) => text)).toEqual([
-			"helper c1: its card was not stored as running",
-			"helper c1: its card was not stored as completed",
+			"helper c1: its card was not updated to running",
+			"helper c1: its card was not updated to completed",
 		]);
 	} finally {
 		logged.mockRestore();

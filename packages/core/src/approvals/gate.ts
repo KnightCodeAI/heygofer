@@ -15,6 +15,7 @@ import {
 	approvedSince,
 	dispatch,
 	getAction,
+	giveUp,
 	markApproved,
 	recordAction,
 	type WriteAdapter,
@@ -27,6 +28,7 @@ import { NOTE_REVIEW_INSTRUCTIONS, noteReviewInput, quoteFound } from "./note-re
 import type { NoteCheck } from "../memory/tools.ts";
 import { type BotSettings, SettingsStore } from "../bots/settings.ts";
 import { APPROVAL_TTL_MS } from "../inbox/inbox.ts";
+import { cardsEnded } from "../channels/replies.ts";
 import {
 	type ConsumeResult,
 	clientApproval,
@@ -57,7 +59,7 @@ export interface GateContext {
 	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined>;
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
-	waiting(title: string, approval: Approval): Promise<void>;
+	waiting(title: string, approval: Approval, actionId: string): Promise<void>;
 	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
 	told?(): void;
 	queueDelivery?(actionId: string, failures?: number): Promise<void>;
@@ -180,7 +182,7 @@ export async function gate(
 				why,
 			});
 		});
-		await context.waiting(intent.title, clientApproval(approval));
+		await context.waiting(intent.title, clientApproval(approval), approval.actionId);
 		return { decision: "ask", approvalId: approval.id };
 	}
 	const allowedBy =
@@ -319,7 +321,10 @@ export async function answerApproval(
 	});
 	if (!found || found.approval.botId !== context.botId) return "revoked";
 	if (decision === "deny") {
-		await database.account(accountId, (sql) => denyApproval(sql, approvalId));
+		await database.account(accountId, async (sql) => {
+			if ((await denyApproval(sql, approvalId)) && found.record.intent.tool !== "computer.use")
+				await cardsEnded(sql, context.botId, [approvalId]);
+		});
 		return "revoked";
 	}
 	if (found.record.intent.spend) return "revoked";
@@ -333,6 +338,7 @@ export async function answerApproval(
 			await currentPolicyVersion(sql, accountId, context.botId),
 		);
 		if (consumed === "ok") await markApproved(sql, found.record.id);
+		if (consumed === "expired" || consumed === "revoked") await cardsEnded(sql, context.botId, [approvalId]);
 		return consumed;
 	});
 	if (result === "ok") {
@@ -419,6 +425,16 @@ export async function deliverAction(
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
 	return state;
+}
+
+export async function giveUpDelivery(context: GateContext, actionId: string, error: unknown): Promise<void> {
+	const { told, sending } = await context.database.account(context.accountId, async (sql) => {
+		const ended = await giveUp(sql, actionId, error instanceof Error ? error.message : String(error));
+		if (ended) return { told: (await context.tell?.(sql, ended)) ?? false, sending: false };
+		return { told: false, sending: (await getAction(sql, actionId))?.state === "unknown" };
+	});
+	if (told) context.told?.();
+	await (sending ? context.queueDelivery?.(actionId) : context.settled?.(actionId));
 }
 
 export function siteChecker(
