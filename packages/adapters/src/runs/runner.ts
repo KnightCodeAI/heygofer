@@ -164,6 +164,7 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 				close: () => finish(),
 			};
 			lease.signal.addEventListener("abort", () => finish(), { once: true });
+			readyBots.set(botId, bot);
 			try {
 				await options.onOpen?.(bot);
 				await options.onWake?.(bot, harness.wake());
