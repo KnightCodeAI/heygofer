@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
+import { dropOldResults, readKeptResult, RESULT_KEEP_MS, shownResult } from "@heygofer/core/connectors";
 import { createModels } from "@knightcode/ai";
 import {
 	countRun,
@@ -396,6 +397,20 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		expect((await call("save_note", { name: "x", description: "x", body: "x", until: "next week" })).isError).toBe(
 			true,
 		);
+	});
+
+	it("drops the long results kept for a bot after a day, and no others", async () => {
+		const keep = (id: string, at: number) =>
+			inBot("forgetter", (_notes, _work, sql) =>
+				shownResult(sql, ACCOUNT, "forgetter", id, "a\u0000".repeat(30_000), at),
+			);
+		await keep("old", 1_000);
+		await keep("new", 2_000);
+		const left = await inBot("forgetter", async (_notes, _work, sql) => {
+			await dropOldResults(sql, "forgetter", 1_001 + RESULT_KEEP_MS);
+			return Promise.all(["old", "new"].map((id) => readKeptResult(sql, "forgetter", id, 0, 2_000)));
+		});
+		expect(left.map((read) => read.isError === true)).toEqual([true, false]);
 	});
 
 	it("past_notes finds ended and replaced notes, never forgotten, pending or current ones", async () => {
