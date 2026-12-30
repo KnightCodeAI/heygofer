@@ -149,20 +149,22 @@ export function whatsapp(config: WhatsAppConfig) {
 		},
 		typing: {
 			everyMs: 20_000,
-			show: async ({ messageId }, signal) => {
-				if (!messageId) return;
-				await fetch(api, {
-					method: "POST",
-					headers: { authorization: `Bearer ${config.accessToken}`, "content-type": "application/json" },
-					body: JSON.stringify({
-						messaging_product: "whatsapp",
-						status: "read",
-						message_id: messageId,
-						typing_indicator: { type: "text" },
-					}),
-					signal,
-				});
-			},
+			open:
+				async ({ messageId }) =>
+				async (signal) => {
+					if (!messageId) return;
+					await fetch(api, {
+						method: "POST",
+						headers: { authorization: `Bearer ${config.accessToken}`, "content-type": "application/json" },
+						body: JSON.stringify({
+							messaging_product: "whatsapp",
+							status: "read",
+							message_id: messageId,
+							typing_indicator: { type: "text" },
+						}),
+						signal,
+					});
+				},
 		},
 	};
 

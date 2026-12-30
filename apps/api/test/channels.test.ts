@@ -382,9 +382,12 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await answering("Typist", [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, ""]);
 		await postTelegramUpdate(front, 701, "Mail Dana");
 		await expect.poll(async () => (await telegramSent(701)).some((message) => message.text.startsWith("Email dana@example.com")), { timeout: 20_000 }).toBe(true);
-		await expect.poll(async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value, { timeout: 20_000 }).toBe("idle");
+		await expect.poll(async () => (await harness.database.query<{ parked: boolean }>("SELECT parked FROM channel_replies WHERE bot_id = $1", [bot.id])).rows, { timeout: 20_000 }).toEqual([{ parked: true }]);
 		const waiting = await typed("701");
-		await pause(6_000);
+		await harness.database.query("UPDATE channel_replies SET parked = false, cards = '[]' WHERE bot_id = $1", [bot.id]);
+		await answering("Typist", [{ text: "The report is ready.", delayMs: 6_000 }]);
+		await postTelegramUpdate(front, -703, "@kc_test_bot is the report ready?", undefined, { type: "group", from: 77, entities: [{ type: "mention", offset: 0, length: 12 }] });
+		await answer(-703, "The report is ready.");
 		expect(await typed("701")).toEqual(waiting);
 	}, 120_000);
 

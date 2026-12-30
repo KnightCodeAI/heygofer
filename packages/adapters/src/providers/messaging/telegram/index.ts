@@ -238,13 +238,15 @@ export function telegram(config: TelegramConfig) {
 		},
 		typing: {
 			everyMs: 4_000,
-			show: ({ link }, signal) =>
-				fetch(api("sendChatAction"), {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ chat_id: link.externalChat, action: "typing" }),
-					signal,
-				}),
+			open:
+				async ({ link }) =>
+				(signal) =>
+					fetch(api("sendChatAction"), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ chat_id: link.externalChat, action: "typing" }),
+						signal,
+					}),
 		},
 	};
 

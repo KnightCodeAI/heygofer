@@ -261,10 +261,10 @@ export async function waitingChats(sql: Sql, botId: string, turn: readonly strin
 	return [...links.values()];
 }
 
-export async function answeringChats(sql: Sql, botId: string): Promise<AnsweringChat[]> {
+export async function answeringChats(sql: Sql, botId: string, turn: readonly string[]): Promise<AnsweringChat[]> {
 	const { rows } = await sql.query<{ link: ChannelLink; reply_to: string | null }>(
-		`SELECT link, reply_to FROM channel_replies r WHERE bot_id = $1 AND NOT parked AND link ->> 'mode' <> 'listen' AND ${LINKED} ORDER BY created_at`,
-		[botId],
+		`SELECT link, reply_to FROM channel_replies r WHERE bot_id = $1 AND ${inTurn("$2")} AND NOT parked AND link ->> 'mode' <> 'listen' AND ${LINKED} ORDER BY created_at`,
+		[botId, JSON.stringify(turn)],
 	);
 	const chats = new Map<string, AnsweringChat>();
 	for (const { link, reply_to } of rows)

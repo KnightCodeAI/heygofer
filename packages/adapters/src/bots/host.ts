@@ -28,7 +28,7 @@ import {
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { placedRunInputs } from "./lane.ts";
+import { placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -329,10 +329,12 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				entry.stopTyping?.();
 				entry.stopTyping = undefined;
 			} else if (entry && config.channels)
-				entry.stopTyping ??= showTyping(
-					() => database.account(accountId, (sql) => answeringChats(sql, botId)),
-					config.channels.senders,
-				);
+				entry.stopTyping ??= showTyping(async () => {
+					const turn = await turnInputs(bot.harness);
+					return turn.length === 0
+						? "starting"
+						: database.account(accountId, (sql) => answeringChats(sql, botId, turn));
+				}, config.channels.senders);
 			const status = wake.active ? "working" : "idle";
 			const changed = await database.account(accountId, (sql) =>
 				setBotStatus(sql, accountId, botId, status, wake.at !== undefined),
@@ -351,7 +353,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				entry.stopUpdates = undefined;
 				entry.runsEnded = (entry.runsEnded ?? 0) + 1;
 			}
-			if (entry && wake.active && !entry.stopUpdates && entry.view)
+			if (entry && hosted.get(botId) === entry && wake.active && !entry.stopUpdates && entry.view)
 				await startQuickUpdates(entry, accountId, botId).catch((error: unknown) =>
 					console.error(`bot ${botId}: quick updates`, error),
 				);

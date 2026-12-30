@@ -78,7 +78,7 @@ export type ChannelDelivery =
 export interface ChannelSender {
 	send(link: ChannelLink, message: ChannelOutbound): Promise<ChannelDelivery>;
 	react?(link: ChannelLink, messageId: string, emoji: string): Promise<boolean>;
-	typing?: { everyMs: number; show(chat: AnsweringChat, signal: AbortSignal): Promise<unknown> };
+	typing?: { everyMs: number; open(chat: AnsweringChat): Promise<(signal: AbortSignal) => Promise<unknown>> };
 }
 
 export interface AnsweringChat {

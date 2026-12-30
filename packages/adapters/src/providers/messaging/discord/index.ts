@@ -159,13 +159,14 @@ export function discord(config: DiscordConfig, database: Database) {
 		},
 		typing: {
 			everyMs: 8_000,
-			show: async ({ link }, signal) => {
+			open: async ({ link }) => {
 				const channel = await channelOf(link.externalChat);
-				await fetch(`${api}/channels/${channel}/typing`, {
-					method: "POST",
-					headers: { authorization: headers.authorization },
-					signal,
-				});
+				return (signal) =>
+					fetch(`${api}/channels/${channel}/typing`, {
+						method: "POST",
+						headers: { authorization: headers.authorization },
+						signal,
+					});
 			},
 		},
 	};

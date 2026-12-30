@@ -1,36 +1,38 @@
 import type { AnsweringChat, ChannelSenders } from "@heygofer/core/channels";
 
 const TICK_MS = 2_000;
+const STARTING_TICK_MS = 250;
+const STARTING_TICKS = 20;
 const SHOW_MAX_MS = 5_000;
 
-export function showTyping(
-	chats: () => Promise<AnsweringChat[]>,
-	senders: ChannelSenders,
-	{ tickMs = TICK_MS, now = Date.now }: { tickMs?: number; now?: () => number } = {},
-): () => void {
+export function showTyping(chats: () => Promise<AnsweringChat[] | "starting">, senders: ChannelSenders): () => void {
 	const stopped = new AbortController();
-	const shownAt = new Map<string, number>();
-	let reading = false;
+	const open = new Map<string, { show?: (signal: AbortSignal) => Promise<unknown>; at: number }>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let starting = 0;
 	const show = async (chat: AnsweringChat) => {
 		const { typing } = senders[chat.link.channel];
-		const key = `${chat.link.channel}:${chat.link.externalChat}`;
-		const last = shownAt.get(key);
-		if (!typing || (last !== undefined && now() - last < typing.everyMs)) return;
-		shownAt.set(key, now());
-		await typing.show(chat, AbortSignal.any([stopped.signal, AbortSignal.timeout(SHOW_MAX_MS)])).catch(() => undefined);
+		if (!typing) return;
+		const key = [chat.link.channel, chat.link.externalChat, chat.messageId].join(":");
+		const last = open.get(key);
+		if (last && Date.now() - last.at < typing.everyMs - TICK_MS / 2) return;
+		const state = { show: last?.show, at: Date.now() };
+		open.set(key, state);
+		state.show ??= await typing.open(chat);
+		if (!stopped.signal.aborted) await state.show(AbortSignal.any([stopped.signal, AbortSignal.timeout(SHOW_MAX_MS)]));
 	};
 	const tick = async () => {
-		if (reading) return;
-		reading = true;
 		const answering = await chats().catch(() => []);
-		reading = false;
-		if (!stopped.signal.aborted) await Promise.all(answering.map(show));
+		if (stopped.signal.aborted) return;
+		const soon = answering === "starting" && starting++ < STARTING_TICKS;
+		timer = setTimeout(() => void tick(), soon ? STARTING_TICK_MS : TICK_MS);
+		timer.unref();
+		if (answering === "starting") return;
+		for (const chat of answering) void show(chat).catch(() => undefined);
 	};
 	void tick();
-	const timer = setInterval(() => void tick(), tickMs);
-	timer.unref();
 	return () => {
 		stopped.abort();
-		clearInterval(timer);
+		clearTimeout(timer);
 	};
 }

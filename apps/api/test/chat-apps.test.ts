@@ -25,7 +25,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 	});
 
 	const models = (path: string) => `${harness.models.url.replace(/\/v1$/, "")}${path}`;
-	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown> })[]) => harness.models.script({ forBot: { [bot]: replies } });
+	const answering = (bot: string, replies: (string | { text: string; delayMs: number } | { tool: string; args: Record<string, unknown> })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const userMessages = async (bot: string) =>
 		((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; user: string }[] }).requests.filter((r) => r.bot === bot).map((r) => withoutRoomNotes(r.user));
 	const code = async (client: Browser, app: string) =>
@@ -43,7 +43,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 
 	it("Discord: links a DM by code over the gateway, answers there, and in a server channel hears only mentions", async () => {
 		const { client } = await accountWithBot(front, "Disco");
-		await answering("Disco", ["hi from discord", "on it in the channel"]);
+		await answering("Disco", [{ text: "hi from discord", delayMs: 2_000 }, "on it in the channel"]);
 		await expect.poll(() => apps.gatewayConnections(), { timeout: 15_000 }).toBe(1);
 		const dmCode = await code(client, "discord");
 		apps.discordMessage({ id: "m1", channel_id: "c-dm-1", author: { id: "u-owner" }, content: dmCode });
@@ -125,7 +125,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 
 	it("WhatsApp: answers Meta's webhook check, refuses an unsigned delivery, links by code and replies", async () => {
 		const { client } = await accountWithBot(front, "Whats");
-		await answering("Whats", ["*Sure*, done."]);
+		await answering("Whats", [{ text: "*Sure*, done.", delayMs: 2_000 }]);
 		expect(await (await fetch(`${front}/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=wa-verify&hub.challenge=abc123`)).text()).toBe("abc123");
 		expect((await fetch(`${front}/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc123`)).status).toBe(403);
 		const deliver = async (text: string, id: string, signature?: string) => {
@@ -191,7 +191,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 
 	it("Teams: checks the Bot Framework's signature and service address, links a personal chat, and replies in markdown", async () => {
 		const { client, bot } = await accountWithBot(front, "Teamy");
-		await answering("Teamy", ["Here is **the plan**.", "Got the files."]);
+		await answering("Teamy", [{ text: "Here is **the plan**.", delayMs: 2_000 }, "Got the files."]);
 		const serviceUrl = `${apps.url}/teams/`;
 		const activity = (text: string, id: string) => ({
 			type: "message",
