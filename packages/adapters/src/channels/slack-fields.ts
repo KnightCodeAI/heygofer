@@ -25,7 +25,7 @@ export async function slackFields(
 	if (!heard) return { hidden: "1" };
 	return {
 		owner,
-		channelName: chat ? await slack.channelName(accountId, chat) : undefined,
+		channelName: chat && !direct ? await slack.channelName(accountId, chat) : undefined,
 		userName: user && !fields.fromBot ? await slack.userName(accountId, team, user) : undefined,
 	};
 }

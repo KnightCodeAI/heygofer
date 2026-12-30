@@ -15,6 +15,8 @@ import {
 	HANDOVER_AT,
 	HANDOVER_MS,
 	indexRoutine,
+	holdPost,
+	holdsPost,
 	latestReports,
 	outsideSourceOf,
 	readingOf,
@@ -28,10 +30,11 @@ import {
 	RoutineStore,
 	routesFor,
 	startedByOf,
-	takeEvent,
+	slackDescribe,
 	settleRunItems,
 	takeRunVerdict,
 	type TriggerEvent,
+	withHeldPosts,
 	withoutBodyValues,
 	TRIGGERS_PER_MINUTE,
 	type WatchReading,
@@ -217,6 +220,7 @@ async function fireIn(
 	}
 	const readFrom = routine.chain?.readFrom?.filter((id) => id !== routine.id) ?? [];
 	const reads = readFrom.length ? chainReadBlock(await latestReports(sql, accountId, readFrom)) : "";
+	if (run.event && attempt === 0) run = { ...run, event: await withHeldPosts(sql, accountId, routine, run.event) };
 	const input = await routineInput(routine, run, attempt, reads);
 	const busy = (await meta(sql, botId, "status")) === "working";
 	const beside = { requestId: input.requestId, routineId: routine.id, name: routine.name };
@@ -389,12 +393,7 @@ export async function dispatchEvent(
 	let why: string | undefined;
 	const failures: unknown[] = [];
 	const lost: EventLost[] = [];
-	const extras = new Map<string, Promise<Record<string, string | undefined>>>();
-	const extraFor = (accountId: string) => {
-		const extra = extras.get(accountId) ?? perAccount?.(accountId) ?? Promise.resolve({});
-		extras.set(accountId, extra);
-		return extra;
-	};
+	const extras = new Map<string, Record<string, string | undefined>>();
 	for (const route of routes) {
 		try {
 			if (
@@ -402,7 +401,9 @@ export async function dispatchEvent(
 				!(await holdsInstallation(config.database, route.accountId, event.fields.installation))
 			)
 				continue;
-			const fields = { ...event.fields, ...(await extraFor(route.accountId)) };
+			const extra = extras.get(route.accountId) ?? (await perAccount?.(route.accountId)) ?? {};
+			extras.set(route.accountId, extra);
+			const fields = { ...event.fields, ...extra };
 			const result = await routineEvent(config, route.accountId, route.routineId, { ...event, fields });
 			answered++;
 			if (result.ran) fired++;
@@ -477,11 +478,15 @@ export async function routineEvent(
 		const routine = await store.get(routineId);
 		if (!routine?.active || !routineMatches(routine, event)) return undefined;
 		if (event.fields.delivery && (await store.ranDelivery(routineId, event.fields.delivery))) return undefined;
-		const next = await takeEvent(sql, accountId, routine, withoutBodyValues(event));
-		return { routine, event: next };
+		const next = withoutBodyValues(event);
+		if (!holdsPost(routine, next))
+			return { routine, event: next.kind === "slack" ? { ...next, ...slackDescribe(next.fields) } : next };
+		await lockLane(sql, routine.botId);
+		await holdPost(sql, accountId, routine, next);
+		return "held";
 	});
 	if (!taken) return { ran: false };
-	if (taken.event === "held") return { ran: true };
+	if (taken === "held") return { ran: true };
 	return fireRoutine(config, accountId, taken.routine, {
 		firedAt: routineNow(),
 		title: taken.event.title,
