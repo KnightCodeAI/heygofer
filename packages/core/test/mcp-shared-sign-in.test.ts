@@ -29,6 +29,7 @@ function world(name: string) {
 		revoked: [] as string[],
 		revocation: 200,
 		deleted: false,
+		full: false,
 		store: (access: string) => {
 			const { oauth, signIn } = JSON.parse(kept.key) as { oauth: { tokens: object }; signIn: string };
 			kept.key = JSON.stringify({ oauth: { ...oauth, tokens: { ...oauth.tokens, access_token: access } }, signIn });
@@ -109,7 +110,9 @@ function world(name: string) {
 					const next = await change({ type: "api_key", ...kept });
 					if (next) kept.key = next.key;
 				},
-				delete: async () => undefined,
+				delete: async () => {
+					if (world.full) throw new Error("no room");
+				},
 			}) as never,
 		redirectUrl: "https://app.example/api/mcp/callback",
 		allowPrivate: ["mcp.example"],
@@ -202,6 +205,19 @@ it("names the service in the log when it does not end a sign-in that finished af
 	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This account was deleted");
 	expect(warned.mock.calls.map(([text]) => String(text))).toContainEqual(
 		expect.stringContaining("app mine (mcp.example) may still list HeyGofer"),
+	);
+	warned.mockRestore();
+});
+
+it("names the service in the log when Disconnect fails after the tokens were sent to a service that kept them", async () => {
+	const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	const app = world("disconnect");
+	Object.assign(app, { full: true, revocation: 503 });
+	await expect(app.servers.signOut("mine")).rejects.toThrow("no room");
+	await vi.waitFor(() =>
+		expect(warned.mock.calls.map(([text]) => String(text))).toEqual([
+			expect.stringContaining("app mine (mcp.example) may still list HeyGofer"),
+		]),
 	);
 	warned.mockRestore();
 });

@@ -379,7 +379,7 @@ export class McpServers {
 			),
 		);
 		const taken = await this.#takeSecret(id, ({ clientSecret }) => (config && clientSecret ? { clientSecret } : {}));
-		const ended = this.#endTaken(taken, config);
+		const ended = this.#endTaken(id, taken, config);
 		if (!config || !taken?.clientSecret) await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
 		return { ended };
@@ -387,13 +387,13 @@ export class McpServers {
 
 	async signOutAll(): Promise<void> {
 		const stored = (await this.#deps.credentials().list()).filter(({ providerId }) => providerId.startsWith("app:"));
-		const ending: Promise<void>[] = [];
+		const ending: Promise<SignInEnd>[] = [];
 		const configOf = await this.reader();
 		await eachOf(stored, async ({ providerId }) => {
 			const id = providerId.slice("app:".length);
 			const config = configOf(id);
 			const taken = await this.#takeSecret(id, () => ({}));
-			ending.push(this.#endTaken(taken, config).then((end) => this.#noteKept(id, config, end)));
+			ending.push(this.#endTaken(id, taken, config));
 			await this.#deps.credentials().delete(providerId);
 		}).finally(() => Promise.all(ending));
 	}
@@ -405,10 +405,11 @@ export class McpServers {
 			);
 	}
 
-	#endTaken(taken: ServerSecret | undefined, config: ServerConfig | undefined): Promise<SignInEnd> {
-		return taken
-			? this.#endSignIn(taken.oauth, config, taken.clientSecret)
-			: Promise.resolve<SignInEnd>(config?.auth === "oauth" ? "kept" : "none");
+	async #endTaken(id: string, taken: ServerSecret | undefined, config: ServerConfig | undefined): Promise<SignInEnd> {
+		const unread = config?.auth === "oauth" ? "kept" : "none";
+		const end = taken ? await this.#endSignIn(taken.oauth, config, taken.clientSecret) : unread;
+		this.#noteKept(id, config, end);
+		return end;
 	}
 
 	async #takeSecret(id: string, leave: (secret: ServerSecret) => ServerSecret): Promise<ServerSecret | undefined> {

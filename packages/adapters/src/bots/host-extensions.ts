@@ -153,11 +153,17 @@ export function hostExtensions(ctx: HostContext) {
 				presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 				card: async (helperId, card) => {
 					const id = `helper-${botId}-${helperId}`;
-					await database.account(accountId, async (sql) => {
-						if (!(await patchCard(sql, botId, id, () => ({ type: "helper", ...card }))))
-							await addCard(sql, accountId, botId, { type: "helper", ...card }, Date.now(), id);
-					});
-					await cardsChanged(pool, botId);
+					await database
+						.account(accountId, async (sql) => {
+							if (!(await patchCard(sql, botId, id, () => ({ type: "helper", ...card }))))
+								await addCard(sql, accountId, botId, { type: "helper", ...card }, Date.now(), id);
+						})
+						.catch((error: unknown) => {
+							throw new Error(`bot ${botId}: the card was not stored`, { cause: error });
+						});
+					await cardsChanged(pool, botId).catch((error: unknown) =>
+						console.error(`bot ${botId}: helper ${helperId}, refresh`, error),
+					);
 				},
 			}),
 			deferred: true as const,
