@@ -24,6 +24,11 @@ worked outweighs all others of its app: a second mail that failed is not made go
 A write whose outcome is unknown says first that it may have gone through, so the owner checks before asking again.
 It is never sent again by itself.
 
+An action that ran without a card and failed is answered in its own tool call, with the reason (`gateMessage` in
+`packages/core/src/actions/action-tools.ts`). It used to queue a note for the chat as well, which started one more run
+to tell the owner the same thing again; a routine beside the chat had its failure told in the chat, outside its run.
+The note stays for what no call can answer: an action the owner allowed on a card, and one that a later try ended.
+
 ## Consequences
 
 Two mails by the same tool to two people count as one: when the second works, the failure of the first is cleared.

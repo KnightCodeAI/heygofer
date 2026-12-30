@@ -197,7 +197,10 @@ export async function gate(
 		await recordAction(sql, accountId, botId, intent, { id });
 		await markApproved(sql, id, allowedBy);
 	});
-	return { decision: "run", actionId: id, state: await deliverAction(context, id, { answersCall: true }) };
+	const state = await deliverAction(context, id, { answersCall: true });
+	if (state !== "failed") return { decision: "run", actionId: id, state };
+	const error = (await database.account(accountId, (sql) => getAction(sql, id)))?.error;
+	return { decision: "run", actionId: id, state, ...(error ? { error } : {}) };
 }
 
 export type Explained =
@@ -405,7 +408,8 @@ export async function deliverAction(
 		adapter,
 		async (sql, ended, afterCutOff) => {
 			if (ended.state === "unknown" && options.answersCall) return;
-			if (ended.state === "failed" && !ended.approvalId && adapter.answersCall && !afterCutOff) return;
+			const answered = options.answersCall || (!ended.approvalId && adapter.answersCall);
+			if (ended.state === "failed" && answered && !afterCutOff) return;
 			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
 		},
 	);
