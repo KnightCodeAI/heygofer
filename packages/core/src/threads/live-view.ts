@@ -65,7 +65,6 @@ export const withoutOutsideText = (text: string) =>
 		/^~~~ outside [^\n]*\n(?:(?!~~~)[^\n]*\n)*~~~$|^<routine-report [^\n]*>\n[^<]*<\/routine-report>$/gm,
 		(block) => " ".repeat(block.length),
 	);
-const isListenedTo = (text: string) => withoutOutsideText(typedPart(text)).includes(`\n\n${LISTEN_NOTE_START}`);
 export const typedPart = (text: string) => splitReplyContext(splitAttachments(text).text).text;
 export const withoutRoomNotes = (text: string) => {
 	const typed = typedPart(text);
@@ -88,13 +87,14 @@ const botMessageIntent = (text: string) =>
 const MARKS = "[\\s`*_\"'“”‘’.!]*";
 const QUIET = new RegExp(`^${MARKS}PASS${MARKS}$`);
 const LAST_PASS = new RegExp(`PASS${MARKS}$`);
+const THOUGHT_MAX = 300;
 export const isQuiet = (text: string) => QUIET.test(text);
 export function endsQuiet(text: string): boolean {
-	const pass = text.search(LAST_PASS);
-	if (pass < 0) return false;
-	const before = text.slice(0, pass).replace(/[\s`*_"'“‘]+$/, "");
-	const ownLine = text.slice(before.length, pass).includes("\n") && !before.endsWith(":");
-	return before === "" || ownLine || /[.!?…)]$/.test(before);
+	if (isQuiet(text)) return true;
+	const said = text.trim();
+	const pass = said.length > THOUGHT_MAX ? -1 : said.search(LAST_PASS);
+	const thought = said.slice(0, Math.max(0, pass)).replace(/[\s`*_"'“‘]+$/, "");
+	return !thought.includes("\n") && /[.!?…。！？।][)"'”’]?$/.test(thought);
 }
 export const KEPT_REPLY = "That was everything.";
 export const isKept = (text: string) => /^\s*That was everything[.!]?\s*$/i.test(text);
@@ -155,7 +155,6 @@ export function project(
 ): ProtocolView {
 	const entries: Entry[] = [];
 	let answeringBot = false;
-	let listening = false;
 	let used: string[] = [];
 	const quietCalls = quietRoutineCalls(all);
 	let quietTurn = false;
@@ -226,7 +225,6 @@ export function project(
 			continue;
 		}
 		if (entry.kind === UserEntry.kind && (other || !isHostNote(text))) {
-			listening = isListenedTo(textOf(message));
 			const intent = other ? undefined : botMessageIntent(text);
 			answeringBot = intent !== undefined && intent !== "result";
 			run = undefined;
@@ -243,7 +241,7 @@ export function project(
 		}
 		if (
 			entry.kind === AssistantEntry.kind
-				? !text.trim() || (listening ? endsQuiet(text) : isQuiet(text)) || isKept(text) || quietTurn
+				? !text.trim() || isQuiet(text) || isKept(text) || quietTurn
 				: !other && isHostNote(text)
 		)
 			continue;

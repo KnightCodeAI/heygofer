@@ -608,9 +608,9 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await expect.poll(async () => (await userMessages("Thrifty")).some((text) => text.includes("are you there?")), { timeout: 30_000 }).toBe(true);
 	}, 90_000);
 
-	it("a bot that stays quiet in a room it listens in keeps its last words as the bot list's preview", async () => {
+	it("a bot that stays quiet in a room it listens in sends nothing there, and the owner sees what it thought", async () => {
 		const { client, bot, accountId } = await owner("Quieter");
-		await answering("Quieter", ["Morning, all.", { tool: "set_status", args: { status: "Reading along" }, say: "Let me see whether this is for me." }, "Two people are planning lunch, nothing for me.\n\n**PASS**"]);
+		await answering("Quieter", ["Morning, all.", { tool: "set_status", args: { status: "Reading along" }, say: "Let me see whether this is for me." }, "Two people are planning lunch, nothing for me.\n\n**PASS**", "Enjoy!"]);
 		await setLink(accountId, bot.id, "telegram", "-4101", "listen");
 		const group = (text: string) => postTelegramUpdate(front, -4101, text, undefined, { type: "group", from: 77 });
 		const preview = async () => ((await (await client.get(`/api/bots/${bot.id}`)).json()) as { preview?: string }).preview;
@@ -620,11 +620,14 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await expect.poll(preview, { timeout: 30_000 }).toBe("Morning, all.");
 		await group("lunch at one?");
 		await expect.poll(runs, { timeout: 30_000 }).toBe(2);
-		expect((await telegramSent(-4101)).map((message) => message.text)).toEqual(["Morning, all."]);
-		await expect.poll(preview, { timeout: 10_000 }).toBe("Let me see whether this is for me.");
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
-		await expect.poll(() => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "message" ? [entry.text] : [])), { timeout: 10_000 }).toEqual(["good morning, bot", "Morning, all.", "lunch at one?", "Let me see whether this is for me."]);
+		const shown = () => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "message" ? [entry.text] : []));
+		await expect.poll(shown, { timeout: 10_000 }).toEqual(["good morning, bot", "Morning, all.", "lunch at one?", "Let me see whether this is for me.", "Two people are planning lunch, nothing for me.\n\n**PASS**"]);
+		await group("off we go, bot");
+		const sent = async () => (await telegramSent(-4101)).map((message) => message.text);
+		await expect.poll(sent, { timeout: 30_000 }).toContain("Enjoy!");
+		expect(await sent()).toEqual(["Morning, all.", "Enjoy!"]);
 		socket.ws.close();
 	}, 90_000);
 

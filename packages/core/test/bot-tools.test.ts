@@ -107,23 +107,33 @@ it("reads PASS as the bot staying quiet, and nothing else", () => {
 		expect([said, isQuiet(said)]).toEqual([said, false]);
 });
 
-it("reads a last PASS as staying quiet where silence is the default, and leaves a result that reads PASS", () => {
+it("reads a short thought that ends in PASS as staying quiet, and never a result that ends so", () => {
 	for (const quiet of [
 		"PASS",
 		"They are only chatting. PASS",
-		"Nothing for me here\n\n**PASS**",
+		"Nothing for me here.\n\n**PASS**",
 		"(Dana has it.) PASS.",
+		"私宛てではありません。PASS",
 	])
 		expect([quiet, endsQuiet(quiet)]).toEqual([quiet, true]);
 	for (const said of [
 		"Checkout: PASS",
 		"Login test:\nPASS",
+		"Smoke test (staging) PASS",
+		"Login (Chrome) PASS\nCheckout (Firefox) PASS",
+		"**Verdict**\n\nPASS",
+		"Ran all three.\nLogin works.\nPASS",
+		"Here it is.\n```\nlint ok.\nPASS\n```",
+		`${"Every suite ran. ".repeat(20)}PASS`,
 		"You need a boarding PASS",
 		"I will not BYPASS",
 		"PASS on it",
 		"",
 	])
 		expect([said, endsQuiet(said)]).toEqual([said, false]);
+	const started = performance.now();
+	endsQuiet(`Start.${"\n".repeat(200_000)}Nothing for me. PASS`);
+	expect(performance.now() - started).toBeLessThan(200);
 });
 
 it("searches with Exa, keyless unless a key is set, and reads its answer whether JSON or server-sent events", async () => {
