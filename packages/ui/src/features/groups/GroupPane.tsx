@@ -73,8 +73,10 @@ function GroupName({ group }: { group: Group }) {
 	const save = (gone: boolean) => {
 		const trimmed = name.trim();
 		if (!trimmed || trimmed === group.name) return setName(group.name);
-		const say = (detail: string) => toast({ text: "Name not changed", detail, tone: "warning" });
-		void update({ name: trimmed }, gone ? say : undefined);
+		void update(
+			{ name: trimmed },
+			gone ? (detail) => toast({ text: "Name not changed", detail, tone: "warning" }) : undefined,
+		);
 	};
 	const leave = useLeave<HTMLInputElement>(save);
 	return (

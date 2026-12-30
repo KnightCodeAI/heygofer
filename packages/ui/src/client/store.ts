@@ -139,11 +139,12 @@ export class BotsStore {
 				let saved = false;
 				try {
 					const current = entry.confirmed as T;
-					await withTimeout(
-						send(change(current), current),
-						SAVE_MS,
-						() => new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again."),
-					);
+					const request = send(change(current), current);
+					await withTimeout(request, SAVE_MS, () => {
+						const readAgain = () => this.reload(key);
+						request.then(readAgain, readAgain);
+						return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
+					});
 					saved = true;
 				} finally {
 					entry.changes = entry.changes?.filter((one) => one !== step);
@@ -201,7 +202,8 @@ export class BotsStore {
 
 	private applyEvent(event: ServerEvent): void {
 		if (event.kind === "bot") {
-			this.set<BotList>(BOTS, (list) => list && { ...list, bots: upsert(list.bots, event.bot) });
+			if (this.saves.has(BOTS) || this.entries.get(BOTS)?.pending) this.reload(BOTS);
+			else this.set<BotList>(BOTS, (list) => list && { ...list, bots: upsert(list.bots, event.bot) });
 			this.reload("bots:archived");
 			this.reloadAll("managed:");
 		} else if (event.kind === "bot-removed") {
@@ -432,14 +434,19 @@ export function useTyped(
 	key: string,
 	saved: string,
 	confirmed = saved,
-): [text: string, type: (text: string) => void, settle: (sent: string) => void] {
+): [text: string, type: (text: string) => void, keep: (sent: string, save: Promise<unknown>) => Promise<void>] {
 	const { typed } = useStore();
 	const read = () => typed.get(key);
 	const text = useSyncExternalStore(typed.subscribe, read, read);
+	const isSaving = () => typed.saving(key);
+	const saving = useSyncExternalStore(typed.subscribe, isSaving, isSaving);
+	useEffect(() => {
+		if (!saving && text === confirmed) typed.set(key, undefined);
+	}, [typed, key, saving, text, confirmed]);
 	return [
 		text ?? saved,
-		(next) => typed.set(key, next === confirmed ? undefined : next),
-		(sent) => typed.get(key) === sent && typed.set(key, undefined),
+		(next) => typed.set(key, next === confirmed && !typed.saving(key) ? undefined : next),
+		(sent, save) => typed.keep(key, sent, save),
 	];
 }
 

@@ -55,9 +55,9 @@ function fieldInView(el: HTMLElement, matching: string, viewEnd: number): Elemen
 	const { top } = el.getBoundingClientRect();
 	const start = top + parseFloat(getComputedStyle(el).scrollPaddingTop);
 	const end = top + viewEnd;
+	if (end <= start) return undefined;
 	const shown = Math.min(box.bottom, end) - Math.max(box.top, start);
-	const whole = Math.min(box.height, end - start);
-	return shown >= (active.matches("iframe") ? whole / 2 : whole - 1) ? active : undefined;
+	return shown >= Math.min(box.height, end - start) / 2 ? active : undefined;
 }
 
 function toEnd(el: HTMLElement, field: Element | undefined): Standing {
