@@ -42,11 +42,16 @@ be read in 15 seconds is missed like one with more than 20,000, and like it is n
 When there is no answer in time, or when Slack refuses, for example because the limit is passed, all the account's
 routines miss that event: any event in a private channel, and mentions and reactions in a public one. A routine that
 names its channel (`#deploys`, not its id) also misses any post in a public one while the name cannot be looked up. It
-is not asked again for each routine. After no answer in time, no other account asks Slack the same question for that
-event, because that says something about Slack and not about an account's token. So when Slack is down an event costs
-one wait of five seconds for each question (the channel, its members, the writer's name), not for each account. Other
-questions and other events still ask: a name that comes late, or one slow page of a large channel's members, must not
-hide what Slack would answer. A refusal counts for its own account only.
+is not asked again for each routine.
+
+An event remembers two things while it goes through the accounts. The first is each question that got no answer in time:
+no other account asks it again for that event, because that says something about Slack and not about an account's token.
+The second is the pages of members it has read: each account's person is looked for in the same pages. An event that
+waits for a lookup another event began remembers what that one learned. So when Slack is down an event costs one wait of
+five seconds for each question (the channel, its members, the writer's name), and a large channel costs its 15 seconds
+once, not for each account and also when several posts come at the same time. Other questions, and events that have not
+asked yet, still ask: a name that comes late, or one slow page of a large channel's members, must not hide what Slack
+would answer. A refusal counts for its own account only.
 
 Slack limits these lookups for the whole workspace, at about 50 a minute for a channel's kind. One answer gives both a
 channel's kind and its name, and both are kept. An answer serves every account: it is a fact about the workspace, and

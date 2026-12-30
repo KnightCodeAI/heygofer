@@ -206,7 +206,7 @@ describe("a Slack lookup that fails", () => {
 		expect(await app.isMember("b", "T1:C2", "U1")).toBe(true);
 	});
 
-	const slackThatHangs = (hangs: (path: string) => boolean) => {
+	const slackThatHangs = (hangs: (path: string) => boolean, tokenMs = () => 0) => {
 		shortWaits({ 5_000: 50, 15_000: 500 });
 		const asked: string[] = [];
 		vi.stubGlobal("fetch", async (input: string, init: { headers: { authorization: string }; signal: AbortSignal }) => {
@@ -223,28 +223,91 @@ describe("a Slack lookup that fails", () => {
 			});
 		});
 		onTestFinished(() => void vi.unstubAllGlobals());
-		const token = async (account: string) => `xoxb-${account}`;
-		return { asked, app: slack({ sessionSecret: "s", appOrigin: "https://bots.example", token }) };
+		const app = slack({
+			sessionSecret: "s",
+			appOrigin: "https://bots.example",
+			token: async (account) => {
+				await new Promise((resolve) => setTimeout(resolve, tokenMs()));
+				return `xoxb-${account}`;
+			},
+		});
+		return { asked, app };
 	};
 
 	it("is not asked again for the same event when Slack did not answer in time, whichever account asks", async () => {
 		let dead = true;
 		const { app, asked } = slackThatHangs(() => dead);
-		const event = new Set<string>();
+		const event = new Map();
 		for (const account of ["a", "b", "c"]) {
 			expect(await app.isPublic(account, "T1:C1", event)).toBe(false);
 			expect(await app.isMember(account, "T1:C1", "U1", event)).toBe(false);
 		}
 		expect(asked).toEqual(["a conversations.info?channel=C1", "a conversations.members?channel=C1&limit=1000"]);
 		dead = false;
-		const next = new Set<string>();
+		const next = new Map();
 		expect(await app.isPublic("b", "T1:C1", next)).toBe(true);
 		expect(await app.isMember("b", "T1:C1", "U1", next)).toBe(true);
 	});
 
+	it("costs each of several events of one channel at the same time one wait, not one for each account", async () => {
+		const { app, asked } = slackThatHangs(() => true);
+		const post = async (after: number) => {
+			const event = new Map();
+			for (let account = 0; account < 6; account++) {
+				await new Promise((resolve) => setTimeout(resolve, after));
+				expect(await app.isMember(String(account), "T1:G1", `U${account}`, event)).toBe(false);
+			}
+		};
+		await Promise.all([post(1), post(20), post(35)]);
+		expect(asked).toEqual(["0 conversations.members?channel=G1&limit=1000"]);
+	});
+
+	it("is asked by an event that has not asked yet, beside one that got no answer", async () => {
+		let dead = true;
+		const { app } = slackThatHangs(
+			() => dead,
+			() => 20,
+		);
+		const event = new Map();
+		expect(await app.isPublic("a", "T1:C1", event)).toBe(false);
+		dead = false;
+		expect(await Promise.all([app.isPublic("b", "T1:C1", event), app.isPublic("b", "T1:C1", new Map())])).toEqual([
+			false,
+			true,
+		]);
+	});
+
+	it("gives a channel's members once for an event, whoever each account looks for", async () => {
+		shortWaits({ 5_000: 200, 15_000: 150 });
+		let pages = 0;
+		let endless = false;
+		const app = answering(async (_path, _token, signal) => {
+			await slowly(signal, endless ? 40 : 1);
+			const last = ++pages === 3 && !endless;
+			return Response.json({
+				ok: true,
+				members: [`U${pages}`],
+				response_metadata: { next_cursor: last ? "" : `page${pages + 1}` },
+			});
+		});
+		const heard = async (chat: string, event = new Map()) => {
+			const members: boolean[] = [];
+			for (const user of ["U3", "U1", "U9", "U2"]) members.push(await app.isMember(`for-${user}`, chat, user, event));
+			return members;
+		};
+		expect(await heard("T1:C1")).toEqual([true, true, false, true]);
+		expect(pages).toBe(3);
+		endless = true;
+		pages = 10;
+		expect(await heard("T1:C2")).toEqual([false, false, false, false]);
+		const read = pages;
+		expect(await heard("T1:C2")).toEqual([false, false, false, false]);
+		expect(pages).toBe(read);
+	});
+
 	it("still says who can read a channel while it does not give a person's name in time", async () => {
 		const { app } = slackThatHangs((path) => path.startsWith("users.info"));
-		for (const event of [new Set<string>(), new Set<string>()]) {
+		for (const event of [new Map(), new Map()]) {
 			expect(await app.userName("a", "T1", "U7", event)).toBeUndefined();
 			expect(await app.isPublic("b", "T1:C1", event)).toBe(true);
 			expect(await app.isMember("b", "T1:C2", "U1", event)).toBe(true);
@@ -254,7 +317,7 @@ describe("a Slack lookup that fails", () => {
 
 	it("still says who is in a channel while one page of a large channel's members does not come in time", async () => {
 		const { app } = slackThatHangs((path) => path.includes("cursor"));
-		const event = new Set<string>();
+		const event = new Map();
 		expect(await app.isMember("a", "T1:C-ALL", "U9", event)).toBe(false);
 		expect(await app.isMember("b", "T1:C-ALL", "U1", event)).toBe(true);
 		expect(await app.isMember("b", "T1:C2", "U1", event)).toBe(true);
@@ -266,8 +329,10 @@ describe("a Slack lookup that fails", () => {
 		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
 		const early = Promise.withResolvers<Response>();
 		const said = (isPrivate: boolean) => Response.json({ ok: true, channel: { is_private: isPrivate } });
-		const app = answering(async (_path, token) => (token === "xoxb-early" ? early.promise : said(true)));
+		const ask = vi.fn(async (_path: string, token: string) => (token === "xoxb-early" ? early.promise : said(true)));
+		const app = answering(ask);
 		const late = app.isPublic("early", "T1:C1");
+		await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
 		clock.mockReturnValue(start + 2_000);
 		expect(await app.isPublic("b", "T1:C1")).toBe(false);
 		clock.mockReturnValue(start + 4_900);
@@ -277,8 +342,10 @@ describe("a Slack lookup that fails", () => {
 
 		const slow = Promise.withResolvers<Response>();
 		const answers = [slow.promise, said(true)];
-		const other = answering(async () => answers.shift()!);
+		const next = vi.fn(async () => answers.shift()!);
+		const other = answering(next);
 		const first = other.isPublic("a", "T1:C1");
+		await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(1));
 		clock.mockReturnValue(start + 9_800);
 		slow.resolve(said(false));
 		expect(await first).toBe(true);
