@@ -1,4 +1,4 @@
-import { redactSecrets } from "../memory/redact.ts";
+import { redactedStart, redactSecrets } from "../memory/redact.ts";
 
 export interface ObservationSource {
 	id: string;
@@ -143,7 +143,7 @@ function identifier(value: string): string {
 }
 
 function clean(value: unknown, depth = 0): unknown {
-	if (typeof value === "string") return redactSecrets(value.slice(0, 64_000));
+	if (typeof value === "string") return redactedStart(value, 64_000);
 	if (value === null || typeof value !== "object" || depth > 12) return typeof value === "object" ? null : value;
 	if (Array.isArray(value)) return value.map((item) => clean(item, depth + 1));
 	return Object.fromEntries(

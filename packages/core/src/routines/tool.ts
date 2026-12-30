@@ -441,6 +441,7 @@ Report only the new ones unless the prompt asks for all; mark what you report or
 				const reached = (args.reached?.trim() || routine.until).slice(0, 240);
 				await change(`Finished the routine "${routine.name}": ${reached}`, async (store, sql) => {
 					const ended = await store.end(routine.id, `Reached: ${reached}`);
+					await store.dropRetries(routine.id);
 					return { value: undefined, appEvents: ended ? await indexRoutine(sql, ended, accountId) : false };
 				});
 				return say(`Finished "${routine.name}". It will not run again.`);

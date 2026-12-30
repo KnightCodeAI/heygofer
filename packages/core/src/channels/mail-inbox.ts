@@ -21,9 +21,17 @@ export interface MailFile {
 	notKept?: string;
 }
 
-export async function mailKept(sql: Sql, botId: string, messageId: string): Promise<boolean> {
-	const { rows } = await sql.query("SELECT 1 FROM bot_mail WHERE bot_id = $1 AND message_id = $2", [botId, messageId]);
-	return rows.length > 0;
+export interface KeptMail extends StoredMail {
+	started: boolean;
+	references: string[];
+}
+
+export async function mailKept(sql: Sql, botId: string, messageId: string): Promise<KeptMail | undefined> {
+	const { rows } = await sql.query<Row & { started: boolean; refs: string }>(
+		"SELECT id, sender, subject, text, received_at, files, started, refs FROM bot_mail WHERE bot_id = $1 AND message_id = $2",
+		[botId, messageId],
+	);
+	return rows[0] && { ...asMail(rows[0]), started: rows[0].started, references: refsOf(rows[0]) };
 }
 
 export const INBOX_DAILY_LIMIT = 500;
@@ -49,6 +57,19 @@ export async function keepMail(
 			botId,
 			mail.messageId,
 		]);
+		if (rows[0] && mail.started)
+			await sql.query(
+				"UPDATE bot_mail SET sender = $2, subject = $3, text = $4, refs = $5, files = $6::jsonb, received_at = $7, started = true WHERE id = $1 AND NOT started",
+				[
+					rows[0].id,
+					mail.from,
+					mail.subject,
+					mail.text,
+					(mail.references ?? []).join(" "),
+					JSON.stringify(mail.files ?? []),
+					now,
+				],
+			);
 		if (rows[0]) return rows[0].id;
 	}
 	if (!mail.started) {
@@ -104,10 +125,11 @@ export async function mailThread(
 		from: row.sender,
 		subject: row.subject,
 		...(row.message_id ? { messageId: row.message_id } : {}),
-		references: row.refs.split(" ").filter(Boolean),
+		references: refsOf(row),
 	};
 }
 
+const refsOf = ({ refs }: { refs: string }) => refs.split(" ").filter(Boolean);
 type Row = { id: string; sender: string; subject: string; text: string; received_at: string; files: MailFile[] };
 const asMail = (row: Row): StoredMail => ({
 	id: row.id,
