@@ -455,7 +455,7 @@ jobs:
 
       - name: Check the chat above a phone's keyboard
         working-directory: apps/web
-        run: bunx playwright test e2e/mobile.e2e.ts --project ui --grep "keyboard|popover"
+        run: bunx playwright test e2e/mobile.e2e.ts --project ui --grep "keyboard|popover|message box"
 
       - name: Upload the evidence
         if: always()

@@ -405,7 +405,7 @@ export function Thread({
 							scrollerRef={transcript}
 							onAtBottom={setAtBottom}
 							intro={intro}
-							composerBody={composerBody}
+							composerBody={calling && callBot ? 0 : composerBody}
 						/>
 					</AnswerSend.Provider>
 				)}

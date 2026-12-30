@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import type { Bot, ConversationView } from "@heygofer/protocol";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
 import { BotIntro } from "./BotIntro.tsx";
 import { layoutEntries } from "./layout.ts";
@@ -29,13 +29,23 @@ export interface ScrollSeen {
 	height: number;
 }
 
-export function stayPinned(seen: ScrollSeen, scrollTop: number, clientHeight: number): boolean {
+export function stayPinned(seen: ScrollSeen, scrollTop: number, clientHeight: number, scrollHeight: number): boolean {
 	if (scrollTop === seen.top) return seen.pinned;
-	if (scrollTop < seen.top) return false;
+	if (scrollTop < seen.top) return seen.pinned && scrollHeight - scrollTop - clientHeight <= 1;
 	return seen.height - scrollTop - clientHeight < 40;
 }
 
 const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+
+const FIELDS = "input, textarea";
+
+function toEnd(el: HTMLElement, keepInView: string): ScrollSeen & { field: boolean } {
+	el.scrollTop = el.scrollHeight;
+	const active = document.activeElement;
+	const field = active !== null && el.contains(active) && active.matches(keepInView);
+	if (field) active.scrollIntoView({ block: "nearest" });
+	return { field, pinned: !field || atBottom(el), top: el.scrollTop, height: el.scrollHeight };
+}
 
 export function Transcript({
 	view,
@@ -53,6 +63,9 @@ export function Transcript({
 	const ownScroller = useRef<HTMLDivElement>(null);
 	const scroller = scrollerRef ?? ownScroller;
 	const seen = useRef<ScrollSeen>({ pinned: true, top: 0, height: 0 });
+	const [box, setBox] = useState({ height: composerBody ?? 0, shrinks: false });
+	if (box.height !== (composerBody ?? 0))
+		setBox({ height: composerBody ?? 0, shrinks: (composerBody ?? 0) < box.height });
 	const focused = useRef<string | null | undefined>(undefined);
 	const rows = useMemo(() => layoutEntries(view?.entries ?? []), [view?.entries]);
 	const texts = useMemo(
@@ -72,6 +85,11 @@ export function Transcript({
 		}
 		return older;
 	}, [view?.entries]);
+	const follow = (el: HTMLElement, keepInView: string) => {
+		const { field, ...now } = toEnd(el, keepInView);
+		seen.current = now;
+		if (field) onAtBottom?.(now.pinned);
+	};
 	useLayoutMeasure(
 		scroller,
 		(el) => {
@@ -85,18 +103,14 @@ export function Transcript({
 					return;
 				}
 			}
-			const pinned = stayPinned(seen.current, el.scrollTop, el.clientHeight);
-			if (pinned) el.scrollTop = el.scrollHeight;
-			seen.current = { pinned, top: el.scrollTop, height: el.scrollHeight };
+			if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight)) follow(el, FIELDS);
+			else seen.current = { pinned: false, top: el.scrollTop, height: el.scrollHeight };
 		},
 		[view, composerBody],
 	);
 	useResizeObserver(scroller, ({ target: el }) => {
-		if (!stayPinned(seen.current, el.scrollTop, el.clientHeight)) return;
-		el.scrollTop = el.scrollHeight;
-		const typing = el.querySelector("input:focus, textarea:focus");
-		typing?.scrollIntoView({ block: "nearest" });
-		seen.current = { pinned: true, top: el.scrollTop, height: el.scrollHeight };
+		if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight))
+			follow(el as HTMLElement, `${FIELDS}, iframe`);
 	});
 	return (
 		<div
@@ -105,6 +119,7 @@ export function Transcript({
 			role="log"
 			aria-label="Conversation transcript"
 			data-ref="transcript"
+			data-box-shrinks={box.shrinks ? "" : undefined}
 			{...(composerBody ? { style: { "--kb-composer-body": `${composerBody}px` } as CSSProperties } : {})}
 			onScroll={(event) => {
 				const el = event.currentTarget;

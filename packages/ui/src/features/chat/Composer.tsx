@@ -59,6 +59,11 @@ const SUGGESTION_MS = 4000;
 
 type Trigger = { char: "@" | "/"; start: number; query: string };
 
+function placeholderLines(field: HTMLTextAreaElement | null): number {
+	if (!field || field.value) return 0;
+	return Math.max(0, field.offsetHeight - parseFloat(getComputedStyle(field).minHeight));
+}
+
 /** Holds the box's frame at its content's height, which it eases to (a transition cannot run between auto heights). */
 function fitHeight(frame: HTMLElement | null, height: number): void {
 	if (frame) frame.style.height = `${height}px`;
@@ -122,12 +127,17 @@ export function Composer({
 
 	// The box eases to its content's height rather than jumping a line at a time: the frame holds a pixel height (a
 	// transition cannot run between two automatic heights) that follows the content as it is measured.
-	useResizeObserver(body, (entry) => {
-		const { height } = entry.target.getBoundingClientRect();
-		const box = field.current?.parentElement?.offsetHeight ?? height;
+	const measureRows = (element: Element) => {
+		const { height } = element.getBoundingClientRect();
+		const box = field.current?.parentElement?.getBoundingClientRect().height ?? height;
 		form.current?.style.setProperty("--kb-composer-rows", `${Math.max(0, height - box)}px`);
+	};
+	useLayoutMeasure(body, measureRows, [replyTo, quote, files, bigPaste]);
+	useResizeObserver(body, ({ target }) => {
+		measureRows(target);
+		const { height } = target.getBoundingClientRect();
 		fitHeight(frame.current, height);
-		onHeight?.(height);
+		onHeight?.(height - placeholderLines(field.current));
 	});
 
 	useResizeObserver(trailing, (entry) =>
