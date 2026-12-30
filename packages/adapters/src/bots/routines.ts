@@ -713,10 +713,11 @@ export async function routinesCalledOff(
 ): Promise<void> {
 	const only = input.kind === "stop" ? input.run : undefined;
 	const inChat = only ?? (await pendingRoutine(sql, botId))?.requestId;
-	const beside = input.kind === "stop" && only === undefined ? (await runningBeside(sql, botId))?.requestId : undefined;
+	const beside = input.kind === "stop" && only === undefined ? await runningBeside(sql, botId) : undefined;
+	const started = beside?.submissionId === undefined ? undefined : beside.requestId;
 	const why = input.kind === "stop" ? input.why : "Stopped because the chat was cleared.";
 	const store = new RoutineStore(sql, accountId, botId);
-	for (const run of [inChat, beside]) if (run) await store.noteStop(run, why);
+	for (const run of [inChat, started]) if (run) await store.noteStop(run, why);
 }
 
 const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);

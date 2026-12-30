@@ -261,7 +261,7 @@ export function clientRuns(botId: string, runs: RoutineRun[], open: ReadonlyMap<
 					: (run.endedAt === undefined && run.requestId !== undefined && open.get(run.requestId)) ||
 						"succeeded") as RunStatus,
 			startedAt: run.firedAt,
-			...(run.failReason ? { summary: run.failReason } : {}),
+			...(run.endedAt !== undefined && run.failReason ? { summary: run.failReason } : {}),
 			...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
 			...(run.lateMs > LATE_MS ? { late: true } : {}),
 		}));

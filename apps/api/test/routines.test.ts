@@ -418,36 +418,55 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(calls, { timeout: 15_000 }).toBeGreaterThan(before);
 		};
 		const latest = async () => (await runsOf(client, routine.id)).sort((a, b) => b.startedAt - a.startedAt)[0];
-		const summary = async () => ((await latest())?.status === "running" ? undefined : (await latest())?.summary);
+		const stopped = async () => {
+			await expect.poll(async () => (await latest())?.status, { timeout: 15_000 }).toBe("stopped");
+			return (await latest())?.summary;
+		};
 		const stop = (why?: string) => wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "stop", requestId: crypto.randomUUID(), ...(why ? { why } : {}) });
 
 		await started();
 		await client.post(`/api/bots/${bot.id}/pause`, {});
-		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the bot was paused.");
+		expect(await stopped()).toBe("Stopped because the bot was paused.");
 		await client.post(`/api/bots/${bot.id}/resume`, {});
 
 		await started();
 		await wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "clear", requestId: crypto.randomUUID() });
-		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the chat was cleared.");
+		expect(await stopped()).toBe("Stopped because the chat was cleared.");
 
 		await started();
 		const requestId = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id])).rows[0]!.request_id;
 		const noted = (why?: string) => scopedDatabase(pool).account(accountId, (sql) => new RoutineStore(sql, accountId, bot.id).noteStop(requestId, why));
 		await noted();
 		await stop("Stopped from Telegram.");
-		await expect.poll(async () => (await latest())?.status, { timeout: 15_000 }).toBe("stopped");
-		expect((await latest())?.summary).toBeUndefined();
+		expect(await stopped()).toBeUndefined();
 
 		await started();
 		await scopedDatabase(pool).account(accountId, async (sql) => {
 			const { rows } = await sql.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id]);
 			const store = new RoutineStore(sql, accountId, bot.id);
 			await store.noteStop(rows[0]!.request_id, "Stopped by hand.");
-			await store.markEnded(rows[0]!.request_id, false);
+		});
+		expect((await latest())?.summary).toBeUndefined();
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			const { rows } = await sql.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id]);
+			await new RoutineStore(sql, accountId, bot.id).markEnded(rows[0]!.request_id, false);
 		});
 		expect((await latest())?.summary).toBeUndefined();
 		await stop();
 	}, 90_000);
+
+	it("gives a stop's reason to no run that has its place beside the chat but has not started", async () => {
+		const { client, bot, accountId } = await owner("Claims");
+		const routine = await create(client, bot.id, { name: "Fares", prompt: "Look up the fares.", triggers: [], grant: noGrant });
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			await new RoutineStore(sql, accountId, bot.id).recordRun(routine, { firedAt: Date.now(), title: "Fares", startedBy: "routine", lateMs: 0 }, "fares-1", false);
+			await setMeta(sql, accountId, bot.id, "alongside_routine", JSON.stringify({ requestId: "fares-1", routineId: routine.id, name: "Fares" }));
+		});
+		const requestId = crypto.randomUUID();
+		await wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "stop", requestId, why: "Stopped because the bot was paused." });
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE id = $1", [requestId])).rowCount, { timeout: 15_000 }).toBe(0);
+		expect((await harness.database.query("SELECT fail_reason FROM routine_runs WHERE request_id = 'fares-1'")).rows).toEqual([{ fail_reason: null }]);
+	}, 60_000);
 
 	it("stops only the run it is asked for: one that waits never starts, one beside the chat ends, and the owner's work goes on", async () => {
 		let now = Date.now();
