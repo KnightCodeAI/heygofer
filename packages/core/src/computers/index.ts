@@ -71,10 +71,14 @@ export {
 	lastBotOf,
 	MAX_AWAKE_MS,
 	nextDue,
+	NOT_SAVED,
+	noteFilled,
 	noteUnsaved,
 	SAVE_AGAIN_MS,
+	SAVE_UNREADABLE,
 	saveAgainAt,
 	UNSAVED_MS,
+	WORK_LOST,
 	renewHold,
 	setComputerMeta,
 	type SleepReason,
@@ -109,5 +113,5 @@ export {
 } from "./screens.ts";
 export { isScreenModule } from "./screen-assets.ts";
 export { keyChanges, screenFailure, screenPage } from "./screen-page.ts";
-export { openWorkspace, saveWorkspace, type WorkspaceStore } from "./workspace.ts";
+export { openWorkspace, restoreWorkspace, saveWorkspace, UnreadableSave, type WorkspaceStore } from "./workspace.ts";
 export { compactionKey, forgetPageOf, rememberingComputer } from "./page-memory.ts";

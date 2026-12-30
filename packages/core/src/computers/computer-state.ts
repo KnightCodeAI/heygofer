@@ -108,6 +108,22 @@ export async function dropHold(
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
 }
 
+export const SAVE_UNREADABLE =
+	"The computer's last save can't be read, so it can't start. The owner can choose Reset computer in the Computer tab: it goes back to an older save that can be read, or starts empty when there is none.";
+
+export const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes. If no save works within ${UNSAVED_MS / 3_600_000} hours of its last use, it goes to sleep and the work since its last save is lost.`;
+
+export const WORK_LOST = "The computer went to sleep without a save. The work since its last save is lost.";
+
+export async function noteFilled(sql: Sql, accountId: string, computer: string, attempt: string): Promise<void> {
+	await sql.query("DELETE FROM computer_meta WHERE computer = $1 AND key = 'unfilled' AND value = $2", [
+		computer,
+		attempt,
+	]);
+	await setComputerMeta(sql, accountId, computer, "save_unreadable", undefined);
+	await setComputerMeta(sql, accountId, computer, "save_again_at", undefined);
+}
+
 export const saveAgainAt = async (sql: Sql, computer: string): Promise<number> =>
 	Number((await computerMeta(sql, computer, "save_again_at")) ?? 0);
 
