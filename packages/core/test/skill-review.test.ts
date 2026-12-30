@@ -28,6 +28,16 @@ it("logs each tool call as a short line, its secrets removed", () => {
 	expect(lines[0]).toBe('- browser_navigate {"url":"https://trainline.com"}');
 	expect(lines[1]).toBe("- set_status");
 	expect(lines[2]).not.toContain("sk-live-abcdefghijklmnopqrstuvwxyz123456");
+	const body = "Paid with:\n4242 4242 4242 4242\nghp_abcdefghijklmnopqrstuvwxyz";
+	expect(stepLines([{ content: [{ type: "toolCall", name: "send", arguments: { to: [{ body }] } }] }])).toEqual([
+		'- send {"to":[{"body":"Paid with:\\n[redacted]\\n[redacted]"}]}',
+	]);
+	const content = `sk-ant-${"a".repeat(400)} ${"more ".repeat(10_000)}`;
+	const [line] = stepLines([
+		{ content: [{ type: "toolCall", name: "write_file", arguments: { path: "a.md", content } }] },
+	]);
+	expect(line).toContain('- write_file {"path":"a.md","content":"[redacted] more more');
+	expect(line).toHaveLength("- write_file ".length + 200);
 });
 
 it("gives the reviewer the chat, the steps and the skills as data, the bot's own in full", () => {

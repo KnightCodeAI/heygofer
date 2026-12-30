@@ -8,4 +8,13 @@ export {
 	type RunningBot,
 } from "./runner.ts";
 export { registerSignInFlows } from "./sign-in-flows.ts";
-export { type BotInput, inputHooks, type InputHooks, queueInput, takeInputs, wakeBot, wakeRun } from "./wake.ts";
+export {
+	type BotInput,
+	inputHooks,
+	type InputHooks,
+	noteInput,
+	queueInput,
+	takeInputs,
+	wakeBot,
+	wakeRun,
+} from "./wake.ts";

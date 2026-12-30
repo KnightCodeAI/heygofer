@@ -29,7 +29,9 @@ import {
 	inputHooks,
 	openChannels,
 	learnStyleFromGmail,
+	noteInput,
 	toolsChanged,
+	wakeBot,
 	wakeRun,
 	webSignIns,
 	voice,
@@ -39,7 +41,7 @@ import {
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
 import { answerClientApproval, botApprovals } from "@heygofer/core/approvals";
-import { COMPUTER_DENIED_NOTE, hostNote, viewOfFrames } from "@heygofer/core/threads";
+import { COMPUTER_DENIED_NOTE, viewOfFrames } from "@heygofer/core/threads";
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
@@ -84,7 +86,8 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const pool = composition.database.pool;
 	const database = scopedDatabase(pool);
 	const tellBot = (accountId: string, botId: string, note: string, requestId: string) =>
-		wakeRun(pool, runner, accountId, botId, { requestId, content: hostNote(note), whenBusy: "followUp", afterCard: true });
+		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId));
+	const wake = (accountId: string, botId: string) => wakeBot(pool, runner, accountId, botId);
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
 	const judge: RouteJudge = (accountId, model, system, user, botId) =>
 		modelHelper(countedModels({ database, models: composition.models, kek: composition.kek }, accountId, botId, { helper: true, routineId: null }), model)(system, user);
@@ -152,6 +155,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		kek: composition.kek,
 		jobs: composition.jobs,
 		tellBot,
+		wakeBot: wake,
 		connectors,
 		channels: botChannels,
 		harnessOf: (botId) => runner.held(botId)?.harness,
@@ -190,6 +194,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		fanout: composition.fanout,
 		jobs: composition.jobs,
 		tellBot,
+		wakeBot: wake,
 		connectors: connectorConfig,
 		channels: botChannels,
 		runner: () => runner,
