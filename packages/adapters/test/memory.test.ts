@@ -572,9 +572,12 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "Remind me three times a day.", at: 2_000 },
 			{ role: "user", text: "Купити м\u02bcясо на ринку", at: 3_000 },
 			{ role: "user", text: "Зустріч о п\u02bcятій", at: 4_000 },
+			{ role: "user", text: "John called about the lease.", at: 5_000 },
+			{ role: "user", text: "Johnson and Johnston wait for the van.", at: 6_000 },
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
+			["John", "John called about the lease."],
 			["м\u02bcясо", "Купити м\u02bcясо на ринку"],
 		])
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([

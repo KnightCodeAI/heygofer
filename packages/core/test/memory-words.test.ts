@@ -73,15 +73,17 @@ it("matches the plural of a word and not another word that starts alike", () => 
 	expect(found("parties")).toEqual([]);
 	expect(found("addresses")).toEqual(["address"]);
 	expect(found("news")).toEqual(["news"]);
-	expect(searchTerms("invoice invoices").length).toBe(1);
-	expect(tsqueryOf(searchTerms("city")[0]!)).toBe("city | cities:*");
+	for (const query of ["invoice invoices", "case cases", "houses house"]) expect(searchTerms(query).length).toBe(1);
+	expect(tsqueryOf(searchTerms("city")[0]!)).toBe("city | cities");
 });
 
 it("looks in messages for a word and its plural, not for another word that starts alike", () => {
 	const looked = (query: string) => tsqueryOf(searchTerms(query)[0]!);
 	expect(looked("Tim")).toBe("tim | tims");
-	expect(looked("plan")).toBe("plan | plans:*");
-	expect(looked("box")).toBe("box | boxes:*");
+	expect(looked("plan")).toBe("plan | plans");
+	expect(looked("box")).toBe("box | boxes");
+	expect(looked("John")).toBe("john | johns");
+	expect(looked("invoices")).toBe("invoices:* | invoice:*");
 	expect(looked("uses")).toBe("uses | use");
 	expect(searchTerms("us uses").map((term) => term.word)).toEqual(["us", "uses"]);
 });
@@ -98,6 +100,23 @@ it("puts the parts of an address after the other words", () => {
 		"flight",
 	]);
 	expect(words).toContain("acme");
+	expect(wholeFirst(askedTerms("planner@acme.example wants a plan")).map((term) => term.word)).toEqual([
+		"planner@acme.example",
+		"wants",
+		"plan",
+		"planner",
+		"acme",
+		"example",
+	]);
+});
+
+it("finds an address, a date or an id written against text without spaces or before a Korean ending", () => {
+	const first = (query: string) => searchTerms(query)[0]!.word;
+	expect(first("发票寄到billing@acme.example吗")).toBe("billing@acme.example");
+	expect(first("2026-03-14の便は何時？")).toBe("2026-03-14");
+	expect(first("LH-441の出発時刻")).toBe("lh-441");
+	expect(first("2026-03-14에 출발하는 비행기")).toBe("2026-03-14");
+	expect(first("https://acme.example/a_b-c")).toBe("acme.example/a_b-c");
 });
 
 it("keeps a word with an apostrophe letter or a combining mark whole", () => {

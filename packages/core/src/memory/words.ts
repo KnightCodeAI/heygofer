@@ -2,7 +2,9 @@ const usedIn = (...scripts: string[]) => `[${scripts.map((script) => `\\p{Script
 const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
 const RUNS = new RegExp(`${UNSPACED}+|(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`, "gv");
 const WITHOUT_SPACES = new RegExp(`^${UNSPACED}`, "v");
-const JOINED = /(?<![\p{L}\p{N}])[\p{L}\p{N}]+(?:[@._:/-][\p{L}\p{N}]+)+/gu;
+const PART = `[[\\p{L}\\p{N}]--[${UNSPACED}${usedIn("Hangul")}]]`;
+const JOINED = new RegExp(`(?<!${PART})${PART}+(?:[@._:\\/\\-]${PART}+)+`, "gv");
+const JOINT = /[@._:/-]/;
 const PARTICLE = /^[\p{Script=Hiragana}]$/u;
 const LETTER = /[\p{L}\p{N}]/u;
 const PREFIX_FROM = 5;
@@ -31,14 +33,13 @@ function formsOf(word: string): string[] {
 	return word.length > 3 && /[^sui]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
 }
 
-const shortest = (forms: readonly string[]) => forms.reduce((a, b) => (b.length < a.length ? b : a));
-
 export function searchTerms(query: string): SearchTerm[] {
 	const text = normal(query.slice(0, SEARCH_TEXT_MAX));
-	const terms = new Map<string, SearchTerm>();
+	const terms: SearchTerm[] = [];
+	const taken = new Set<string>();
 	const add = (word: string, within: boolean, forms: string[]) => {
-		const key = shortest(forms);
-		if (!terms.has(key)) terms.set(key, { word, within, forms });
+		if (!forms.some((form) => taken.has(form))) terms.push({ word, within, forms });
+		for (const form of forms) taken.add(form);
 	};
 	for (const [joined] of text.matchAll(JOINED)) add(joined, true, [joined]);
 	for (const [run] of text.matchAll(RUNS)) {
@@ -49,7 +50,7 @@ export function searchTerms(query: string): SearchTerm[] {
 		for (const { segment, isWordLike } of segmenter.segment(run))
 			if (isWordLike && !PARTICLE.test(segment)) add(segment, true, [segment]);
 	}
-	return [...terms.values()];
+	return terms;
 }
 
 export const telling = (terms: readonly SearchTerm[]) => terms.filter((term) => !STOP_WORDS.has(term.word));
@@ -61,8 +62,8 @@ export function askedTerms(query: string): SearchTerm[] {
 }
 
 export function wholeFirst(terms: readonly SearchTerm[]): SearchTerm[] {
-	const joined = terms.filter((term) => term.within);
-	const isPart = (term: SearchTerm) => joined.some((one) => one !== term && one.word.includes(term.word));
+	const parts = new Set(terms.filter(({ word }) => JOINT.test(word)).flatMap(({ word }) => word.split(JOINT)));
+	const isPart = (term: SearchTerm) => parts.has(term.word);
 	return [...terms.filter((term) => !isPart(term)), ...terms.filter(isPart)];
 }
 
@@ -103,12 +104,12 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 }
 
 export function tsqueryOf({ forms }: SearchTerm): string {
-	const base = shortest(forms);
+	const base = forms.reduce((a, b) => (b.length < a.length ? b : a));
 	const plural = /[^aeiou]y$/.test(base)
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
-	const all = [...forms, plural].map((form) => (form.length >= PREFIX_FROM ? `${form}:*` : form));
-	return [...new Set(all)].join(" | ");
+	const own = forms.map((form) => (form.length >= PREFIX_FROM ? `${form}:*` : form));
+	return (forms.includes(plural) ? own : [...own, plural]).join(" | ");
 }
 
 export function mainPoint(message: string): string | undefined {

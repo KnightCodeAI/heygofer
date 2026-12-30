@@ -20,7 +20,8 @@ matched any word of two letters or more, whole words only.
 - Words such as "the" and "what" are dropped, unless the query has no others.
 - A word counts more the fewer notes or messages have it, and a result's score is the sum over its words. Equal ones
   come newest first.
-- A word matches its singular and plural, and from five letters on also as a beginning.
+- A word matches its singular and plural, and from five letters on also as a beginning. The plural that is added to a
+  search of the messages is matched whole: "John" must not find "Johnson" through "johns".
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. The query is only put into the usual composed form (NFC): the stored messages
   are not normalized, and a stronger form would split a Thai word they hold whole.
@@ -41,7 +42,8 @@ Results no longer come newest first, so the tool says that a later message can c
 
 The account rules of the database keep Postgres from using the text index, so every search reads all of the bot's
 messages, as before. On 50,000 messages a search takes 0.1 to 0.7 seconds, and up to 1.6 when many are long.
-Ranking 2,000 notes takes under 0.1 seconds, and up to 0.2 for a long Chinese message.
+Ranking 2,000 notes takes under 0.1 seconds. With Chinese notes and a long Chinese message it grows with the length of
+the notes: up to 0.3 seconds for notes of 80 characters, and one to two seconds for notes of 1,000.
 
 Stop words are English only. In another language common words stay, and weigh little because they are everywhere.
 
