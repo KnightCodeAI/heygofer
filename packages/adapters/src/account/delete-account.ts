@@ -8,6 +8,7 @@ import {
 } from "@heygofer/core/account";
 import { isDeleted } from "@heygofer/core/auth";
 import type { ComputerProvider } from "@heygofer/core/computers";
+import type { AccountConnectors } from "@heygofer/core/connectors";
 import { deleteAccountObjects } from "@heygofer/core/files";
 import { inAccount, LeaseHeldError, topics, withLease } from "@heygofer/db";
 import { type Database, type IntegrationProvider, jobKeys, type ObjectStorage } from "@heygofer/ports";
@@ -27,6 +28,7 @@ export interface DeletionConfig {
 	runner(): BotRunner;
 	computer(computer: string): Pick<ComputerProvider, "destroy">;
 	stripe: StripeSettings;
+	connectors(accountId: string): AccountConnectors;
 	integration?: IntegrationProvider;
 	answerWithinMs?: number;
 }
@@ -91,6 +93,7 @@ async function tryDeletion(config: DeletionConfig, accountId: string): Promise<D
 	const steps = [
 		async () => void (revoked = { ...revoked, ...(await revokeBilling(database, config.stripe, accountId)) }),
 		() => stopAccountBots(config, accountId),
+		() => config.connectors(accountId).servers().signOutAll(),
 		async () => void (revoked.composio = await revokeIntegrations(database, config.integration, accountId)),
 		() => destroyComputers(config, accountId),
 	];

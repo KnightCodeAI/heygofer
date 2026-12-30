@@ -29,7 +29,13 @@ import {
 	getApproval,
 	pendingApprovalFor,
 } from "./approvals.ts";
-import { COMPUTER_CHECK_INSTRUCTIONS, computerActionShown, decideComputerAction } from "./computer-check.ts";
+import {
+	actsOnOwnersComputer,
+	COMPUTER_CHECK_INSTRUCTIONS,
+	computerActionShown,
+	decideComputerAction,
+	ONLY_TELLS_REFUSAL,
+} from "./computer-check.ts";
 import { decideWhy, modelReviewer, modelRulesCheck, reviewerCall, ruleMatches, sendConfirmed } from "./policy.ts";
 import { decideSite, modelSiteReview } from "./site-check.ts";
 import { siteRuleRefusal } from "./site-rules.ts";
@@ -440,6 +446,7 @@ export function computerChecker(
 ): (tool: string, args: Record<string, unknown>, page?: string) => Promise<string | undefined> {
 	const passed = new Set<string>();
 	return async (tool, args, page) => {
+		if (actsOnOwnersComputer(tool, args) && (await context.runGrant())?.tellOnly) return ONLY_TELLS_REFUSAL;
 		if (!computerActionShown(tool, args)) return undefined;
 		const outside = await context.outside();
 		if (!outside) return undefined;

@@ -1,8 +1,8 @@
 # 0139. MCP server credentials stay sealed, and OAuth renewals never lose a rotated token
 
 - Status: accepted
-- Code: `packages/core/src/connectors/mcp-servers.ts` (`RotationSafeProvider`, `finishSignIn`, the shared renewals),
-  `packages/core/src/connectors/mcp-revoke.ts` (`endSignIn`)
+- Code: `packages/core/src/connectors/mcp-servers.ts` (`RotationSafeProvider`, `finishSignIn`, `signOutAll`, the
+  shared renewals), `packages/core/src/connectors/mcp-revoke.ts` (`endSignIn`)
 
 ## Context
 
@@ -24,6 +24,10 @@ beside the rest of the disconnect, so a later step that fails does not leave the
 no address, does not answer in 8 seconds, or answers with anything but success may still list HeyGofer as allowed, so
 the reply carries `stillAllowed` and the screen says where to end it. An OAuth error counts whatever the status, except
 that the token is not valid any more. It is not retried: that would keep tokens the owner asked to be rid of.
+
+Deleting the account ends every stored sign-in the same way, all services at once. One that may still list HeyGofer as
+allowed is only logged: nobody is signed in any more who could be told, and a retry would need the tokens. Only a failed
+read or write stops the deletion, and its next pass takes the sign-ins that are left.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

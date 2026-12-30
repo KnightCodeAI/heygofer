@@ -15,7 +15,9 @@ preferences and your sign-ins.
   archive. Import data in the same place brings an export's bots and skills
   into this account; chats, files and pages stay in the export file.
 - Delete account deletes your bots, their computer and everything they made.
-  It cannot be undone.
+  It also signs out of your apps. A service that does not answer then may still
+  list HeyGofer as allowed; remove it in that service's settings. Deleting
+  cannot be undone.
 `,
 	api: `# API and agents
 
@@ -360,7 +362,10 @@ are combined into one catch-up run.
 A routine can stop on its own: give it a last day, or an outcome it runs until
 ("until the parcel is delivered"); the bot ends it once that happens and says so
 in the chat. Turn on "Only tell me what it finds" for a routine that should only
-report: every action it tries asks you first.
+report: whatever may need your approval, such as sending an email, then always
+asks you first, and it runs, clicks and types nothing on your own computer until
+you tell the bot to in the chat. On the bot's own computer it still works
+without asking.
 
 A run with nothing to tell you stays quiet. That does not hide a broken
 sign-in: when it could not read one of your apps and has nothing to report,
