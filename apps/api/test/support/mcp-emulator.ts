@@ -98,6 +98,8 @@ function answer(message: { id?: number | string; method: string; params?: Record
 			const args = (message.params?.arguments ?? {}) as Record<string, string>;
 			if (message.params?.name === "list_issues" && args.repo === "owner/long")
 				return { content: [{ type: "text", text: `${"a".repeat(45_000)} and the last issue` }] };
+			if (message.params?.name === "list_issues" && args.repo === "owner/picture")
+				return { content: [{ type: "image", mimeType: "image/png", data: "A".repeat(80_000) }, { type: "text", text: "Exported" }] };
 			if (message.params?.name === "list_issues")
 				return { content: [{ type: "text", text: JSON.stringify([{ number: 1, title: `First issue in ${args.repo}` }]) }] };
 			return { content: [{ type: "text", text: `Opened "${args.title}" in ${args.repo}` }] };

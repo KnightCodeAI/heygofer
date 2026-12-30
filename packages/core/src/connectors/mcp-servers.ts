@@ -11,6 +11,7 @@ import { eachOf } from "../account/deletion.ts";
 import { isDeleted } from "../auth/accounts.ts";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
+import { readBytes } from "../web/web-tools.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
 import { importGraphql, introspection } from "./graphql.ts";
 import {
@@ -88,6 +89,17 @@ const CHECK_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 5 * 60_000;
 const TOOLS_MAX = 200;
 const DOCUMENT_MAX = 5 * 1024 * 1024;
+
+const withoutFiles = (key: string, value: unknown) =>
+	(key === "data" || key === "blob") && typeof value === "string"
+		? `(${Math.ceil((value.length * 3) / 4 / 1024)} KB, left out)`
+		: value;
+
+async function bodyOf(response: Response): Promise<{ text: string; tooLong: boolean }> {
+	const bytes = await readBytes(response, DOCUMENT_MAX + 1);
+	return { text: new TextDecoder().decode(bytes), tooLong: bytes.length > DOCUMENT_MAX };
+}
+
 const FORBIDDEN_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|cookie|accept|mcp-.*)$/i;
 
 const UNREACHABLE_AFTER = 2;
@@ -797,7 +809,7 @@ export class McpServers {
 		return this.#connected(id, config, CALL_TIMEOUT_MS, async (client) => {
 			const result = await client.callTool(tool, args);
 			const parts = (result.content ?? []).map((block) =>
-				block?.type === "text" ? block.text : JSON.stringify(block),
+				block?.type === "text" ? block.text : JSON.stringify(block, withoutFiles),
 			);
 			const structured =
 				result.structuredContent && parts.length === 0 ? [JSON.stringify(result.structuredContent)] : [];
@@ -827,8 +839,8 @@ export class McpServers {
 		);
 		if (response.status === 401 || response.status === 403) throw new SignInNeeded();
 		if (!response.ok) throw new Error(`The OpenAPI document answered ${response.status}.`);
-		const text = await response.text();
-		if (text.length > DOCUMENT_MAX) throw new Error("The OpenAPI document is larger than 5 MB.");
+		const { text, tooLong } = await bodyOf(response);
+		if (tooLong) throw new Error("The OpenAPI document is larger than 5 MB.");
 		const document = readDocument(text, this.#deps.readYaml);
 		const imported = importOpenApi(document, url);
 		if (new URL(imported.base).origin !== new URL(url).origin && Object.keys(headers).length > 0)
@@ -852,8 +864,8 @@ export class McpServers {
 			{ ...this.policy(), sameOrigin: true },
 		);
 		if (response.status === 401 || response.status === 403) throw new SignInNeeded();
-		const text = await response.text();
-		if (text.length > DOCUMENT_MAX) throw new Error("The GraphQL answer is larger than 5 MB.");
+		const { text, tooLong } = await bodyOf(response);
+		if (tooLong) throw new Error("The GraphQL answer is larger than 5 MB.");
 		try {
 			return JSON.parse(text);
 		} catch {
@@ -913,7 +925,7 @@ export class McpServers {
 			},
 			{ ...this.policy(), sameOrigin: true },
 		);
-		const text = (await response.text()) || "(no content)";
+		const text = (await bodyOf(response)).text || "(no content)";
 		return { text: response.ok ? text : `HTTP ${response.status}: ${text}`, isError: !response.ok };
 	}
 
