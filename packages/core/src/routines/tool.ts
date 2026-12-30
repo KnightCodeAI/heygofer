@@ -17,7 +17,7 @@ import { parseCron } from "./schedule.ts";
 import { accountRoutines, type RoutineInput, RoutineStore } from "./store.ts";
 import { indexRoutine } from "./triggers.ts";
 import { type ItemDecision, itemProblem, ITEMS_PER_RUN, itemsSeen, seenText, stageItems } from "./items.ts";
-import { setRunVerdict } from "./verdict.ts";
+import { setRunVerdict, unreadApps } from "./verdict.ts";
 
 export interface RoutineToolContext {
 	database: Database;
@@ -265,9 +265,15 @@ Report only the new ones unless the prompt asks for all; mark what you report or
 					);
 				}
 				if (run.test) return say("This is the owner's Test run: they are watching it, so answer with your report.");
-				const kept = await database.account(accountId, (sql) =>
-					setRunVerdict(sql, accountId, botId, run.requestId, { quiet: true }),
-				);
+				const kept = await database.account(accountId, async (sql) => {
+					const unread = await unreadApps(sql, botId, run.requestId);
+					return unread ? { unread } : setRunVerdict(sql, accountId, botId, run.requestId, { quiet: true });
+				});
+				if ("unread" in kept)
+					return say(
+						`This run could not read ${kept.unread}, so it cannot say that nothing is new. Try that read again. If it still fails, end with a short report: what you checked, what you could not, and why.`,
+						true,
+					);
 				if ("failed" in kept) return say("This run already reported a failure, so its report shows: end with it.");
 				if (run.lane === "chat") context.quieted?.();
 				return say(`${QUIET_TAKEN} End now: reply with exactly PASS.`);
