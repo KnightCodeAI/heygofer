@@ -1,4 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -171,6 +173,34 @@ test("signs in with the first of two browser tabs, and signs out on the server f
 	await chooseFromMenu(app, "Sign out");
 	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
 	expect(heard).toEqual([exchange, signedOut, exchange, signedOut]);
+});
+
+test("signs out while another program holds the stored session, and stays signed out", async () => {
+	test.skip(process.platform !== "win32", "only Windows keeps a held file from being removed");
+	const { origin, heard } = await serve();
+	const app = await launch({ HEYGOFER_ORIGIN: origin });
+	const page = await app.firstWindow();
+	await signInThroughBrowser(app);
+	const session = join(profiles.at(-1)!, "bots-session");
+	const holder = spawn("powershell", [
+		"-NoProfile",
+		"-Command",
+		`$held = [IO.File]::Open('${session}', 'Open', 'Read', 'Read'); 'held'; [Console]::In.ReadLine()`,
+	]);
+	try {
+		await once(holder.stdout, "data");
+		await page.keyboard.press("Control+k");
+		await page.keyboard.type("Settings: General");
+		await page.keyboard.press("Enter");
+		await page.getByRole("button", { name: "Sign out", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+		await page.screenshot({ path: join(appDir, "test-results", "signed-out-while-held.png") });
+		expect(heard.at(-1)).toBe("/auth/sign-out Bearer desktop-session");
+		expect(existsSync(session)).toBe(true);
+	} finally {
+		holder.kill();
+		await once(holder, "exit");
+	}
 });
 
 test("a sign-in that fails while a newer press waits on its own tab does not say to start again", async () => {
