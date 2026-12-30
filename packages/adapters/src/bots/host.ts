@@ -333,14 +333,12 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const { botId, accountId } = bot;
 			const entry = hosted.get(botId);
 			if (entry && !wake.active) {
-				entry.stopTyping?.();
-				entry.stopTyping = undefined;
+				entry.typing?.stop();
+				entry.typing = undefined;
 			} else if (entry && config.channels)
-				entry.stopTyping ??= showTyping(async () => {
+				entry.typing ??= showTyping(async () => {
 					const turn = await turnInputs(bot.harness);
-					return turn.length === 0
-						? "starting"
-						: database.account(accountId, (sql) => answeringChats(sql, botId, turn));
+					return turn.length === 0 ? [] : database.account(accountId, (sql) => answeringChats(sql, botId, turn));
 				}, config.channels.senders);
 			const ran =
 				wake.active || !entry
@@ -498,8 +496,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			entry.stopUpdates?.();
 			entry.stopUpdates = undefined;
 			entry.runsEnded = (entry.runsEnded ?? 0) + 1;
-			entry.stopTyping?.();
-			entry.stopTyping = undefined;
+			entry.typing?.stop();
+			entry.typing = undefined;
 			entry.stopCards();
 			entry.stopTools();
 			await entry.stopWatch();

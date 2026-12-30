@@ -357,7 +357,6 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		for (const [chat, mode] of [["701", "direct"], ["-702", "listen"], ["-703", "mentions"]] as const) await setLink(accountId, bot.id, "telegram", chat, mode);
 		const typed = async (chat: string) => ((await (await fetch(`${telegram.url}/test/typing`)).json()) as { chat_id: string; at: number }[]).filter((one) => one.chat_id === chat).map((one) => one.at);
 		const answer = (chat: number, text: string) => expect.poll(async () => (await telegramSent(chat)).map((message) => message.text), { timeout: 30_000 }).toContain(text);
-		const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 		await answering("Typist", [{ text: "It is at nine.", delayMs: 9_000 }]);
 		await postTelegramUpdate(front, 701, "when is the standup?");
@@ -366,7 +365,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect(shown.length).toBeGreaterThanOrEqual(2);
 		expect(shown.length).toBeLessThanOrEqual(4);
 		for (const [index, at] of shown.slice(1).entries()) expect(at - shown[index]!).toBeGreaterThan(3_500);
-		await pause(5_000);
+		await new Promise((resolve) => setTimeout(resolve, 5_000));
 		expect(await typed("701")).toEqual(shown);
 
 		await answering("Typist", [{ text: "Lunch is at one.", delayMs: 3_000 }]);

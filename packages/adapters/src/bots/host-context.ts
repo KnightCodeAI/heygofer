@@ -8,6 +8,7 @@ import { notifyOwner } from "./inbox.ts";
 import type { BotMemoryConfig } from "./memory.ts";
 import { type BotMessagesConfig, chainHop } from "./messages.ts";
 import type { BotNudgesConfig } from "./nudges.ts";
+import type { TypingSign } from "../channels/typing.ts";
 import { watchQuickUpdates } from "./quick-updates.ts";
 import { type BotRoutinesConfig, chainedReport } from "./routines.ts";
 import { AccountState } from "@heygofer/core/account";
@@ -220,7 +221,7 @@ export interface Hosted {
 	sideRun?: string;
 	view?: () => ConversationView;
 	stopUpdates?: () => void;
-	stopTyping?: () => void;
+	typing?: TypingSign;
 	runsEnded?: number;
 	updatesFor?: string;
 	recentAcks: string[];
