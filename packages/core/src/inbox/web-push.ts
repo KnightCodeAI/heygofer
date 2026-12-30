@@ -20,6 +20,8 @@ export type PushResult =
 	| { outcome: "later" | "refused"; status: number; waitMs?: number; error?: unknown };
 
 const SEND_TIMEOUT_MS = 15_000;
+const NEWS_KEPT_S = 4 * 60 * 60;
+const WAITING_KEPT_S = 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 
@@ -106,6 +108,7 @@ export async function sendPush(
 	payload: PushPayload,
 	keys: { publicKey: string; privateKey: string; subject: string },
 	fetchPublic: PushFetch,
+	waiting = false,
 ): Promise<PushResult> {
 	const url = new URL(subscription.endpoint);
 	if (url.protocol !== "https:") return { outcome: "gone" };
@@ -118,7 +121,7 @@ export async function sendPush(
 			authorization,
 			"content-encoding": "aes128gcm",
 			"content-type": "application/octet-stream",
-			ttl: "14400",
+			ttl: String(waiting ? WAITING_KEPT_S : NEWS_KEPT_S),
 			urgency: "high",
 		},
 		body,

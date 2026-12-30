@@ -1,6 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { type DesktopLinkDeps, desktopLink, type OpenedBySignIn, type Screens } from "@heygofer/adapters";
+import { type ClientFrame, decodeFrame, encodeFrame } from "@heygofer/protocol";
 import { WebSocketServer, type WebSocket } from "ws";
 import { type BotSocketDependencies, botSocket, type ServerSocket } from "./bot-socket.ts";
 import { type UiSocketDependencies, uiSocket } from "./ui-socket.ts";
@@ -17,6 +18,15 @@ export interface SocketDependencies {
 	liveSessions(sessionIds: string[]): Promise<ReadonlySet<string>>;
 	sessionRecheckMs?: number;
 }
+
+const mustBeSaid = (text: string): boolean => {
+	try {
+		const { type } = decodeFrame(text) as ClientFrame;
+		return type === "stop" || type === "retry";
+	} catch {
+		return false;
+	}
+};
 
 type Served = { message(text: string): Promise<void>; sessionId(): string | undefined; closed(): void };
 
@@ -60,10 +70,12 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 			const served = start({ send: (text) => ws.send(text), close: (code, reason) => ws.close(code, reason) });
 			let queue = Promise.resolve();
 			let ended = false;
+			const waiting: string[] = [];
 			const opened: OpenedBySignIn = {
 				sessionId: () => served.sessionId(),
 				end: () => {
 					ended = true;
+					if (waiting.some(mustBeSaid)) ws.send(encodeFrame({ type: "error", code: "failed", message: "the request failed" }));
 					ws.close(4401, "session ended");
 					closed();
 				},
@@ -77,8 +89,12 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 			ws.on("message", (data, isBinary) => {
 				if (isBinary) return;
 				const text = data.toString();
+				waiting.push(text);
 				queue = queue
-					.then(async () => (ended ? undefined : await served.message(text)))
+					.then(async () => {
+						waiting.shift();
+						if (!ended) await served.message(text);
+					})
 					.catch((error: unknown) => console.error("socket frame failed", error));
 			});
 			ws.on("close", closed);

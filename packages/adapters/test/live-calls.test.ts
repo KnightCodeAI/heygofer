@@ -46,8 +46,10 @@ it("refuses a second call for the account while the first is still being set up"
 		fetchImpl: async () => session(),
 		openSocket: () => fakeSocket(),
 	});
-	const first = calls.start({ accountId: "acct", botId: "bot", sdp: "v=0 offer" });
-	await expect(calls.start({ accountId: "acct", botId: "bot", sdp: "v=0 offer" })).rejects.toBeInstanceOf(LiveCallBusy);
+	const first = calls.start({ accountId: "acct", sessionId: "s1", botId: "bot", sdp: "v=0 offer" });
+	await expect(
+		calls.start({ accountId: "acct", sessionId: "s1", botId: "bot", sdp: "v=0 offer" }),
+	).rejects.toBeInstanceOf(LiveCallBusy);
 	release();
 	const started = await first;
 	expect(calls.current("acct")?.callId).toBe(started.call.callId);
@@ -69,7 +71,7 @@ it("hands the bot only the words of the turn being delegated, not an earlier one
 		fetchImpl: async () => session(),
 		openSocket: () => socket,
 	});
-	await calls.start({ accountId: "acct", botId: "bot", sdp: "v=0 offer" });
+	await calls.start({ accountId: "acct", sessionId: "s1", botId: "bot", sdp: "v=0 offer" });
 	socket.say({ type: "session.started" });
 	socket.say({ type: "session.input_transcript.delta", delta: "how are you" });
 	socket.say({ type: "session.output_transcript.delta", delta: "Great, thanks!" });
@@ -94,13 +96,13 @@ async function recordedCall() {
 		fetchImpl: async () => session(),
 		openSocket: () => socket,
 	});
-	await calls.start({ accountId: "acct", botId: "bot", sdp: "v=0 offer" });
+	await calls.start({ accountId: "acct", sessionId: "s1", botId: "bot", sdp: "v=0 offer" });
 	let n = 0;
 	const replay = (events: Record<string, unknown>[]) => {
 		for (const event of events) socket.say({ event_id: `event_${++n}`, ...event });
 	};
 	replay([{ type: "session.started" }]);
-	return { asked, replay };
+	return { asked, calls, replay };
 }
 
 const words = (delta: string, start_ms: number, end_ms: number) => ({
@@ -219,4 +221,15 @@ it("does not split a turn at a backchannel the voice says while the owner is sti
 	]);
 	await vi.advanceTimersByTimeAsync(DELEGATION_FALLBACK_MS + 10);
 	expect(asked).toEqual(["Add milk to my list."]);
+});
+
+it("starts no work for what is said after the sign-in that opened the call ended", async () => {
+	const { asked, calls, replay } = await recordedCall();
+	replay([words("Add milk to my list.", 1000, 1900)]);
+	const [opened] = calls.opened();
+	expect(opened!.sessionId()).toBe("s1");
+	opened!.end();
+	replay([delegation("item_1", 2100), words(" And eggs.", 2300, 2800)]);
+	await vi.advanceTimersByTimeAsync(DELEGATION_FALLBACK_MS + 10);
+	expect(asked).toEqual([]);
 });

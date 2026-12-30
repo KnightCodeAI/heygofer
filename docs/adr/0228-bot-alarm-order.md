@@ -1,6 +1,6 @@
 # 0228. The bot alarm fires due routines before waking the bot and re-arms after the wake
 
-- Status: accepted
+- Status: superseded by 0249
 - Code: `apps/worker/src/jobs.ts` (`jobHandlers`, `bot-alarm`)
 
 ## Context

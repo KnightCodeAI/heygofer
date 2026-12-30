@@ -92,7 +92,7 @@ export async function openFanout(options: FanoutOptions): Promise<Fanout> {
 			listeners.set(topic, set);
 			return () => {
 				set.delete(listener);
-				if (set.size === 0) listeners.delete(topic);
+				if (set.size === 0 && listeners.get(topic) === set) listeners.delete(topic);
 			};
 		},
 		onReconnect(listener) {

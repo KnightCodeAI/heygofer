@@ -16,7 +16,7 @@ import {
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
 import { signOutDevices } from "@heygofer/core/auth";
 import { balance, grantCredits, unitCost } from "@heygofer/core/billing";
-import { setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
+import { parseComputerName, setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
 import { Teaching } from "@heygofer/core/skills";
 import { type Fanout, openFanout, scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -95,10 +95,13 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 	const until = (check: () => Promise<boolean> | boolean) => expect.poll(check, { timeout: 10_000 }).toBe(true);
 	const setMeta = (computer: string, key: string, value: string) => inAccount(computer, (sql) => setComputerMeta(sql, computer, computer, key, value));
 
+	const signIn = async (accountId: string) => (await harness.database.query<{ id: string }>("SELECT id FROM sessions WHERE account_id = $1", [accountId])).rows[0]!.id;
+	const issue = async (computer: string, botId: string, mode: "view" | "control") => screens.issue(computer, botId, mode, await signIn(parseComputerName(computer).accountId));
 	const openScreen = async (computer: string, botId: string, mode: "view" | "control") => {
-		const { url } = await screens.issue(computer, botId, mode);
+		const { url } = await issue(computer, botId, mode);
 		const opening = await screens.open(tokenOf(url));
 		if ("status" in opening) throw new Error(`the screen did not open (${opening.status})`);
+		expect(opening.sessionId).toBe(await signIn(parseComputerName(computer).accountId));
 		let closed = false;
 		const received: Uint8Array[] = [];
 		const session = opening.attach({ send: (data) => void received.push(data), close: () => void (closed = true) });
@@ -120,9 +123,10 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 	describe("screen URLs and the viewer", () => {
 		it("refuses a screen URL whose sign-in ended, also before it expires", async () => {
 			const { accountId: computer } = await account("Signedoutscreen", 0);
-			const { rows } = await harness.database.query<{ id: string }>("SELECT id FROM sessions WHERE account_id = $1", [computer]);
-			const token = tokenOf((await screens.issue(computer, "b1", "view", rows[0]!.id)).url);
-			expect((await screens.check(token))?.grant).toMatchObject({ botId: "b1", sessionId: rows[0]!.id });
+			const sessionId = await signIn(computer);
+			const token = tokenOf((await issue(computer, "b1", "view")).url);
+			expect((await screens.check(token))?.grant).toMatchObject({ botId: "b1", sessionId });
+			expect(await screens.check(tokenOf((await screens.issue(computer, "b1", "view", "")).url))).toBeUndefined();
 			await inAccount(computer, (sql) => signOutDevices(sql, undefined));
 			expect(await screens.check(token)).toBeUndefined();
 			expect(await screens.open(token)).toEqual({ status: 403, reason: "expired" });
@@ -130,7 +134,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("expires screen URLs, revokes them, and never lets a view send input", async () => {
 			const { accountId: computer } = await account("Screener", 0);
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			const token = tokenOf(view.url);
 			expect((await screens.check(token))?.grant).toMatchObject({ botId: "b1", mode: "view" });
 			const [payload, signature] = token.split(".");
@@ -142,7 +146,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			expect(await screens.check(token)).toBeUndefined();
 			expect(await screens.open(token)).toEqual({ status: 403, reason: "expired" });
 
-			const control = await screens.issue(computer, "b1", "control");
+			const control = await issue(computer, "b1", "control");
 			expect((await screens.check(tokenOf(control.url)))?.grant).toMatchObject({ mode: "control" });
 			await revokeScreens(config, computer, "b1");
 			expect(await screens.check(tokenOf(control.url))).toBeUndefined();
@@ -186,7 +190,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 		it("opening a screen serves a viewer and wakes the computer without leaking a hold", async () => {
 			const { accountId: computer } = await account("Pager", 100);
 			expect((await computerClientState(config, computer)).status).toBe("sleeping");
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			const response = await screens.page(tokenOf(view.url), new URL(view.url));
 			expect(response.status).toBe(200);
 			expect(response.headers.get("content-type")).toContain("text/html");
@@ -199,7 +203,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("reopening a screen restarts a lost machine instead of trusting stored running state", async () => {
 			const { accountId: computer } = await account("Reopener", 100);
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			expect((await screens.page(tokenOf(view.url), new URL(view.url))).status).toBe(200);
 			await fakeOf(computer).stop(computer);
 			expect((await screens.page(tokenOf(view.url), new URL(view.url))).status).toBe(200);
@@ -210,7 +214,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("a failed screen startup refunds its reservation and shows a retryable error", async () => {
 			const { accountId: computer } = await account("Failer", 100);
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			const provider = fakeOf(computer);
 			const provision = provider.provision;
 			provider.provision = async (id) => {
@@ -231,7 +235,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("an unfunded screen shows a spending-limit error instead of a blank frame", async () => {
 			const { accountId: computer } = await account("Unfunded", 0);
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			const response = await screens.page(tokenOf(view.url), new URL(view.url));
 			expect(response.status).toBe(409);
 			expect(response.headers.get("content-type")).toContain("text/html");
@@ -241,7 +245,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("revoked screen capabilities cannot load the viewer or its assets", async () => {
 			const { accountId: computer } = await account("Revoked", 100);
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			await revokeScreens(config, computer, "b1");
 			expect((await screens.page(tokenOf(view.url), new URL(view.url))).status).toBe(403);
 			expect((await screens.asset(tokenOf(view.url), "core/rfb.js")).status).toBe(403);
@@ -251,7 +255,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("screen assets cannot reach paths outside the noVNC modules", async () => {
 			const { accountId: computer } = await account("Assets", 0);
-			const view = await screens.issue(computer, "b1", "view");
+			const view = await issue(computer, "b1", "view");
 			for (const path of ["etc/passwd", "core/%2e%2e%2f%2e%2e%2fetc/passwd.js", "core/rfb.js?file=/etc/passwd"]) {
 				const response = await screens.asset(tokenOf(view.url), path);
 				expect([404, 409]).toContain(response.status);

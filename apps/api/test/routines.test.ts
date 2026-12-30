@@ -618,6 +618,46 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		}
 	}, 60_000);
 
+	it("gives an event to an account's next routine when what it asked for the first one failed", async () => {
+		const { client, bot, accountId } = await owner("Asks");
+		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('TASKS', $1, 'U1')", [accountId]);
+		for (const name of ["First", "Second"]) await create(client, bot.id, { name, prompt: "Watch.", triggers: [{ kind: "slack", match: "any" }], grant: noGrant });
+		const perAccount = vi.fn(async () => ({})).mockRejectedValueOnce(new Error("connection lost"));
+		const event = { kind: "slack" as const, routeKey: "TASKS", title: "Slack message", text: "hello", fields: { type: "message", channel: "C1", user: "U2", text: "hello" } };
+		expect(await dispatchEvent(routines, event, perAccount)).toMatchObject({ fired: 1 });
+		perAccount.mockClear();
+		expect(await dispatchEvent(routines, event, perAccount)).toMatchObject({ fired: 2 });
+		expect(perAccount).toHaveBeenCalledTimes(1);
+	}, 60_000);
+
+	it("tells what other bots posted in the run that starts, when Slack sends one post twice at once", async () => {
+		const { client, bot, accountId } = await owner("Holds");
+		await harness.database.query("INSERT INTO slack_teams (team_id, account_id, owner_user_id) VALUES ('THOLD', $1, 'U1')", [accountId]);
+		await create(client, bot.id, { name: "Watch", prompt: "Watch.", triggers: [{ kind: "slack", match: "any", bots: "include" }], grant: noGrant });
+		const post = (fields: Record<string, string>) => ({ kind: "slack" as const, routeKey: "THOLD", title: "Slack message", text: "", fields: { type: "message", channel: "C1", ...fields } });
+		const bots = ["Sentry", "CI"].map((name) => dispatchEvent(routines, post({ fromBot: "1", author: `the bot ${name}`, text: `${name} is red` })));
+		expect(await Promise.all(bots)).toMatchObject([{ fired: 1 }, { fired: 1 }]);
+		const { database } = routines;
+		const [crossed, letGo] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		let asked = 0;
+		const account: typeof database.account = async (id, work) => {
+			if (++asked === 2) {
+				crossed.resolve();
+				await letGo.promise;
+			}
+			return database.account(id, work);
+		};
+		const human = { user: "U2", text: "what is red?", delivery: "C1:1.1" };
+		const slow = dispatchEvent({ ...routines, database: { ...database, account } }, post(human));
+		await crossed.promise;
+		expect(await dispatchEvent(routines, post({ ...human, type: "mention" }))).toMatchObject({ fired: 1 });
+		letGo.resolve();
+		expect(await slow).toMatchObject({ fired: 0 });
+		const { rows } = await harness.database.query<{ content: string }>("SELECT input::json->>'content' AS content FROM bot_inputs WHERE bot_id = $1", [bot.id]);
+		const said = [...rows.map((row) => row.content), ...(await harness.database.query<{ frame: string }>("SELECT frame::text AS frame FROM bot_frames WHERE bot_id = $1", [bot.id])).rows.map((row) => row.frame)].join("\n");
+		for (const name of ["Sentry", "CI"]) expect(said).toContain(`the bot ${name}: ${name} is red`);
+	}, 60_000);
+
 	it("puts a notice from an event in the chat of a bot nobody has open, once", async () => {
 		const { client, bot, accountId } = await owner("Closed");
 		const routine = await create(client, bot.id, { name: "Orders", prompt: "Look.", triggers: [{ kind: "webhook" }], grant: noGrant });
@@ -684,7 +724,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const raw = [
 			"Subject: =?UTF-8?Q?R=C3=A9union_?= =?UTF-8?B?8J+OiQA=?=",
 			"Message-ID: <nul@example.com>",
-			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com",
+			"Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com; spf=none smtp.helo=out.example",
 			"From: Jo <jo@example.com>",
 			"Content-Type: text/html; charset=utf-8",
 			"Content-Transfer-Encoding: quoted-printable",
@@ -1015,6 +1055,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0, after: { name: "Digest", hops: 1, runId: "run_digest" } };
 		expect(await fireRoutine(routines, accountId, routine, after)).toEqual({ ran: true });
 		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toEqual({ ran: true });
+		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
+		await expect.poll(running, { timeout: 20_000 }).toBe(0);
 		await harness.database.query("UPDATE routine_runs SET request_id = $1 WHERE request_id = $2", [
 			`routine:${routine.id}:${Date.UTC(2026, 0, 5, 9, 0)}`,
 			`routine:${routine.id}:after-run_digest`,
@@ -1023,9 +1065,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(3);
 		const { runId: _, ...before } = after.after;
-		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
 		for (const failed of [after, after, { ...after, after: before }, { ...after, after: before }]) {
-			await expect.poll(running, { timeout: 20_000 }).toBeLessThan(2);
+			await expect.poll(running, { timeout: 20_000 }).toBe(0);
 			await scopedDatabase(pool).account(accountId, (sql) =>
 				sql.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 1, $4, $5) ON CONFLICT (routine_id) DO UPDATE SET due_at = excluded.due_at, run = excluded.run", [routine.id, accountId, bot.id, now, JSON.stringify(failed)]),
 			);
