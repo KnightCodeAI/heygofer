@@ -31,6 +31,10 @@ describe("whether a mail is really from its sender", () => {
 			`${FIELD} dkim=pass header.d=${domain}; dmarc=none header.from=acme.test; spf=pass smtp.mailfrom=b@desk.test`;
 		expect(genuine([signed("acme.test")], { envelope: "b@desk.test" })).toBe(true);
 		expect(genuine([signed("desk.test")], { envelope: "b@desk.test" })).toBe(false);
+		expect(genuine([signed("acme.test").replace("; dmarc", "; arc=none; dmarc")])).toBe(true);
+		const forwarded =
+			"spf=pass (mx.cloudflare.net: domain of john.doe=acme.test@fwd.test) smtp.mailfrom=john.doe=acme.test@fwd.test";
+		expect(genuine([`${FIELD} dmarc=pass header.from=acme.test; ${HELO}; ${forwarded}`])).toBe(true);
 		expect(genuine(["Authentication-Results: MX.Cloudflare.net 1; DMARC=pass header.from=acme.test; SPF=none"])).toBe(
 			true,
 		);
@@ -126,6 +130,11 @@ describe("whether a mail is really from its sender", () => {
 		"dkim=pass header.d=acme.test (x.attacker.test header.b=QHc4nkAf) header.s=k1; dmarc=none header.from=acme.test",
 		"dkim=pass header.d=acme.test header.i=x@attacker.test@acme.test header.s=k1; dmarc=none header.from=acme.test",
 		'dkim=pass header.d="x"acme.test; dmarc=none header.from=acme.test',
+		"dkim=pass header.d=attacker.test header.i=a;dkim=pass header.d=acme.test;dkim=neutral header.i=@attacker.test header.s=k1 header.b=QHc4nkAf; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=attacker.test header.i=a;dkim=pass header.d=acme.test header.s=k1;x=y z.w=@attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.i=@acme.test header.d=acme.test;arc=none z.w=@attacker.test header.d=attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.i=@acme.test header.d=acme.test;x=y z.w=@attacker.test header.d=attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=attacker.test header.s=k1 header.i=a;dkim=pass header.d=acme.test;arc=none z.w=@attacker.test; dmarc=none header.from=acme.test",
 	])("does not count %j", (result) => {
 		expect(genuine([`${FIELD} ${result}`])).toBe(false);
 		expect(genuine([`${FIELD} ${result}; ${HELO}`])).toBe(false);

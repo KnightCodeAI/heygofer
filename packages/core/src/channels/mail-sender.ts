@@ -27,7 +27,7 @@ const oddLineEnd = (raw: string): boolean => {
 const standsAlone = ({ 0: aside, index, input }: RegExpExecArray): boolean => {
 	const [before = "", after = ";"] = [input[index - 1], input[index + aside.length]];
 	const placed = aside.startsWith('"') ? before === "=" : /\s/.test(before);
-	return placed && /[\s;]/.test(after) && !/;|\s[a-z]+\.[a-z0-9_-]+=/i.test(aside);
+	return placed && /[\s;]/.test(after) && !/;|\s(?:header|policy|smtp)\.[a-z0-9_-]+=/i.test(aside);
 };
 
 function receiverChecks(field: string): Check[] {
@@ -73,9 +73,12 @@ export function provenSender(raw: string, envelope: string): string | undefined 
 	const checks = receiverChecks(headers.get("authentication-results") ?? "");
 	const spfAt = checks.findIndex((check) => check.method === "spf");
 	const beforeSpf = checks.slice(0, Math.max(spfAt, 0));
-	const signed = beforeSpf.some(
-		({ method, result, of }) => method === "dkim" && result === "pass" && signedBy(domain, of),
-	);
+	const [signature, second] = beforeSpf.filter((check) => check.method === "dkim");
+	const signed =
+		!second &&
+		signature?.result === "pass" &&
+		signedBy(domain, signature.of) &&
+		beforeSpf.every(({ method, of }) => ["dkim", "dmarc"].includes(method) || (method === "arc" && of.size === 0));
 	const dmarc = checks.filter((check) => check.method === "dmarc");
 	const byDomain =
 		dmarc.length === 1 &&
