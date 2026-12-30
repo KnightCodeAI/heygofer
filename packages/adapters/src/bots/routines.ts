@@ -28,6 +28,7 @@ import {
 	routineMatches,
 	routineNow,
 	type RoutineRunSpec,
+	overWithSchedule,
 	RoutineStore,
 	routesFor,
 	startedByOf,
@@ -142,7 +143,7 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 	}
 }
 
-export type Fired = { ran: true } | { ran: false; why?: string; noted?: boolean; tooOften?: true };
+export type Fired = { ran: true; runId?: string } | { ran: false; why?: string; noted?: boolean; tooOften?: true };
 
 const RATE_WAIT_MS = 60_000;
 const RATE_WAITS_MAX = 10;
@@ -208,8 +209,7 @@ async function fireIn(
 		routine.nextRunAt <= routineNow();
 	const notRun = async (why: string, note?: () => Promise<boolean>): Promise<Fired> => {
 		const over = due && (await store.skipRun(routine)) === undefined;
-		if (!over || routine.triggers.some((trigger) => trigger.kind !== "schedule"))
-			return { ran: false, why, noted: (await note?.()) ?? false };
+		if (!over || !overWithSchedule(routine)) return { ran: false, why, noted: (await note?.()) ?? false };
 		await missedLastTime(sql, accountId, store, routine, why);
 		return { ran: false, why, noted: true };
 	};
@@ -254,13 +254,13 @@ async function fireIn(
 			shown: routineRunShown(input.entry.data),
 		});
 		await admitted?.(input.requestId);
-		await store.recordRun(
+		const { id: runId } = await store.recordRun(
 			routine,
 			{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 			input.requestId,
 			due,
 		);
-		return { ran: true };
+		return { ran: true, runId };
 	}
 	if (busy) {
 		await setMeta(sql, accountId, botId, HANDOVER_AT, String(routineNow() + HANDOVER_MS));
@@ -281,13 +281,13 @@ async function fireIn(
 		routine: { routineId: routine.id, run, ownerRequest: input.ownerRequest, outside },
 	});
 	await admitted?.(input.requestId);
-	await store.recordRun(
+	const { id: runId } = await store.recordRun(
 		routine,
 		{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 		input.requestId,
 		due,
 	);
-	return { ran: true };
+	return { ran: true, runId };
 }
 
 const hops = (run: RoutineRunSpec) => (run.after ? { chainHops: run.after.hops } : {});
@@ -542,6 +542,7 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 	});
 	for (const row of watched)
 		readings.set(row.id, { watch: watchKey(row.watch), reading: await readWatch(config, row.watch) });
+	let checksOver = 0;
 	const fired = await config.database.account(accountId, async (sql) => {
 		await lockLane(sql, botId);
 		const store = new RoutineStore(sql, accountId, botId);
@@ -628,14 +629,16 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 				const step = watchStep(routine.watch, await store.watchState(routine.id), reading);
 				if (step.kind !== "run") {
 					await store.setWatchState(routine.id, step.state);
-					await store.skipRun(routine);
-					if (step.kind === "failed" && step.tell)
+					const { over } = await store.timeUsed(routine);
+					const then = over ? "That was its last check, so it is over." : "It keeps checking at its times.";
+					if (over || (step.kind === "failed" && step.stuck))
 						await addHostEntry(sql, accountId, botId, {
 							kind: "event",
 							id: `event-${crypto.randomUUID()}`,
-							text: `Routine "${routine.name}": ${step.tell} It keeps checking at its times.`,
+							text: `Routine "${routine.name}": ${step.found} ${then}`,
 							createdAt: Date.now(),
 						});
+					if (over) checksOver++;
 					continue;
 				}
 				run.watched = { title: step.title, change: step.change, url: routine.watch.url };
@@ -647,7 +650,8 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 		}
 		return count;
 	});
-	if (fired > 0) wakeBot(config.pool, config.runner(), accountId, botId);
+	if (fired + checksOver > 0) wakeBot(config.pool, config.runner(), accountId, botId);
+	if (checksOver > 0) await routinesChanged(config.pool, accountId, botId);
 }
 
 export async function routineInputAdmitted(
