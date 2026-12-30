@@ -99,16 +99,25 @@ export async function keepLimits(
 	accountId: string,
 	botId: string,
 	requestId: string,
-	{ grant, at }: RunLimits,
+	{ grant, at: since }: RunLimits,
 ): Promise<void> {
+	const now = Date.now();
 	await sql.query(
 		"DELETE FROM run_inputs WHERE bot_id = $1 AND submission_id IS NULL AND at < $2 AND request_id <> $3",
-		[botId, Date.now() - UNUSED_MS, requestId],
+		[botId, now - UNUSED_MS, requestId],
 	);
-	await sql.query(
+	const added = await sql.query(
 		"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, NULL, $4, $5) ON CONFLICT (request_id) DO NOTHING",
-		[requestId, accountId, botId, grant ? JSON.stringify(grant) : null, at],
+		[requestId, accountId, botId, grant ? JSON.stringify({ ...grant, since }) : null, now],
 	);
+	if (added.rowCount) return;
+	const kept = await sql.query("UPDATE run_inputs SET at = $3 WHERE request_id = $1 AND bot_id = $2", [
+		requestId,
+		botId,
+		now,
+	]);
+	if (!kept.rowCount && grant)
+		throw new Error(`bot ${botId}: the limits of ${requestId} were not kept, because another bot has that id`);
 }
 
 export const inputLimits = (
@@ -127,8 +136,12 @@ export const retryLimits = (
 ): Promise<void> =>
 	database.account(accountId, (sql) => keepLimits(sql, accountId, botId, input.requestId, onlyTells(Date.now())));
 
-export const limitsAdmitted = (sql: Sql, requestId: string, submissionId: string) =>
-	sql.query("UPDATE run_inputs SET submission_id = $1 WHERE request_id = $2", [submissionId, requestId]);
+export const limitsAdmitted = (sql: Sql, botId: string, requestId: string, submissionId: string) =>
+	sql.query("UPDATE run_inputs SET submission_id = $1 WHERE request_id = $2 AND bot_id = $3", [
+		submissionId,
+		requestId,
+		botId,
+	]);
 
 function together(runs: readonly RunLimits[]): RunLimits | undefined {
 	const telling = runs.find((run) => run.grant?.tellOnly);
@@ -156,11 +169,11 @@ export async function runGrant(
 
 const storedGrant = (database: Database, accountId: string, requestId: string) =>
 	database.account(accountId, async (sql) => {
-		const { rows } = await sql.query<{ grant_json: Grant | null }>(
-			"SELECT grant_json FROM run_inputs WHERE request_id = $1",
+		const { rows } = await sql.query<Pick<RunInputRow, "grant_json" | "at">>(
+			"SELECT grant_json, at FROM run_inputs WHERE request_id = $1",
 			[requestId],
 		);
-		return rows[0]?.grant_json;
+		return rows[0] && limitsOf(rows[0]).grant;
 	});
 
 const grantOf = ({ tellOnly, ...grant }: RoutineLimits, since: number) => ({
@@ -177,11 +190,15 @@ export interface RunInputSettled {
 interface RunInputRow {
 	request_id: string;
 	submission_id: string | null;
-	grant_json: RoutineLimits | null;
+	grant_json: (RoutineLimits & { since?: number }) | null;
 	at: string;
 }
 
-const limitsOf = (row: RunInputRow): RunLimits => ({ grant: row.grant_json, at: Number(row.at) });
+function limitsOf(row: Pick<RunInputRow, "grant_json" | "at">): RunLimits {
+	if (!row.grant_json) return { grant: null, at: Number(row.at) };
+	const { since, ...grant } = row.grant_json;
+	return { grant, at: since ?? Number(row.at) };
+}
 
 async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
 	if (requestIds.length === 0) return new Map();

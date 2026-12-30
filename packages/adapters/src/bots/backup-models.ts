@@ -145,6 +145,8 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 		await cardsChanged(config.pool, botId);
 		return false;
 	}
+	const requestId = `backup:${botId}:${String(failure.taskId)}`;
+	await database.account(accountId, (sql) => keepLimits(sql, accountId, botId, requestId, limits));
 	await say(`${failedName} ${why}. Carrying on with ${nameOf(next)}.`);
 	await setBotMeta("backup_tried", JSON.stringify([...tried, key(next)]));
 	await root.configure(
@@ -156,11 +158,9 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	);
 	await cardsChanged(config.pool, botId);
 	const waiting = await unansweredReplies(database, bot);
-	const requestId = `backup:${String(failure.taskId)}`;
-	await database.account(accountId, (sql) => keepLimits(sql, accountId, botId, requestId, limits));
 	const resumed = await root.submit({ type: "continue", requestId }, context);
 	await database.account(accountId, async (sql) => {
-		await limitsAdmitted(sql, requestId, String(resumed.id));
+		await limitsAdmitted(sql, botId, requestId, String(resumed.id));
 		await forgetFailedRuns(sql, botId);
 		await moveReplies(sql, botId, waiting, String(resumed.id));
 	});

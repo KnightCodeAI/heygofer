@@ -601,7 +601,7 @@ export async function routineInputAdmitted(
 ): Promise<void> {
 	if (input.kind && input.kind !== "input" && input.kind !== "retry") return;
 	await database.account(bot.accountId, async (sql) => {
-		await limitsAdmitted(sql, input.requestId, submissionId);
+		await limitsAdmitted(sql, bot.botId, input.requestId, submissionId);
 		if ("routine" in input && input.routine)
 			await setMeta(
 				sql,

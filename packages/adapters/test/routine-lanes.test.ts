@@ -1,11 +1,23 @@
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
-import type { Database } from "@heygofer/ports";
+import { hostEntry } from "@heygofer/core/threads";
+import type { Database, Sql } from "@heygofer/ports";
 import type { Harness, ToolRegistration } from "@knightcode/durable";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ALONGSIDE, claimBeside, inItsConversation, keepBeside, runGrant, runningBeside } from "../src/bots/lane.ts";
-import { startAlongside } from "../src/bots/alongside.ts";
+import {
+	ALONGSIDE,
+	claimBeside,
+	inItsConversation,
+	keepBeside,
+	keepLimits,
+	limitsAdmitted,
+	retryLimits,
+	runGrant,
+	runningBeside,
+} from "../src/bots/lane.ts";
+import type { RunningBot } from "../src/runs/index.ts";
+import { type AlongsideConfig, resumeAlongside, startAlongside } from "../src/bots/alongside.ts";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -20,7 +32,7 @@ const harness = {
 				owner: startedBy[id] && { conversationId: startedBy[id], taskId: 0 },
 			}),
 			submissionByRequest: async (_conversation: number, requestId: string) =>
-				requestId === "unrecorded" ? { id: 9 } : undefined,
+				requestId.includes("unrecorded") ? { id: 9 } : undefined,
 		}),
 	root: async () => ({ id: CHAT }),
 	createConversation: async () => ({ id: BESIDE }),
@@ -37,7 +49,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		const owner = new pg.Client({ connectionString: testDatabase.ownerUrl });
 		await owner.connect();
 		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [ACCOUNT]);
-		for (const id of ["lanes", "claims", "handed", "unsaid", "taken"])
+		for (const id of ["lanes", "claims", "handed", "unsaid", "taken", "late", "other", "twice", "again"])
 			await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, $1, '', 0)", [
 				id,
 				ACCOUNT,
@@ -120,7 +132,111 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		expect(await grantAt(CHAT, "unsaid")).toEqual({ grant, since: 40, tellOnly: true });
 	});
 
-	it("does not start a routine beside the chat while another one holds the place", async () => {
+	it("keeps an offered retry's limits for a week from when it is pressed, and counts from when the run began", async () => {
+		const day = 24 * 60 * 60_000;
+		const began = Date.now() - 9 * day;
+		await database.account(ACCOUNT, async (sql) => {
+			await keepLimits(sql, ACCOUNT, "late", "retry:unrecorded", { grant: { ...grant, tellOnly: true }, at: began });
+			await sql.query("UPDATE run_inputs SET at = $1 WHERE request_id = 'retry:unrecorded'", [Date.now() - 8 * day]);
+		});
+		await retryLimits(database, { accountId: ACCOUNT, botId: "late" } as RunningBot, { requestId: "retry:unrecorded" });
+		await database.account(ACCOUNT, (sql) =>
+			keepLimits(sql, ACCOUNT, "late", "steered", { grant: null, at: Date.now() }),
+		);
+		expect(await grantAt(CHAT, "late")).toEqual({ grant, since: began, tellOnly: true });
+	});
+
+	it("keeps a bot's limits apart from another bot's under the same id, and says so when it cannot keep them", async () => {
+		const row = async () =>
+			(
+				await database.account(ACCOUNT, (sql) =>
+					sql.query("SELECT bot_id, submission_id FROM run_inputs WHERE request_id = 'same'"),
+				)
+			).rows;
+		await database.account(ACCOUNT, async (sql) => {
+			await keepLimits(sql, ACCOUNT, "other", "same", { grant: null, at: 40 });
+			await limitsAdmitted(sql, "other", "same", "7");
+		});
+		await expect(
+			database.account(ACCOUNT, (sql) => keepLimits(sql, ACCOUNT, "late", "same", { grant, at: 40 })),
+		).rejects.toThrow("another bot has that id");
+		await database.account(ACCOUNT, async (sql) => {
+			await keepLimits(sql, ACCOUNT, "late", "same", { grant: null, at: 40 });
+			await limitsAdmitted(sql, "late", "same", "8");
+		});
+		expect(await row()).toEqual([{ bot_id: "other", submission_id: "7" }]);
+	});
+
+	const answered = {
+		...harness,
+		submission: async () => ({
+			status: async () => ({ status: "done", conversationId: BESIDE }),
+			wait: async () => ({ status: "done", type: "input", conversationId: BESIDE, answer: 1 }),
+		}),
+		conversation: async () => ({
+			entries: async () => ({ items: [{ model: [{ content: [{ type: "text", text: "The fare is $90." }] }] }] }),
+		}),
+	};
+	const besideRun = (botId: string) => {
+		const own = { ...answered } as unknown as Harness;
+		const bot = { botId, accountId: ACCOUNT, harness: own, lease: {} } as unknown as RunningBot;
+		const reported = vi.fn(async () => undefined);
+		const runner = () => ({ held: () => bot, wake: async () => ({ where: "elsewhere" }) }) as never;
+		const run = { requestId: `run-${botId}`, routineId: "r1", name: "Fares", conversationId: String(BESIDE) };
+		const config: AlongsideConfig = { pool, database, runner, reported };
+		return { bot, reported, config, record: { ...run, submissionId: 9 } };
+	};
+	const placed = (botId: string) => database.account(ACCOUNT, (sql) => runningBeside(sql, botId));
+
+	it("ends a run beside the chat once, also when its place was read just before it ended", async () => {
+		const { bot, reported, config, record } = besideRun("twice");
+		await database.account(ACCOUNT, (sql) => claimBeside(sql, ACCOUNT, "twice", record));
+		await resumeAlongside(config, bot);
+		await expect.poll(() => placed("twice"), { timeout: 10_000 }).toBeUndefined();
+		await expect.poll(() => reported.mock.calls.length, { timeout: 10_000 }).toBe(1);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		const account = async (id: string, work: (sql: Sql) => Promise<unknown>) => {
+			stale.database = database;
+			return work({ query: async () => ({ rows: [{ value: JSON.stringify(record) }] }) } as unknown as Sql);
+		};
+		const stale = { ...config, database: { ...database, account } as Database };
+		await resumeAlongside(stale, bot);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect(reported).toHaveBeenCalledTimes(1);
+	}, 30_000);
+
+	it("looks for a run beside the chat again when its place could not be read", async () => {
+		const { bot, reported, config, record } = besideRun("again");
+		await database.account(ACCOUNT, (sql) => claimBeside(sql, ACCOUNT, "again", record));
+		const broken = { ...config, database: { ...database, account: () => Promise.reject(new Error("no database")) } };
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			await resumeAlongside(broken, bot);
+			broken.database = database as never;
+			await expect.poll(() => placed("again"), { timeout: 10_000 }).toBeUndefined();
+			await expect.poll(() => reported.mock.calls.length, { timeout: 10_000 }).toBe(1);
+		} finally {
+			logged.mockRestore();
+		}
+	}, 30_000);
+
+	it("waits longer after each time a run beside the chat could not be ended", async () => {
+		const { bot, config } = besideRun("again");
+		const reads: number[] = [];
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		vi.useFakeTimers({ now: 0 });
+		try {
+			const account = () => (reads.push(Date.now()), Promise.reject(new Error("no database")));
+			await resumeAlongside({ ...config, database: { ...database, account } as Database }, bot);
+			await vi.advanceTimersByTimeAsync(20 * 60_000);
+		} finally {
+			vi.useRealTimers();
+			logged.mockRestore();
+		}
+		expect(reads.map((at) => at / 1_000)).toEqual([0, 5, 15, 35, 75, 155, 315, 615, 915]);
+	});
+
+	it("does not start a routine beside the chat while another one holds the place, and tells the owner", async () => {
 		const held = { requestId: "first", routineId: "r1", name: "First" };
 		await database.account(ACCOUNT, async (sql) => {
 			await claimBeside(sql, ACCOUNT, "taken", held);
@@ -129,17 +245,30 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			]);
 		});
 		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-		await startAlongside(
-			{ pool, database, runner: () => ({}) as never },
-			{ botId: "taken", accountId: ACCOUNT, harness, lease: {} as never },
-			{ kind: "alongside", requestId: "second", routineId: "r2", name: "Second", prompt: "Go", shown: {} as never },
-			[],
-		);
-		expect(logged).toHaveBeenCalledOnce();
-		logged.mockRestore();
+		const createConversation = vi.fn();
+		try {
+			await startAlongside(
+				{ pool, database, runner: () => ({}) as never },
+				{
+					botId: "taken",
+					accountId: ACCOUNT,
+					harness: { ...harness, createConversation } as never,
+					lease: {} as never,
+				},
+				{ kind: "alongside", requestId: "second", routineId: "r2", name: "Second", prompt: "Go", shown: {} as never },
+				[],
+			);
+			expect(logged).toHaveBeenCalledOnce();
+		} finally {
+			logged.mockRestore();
+		}
+		expect(createConversation).not.toHaveBeenCalled();
 		await database.account(ACCOUNT, async (sql) => {
 			expect(await runningBeside(sql, "taken")).toEqual(held);
 			expect((await sql.query("SELECT 1 FROM bot_inputs WHERE bot_id = 'taken'")).rowCount).toBe(0);
+			expect(await hostEntry(sql, "taken", "refused-second")).toMatchObject({
+				text: 'Routine "Second" did not run, because another routine was running beside the chat.',
+			});
 		});
 	});
 
