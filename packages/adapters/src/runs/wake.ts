@@ -130,6 +130,7 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 }
 
 export interface InputHooks {
+	calledOff?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "alongside" }>): Promise<boolean>;
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
 	beforeRetry?(bot: RunningBot, input: Extract<BotInput, { kind: "retry" }>): Promise<void>;
@@ -197,6 +198,8 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 				context,
 			);
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
+		else if (await hooks?.calledOff?.(bot, input))
+			console.info(`bot ${bot.botId}: ${input.requestId} did not start, because its routine is off`);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
 		else if (!(await submitInput(pool, bot, input, hooks))) {
 			held.push(...heldWords(input));

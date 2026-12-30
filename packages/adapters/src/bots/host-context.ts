@@ -9,7 +9,7 @@ import type { BotMemoryConfig } from "./memory.ts";
 import { type BotMessagesConfig, chainHop } from "./messages.ts";
 import type { BotNudgesConfig } from "./nudges.ts";
 import { watchQuickUpdates } from "./quick-updates.ts";
-import { type BotRoutinesConfig, chainedReport } from "./routines.ts";
+import { type BotRoutinesConfig, chainedReport, tellGaveUp } from "./routines.ts";
 import { AccountState } from "@heygofer/core/account";
 import { SettingsStore, meta } from "@heygofer/core/bots";
 import { pendingReplies } from "@heygofer/core/channels";
@@ -69,6 +69,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		database,
 		runner: config.runner,
 		told: (botId, text) => notifyOwner(routines, accountId, botId, "input", text, "routines"),
+		gaveUp: (botId, gaveUp) => tellGaveUp(routines, accountId, botId, gaveUp),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
 	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek };

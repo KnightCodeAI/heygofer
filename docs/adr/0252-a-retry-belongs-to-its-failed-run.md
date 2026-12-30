@@ -1,8 +1,9 @@
 # 0252. A retry belongs to the run that failed, not to its routine
 
 - Status: accepted
-- Code: `packages/adapters/src/bots/routines.ts` (`fireDue`, `routineOutcome`), `packages/core/src/routines/store.ts`
-  (`endRetry`, `lastRunsFailed`), `packages/core/src/routines/fire.ts` (`mayRetry`, `routineInput`),
+- Code: `packages/adapters/src/bots/routines.ts` (`fireDue`, `routineOutcome`, `giveUpFailing`, `routineCalledOff`),
+  `packages/adapters/src/bots/alongside.ts` (`settle`), `packages/core/src/routines/store.ts` (`endRetry`,
+  `lastRunsFailed`), `packages/core/src/routines/fire.ts` (`mayRetry`, `routineInput`),
   `packages/db/prisma/migrations/0074_retry_per_failed_run`
 
 ## Context
@@ -36,8 +37,17 @@ the routine was a one-time reminder, which turns itself off as it fires.
   message clears. When a backup model carries a run on, the record is the one of that model's work
   (`carriedOn` in `routine_input`). Example: the backup model failed too, and the run was recorded as ended well.
 
+- A run that still waits when its routine is turned off does not start, and counts as stopped. Example: 30 messages come
+  in a minute with a revoked key. The third failure pauses the routine, and the other 27 runs would each have called the
+  model and posted that they failed. The owner's Test starts all the same, and so does a run that the engine already
+  has.
+- Runs beside the chat count too: the third failed one in a row pauses the routine and asks the owner. Before, a routine
+  whose runs all went there, because its bot was busy for hours, failed for ever and nobody was told.
+
 ## Consequences
 
-A row from before the change has an empty request id. While it waits it is fired like any other; when its retry was
-already under way, it is taken by the run whose name says it is that retry. A failed run beside the chat is not tried
-again, as before, and a retry that runs there and fails is the last one.
+A row from before the change has an empty request id. While it waits it is fired like any other, with a name made from
+its time (`legacy-<due_at>`), so that it cannot have the name of the schedule's next run. When its retry was already
+under way, it is taken by the first retry of that routine to end with the same number of failures. That is nearly always
+its own; when it is not, one run is tried once more than it should be. A failed run beside the chat is not tried again,
+as before, and a retry that runs there and fails is the last one.

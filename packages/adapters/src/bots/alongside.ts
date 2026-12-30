@@ -1,10 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/routines";
+import { mayRetry, routineNow, RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/routines";
 import { addHostEntry, hostEntry, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
 import type { RoutineRunEntry } from "@heygofer/protocol";
-import type { Extension, Harness, SubmissionId } from "@knightcode/durable";
+import { type Extension, type Harness, LiveDoc, type SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
@@ -20,7 +20,7 @@ import {
 	submissionsOf,
 	tellUnread,
 } from "./lane.ts";
-import { routinesChanged } from "./routines.ts";
+import { type GaveUp, giveUpFailing, routinesChanged } from "./routines.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -46,6 +46,7 @@ export interface AlongsideConfig {
 	database: Database;
 	runner(): BotRunner;
 	told?(botId: string, text: string): Promise<void>;
+	gaveUp?(botId: string, gaveUp: GaveUp): Promise<void>;
 	reported?(
 		sql: Sql,
 		store: RoutineStore,
@@ -312,6 +313,11 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	if (settled) text = await answerText(harness, settled);
 	const ok = settled?.status === "done";
 	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
+	const detail =
+		settled?.type === "input" && !ok && !stopped
+			? (await harness.snapshot(LiveDoc, settled.conversationId, context))?.runFailure?.detail
+			: undefined;
+	let gaveUp: GaveUp | undefined;
 	let followUp: (() => Promise<void>) | undefined;
 	let unread: string | undefined;
 	const settledHere = await config.database.account(accountId, async (sql) => {
@@ -338,7 +344,10 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			await store.markEnded(running.requestId, stopped);
 			if (!stopped) await store.markFailed(running.requestId);
 		}
-		await store.endRetry(running.routineId, running.requestId);
+		const failures = (await store.endRetry(running.routineId, running.requestId)) + 1;
+		const routine = ok || stopped ? undefined : await store.get(running.routineId);
+		if (routine && mayRetry(routine, routineNow()))
+			gaveUp = await giveUpFailing(sql, accountId, routine, failures, detail, settled?.reason ?? "it was lost");
 		await sql.query("DELETE FROM run_inputs WHERE request_id = $1", [running.requestId]);
 		await keepBeside(sql, accountId, botId, running, "");
 		const row = await hostEntry(sql, botId, runRowId(running.requestId));
@@ -367,6 +376,12 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		await config
 			.told?.(botId, unread)
 			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, notification`, error));
+	if (gaveUp) {
+		await routinesChanged(config.pool, accountId, botId);
+		await config
+			.gaveUp?.(botId, gaveUp)
+			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, pause`, error));
+	}
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	await followUp?.().catch((error: unknown) => console.error(`bot ${botId}: routine chain`, error));
 }
