@@ -7,7 +7,6 @@ import {
 	type BotNudgesConfig,
 	cardsChanged,
 	computerAlarm,
-	DELIVERY_BACKUP_MS,
 	fireDue,
 	flushPushes,
 	gateContext,
@@ -21,7 +20,7 @@ import {
 	sweepDeletions,
 } from "@heygofer/adapters";
 import type { JobHandlers } from "@heygofer/adapters/providers/jobs/graphile";
-import { getAction, isApproved } from "@heygofer/core/actions";
+import { isApproved } from "@heygofer/core/actions";
 import { deliverAction } from "@heygofer/core/approvals";
 import { type AccountConnectors, indexPlugins, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { isDeleted } from "@heygofer/core/auth";
@@ -66,11 +65,9 @@ export function jobHandlers(
 			if (!(await actions.database.account(accountId, (sql) => isApproved(sql, actionId)))) return;
 			if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
 			const context = gateContext(actions, accountId, botId);
-			const state = await deliverAction(context, actionId);
+			await context.queueDelivery?.(actionId);
+			await deliverAction(context, actionId);
 			await cardsChanged(actions.pool, botId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
-			const kind = context.adapterFor((await getActionTool(actions, accountId, actionId)) ?? "")?.kind;
-			if (state === "pending" || (state === "unknown" && kind !== undefined && kind !== "neither"))
-				await actions.jobs.add("action-delivery", { botId, accountId, actionId }, { jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) });
 			record.ran("action-delivery");
 		},
 		"chat-reply": async ({ botId, accountId, reply }) => {
@@ -132,8 +129,4 @@ export function jobHandlers(
 			record.ran("computer-alarm");
 		},
 	};
-}
-
-async function getActionTool(actions: BotActionsConfig, accountId: string, actionId: string): Promise<string | undefined> {
-	return (await actions.database.account(accountId, (sql) => getAction(sql, actionId)))?.intent.tool;
 }

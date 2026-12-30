@@ -385,7 +385,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			);
 			const channels = config.channels;
 			let goingOn = false;
-			let byRoutine = false;
+			let routine: Awaited<ReturnType<typeof routineOutcome>>;
 			const next = (delivering.get(botId) ?? Promise.resolve())
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
@@ -402,11 +402,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					return continued;
 				})
 				.then(async (continued) => {
-					if (continued) return { continued };
-					const routineId = await routineOutcome(routines, bot);
-					byRoutine = routineId !== undefined;
-					if (routineId || bySomeBot) return { routineId };
-					const more = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
+					if (continued) return;
+					routine = await routineOutcome(routines, bot);
+					if (routine || bySomeBot) return;
+					goingOn = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
 						reply,
 						steps,
 						stopReason,
@@ -414,23 +413,23 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						console.error(`bot ${botId}: finish check`, error);
 						return false;
 					});
-					goingOn = more;
-					return { continued: more };
 				})
-				.then(async ({ routineId }: { routineId?: string; continued?: boolean } = {}) => {
-					if (!routineId || !reply) return;
+				.then(async () => {
+					if (!routine?.report) return;
+					const { routineId, report } = routine;
 					const pages = await database.account(accountId, (sql) =>
-						refreshRoutineWidgets(sql, accountId, `${botId}/${routineId}`, reply),
+						refreshRoutineWidgets(sql, accountId, `${botId}/${routineId}`, report),
 					);
 					for (const page of pages)
 						await appendAccountEvent(pool, accountId, { kind: "page", pageId: page.id, version: page.version });
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
-				.then(() =>
-					reply && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", reply, byRoutine ? "routines" : "replies")
-						: undefined,
-				)
+				.then(() => {
+					const said = routine ? routine.report : reply;
+					return said && !bySomeBot && !goingOn
+						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
+						: undefined;
+				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))
 				.then(() => returnResults(messages, bot))
 				.catch((error: unknown) => console.error(`bot ${botId}: bot results`, error))

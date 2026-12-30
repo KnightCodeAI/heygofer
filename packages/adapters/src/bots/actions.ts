@@ -63,7 +63,7 @@ export interface BotActionsConfig {
 	devVaultOrigins?: readonly string[];
 }
 
-export const DELIVERY_BACKUP_MS = 2 * 60_000;
+const DELIVERY_BACKUP_MS = 2 * 60_000;
 
 const NOT_SET_UP: Record<string, string> = {
 	"email.send": "email sending is not set up",
@@ -194,12 +194,12 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),
 		...(config.wakeBot
 			? {
-					tell: async (sql: Sql, ended: ActionRecord) => {
+					tell: async (sql: Sql, ended: ActionRecord, afterCutOff?: boolean) => {
 						const { title } = ended.intent;
 						const queue = (note: string, requestId: string) =>
 							queueInput(sql, accountId, botId, noteInput(cardAnswerNote(note), requestId));
 						if (ended.state === "sent" || ended.state === "confirmed") {
-							if (!(await chatsWaitingAfterCard(sql, botId))) return false;
+							if (!afterCutOff && !(await chatsWaitingAfterCard(sql, botId))) return false;
 							await queue(
 								`"${title}" was allowed and is done. Tell the owner in one short line.`,
 								`action-done:${ended.id}`,

@@ -106,7 +106,7 @@ export async function dispatch(
 	accountId: string,
 	actionId: string,
 	adapter: WriteAdapter,
-	tell?: (sql: Sql, ended: ActionRecord) => Promise<void>,
+	tell?: (sql: Sql, ended: ActionRecord, afterCutOff?: boolean) => Promise<void>,
 ): Promise<ActionState> {
 	const inAccount = <T>(work: (sql: Sql) => Promise<T>) => database.account(accountId, work);
 	const row = (await inAccount((sql) => sql.query<Row>("SELECT * FROM actions WHERE id = $1", [actionId]))).rows[0];
@@ -128,7 +128,7 @@ export async function dispatch(
 				[ended, error ?? null, actionId],
 			);
 			if (ended !== "pending" && (ended !== "unknown" || (adapter.kind === "neither" && !cutOff)))
-				await tell?.(sql, toRecord(rows[0]!));
+				await tell?.(sql, toRecord(rows[0]!), cutOff);
 			return ended;
 		});
 	if (current.state === "unknown") {

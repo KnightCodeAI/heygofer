@@ -654,7 +654,10 @@ export async function routineStarting(
 	});
 }
 
-export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot): Promise<string | undefined> {
+export async function routineOutcome(
+	config: BotRoutinesConfig,
+	bot: RunningBot,
+): Promise<{ routineId: string; report: string } | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(
@@ -675,6 +678,7 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 		failure!.reason !== "aborted" &&
 		failure!.reason !== "nothing_to_answer";
 	const report = record ? await answerText(harness, record) : "";
+	let said = "";
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
 	let chained: ChainFollowUp | undefined;
@@ -689,6 +693,7 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const stopped = record?.status !== "done" && ours && failure?.reason === "aborted";
 		const quiet = verdict !== undefined && "quiet" in verdict;
+		if (!quiet) said = report;
 		await settleRunItems(
 			sql,
 			accountId,
@@ -753,7 +758,8 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 		await cardsChanged(config.pool, botId);
 		await notifyOwner(config, accountId, botId, "input", unread, "routines");
 	}
-	if (!failed) return pending.routineId;
+	const outcome = { routineId: pending.routineId, report: said };
+	if (!failed) return outcome;
 	await cardsChanged(config.pool, botId);
 	if (paused) {
 		await needsYouChanged(config, accountId, [botId]);
@@ -768,7 +774,7 @@ export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot)
 	}
 	if (appEvents) await config.appEventsChanged?.(accountId);
 	if (retryAt !== undefined) await rearmBot(config, accountId, botId);
-	return pending.routineId;
+	return outcome;
 }
 
 export async function storeWake(database: Database, accountId: string, botId: string, wake: Wake): Promise<void> {

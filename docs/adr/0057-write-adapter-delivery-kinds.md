@@ -47,18 +47,20 @@ has a deadline takes: an app call with a panel, about 15.
 
 A try that is cut off, by the limit or because the database was gone for 3 minutes for that one process, can still end
 later. It is then told twice: first that it was cut off, then what came of it. The bot has heard by then that the write
-is not sent again on its own, so a late "not taken, try later" is stored as `failed`, not `pending`, and a late unknown
-outcome is not told again.
+is not sent again on its own, so a late success is told too, a late "not taken, try later" is stored as `failed`, not
+`pending`, and a late unknown outcome is not told again.
 
 The bot hears an outcome through a note that is stored in the same transaction as the outcome (`GateContext.tell`), and
 the one delivery whose write changes the row stores it. Example: the process is killed right after GitHub took the
 comment. Either both the outcome and its note are there, and the recovery scan opens the bot for the note, or neither
-is, and the next delivery finds the lease that ran out. A write that went through has a note only
-when a chat app waits for an answer. The try inside the tool call answers the call itself, so its unknown outcome has
-none. When the owner stopped the run meanwhile, that answer reaches nobody, and we leave it so: a note would start the
-bot again right after the owner stopped it. The backup job is queued before the action is marked approved, and drops an
-action that never was: queued after, a crash between the two left an approved action that nothing sent and nobody heard
-about.
+is, and the next delivery finds the lease that ran out. A write that went through has a note only when a chat app waits
+for an answer, or when the bot was told before that it was cut off. The try inside the tool call answers the call
+itself, so its unknown outcome has none. When the owner stopped the run meanwhile, that answer reaches nobody, and we
+leave it so: a note would start the bot again right after the owner stopped it. The backup job is queued before the
+action is marked approved, and drops an action that never was: queued after, a crash between the two left an approved
+action that nothing sent and nobody heard about. For the same reason the job queues its next run before it sends: a send
+that hangs in the job itself would otherwise have nobody to find its lease run out. The delivery that settles the action
+takes that run away.
 
 `github.comment` and `email.send` say `retryable: true` when nothing was taken and it may be later: GitHub or the mail
 provider could not be reached, answered 429 (GitHub also says it with a 403), or failed before the comment itself was
