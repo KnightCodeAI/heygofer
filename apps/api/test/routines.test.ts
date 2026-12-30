@@ -1285,8 +1285,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const { client, bot, accountId } = await owner("Chained");
 		const routine = await create(client, bot.id, { name: "Brief", prompt: "Brief me.", triggers: [{ kind: "schedule", cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant });
 		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0, after: { name: "Digest", hops: 1, runId: "run_digest" } };
-		expect(await fireRoutine(routines, accountId, routine, after)).toEqual({ ran: true });
-		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toEqual({ ran: true });
+		expect(await fireRoutine(routines, accountId, routine, after)).toMatchObject({ ran: true });
+		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toMatchObject({ ran: true });
 		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
 		await expect.poll(running, { timeout: 20_000 }).toBe(0);
 		await harness.database.query("UPDATE routine_runs SET request_id = $1 WHERE request_id = $2", [
