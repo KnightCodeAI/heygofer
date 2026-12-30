@@ -15,6 +15,7 @@ function steps(options: { running: boolean; wake?: boolean }) {
 			id: "account",
 			running: options.running,
 			save: async () => void did.push("save"),
+			provision: async () => void did.push("provision"),
 			restore: async () => void did.push("restore"),
 			progress: () => undefined,
 			...(options.wake === undefined

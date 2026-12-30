@@ -9,6 +9,7 @@ import {
 	heartbeatHold,
 	releaseHold,
 	revokeScreens,
+	saveComputer,
 	type Screens,
 	setComputerControl,
 	startMaintenance,
@@ -368,6 +369,78 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 			await alarm(computer);
 			expect(fakeOf(computer).running).toBe(false);
 			expect((await computerStatus(config, computer)).state).toBe("stopped");
+		});
+
+		const REPORT = "/home/shared/report.md";
+		const savedReport = async (computer: string) => {
+			const hold = await acquire(computer, "b1");
+			fakeOf(computer).files.set(REPORT, { owner: "bot", mode: 0o644, data: "a week of work" });
+			await saveComputer(config, computer, "test");
+			return hold;
+		};
+		const whileStorageIsDown = async (work: () => Promise<void>) => {
+			const get = vi.spyOn(config.storage, "get").mockRejectedValue(new Error("storage is unreachable"));
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			try {
+				await work();
+			} finally {
+				get.mockRestore();
+				logged.mockRestore();
+			}
+		};
+
+		it.each(["update", "recover", "reset"] as const)("keeps the last save when the files could not be put back after %s", async (kind) => {
+			const { accountId: computer } = await account(`Kept-${kind}`, 1_000);
+			await savedReport(computer);
+			await startMaintenance(config, computer, kind);
+			await whileStorageIsDown(() => expect(alarm(computer)).rejects.toThrow("storage is unreachable"));
+			const after = await computerStatus(config, computer);
+			now += 10 * MINUTE;
+			await alarm(computer);
+			await acquire(computer, "b1");
+			expect(fakeOf(computer).files.get(REPORT)?.data).toBe("a week of work");
+			expect(after).toMatchObject({ state: "stopped", holds: 0 });
+		});
+
+		it("stops and settles a computer that a failed Reset left without its files, and shows it as sleeping", async () => {
+			const { accountId: computer } = await account("Settled", 1_000);
+			await savedReport(computer);
+			await startMaintenance(config, computer, "reset");
+			await whileStorageIsDown(() => expect(alarm(computer)).rejects.toThrow("storage is unreachable"));
+			expect(fakeOf(computer).running).toBe(false);
+			expect(await credits(computer)).toMatchObject({ reserved: 0, spent: unitCost("computer") });
+			expect((await computerClientState(config, computer)).status).toBe("sleeping");
+			await alarm(computer);
+			expect(jobs.has(`computer-alarm:${computer}`)).toBe(false);
+		});
+
+		it.each(["use", "update"] as const)("never wakes or saves a paused computer that was not filled: next %s", async (next) => {
+			const { accountId: computer } = await account(`Paused-${next}`, 1_000);
+			await savedReport(computer);
+			const fake = Object.assign(fakeOf(computer), {
+				keepsMemory: true,
+				resume: async () => fake.provisioned && (fake.running = true),
+				stop: async () => void (fake.running = false),
+				restoreSnapshot: () => Promise.reject(new Error("no snapshots")),
+			});
+			Object.assign(fake, { running: false, provisioned: false });
+			await whileStorageIsDown(async () => void (await expect(acquire(computer, "b1")).rejects.toThrow("storage is unreachable")));
+			const saved = (await computerStatus(config, computer)).savedGeneration;
+			if (next === "update") {
+				await startMaintenance(config, computer, "update");
+				await alarm(computer);
+			}
+			await acquire(computer, "b1");
+			expect(fake.files.get(REPORT)?.data).toBe("a week of work");
+			expect((await computerStatus(config, computer)).savedGeneration).toBe(saved);
+		});
+
+		it("refuses to save a computer that was never filled from its save", async () => {
+			const { accountId: computer } = await account("Unfilled", 1_000);
+			await savedReport(computer);
+			await setMeta(computer, "unfilled", "1");
+			await expect(saveComputer(config, computer, "test")).rejects.toThrow("not put back");
+			expect((await computerStatus(config, computer)).savedGeneration).toBe(1);
 		});
 
 		it("runs from the route: one job at a time, shown as the computer's state", async () => {
