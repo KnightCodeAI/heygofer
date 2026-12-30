@@ -5,7 +5,7 @@ import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/
 import { type ConversationView, encodeFrame } from "@heygofer/protocol";
 import type { Op } from "@knightcode/chord/delta";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import type { Screens } from "@heygofer/adapters";
 import { SocketHub } from "../src/sockets/hub.ts";
@@ -139,35 +139,49 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		for (const one of kept) one.ws.close();
 	});
 
-	it("takes the frames a closed connection had sent, but none that wait when its sign-in ends", async () => {
+	it("takes the frames a closed connection had sent, but none that wait when its sign-in ends, and names a Stop or Retry it drops", async () => {
 		let release = () => {};
-		const behindASlowOne = async (ticket: string) => {
+		const behindASlowOne = async (ticket: string, ...types: ("submit" | "stop" | "retry" | "subscribe")[]) => {
 			handled.length = 0;
 			busy = new Promise<void>((resolve) => (release = resolve));
 			const socket = await connect("/api/socket", ticket);
-			socket.ws.send(JSON.stringify({ type: "submit", botId: "stopbot", text: "go", requestId: crypto.randomUUID() }));
-			socket.ws.send(JSON.stringify({ type: "stop", botId: "stopbot" }));
-			socket.ws.send(JSON.stringify({ type: "subscribe", botId: "stopbot" }));
+			const more = { submit: { text: "go", requestId: crypto.randomUUID() }, retry: { entryId: "e1" }, stop: {}, subscribe: {} };
+			for (const type of ["submit", ...types] as const) socket.ws.send(JSON.stringify({ type, botId: "stopbot", ...more[type] }));
+			const arrived = new Promise((resolve) => socket.ws.once("pong", resolve));
+			socket.ws.ping();
+			await arrived;
 			return socket;
 		};
-		const left = await behindASlowOne("good-left");
-		left.ws.close();
-		await expect.poll(() => left.closes.length).toBe(1);
-		release();
-		await expect.poll(() => handled).toEqual(["submit", "stop"]);
-		expect(left.received.filter((text) => text.includes("error"))).toEqual([]);
-		await expect.poll(() => hub.topics()).toEqual([]);
+		const sent = vi.spyOn(WebSocket.prototype, "send");
+		const errors = () => sent.mock.calls.map(([data]) => String(data)).filter((text) => text.includes('"error"'));
+		try {
+			const left = await behindASlowOne("good-left", "stop", "subscribe");
+			left.ws.close();
+			await expect.poll(() => left.closes.length).toBe(1);
+			release();
+			await expect.poll(() => handled).toEqual(["submit", "stop"]);
+			expect(errors()).toEqual([]);
+			await expect.poll(() => hub.topics()).toEqual([]);
 
-		const out = await behindASlowOne("good-out");
-		ended.add("good-out");
-		await expect.poll(() => out.closes).toEqual([4401]);
-		expect(out.received.slice(1).map((text) => JSON.parse(text))).toEqual([{ type: "error", code: "failed", message: "the request failed" }]);
-		release();
-		await expect.poll(() => handled).toEqual(["submit"]);
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(handled).toEqual(["submit"]);
-		expect(hub.topics()).toEqual([]);
-		busy = undefined;
+			const dropped = (type: string) => ({ type: "error", code: `dropped_${type}`, message: "the sign-in ended first" });
+			for (const [ticket, waits, told] of [
+				["good-out", ["stop", "retry", "stop", "subscribe"], [dropped("stop"), dropped("retry")]],
+				["good-sent", ["submit", "subscribe"], []],
+			] as const) {
+				const out = await behindASlowOne(ticket, ...waits);
+				ended.add(ticket);
+				await expect.poll(() => out.closes).toEqual([4401]);
+				expect(out.received.slice(1).map((text) => JSON.parse(text))).toEqual(told);
+				release();
+				await expect.poll(() => handled).toEqual(["submit"]);
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				expect(handled).toEqual(["submit"]);
+				expect(hub.topics()).toEqual([]);
+			}
+		} finally {
+			sent.mockRestore();
+			busy = undefined;
+		}
 	});
 
 	it("serves the UI socket: ticket, then a subscribed bot's frames and the account's events", async () => {
