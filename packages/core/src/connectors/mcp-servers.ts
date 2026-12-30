@@ -504,7 +504,7 @@ export class McpServers {
 					});
 					if (!over || !state.tokens) return;
 					const end = await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
-					if (end === "kept") console.warn(`app ${id}: a sign-in ended while it was renewed, and may still be allowed`);
+					this.#noteKept(id, config, end);
 				},
 			},
 		});
@@ -609,21 +609,27 @@ export class McpServers {
 		const { id } = pending;
 		const secret = await this.#secret(id);
 		const signIn = crypto.randomUUID();
-		let issued: McpOAuthState | undefined;
+		let saved: McpOAuthState | undefined;
 		const provider = this.#oauth(id, config, secret, signIn, {
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
 				save: (state) => {
-					if (provider.storingTokens) issued = state;
+					saved = state;
 					return this.#saveSecret(id, (current) => ({ ...current, oauth: state, signIn }));
 				},
 			},
 		});
+		const issued = (): McpOAuthState | undefined =>
+			provider.issued && { serverUrl: config.url, ...secret.oauth, ...saved, tokens: provider.issued };
 		const endAll = async (states: readonly (McpOAuthState | undefined)[]) => {
-			const known: Partial<McpOAuthState> = Object.assign({}, secret.oauth, ...states);
-			const byToken = new Map(states.flatMap((state) => (state?.tokens ? [[state.tokens.access_token, state]] : [])));
+			const known: Partial<McpOAuthState> = Object.assign({}, secret.oauth, saved, ...states);
+			const byTokens = new Map(
+				states.flatMap((state) =>
+					state?.tokens ? [[JSON.stringify([state.tokens.access_token, state.tokens.refresh_token]), state]] : [],
+				),
+			);
 			await Promise.all(
-				[...byToken.values()].map(async (state) =>
+				[...byTokens.values()].map(async (state) =>
 					this.#noteKept(id, config, await this.#endSignIn({ ...known, ...state }, config, secret.clientSecret)),
 				),
 			);
@@ -636,7 +642,11 @@ export class McpServers {
 				fetch: guardedFetcher(this.policy()),
 			});
 		} catch (error) {
-			if (issued?.tokens?.access_token !== secret.oauth?.tokens?.access_token) await endAll([issued]);
+			const [before, given] = [secret.oauth?.tokens, provider.issued];
+			const sameGrant =
+				given?.access_token === before?.access_token ||
+				(given?.refresh_token !== undefined && given.refresh_token === before?.refresh_token);
+			if (!sameGrant) await endAll([issued()]);
 			throw error;
 		}
 		const deleted = await this.#deps.database.system("server sign-in: account deleted?", (sql) =>
@@ -644,7 +654,7 @@ export class McpServers {
 		);
 		if (deleted) {
 			const stored = await this.#takeSecret(id, () => ({})).catch(() => undefined);
-			await endAll([secret.oauth, stored?.oauth, issued]);
+			await endAll([secret.oauth, stored?.oauth, issued()]);
 			await this.#deps.credentials().delete(`app:${id}`);
 			throw new Error("This account was deleted, so nothing was connected.");
 		}

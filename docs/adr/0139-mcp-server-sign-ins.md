@@ -37,8 +37,11 @@ a failed read or write stops the deletion, and its next pass takes the sign-ins 
 A sign-in that finishes while the account is being deleted looks at the account again once its tokens are stored. When
 the account is closed, it ends that sign-in itself, because the deletion may have passed that step already. It ends the
 tokens stored before the sign-in too: a service may hand out the same token again, and removing the stored sign-in here
-hides it from the deletion. New tokens that cannot be stored are revoked at once. Only tokens the code exchange itself
-brought count as new; a renewal may have stored others meanwhile, and those stay in use.
+hides it from the deletion. Two sign-ins are the same only when the access token and the refresh token both match,
+because a service may keep one and change the other. New tokens that cannot be stored are revoked at once, also when the
+database fails before they are written. Only tokens the code exchange itself brought count as new; a renewal may have
+stored others meanwhile, and those stay in use. New tokens that share one with the stored sign-in are left alone:
+revoking the shared one would end the sign-in that still works.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in
