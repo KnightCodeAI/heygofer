@@ -1,0 +1,53 @@
+# 0253. Search over notes and old messages ranks by the words that tell them apart
+
+- Status: accepted
+- Code: `packages/core/src/memory/words.ts`, `searchNotes` in `packages/core/src/memory/search.ts`, `HistoryIndex` in
+  `packages/core/src/memory/history.ts`
+
+## Context
+
+Three things used the same word search: the notes recalled for a message, `past_notes` and `search_history`. It
+matched any word of two letters or more, whole words only.
+
+- "What did we decide about the Lisbon trip?" matched every message with "what", "did" or "the". `search_history`
+  showed the newest of them, so the one with "Lisbon" could be on page nine.
+- "invoice" did not find "invoices".
+- Chinese, Japanese and Thai have no spaces, so a whole sentence was one word and nothing was found.
+- With a long pasted mail and "when does she land?" under it, the mail's words decided which notes were recalled.
+
+## Decision
+
+- Words such as "the" and "what" are dropped, unless the query has no others.
+- A word counts more the fewer notes or messages have it, and a result's score is the sum over its words. Equal ones
+  come newest first.
+- A word matches its singular and plural, and from five letters on also as a beginning. The plural that is added to a
+  search of the messages is matched whole: "John" must not find "Johnson" through "johns".
+- Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
+  are looked for anywhere in the text. The query is only put into the usual composed form (NFC): the stored messages
+  are not normalized, and a stronger form would split a Thai word they hold whole.
+- For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the
+  two lists take turns.
+- A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up
+  after five seconds. The model writes the query, and a mail or a page can steer the model.
+- A page's cursor names the newest message of the first page, so later pages keep its order.
+
+As before (ADR 0155): every read checks that the reference is this bot's own message, because an id from the model is
+not authorization, and secrets are redacted before indexing and in every excerpt.
+
+Notes are ranked in the process: a bot has at most a few thousand.
+
+## Consequences
+
+Results no longer come newest first, so the tool says that a later message can correct an earlier one.
+
+The account rules of the database keep Postgres from using the text index, so every search reads all of the bot's
+messages, as before. On 50,000 messages a search takes 0.1 to 0.7 seconds, and up to 1.6 when many are long.
+Ranking 2,000 notes takes under 0.1 seconds. With Chinese notes and a long Chinese message it grows with the length of
+the notes: up to 0.3 seconds for notes of 80 characters, and one to two seconds for notes of 1,000.
+
+Stop words are English only. In another language common words stay, and weigh little because they are everywhere.
+
+A Latin word written against Chinese text ("PDF文件") is found in notes but not in messages, where Postgres holds both
+as one word.
+
+The `notes.search` column and its index are no longer read. They stay until a migration removes them.
