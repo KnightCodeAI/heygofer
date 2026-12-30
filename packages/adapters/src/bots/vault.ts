@@ -40,7 +40,7 @@ export function botVaultTools(actions: BotActionsConfig, accountId: string, botI
 			}),
 		request: async (input) => {
 			const title = `Add ${input.name} for ${input.origin}`;
-			await inAccount(async (sql) => {
+			const entryId = await inAccount(async (sql) => {
 				const site = (() => {
 					try {
 						return new URL(input.origin).origin;
@@ -70,8 +70,9 @@ export function botVaultTools(actions: BotActionsConfig, accountId: string, botI
 					detail: `kind: ${input.kind}`,
 					entryId: entry.id,
 				});
+				return entry.id;
 			});
-			await ownerWaits(actions, accountId, botId, title, false);
+			await ownerWaits(actions, accountId, botId, entryId, title, false);
 		},
 		allowSite: async (item, origin) => {
 			const result = await gate(

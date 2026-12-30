@@ -1,6 +1,8 @@
 import { publicOnlyFetch, queueInput, releaseTakeover, resolveInboxItem, undoOwnSettings } from "@heygofer/adapters";
+import { expireApprovals } from "@heygofer/core/approvals";
 import type { Principal } from "@heygofer/core/auth";
 import { botEntity, meta, ownedBot, setMeta } from "@heygofer/core/bots";
+import { cardsEnded } from "@heygofer/core/channels";
 import { metaSavedSteps, readSavedSteps, savedStepsEntity } from "@heygofer/core/computers";
 import { guardedFetch } from "@heygofer/core/web";
 import { SkillLibrary, Teaching } from "@heygofer/core/skills";
@@ -81,13 +83,9 @@ export const THREAD_HANDLERS: Handlers = {
 		const { approvals, cards } = await inBot(deps, principal, botId, async (sql) => {
 			if ((await meta(sql, botId, "status")) === "working")
 				throw new HttpError(409, "busy", "The bot is working. Stop it first, then clear the chat.");
-			const approvals = (
-				await sql.query<{ id: string }>(
-					"UPDATE approvals SET state = 'expired' WHERE bot_id = $1 AND state = 'pending' RETURNING id",
-					[botId],
-				)
-			).rows.map((row) => row.id);
+			const approvals = await expireApprovals(sql, botId, "now");
 			const cards = (await hostEntries(sql, botId)).filter((entry) => entry.kind === "card").map((entry) => entry.id);
+			await cardsEnded(sql, botId, [...approvals, ...cards]);
 			await setMeta(sql, principal.accountId, botId, "cleared_at", String(Date.now()));
 			await setMeta(sql, principal.accountId, botId, "last_preview", "");
 			await setMeta(sql, principal.accountId, botId, "pins", "[]");
