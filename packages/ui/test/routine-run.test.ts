@@ -23,6 +23,25 @@ describe("a routine's run in the chat", () => {
 		]);
 	});
 
+	it("says that a reminder turned on after its time has ended, and that one that ran is still done", async () => {
+		const api = createApiClient(createFakeBackend().fetch, "https://bots.example");
+		const botId = (await api.listBots({})).bots[0]!.id;
+		const at = Date.now() - 60_000;
+		const state = async (test: boolean) => {
+			const { id } = await api.createRoutine({
+				botId,
+				name: "Call Ada",
+				prompt: "Remind me to call Ada.",
+				triggers: [{ kind: "schedule", at, timeZone: "UTC" }],
+				grant: { actions: [], targets: [], limits: {} },
+				active: false,
+			});
+			if (test) await api.testRoutine({ id });
+			return routineState(await api.updateRoutine({ id, active: true }));
+		};
+		expect([await state(false), await state(true)]).toEqual(["Ended", "Done"]);
+	});
+
 	it("names what started a run in a few words for its row", () => {
 		expect(runLabel({ source: "email", title: "Received an email from ada@example.com" })).toBe("New email");
 		expect(runLabel({ source: "slack", title: "Raghav mentioned it in #deploys" })).toBe("Slack mention");
