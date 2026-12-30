@@ -131,7 +131,13 @@ describe("ThreadSocket", () => {
 
 describe("ThreadSocket without a connection", () => {
 	const scripted = (ticket: () => Promise<string>) => {
-		const sockets: { socket: WebSocketLike; sent: ClientFrame[]; open: boolean; say: (frame: object) => void }[] = [];
+		const sockets: {
+			socket: WebSocketLike;
+			sent: ClientFrame[];
+			open: boolean;
+			say: (frame: object) => void;
+			closedLate: () => void;
+		}[] = [];
 		const socket = new ThreadSocket(() => {
 			const listeners = new Map<string, ((event: { data: unknown }) => void)[]>();
 			const emit = (type: string, data?: unknown, code?: number) =>
@@ -140,6 +146,7 @@ describe("ThreadSocket without a connection", () => {
 				sent: [] as ClientFrame[],
 				open: true,
 				say: (frame: object) => emit("message", JSON.stringify(frame)),
+				closedLate: () => emit("close", undefined, 4401),
 				socket: {
 					readyState: 1,
 					send: (data: string) => void one.sent.push(JSON.parse(data) as ClientFrame),
@@ -171,10 +178,10 @@ describe("ThreadSocket without a connection", () => {
 		socket.submit({ botId: "inbox" }, "hello");
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect([sockets.length, live().length, said.mock.calls.length]).toEqual([2, 0, 2]);
-		expect(socket.unsent).toEqual({ message: true, lost: [] });
+		expect(socket.unsent).toMatchObject({ message: true, lost: [] });
 		socket.stop({ botId: "inbox" });
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(socket.unsent).toEqual({ message: true, lost: ["stop"] });
+		expect(socket.unsent).toEqual({ message: true, lost: ["stop"], neverSent: true });
 	});
 
 	it.each([
@@ -212,13 +219,13 @@ describe("ThreadSocket without a connection", () => {
 		socket.stop({ botId: "inbox" });
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(said).toHaveBeenCalledOnce();
-		expect(socket.unsent).toEqual({ message: false, lost: ["stop"] });
+		expect(socket.unsent).toEqual({ message: false, lost: ["stop"], neverSent: true });
 		signedIn = true;
 		socket.resume();
 		await vi.advanceTimersByTimeAsync(1_000);
 		live()[0]!.say({ type: "ready", accountId: "a1" });
 		expect(live()[0]!.sent.map((frame) => frame.type)).toEqual(["auth", "subscribe"]);
-		expect(socket.unsent).toEqual({ message: false, lost: [] });
+		expect(socket.unsent).toMatchObject({ message: false, lost: [] });
 	});
 
 	const ready = { type: "ready", accountId: "a1" };
@@ -261,6 +268,39 @@ describe("ThreadSocket without a connection", () => {
 		live()[0]!.socket.close(4401);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(said).toEqual([["signed out", ["stop", "retry"]]]);
+	});
+
+	it.each([
+		["dropped_stop", "stop"],
+		["dropped_retry", "retry"],
+	])("says what the server dropped, however long before it was sent: %s", async (code, lost) => {
+		const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+		try {
+			const { socket, live, said } = await pressed(async () => "t");
+			if (lost === "stop") socket.stop({ botId: "inbox" });
+			else socket.retry({ botId: "inbox" }, "e1");
+			now.mockReturnValue(1_000 + ACK_MS + 1_000);
+			live()[0]!.say({ type: "error", code, message: "the sign-in ended first" });
+			live()[0]!.socket.close(4401);
+			await vi.advanceTimersByTimeAsync(1_000);
+			live()[0]!.say(ready);
+			expect(said).toEqual([["dropped", [lost]]]);
+			expect(socket.unsent.lost).toEqual([]);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("says nothing of a Stop on the connection in use when an older one closes late", async () => {
+		const { socket, sockets, live } = await pressed(async () => "t");
+		socket.close();
+		socket.reopen();
+		await vi.advanceTimersByTimeAsync(1_000);
+		live()[0]!.say(ready);
+		socket.stop({ botId: "inbox" });
+		expect(live()[0]!.sent.at(-1)?.type).toBe("stop");
+		sockets[0]!.closedLate();
+		expect(socket.unsent.lost).toEqual([]);
 	});
 
 	it("says nothing of a Stop when the connection just breaks, or when it was sent long before", async () => {

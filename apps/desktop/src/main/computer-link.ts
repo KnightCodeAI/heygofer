@@ -164,6 +164,7 @@ export async function connectComputerLink(input: {
 	screen?: { deps: ScreenDeps; policy: LocalComputerPolicy };
 	dropped?: () => void;
 	allowed?: () => boolean;
+	checkMs?: number;
 }): Promise<{ close(): void }> {
 	const url = `${input.origin.replace(/^http/, "ws")}/api/desktop/${encodeURIComponent(input.accountId)}/link`;
 	const ticket = await input.ticket();
@@ -177,13 +178,14 @@ export async function connectComputerLink(input: {
 		} catch {
 			return;
 		}
-		if (["exec", "screen", "proxy-open"].includes(frame.kind) && input.allowed?.() === false) {
-			end();
-			return socket.close();
-		}
+		if (["exec", "screen", "proxy-open"].includes(frame.kind) && !stillAllowed()) return;
 		if (frame.kind === "proxy-open") {
-			opening.set(frame.id, []);
-			return void openTunnel(frame.id, frame.host, frame.port, frame.tls === true);
+			const { id } = frame;
+			opening.set(id, []);
+			return void openTunnel(id, frame.host, frame.port, frame.tls === true).catch((error: unknown) => {
+				console.error("computer link: a connection through this computer could not be opened", error);
+				refuse(id, "this computer could not open the connection");
+			});
 		}
 		if (frame.kind === "proxy-data") {
 			const bytes = Buffer.from(frame.data, "base64");
@@ -201,28 +203,50 @@ export async function connectComputerLink(input: {
 		if (frame.kind === "screen") {
 			const { id } = frame;
 			const answered = input.screen
-				? handleScreen(frame, input.screen.policy, input.screen.deps, ended.signal)
+				? handleScreen(
+						frame,
+						input.screen.policy,
+						{ ...input.screen.deps, ask: askThenCheck(input.screen.deps.ask) },
+						ended.signal,
+					)
 				: Promise.resolve<ScreenResult>({ ok: false, error: "This desktop app cannot use the screen." });
 			return void answered.then((result) => send({ kind: "screen-result", id, result }));
 		}
 		if (frame.kind !== "exec") return;
-		void handleExec(frame, input.policy, input, ended.signal).then((result) => socket.send(JSON.stringify(result)));
+		void handleExec(frame, input.policy, { ask: askThenCheck(input.ask), run: input.run }, ended.signal).then(send);
 	});
 	const ended = new AbortController();
 	const tunnels = new Map<string, Socket>();
 	const opening = new Map<string, Buffer[]>();
 	const send = (frame: LinkFrame) => socket.send(JSON.stringify(frame));
-	async function openTunnel(id: string, host: string, port: number, tls: boolean): Promise<void> {
-		const refuse = (reason: string) => {
-			opening.delete(id);
-			send({ kind: "proxy-close", id, reason });
+	const stillAllowed = (): boolean => {
+		if (ended.signal.aborted) return false;
+		try {
+			if (input.allowed?.() !== false) return true;
+		} catch (error) {
+			console.error("computer link: closed, since it could not be read whether access is on", error);
+		}
+		end();
+		socket.close();
+		return false;
+	};
+	const askThenCheck =
+		<Question>(ask: (question: Question, signal?: AbortSignal) => Promise<ExecAnswer>) =>
+		async (question: Question, signal?: AbortSignal): Promise<ExecAnswer> => {
+			const answer = await ask(question, signal);
+			return stillAllowed() ? answer : "deny";
 		};
-		if (!input.egress) return refuse("home routing is off on this computer");
+	const refuse = (id: string, reason: string) => {
+		opening.delete(id);
+		send({ kind: "proxy-close", id, reason });
+	};
+	async function openTunnel(id: string, host: string, port: number, tls: boolean): Promise<void> {
+		if (!input.egress) return refuse(id, "home routing is off on this computer");
 		const addresses = isIP(host)
 			? [host]
 			: (await lookup(host, { all: true }).catch(() => [])).map((entry) => entry.address);
 		if (!egressAllowed(host, port, addresses, await input.egress.policy()))
-			return refuse("refused: not a public address");
+			return refuse(id, "refused: not a public address");
 		const waiting = opening.get(id);
 		if (!waiting) return;
 		opening.delete(id);
@@ -259,7 +283,10 @@ export async function connectComputerLink(input: {
 		connection.on("error", (error) => finish(error.message));
 	}
 	let closing = false;
+	const watch = setInterval(() => tunnels.size > 0 && stillAllowed(), input.checkMs ?? 10_000);
+	watch.unref?.();
 	const end = () => {
+		clearInterval(watch);
 		ended.abort();
 		for (const connection of tunnels.values()) connection.destroy();
 		tunnels.clear();

@@ -61,6 +61,8 @@ export class DesktopBots {
 	readonly #providerSignIns = new Map<string, ProviderSignIn>();
 	readonly #origin: string;
 	#leftFake = false;
+	readonly #commandsAllowed = new LocalComputerPolicy();
+	readonly #screenAllowed = new LocalComputerPolicy();
 
 	constructor(input: {
 		dir: string;
@@ -196,6 +198,7 @@ export class DesktopBots {
 				return false;
 			}
 			try {
+				this.#forgetAllowed();
 				if (this.#lastAccount() !== accountId) this.#computer?.disable();
 				this.#session.save(token);
 				writeFileSync(this.#accountFile, accountId, { mode: 0o600 });
@@ -301,16 +304,11 @@ export class DesktopBots {
 		home: string;
 	}): ComputerLink {
 		const file = join(this.#dir, "bots-computer.json");
-		const policy = new LocalComputerPolicy();
-		const screenPolicy = new LocalComputerPolicy();
 		this.#computer = new ComputerLink({
 			settings: {
 				read: () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as LinkSettings) : {}),
 				write: (settings) => {
-					if (!settings.onFor) {
-						policy.reset();
-						screenPolicy.reset();
-					}
+					if (!settings.onFor) this.#forgetAllowed();
 					writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
 				},
 			},
@@ -323,10 +321,10 @@ export class DesktopBots {
 					origin: this.#origin,
 					accountId,
 					ticket: async () => (await this.ticket("socket")).ticket,
-					policy,
+					policy: this.#commandsAllowed,
 					ask: deps.ask,
 					run: (command) => runInShell(command, { cwd: deps.home }),
-					...(deps.screen ? { screen: { deps: deps.screen, policy: screenPolicy } } : {}),
+					...(deps.screen ? { screen: { deps: deps.screen, policy: this.#screenAllowed } } : {}),
 					dropped,
 					allowed: () => this.#computer?.enabled === true,
 					egress: {
@@ -363,12 +361,21 @@ export class DesktopBots {
 		const left = new Error(why);
 		this.#endSignIn(this.#pending, left);
 		for (const run of this.#providerSignIns.values()) run.stop.abort(left);
-		rmSync(this.#accountFile, { force: true });
 		try {
 			this.#computer?.disable();
 		} catch (error) {
 			console.error("computer link: closed, but turning it off was not saved", error);
 		}
+		try {
+			rmSync(this.#accountFile, { force: true });
+		} catch (error) {
+			console.error("sign-out: the last account's file was not removed", error);
+		}
+	}
+
+	#forgetAllowed(): void {
+		this.#commandsAllowed.reset();
+		this.#screenAllowed.reset();
 	}
 }
 

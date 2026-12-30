@@ -1,9 +1,22 @@
+import * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 
+const held = vi.hoisted(() => ({ name: undefined as string | undefined }));
+vi.mock("node:fs", async (real) => {
+	const actual = await real<typeof fs>();
+	return {
+		...actual,
+		rmSync: ((path, options) => {
+			if (held.name && String(path).endsWith(held.name))
+				throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${path}'`), { code: "EBUSY" });
+			actual.rmSync(path, options);
+		}) as typeof fs.rmSync,
+	};
+});
 vi.mock("node:dns/promises", async (real) => {
 	const actual = await real<typeof import("node:dns/promises")>();
 	return {
@@ -32,6 +45,7 @@ import { BotsSession } from "../src/main/session.ts";
 
 let dir: string | undefined;
 afterEach(() => {
+	held.name = undefined;
 	if (dir) rmSync(dir, { recursive: true, force: true });
 	dir = undefined;
 });
@@ -653,7 +667,60 @@ test("a command that comes after the session was lost does not run, and the link
 		expect(computer.enabled).toBe(true);
 		expect(sockets.map((socket) => socket.open)).toEqual([false, true]);
 		expect(asked).toEqual(["node -e 0"]);
+		sockets[1]!.emit("message", command("3"));
+		await expect.poll(() => sockets[1]!.sent.length, { timeout: 10_000 }).toBe(1);
+		expect(asked).toEqual(["node -e 0", "node -e 0"]);
 	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+test.each([
+	["a sign-out", "bots-account"],
+	["a session the server ended", "bots-account"],
+	["a sign-out", "bots-session"],
+	["a session the server ended", "bots-session"],
+])("%s turns access off, also when %s cannot be removed", async (how, file) => {
+	let ended = false;
+	const { bots, states, calls } = await signedOutApp((path) => {
+		if (path === "/auth/desktop/exchange") return exchanged("one", "acc-1");
+		return Response.json({ ticket: "t", expiresAt: 1 }, { status: ended ? 401 : 200 });
+	});
+	const signIn = async () => {
+		const signedIn = bots.signIn();
+		await bots.complete(`heygofer://signin?code=${states.length}&state=${states.at(-1)}`);
+		await signedIn;
+	};
+	const closed: boolean[] = [];
+	vi.stubGlobal(
+		"WebSocket",
+		class {
+			readonly #index = closed.push(false) - 1;
+			addEventListener() {}
+			send() {}
+			close() {
+				closed[this.#index] = true;
+			}
+		},
+	);
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		await signIn();
+		const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+		await computer.enable();
+		held.name = file;
+		ended = how !== "a sign-out";
+		await (ended ? bots.ticket("api") : bots.signOut()).catch(() => undefined);
+		expect(closed).toEqual([true]);
+		if (!ended) expect(calls.at(-1)).toBe("/auth/sign-out Bearer one");
+		held.name = undefined;
+		ended = false;
+		await signIn();
+		expect(bots.status().accountId).toBe("acc-1");
+		expect(computer.enabled).toBe(false);
+		expect(closed).toEqual([true]);
+	} finally {
+		logged.mockRestore();
 		vi.unstubAllGlobals();
 	}
 });
@@ -888,6 +955,117 @@ test("a command allowed after the link closed does not run, and its Allow is not
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	expect(run).not.toHaveBeenCalled();
 	expect(policy.decide(command)).toBe("ask");
+});
+
+async function linkedTo(input: Partial<Parameters<typeof connectComputerLink>[0]>) {
+	const listeners: Record<string, (event: { data: unknown }) => void> = {};
+	const sent: { kind: string; id?: string; reason?: string; refused?: boolean; result?: unknown }[] = [];
+	const socket = { closed: false };
+	const run = vi.fn(async () => ({ output: "", exitCode: 0 }));
+	const policy = new LocalComputerPolicy();
+	const link = await connectComputerLink({
+		origin: "https://bots.example",
+		accountId: "a1",
+		ticket: async () => "tk",
+		policy,
+		ask: async () => "allow",
+		run,
+		socket: () => ({
+			send: (data) => void sent.push(JSON.parse(data)),
+			close: () => void (socket.closed = true),
+			addEventListener: (type: string, listener: (event: { data: unknown }) => void) => void (listeners[type] = listener),
+		}),
+		...input,
+	});
+	return { link, sent, socket, run, policy, frame: (value: unknown) => listeners.message!({ data: JSON.stringify(value) }) };
+}
+
+test("a command or screen action allowed after the session was lost does not run, and its Allow is not kept", async () => {
+	for (const kind of ["exec", "screen"]) {
+		let allowed = true;
+		const answer = Promise.withResolvers<"allow-on-this-computer">();
+		const screenPolicy = new LocalComputerPolicy();
+		const ready = vi.fn(async () => undefined);
+		const { frame, sent, socket, run, policy } = await linkedTo({
+			allowed: () => allowed,
+			ask: () => answer.promise,
+			screen: { policy: screenPolicy, deps: { os: "windows", ask: () => answer.promise, ready } as never },
+		});
+		const from = { id: "x1", botId: "b1", session: "s1" };
+		frame({ kind, ...from, command: "ls", actions: [], keptOut: [] });
+		allowed = false;
+		answer.resolve("allow-on-this-computer");
+		await expect.poll(() => sent.length).toBe(1);
+		expect(sent[0]).toMatchObject(
+			kind === "exec" ? { refused: true } : { result: { ok: false, error: "The link to this computer closed." } },
+		);
+		expect(socket.closed).toBe(true);
+		expect(run).not.toHaveBeenCalled();
+		expect(ready).not.toHaveBeenCalled();
+		expect([policy, screenPolicy].map((each) => each.decide(from))).toEqual(["ask", "ask"]);
+	}
+});
+
+test("a command runs nothing and the link closes when it cannot be read whether access is on", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { frame, socket, run } = await linkedTo({
+			allowed: () => {
+				throw new SyntaxError("Unexpected end of JSON input");
+			},
+		});
+		expect(() => frame({ kind: "exec", id: "x1", botId: "b1", session: "s1", command: "ls" })).not.toThrow();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(socket.closed).toBe(true);
+		expect(run).not.toHaveBeenCalled();
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("home routing: an open connection ends soon after the session was lost, with no new frame", async () => {
+	const ended = Promise.withResolvers<void>();
+	const server = createServer((connection) => {
+		connection.on("error", () => undefined);
+		connection.on("close", () => ended.resolve());
+		connection.write("first");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as AddressInfo;
+	let allowed = true;
+	const { link, frame, sent, socket } = await linkedTo({
+		allowed: () => allowed,
+		checkMs: 20,
+		egress: { policy: async () => ({ authorizedHosts: [`127.0.0.1:${port}`] }) },
+	});
+	try {
+		frame({ kind: "proxy-open", id: "t1", host: "127.0.0.1", port });
+		await expect.poll(() => sent.some((entry) => entry.kind === "proxy-data")).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(socket.closed).toBe(false);
+		allowed = false;
+		await ended.promise;
+		expect(socket.closed).toBe(true);
+	} finally {
+		link.close();
+		server.close();
+	}
+});
+
+test("home routing: a connection is refused when the allowed addresses cannot be read", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { link, frame, sent } = await linkedTo({
+			egress: { policy: () => Promise.reject(new Error("The HeyGofer session ended; sign in again.")) },
+		});
+		frame({ kind: "proxy-open", id: "t1", host: "127.0.0.1", port: 9 });
+		await expect.poll(() => sent).toEqual([
+			{ kind: "proxy-close", id: "t1", reason: "this computer could not open the connection" },
+		]);
+		link.close();
+	} finally {
+		logged.mockRestore();
+	}
 });
 
 test("the computer link signs in with a socket ticket, asks once per session, then runs commands in the shell", async () => {

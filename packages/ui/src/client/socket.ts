@@ -52,7 +52,7 @@ export class ThreadSocket {
 	private attempts = 0;
 	private closed = false;
 	private ended = false;
-	private readonly lost = new Set<Once>();
+	private readonly lost = new Map<Once, "waiting" | "sent">();
 	private lostUnsaid = false;
 	private sentOnce: { type: Once; at: number }[] = [];
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,8 +106,12 @@ export class ThreadSocket {
 		return this.ended;
 	}
 
-	get unsent(): { message: boolean; lost: Once[] } {
-		return { message: this.unacked.size > 0, lost: [...this.lost] };
+	get unsent(): { message: boolean; lost: Once[]; neverSent: boolean } {
+		return {
+			message: this.unacked.size > 0,
+			lost: [...this.lost.keys()],
+			neverSent: ![...this.lost.values()].includes("sent"),
+		};
 	}
 
 	onSignedOut(listener: () => void): () => void {
@@ -256,13 +260,13 @@ export class ThreadSocket {
 		this.ended = true;
 		const dropped = this.queue.splice(0);
 		this.queue.push(...dropped.filter(isAcked));
-		for (const { type } of dropped) if (isOnce(type)) this.lost.add(type);
+		for (const { type } of dropped) if (isOnce(type) && !this.lost.has(type)) this.lost.set(type, "waiting");
 		this.lostUnsaid = false;
 		for (const listener of this.signedOutListeners) listener();
 	}
 
 	private lose(type: Once): void {
-		this.lost.add(type);
+		this.lost.set(type, "sent");
 		this.lostUnsaid = true;
 	}
 
