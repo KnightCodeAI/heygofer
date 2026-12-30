@@ -134,6 +134,7 @@ export class AccountConnectors {
 
 	async catalog(
 		filter: { q?: string; category?: CatalogEntry["category"]; ids?: readonly string[] } = {},
+		signal?: AbortSignal,
 	): Promise<CatalogEntry[]> {
 		const custom = await this.#scope((sql) => readDoc(sql, this.#accountId, CUSTOM, () => [] as CatalogEntry[]));
 		const only = filter.ids && new Set(filter.ids.map(appKey));
@@ -150,7 +151,7 @@ export class AccountConnectors {
 		if (provider && Object.values(connections).some((connection) => connection.status === "reconnect")) {
 			for (const row of await this.#scope((sql) => latestIntegrationAccounts(sql))) {
 				if (connections[row.app_id]?.status !== "reconnect" || !row.approved) continue;
-				if ((await provider.connectionStatus(row.connected_account_id).catch(() => "")) !== "ACTIVE") continue;
+				if ((await provider.connectionStatus(row.connected_account_id, signal).catch(() => "")) !== "ACTIVE") continue;
 				const promoted = await this.#scope(async (sql) => {
 					const { rowCount } = await sql.query(
 						"SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 AND approved FOR SHARE",

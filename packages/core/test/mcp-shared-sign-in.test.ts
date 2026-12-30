@@ -13,14 +13,26 @@ type Step = (count: number) => Promise<void> | void;
 function world(name: string) {
 	const oauth = {
 		serverUrl: `${ORIGIN}/mcp`,
+		codeVerifier: "verifier",
+		oauthState: "state-1",
 		clientInformation: { client_id: "client-1" },
 		tokens: { access_token: "access-1", token_type: "Bearer", refresh_token: "refresh-1" },
 	};
 	const kept = { key: JSON.stringify({ oauth, signIn: "one" }) };
-	const docs: Record<string, unknown> = { "mcp-servers": { mine: { url: `${ORIGIN}/mcp`, auth: "oauth" } } };
+	const docs: Record<string, unknown> = {
+		"mcp-oauth-pending": { "state-1": { id: "mine", at: Date.now() } },
+		"mcp-servers": { mine: { url: `${ORIGIN}/mcp`, auth: "oauth" } },
+	};
 	const count = { reads: 0, writes: 0 };
 	const world = {
 		renewals: [] as string[],
+		revoked: [] as string[],
+		revocation: 200,
+		deleted: false,
+		store: (access: string) => {
+			const { oauth, signIn } = JSON.parse(kept.key) as { oauth: { tokens: object }; signIn: string };
+			kept.key = JSON.stringify({ oauth: { ...oauth, tokens: { ...oauth.tokens, access_token: access } }, signIn });
+		},
 		asked: 0,
 		beforeRead: (() => undefined) as Step,
 		beforeWrite: (() => undefined) as Step,
@@ -39,6 +51,7 @@ function world(name: string) {
 				issuer: ORIGIN,
 				authorization_endpoint: `${ORIGIN}/authorize`,
 				token_endpoint: `${ORIGIN}/token`,
+				revocation_endpoint: `${ORIGIN}/revoke`,
 				response_types_supported: ["code"],
 				code_challenge_methods_supported: ["S256"],
 			});
@@ -46,7 +59,13 @@ function world(name: string) {
 			const sent = new URLSearchParams(String(init.body)).get("refresh_token") ?? "";
 			world.renewals.push(sent);
 			await world.beforeTokens(world.renewals.length);
+			const refused = await world.answer?.("tokens");
+			if (refused) return refused;
 			return json({ access_token: accepted, token_type: "Bearer", refresh_token: "refresh-2" });
+		}
+		if (url.pathname === "/revoke") {
+			world.revoked.push(new URLSearchParams(String(init.body)).get("token") ?? "");
+			return new Response(null, { status: world.revocation });
 		}
 		if (init.method !== "POST") return new Response(null, { status: 405 });
 		world.asked++;
@@ -76,6 +95,8 @@ function world(name: string) {
 						return { rows: docs[key!] ? [{ value: structuredClone(docs[key!]) }] : [], rowCount: 1 };
 					},
 				}),
+			system: (_why: string, work: (sql: unknown) => Promise<unknown>) =>
+				work({ query: async () => ({ rows: world.deleted ? [{}] : [], rowCount: Number(world.deleted) }) }),
 		} as unknown as Database,
 		credentials: () =>
 			({
@@ -88,6 +109,7 @@ function world(name: string) {
 					const next = await change({ type: "api_key", ...kept });
 					if (next) kept.key = next.key;
 				},
+				delete: async () => undefined,
 			}) as never,
 		redirectUrl: "https://app.example/api/mcp/callback",
 		allowPrivate: ["mcp.example"],
@@ -158,4 +180,38 @@ it("blames a server for its own failure, whatever another request met or the ser
 	answer.resolve(json({ jsonrpc: "2.0", id: 1, error: { code: -32603, message } }));
 	expect((await checking).status).toBe("error");
 	expect(app.health()?.status).toBe("error");
+});
+
+it("ends every token it knows when a reconnect finishes after the account was deleted, also one handed out again", async () => {
+	for (const [given, ended] of [
+		["access-1", ["access-1"]],
+		["access-2", ["access-1", "access-2"]],
+	] as const) {
+		const app = world(`deleted-${given}`);
+		app.deleted = true;
+		app.accept(given);
+		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This account was deleted");
+		expect(app.revoked.filter((token) => token.startsWith("access-")).sort()).toEqual(ended);
+	}
+});
+
+it("names the service in the log when it does not end a sign-in that finished after the account was deleted", async () => {
+	const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	const app = world("kept");
+	Object.assign(app, { deleted: true, revocation: 503 });
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This account was deleted");
+	expect(warned.mock.calls.map(([text]) => String(text))).toContainEqual(
+		expect.stringContaining("app mine (mcp.example) may still list HeyGofer"),
+	);
+	warned.mockRestore();
+});
+
+it("leaves the tokens a renewal stored meanwhile alone when a reconnect fails", async () => {
+	const app = world("renewed-meanwhile");
+	app.beforeRead = (read) => {
+		if (read === 2) app.store("access-2");
+	};
+	app.answer = (asked) => (asked === "tokens" ? json({ error: "server_error" }, 500) : undefined);
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow();
+	expect([app.count.writes > 0, app.renewals.length, app.revoked]).toEqual([true, 1, []]);
 });

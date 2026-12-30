@@ -1,7 +1,7 @@
 export interface JobPayloads {
 	"no-op": { note: string };
 	"bot-alarm": { botId: string; accountId: string };
-	"action-delivery": { botId: string; accountId: string; actionId: string };
+	"action-delivery": { botId: string; accountId: string; actionId: string; failures?: number };
 	"plugin-index": Record<string, unknown>;
 	"connector-revoke": { accountId: string };
 	"app-triggers": { accountId: string };

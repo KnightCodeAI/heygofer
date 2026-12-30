@@ -1,4 +1,4 @@
-import type { SignInState } from "@heygofer/protocol";
+import { jsonbText, type SignInState } from "@heygofer/protocol";
 import { SignIns } from "@heygofer/core/vault";
 import { type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import type { AuthInteraction } from "@knightcode/ai";
@@ -22,7 +22,7 @@ export function webSignIns(pool: pg.Pool, fanout: Pick<Fanout, "subscribe">): We
 	const save = (accountId: string, provider: string, attempt: string, state: SignInState) =>
 		inAccount(pool, accountId, (db) =>
 			db.query("UPDATE sign_in_attempts SET state = $1, updated_at = $2 WHERE provider = $3 AND attempt = $4", [
-				JSON.stringify(state),
+				jsonbText(state),
 				Date.now(),
 				provider,
 				attempt,

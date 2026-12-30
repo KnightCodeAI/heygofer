@@ -6,7 +6,15 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { callingLane, inItsConversation, lockSettling, routineRunIn, runGrant, runningBeside } from "./lane.ts";
+import {
+	callingLane,
+	inItsConversation,
+	lockSettling,
+	routineRunIn,
+	runGrant,
+	runningBeside,
+	turnInputs,
+} from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -436,15 +444,17 @@ export function hostExtensions(ctx: HostContext) {
 				}
 				const line = progressLine(message);
 				const channels = config.channels;
-				if (line && channels && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
+				const entry = hosted.get(botId);
+				const harness = config.runner().held(botId)?.harness;
+				const inChat = harness && conversationId === entry?.root;
+				if (line && channels && inChat && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
 					progressAt.set(botId, Date.now());
-					void sendProgress(database, channels, accountId, botId, line).catch((error: unknown) =>
+					const turn = await turnInputs(harness);
+					void sendProgress(database, channels, accountId, botId, turn, line).catch((error: unknown) =>
 						console.error(`bot ${botId}: progress`, error),
 					);
 				}
-				const entry = hosted.get(botId);
 				if (!entry) return;
-				const harness = config.runner().held(botId)?.harness;
 				const side =
 					conversationId === entry.root || !harness
 						? undefined
