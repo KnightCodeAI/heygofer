@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { Sheet } from "../../primitives/Sheet.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { OpenWork } from "./OpenWork.tsx";
 import { Checkbox } from "../../primitives/Checkbox.tsx";
@@ -33,7 +34,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 	const store = useStore();
 	const toast = useToast();
 	const key = `notes:${bot.id}`;
-	const { data } = useResource(key, (api) => api.listNotes({ botId: bot.id }));
+	const { data, error, reload } = useResource(key, (api) => api.listNotes({ botId: bot.id }));
 	const {
 		data: shared,
 		error: sharedError,
@@ -90,6 +91,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 							</Button>
 						)}
 					</div>
+					<NotLoaded error={data ? undefined : error} onRetry={reload} what={`what ${bot.name} remembers`} />
 					{data !== undefined && notes.length === 0 && <p className="kb-settings__hint">Nothing remembered yet.</p>}
 					{waiting > 0 && (
 						<p className="kb-settings__hint">
@@ -215,14 +217,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 					{shared && !shared.summary && shared.notes.length === 0 && (
 						<p className="kb-settings__hint">Nothing shared yet.</p>
 					)}
-					{!shared && sharedError !== undefined && (
-						<p className="kb-settings__hint" role="alert">
-							Could not load what your bots share.{" "}
-							<button type="button" className="kb-link-button" onClick={reloadShared}>
-								Try again
-							</button>
-						</p>
-					)}
+					<NotLoaded error={shared ? undefined : sharedError} onRetry={reloadShared} what="what your bots share" />
 					<ul className="kb-memory__list">
 						{(shared?.notes ?? []).map((note) => (
 							<li key={note.name} className="kb-memory__note">

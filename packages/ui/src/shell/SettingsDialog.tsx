@@ -15,7 +15,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { Activity } from "../features/activity/Activity.tsx";
 import { Dialog } from "../primitives/Dialog.tsx";
-import { navigate, type SettingsSection } from "../framework/routes.ts";
+import { decoded, navigate, type SettingsSection } from "../framework/routes.ts";
 import { Usage } from "../features/usage/Usage.tsx";
 import { Account } from "../features/settings/Account.tsx";
 import { Approvals } from "../features/settings/Approvals.tsx";
@@ -99,7 +99,7 @@ export function SettingsDialog({ view, onClose }: { view: SettingsView; onClose:
 	const firstOther = SETTINGS_NAV.find((item) => item.id !== current.id)?.id;
 	const [scrolledFor, setScrolledFor] = useState<string>();
 	useAnimationFrame(() => {
-		const anchor = decodeURIComponent(location.hash.slice(1));
+		const anchor = decoded(location.hash.slice(1));
 		if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: "center" });
 		setScrolledFor(current.id);
 		return false;
