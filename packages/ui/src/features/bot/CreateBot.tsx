@@ -36,6 +36,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	const go = (next: CreateTab) => navigate({ name: "new", tab: next }, { replace: true });
 
 	const create = async () => {
+		if (busy) return;
 		setBusy(true);
 		setError(undefined);
 		try {

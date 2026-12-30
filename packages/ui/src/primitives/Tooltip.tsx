@@ -15,7 +15,14 @@ export function Tooltip({ content, children, side = "bottom", className }: Toolt
 	return (
 		<TooltipPrimitive.Provider delayDuration={400} skipDelayDuration={200}>
 			<TooltipPrimitive.Root>
-				<TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+				<TooltipPrimitive.Trigger
+					asChild
+					onFocus={(event) => {
+						if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+					}}
+				>
+					{children}
+				</TooltipPrimitive.Trigger>
 				<TooltipPrimitive.Portal container={layer}>
 					<TooltipPrimitive.Content
 						className={cx("kb-tooltip", className)}
