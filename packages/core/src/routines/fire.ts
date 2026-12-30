@@ -8,8 +8,8 @@ import { githubTitle, ROUTINE_RUN_ENTRY, type RoutineRunData, slackTitle } from 
 import { appEventMatches } from "./app-events.ts";
 import { emailMatches } from "./email-trigger.ts";
 import { githubMatches } from "./github.ts";
-import { nextRunBefore, type RoutineRun } from "./store.ts";
 import { slackMatches } from "./slack-trigger.ts";
+import { END_DATE_PASSED, nextRunBefore, nextScheduledAt, type RoutineRun } from "./store.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 import { webhookMatches } from "./webhook.ts";
 
@@ -18,6 +18,13 @@ export const HELD_BOT_POSTS = 20;
 export const ROUTINE_RETRY_MS = [60_000, 5 * 60_000];
 export const ROUTINE_MAX_FAILURES = ROUTINE_RETRY_MS.length + 1;
 export const TRIGGERS_PER_MINUTE = 30;
+
+export function mayRetry(routine: Pick<Routine, "active" | "ended" | "triggers">, now: number): boolean {
+	if (routine.active || routine.ended === END_DATE_PASSED) return true;
+	return (
+		routine.ended === undefined && isReminder(routine.triggers) && nextScheduledAt(routine.triggers, now) === undefined
+	);
+}
 
 export interface RoutineRunSpec {
 	firedAt: number;
@@ -28,6 +35,8 @@ export interface RoutineRunSpec {
 	test?: boolean;
 	after?: { name: string; hops: number; runId?: string };
 	watched?: { title: string; change: string; url: string };
+	retryOf?: string;
+	waits?: number;
 }
 
 const MATCHERS: { [K in Trigger["kind"]]?: TriggerMatch<K> } = {
@@ -151,6 +160,8 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 	const last =
 		!run.test &&
 		!run.event &&
+		!run.after &&
+		(attempt === 0 || routine.nextRunAt === undefined) &&
 		routine.endsAt !== undefined &&
 		routine.triggers.length > 0 &&
 		routine.triggers.every((trigger) => trigger.kind === "schedule") &&
@@ -163,7 +174,8 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 	const watched = run.watched
 		? `\n\nThis run's watch saw a change:\n${asOutsideText(run.watched.url, run.watched.change)}\nIf the change does not matter for these instructions, say so in one short line.`
 		: "";
-	const requestId = `routine:${routine.id}:${digest}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
+	const firstRun = run.retryOf?.replace(/:retry\d+-\d+$/, "") || `routine:${routine.id}:${digest}`;
+	const requestId = `${firstRun}${attempt ? `:retry${attempt}-${run.firedAt}` : ""}`;
 	return {
 		requestId,
 		content: `Routine "${routine.name}" is running now: ${routine.prompt}${late}${run.event ? `\n\n${run.event.text}` : ""}${watched}${reads ? `\n\n${reads}` : ""}${name}${tell}${report}${until}${checked}${items}${last}${unattended}`,

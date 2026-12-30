@@ -11,12 +11,12 @@ const chainOf = (error: unknown): { code?: unknown; severity?: unknown; name?: u
 
 const NETWORK = /^(E(CONN\w*|HOSTUNREACH|NETUNREACH|AI_AGAIN|NOTFOUND|PIPE|TIMEDOUT)|UND_ERR_\w+)$/;
 
-const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOMException, Unreadable];
+const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOMException];
 
 export function refusal(error: unknown, code: string, status = 400): unknown {
 	if (error instanceof HttpError) return error;
 	const chain = chainOf(error);
-	if (chain.some((one) => one.severity !== undefined || one instanceof DatabaseUnavailable)) return error;
+	if (chain.some((one) => one.severity !== undefined || one instanceof DatabaseUnavailable || one instanceof Unreadable)) return error;
 	if (chain[0]?.code === "ERR_INVALID_URL") return new HttpError(400, code, "That is not a web address.");
 	if (chain.some((one) => one.name === "TimeoutError" || NETWORK.test(String(one.code)))) {
 		console.error(`${code}: not reached`, error);
