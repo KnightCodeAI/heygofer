@@ -57,7 +57,6 @@ export {
 	RoutineStore,
 	setRoutineClock,
 	STOPPED_BY_HAND,
-	STOPPED_WHY,
 } from "./store.ts";
 export { FEED_DAYS, feedAccount, type FeedState, feedState, mintFeed, routineFeed, stopFeed } from "./feed.ts";
 export { type ItemDecision, itemsSeen, ITEMS_KEPT_MS, type RoutineItem, settleRunItems, stageItems } from "./items.ts";

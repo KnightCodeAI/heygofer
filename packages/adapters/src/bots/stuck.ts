@@ -34,7 +34,7 @@ export async function checkStuck(
 			await queueInput(sql, accountId, botId, {
 				kind: "stop",
 				requestId: `stuck:${crypto.randomUUID()}`,
-				why: `Stopped because the bot had worked for ${Math.round(RUN_MAX_MS / 3_600_000)} hours.`,
+				why: `The bot was stopped after working for ${Math.round(RUN_MAX_MS / 3_600_000)} hours.`,
 			});
 			await setMeta(sql, accountId, botId, "working_since", String(now));
 			return { kind: "stopped" as const, name, why: `working for ${Math.round(RUN_MAX_MS / 3_600_000)} hours` };

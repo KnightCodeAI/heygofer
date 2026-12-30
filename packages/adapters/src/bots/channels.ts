@@ -324,7 +324,7 @@ async function answerCommand(
 		await wakeRun(pool, runner, accountId, botId, {
 			kind: "stop",
 			requestId: crypto.randomUUID(),
-			why: `Stopped from ${CHANNEL_NAMES[link.channel] ?? link.channel}.`,
+			why: `Stopped from ${CHANNEL_TITLES[link.channel] ?? link.channel}.`,
 		});
 		return `Stopped ${state.name}.`;
 	}

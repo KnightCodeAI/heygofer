@@ -55,6 +55,7 @@ describe("calendar colours and groups", () => {
 		expect(slotState({ done: { status: "running" } as never })).toBe("next");
 		expect(slotState({ done: { status: "failed" } as never })).toBe("failed");
 		expect(slotState({ done: { status: "succeeded" } as never })).toBe("done");
+		expect(slotState({ done: { status: "stopped" } as never })).toBe("stopped");
 		expect(slotState({})).toBe("next");
 	});
 

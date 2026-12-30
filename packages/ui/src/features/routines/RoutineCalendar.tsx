@@ -18,6 +18,7 @@ import {
 	ChevronRight,
 	CircleAlert,
 	CircleCheck,
+	CircleMinus,
 	CalendarClock,
 	Copy,
 	Link,
@@ -63,15 +64,16 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 type Slot = { key: string; routineId: string; botId: string; at: number; done?: Run };
 
-export type RunState = "failed" | "next" | "done";
+export type RunState = "failed" | "next" | "stopped" | "done";
 export function slotState(slot: Pick<Slot, "done">): RunState {
 	if (!slot.done || slot.done.status === "running" || slot.done.status === "queued") return "next";
-	return slot.done.status === "failed" ? "failed" : "done";
+	if (slot.done.status === "failed" || slot.done.status === "stopped") return slot.done.status;
+	return "done";
 }
 export function dayState(slots: readonly Pick<Slot, "done">[]): RunState | undefined {
 	if (slots.length === 0) return undefined;
 	const states = slots.map(slotState);
-	return states.includes("failed") ? "failed" : states.includes("next") ? "next" : "done";
+	return (["failed", "next", "stopped"] as const).find((state) => states.includes(state)) ?? "done";
 }
 
 export function byRoutine(slots: readonly Slot[]): { routineId: string; slots: Slot[] }[] {
@@ -286,6 +288,9 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 						</span>
 						<span>
 							<Dot state="done" /> Ran
+						</span>
+						<span>
+							<Dot state="stopped" /> Stopped
 						</span>
 						<span>
 							<Dot state="failed" /> Failed
@@ -641,8 +646,8 @@ function DayCard({
 function stateWord(slot: Slot): string {
 	if (slot.done?.status === "running") return "Running";
 	if (slot.done?.status === "queued") return "Waiting to start";
-	if (slot.done?.status === "stopped") return "Stopped";
 	const state = slotState(slot);
+	if (state === "stopped") return "Stopped";
 	return state === "failed" ? "Failed" : state === "done" ? "Ran" : "To come";
 }
 
@@ -672,8 +677,8 @@ function RunDetail({
 			? `Running since ${time(run.startedAt)}`
 			: run?.status === "queued"
 				? `Waiting to start, due ${time(slot.at)}`
-				: run?.status === "stopped"
-					? `Stopped after ${runDuration(run, now)}`
+				: run && state === "stopped"
+					? `Ran at ${time(slot.at)}, stopped after ${runDuration(run, now)}`
 					: state === "failed"
 						? `Failed at ${time(slot.at)}${run ? ` after ${runDuration(run, now)}` : ""}`
 						: state === "done"
@@ -683,7 +688,7 @@ function RunDetail({
 		? run.summary
 		: state === "failed"
 			? "It stopped without an answer. Open the chat to see what went wrong."
-			: run?.status === "stopped"
+			: state === "stopped"
 				? "It was stopped before it finished."
 				: state === "done"
 					? "It ran. Its answer is in the bot's chat."
@@ -727,6 +732,8 @@ function RunDetail({
 				<p className="kb-calendar__status" data-state={state}>
 					{state === "failed" ? (
 						<CircleAlert size={14} />
+					) : state === "stopped" ? (
+						<CircleMinus size={14} />
 					) : state === "done" ? (
 						<CircleCheck size={14} />
 					) : (
