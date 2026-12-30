@@ -133,3 +133,144 @@ test.describe("a view over the chat takes the keyboard and gives it back", () =>
 		await expect(opener).toBeFocused();
 	});
 });
+
+async function comeBackToTheTab(page: Page) {
+	await page.evaluate(() => {
+		const show = (state: string) => {
+			Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+		show("hidden");
+		const now = Date.now;
+		Date.now = () => now() + 6_000;
+		show("visible");
+	});
+}
+
+const archive = async (page: Page, menu: ReturnType<Page["locator"]>) => {
+	await menu.press("Enter");
+	await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+};
+
+test.describe("home", () => {
+	test.skip(REAL, "the fake backend holds the catch-up and refuses the reads");
+	const skipSetup = (page: Page) => page.addInitScript(() => localStorage.setItem("kb.onboardingSkipped", "1"));
+
+	test("keeps what happened while you were away when you look at another tab, until you continue", async ({ page }) => {
+		await skipSetup(page);
+		await page.goto("/?away=5h&slow=listBots:300");
+		const title = page.getByRole("heading", { name: "While you were away" });
+		await expect(title).toBeVisible();
+		await comeBackToTheTab(page);
+		await page.waitForTimeout(800);
+		await expect(title).toBeVisible();
+		await page.getByRole("region", { name: "Waiting on you" }).getByRole("button").first().click();
+		await expect(title).toHaveCount(0);
+		await page.goBack();
+		await expect(title).toBeVisible();
+		await page.getByRole("button", { name: "Continue" }).click();
+		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+		await page.goBack();
+		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+		await expect(title).toHaveCount(0);
+	});
+
+	test("does not go blank again after it gave up on the first steps", async ({ page }) => {
+		await page.goto(refuse("/bots/reviewer", "getOnboarding"));
+		const menus = page.locator(".kb-sidebar").getByRole("button", { name: / actions$/ });
+		await expect(menus).toHaveCount(7);
+		for (let left = 7; left > 0; left--) {
+			await archive(page, menus.first());
+			await expect(menus).toHaveCount(left - 1);
+		}
+		const none = page.getByRole("heading", { name: "You have no bots" });
+		await expect(none).toBeVisible({ timeout: 15_000 });
+		await comeBackToTheTab(page);
+		await page.waitForTimeout(300);
+		await expect(none).toBeVisible();
+	});
+
+	test("tries the first steps again on a later visit", async ({ page }) => {
+		await page.addInitScript(() => {
+			const answer = Response.json.bind(Response);
+			Response.json = (body, init) =>
+				typeof body === "object" && body !== null && "items" in body && !("tasks" in body)
+					? answer({ error: "down" }, { status: 503 })
+					: answer(body, init);
+			(window as unknown as { heal: () => void }).heal = () => (Response.json = answer);
+		});
+		await page.goto("/");
+		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible({ timeout: 15_000 });
+		await page.evaluate(() => (window as unknown as { heal: () => void }).heal());
+		await archive(page, page.locator(".kb-sidebar").getByRole("button", { name: "Reviewer actions", exact: true }));
+		await expect(page.getByRole("button", { name: "Skip for now" })).toBeVisible();
+	});
+
+	test("does not send you back to the bot you just archived", async ({ page }) => {
+		await skipSetup(page);
+		await page.goto("/bots/reviewer?slow=listBots:1500");
+		await archive(page, page.locator(".kb-sidebar").getByRole("button", { name: "Reviewer actions", exact: true }));
+		await expect(page.getByRole("button", { name: "Reviewer archived" })).toBeVisible();
+		await expect(page).not.toHaveURL(/reviewer/);
+		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+	});
+});
+
+test.describe("the caps", () => {
+	test.skip(REAL, "the fake backend refuses the reads and answers late");
+
+	test("stay within reach when the plan does not load", async ({ page }) => {
+		await page.goto(refuse("/settings/usage", "getBilling"));
+		await expect(page.getByText("Could not load your plan.")).toBeVisible();
+		await expect(page.getByRole("combobox", { name: "When a cap is reached" })).toBeEnabled();
+	});
+
+	test("stay within reach when the archived bots do not load", async ({ page }) => {
+		await page.addInitScript(() => {
+			const answer = Response.json.bind(Response);
+			Response.json = (body, init) =>
+				typeof body === "object" && body !== null && "bots" in body && Array.isArray(body.bots) && !body.bots.length
+					? answer({ error: "down" }, { status: 400 })
+					: answer(body, init);
+		});
+		await page.goto("/settings/usage");
+		await expect(page.getByRole("combobox", { name: "When a cap is reached" })).toBeEnabled();
+	});
+
+	test("keep two quick changes", async ({ page }) => {
+		await page.goto("/settings/usage?slow=updateAccount:900");
+		const stops = page.getByRole("combobox", { name: "When a cap is reached" });
+		await page.getByRole("button", { name: /cap for All bots$|^All bots' caps/ }).click();
+		await page.getByRole("textbox", { name: "All bots: dollars per day" }).fill("12");
+		await stops.click();
+		await page.getByRole("option", { name: "Stop everything" }).click();
+		await page.getByRole("button", { name: "Save caps" }).click();
+		await expect(page.getByRole("textbox", { name: "All bots: dollars per day" })).toHaveCount(0);
+		await page.waitForTimeout(500);
+		await expect(page.getByRole("button", { name: /^All bots' caps: \$12 a day/ })).toBeVisible();
+		await expect(stops).toHaveText("Stop everything");
+	});
+});
+
+test.describe("closing a dialog goes back to where it was opened", () => {
+	test("the Calendar, from the bot's details", async ({ page }) => {
+		await page.goto("/bots/reviewer?pane=details");
+		const opener = page.getByRole("button", { name: "Calendar", exact: true });
+		await opener.press("Enter");
+		await expect(page.getByRole("dialog", { name: "Routines" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page).toHaveURL(/\/bots\/reviewer$/);
+		await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
+		await expect(opener).toBeFocused();
+	});
+
+	test("Settings, from a group", async ({ page }) => {
+		test.skip(REAL, "the seed has the group");
+		await page.goto("/groups/launch");
+		await page.getByRole("button", { name: "Open account menu" }).click();
+		await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page).toHaveURL(/\/groups\/launch$/);
+	});
+});

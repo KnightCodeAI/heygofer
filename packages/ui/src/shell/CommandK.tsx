@@ -58,6 +58,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	useEscapeLayer(close, open);
 	const pointerMoved = usePointerMoved();
 	const choice = useRef<() => void>(undefined);
+	const field = useRef<HTMLInputElement>(null);
 	const go = (to: Route) => () => navigate(to);
 	const actions = useMemo<Row[]>(() => {
 		const action = (key: string, title: string, icon: ReactNode, run: () => void, detail?: string): Row => ({
@@ -138,6 +139,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 								<Search size={16} />
 							</span>
 							<input
+								ref={field}
 								className="kb-palette__input"
 								placeholder="Search"
 								aria-label="Search"
@@ -165,7 +167,14 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 						{failed && (
 							<div className="kb-palette__empty" role="alert">
 								Could not search your messages, pages and skills.{" "}
-								<button type="button" className="kb-link-button" onClick={retry}>
+								<button
+									type="button"
+									className="kb-link-button"
+									onClick={() => {
+										field.current?.focus();
+										retry();
+									}}
+								>
 									Try again
 								</button>
 							</div>

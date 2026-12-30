@@ -70,6 +70,8 @@ export interface SidebarProps {
 	route: Route;
 	onSearch: () => void;
 	header?: ReactNode;
+	showArchived: boolean;
+	onShowArchived: (show: boolean) => void;
 }
 
 type Item = Bot | Group;
@@ -85,7 +87,7 @@ interface ItemContext {
 	bind: (item: Item, from: DropArea) => PinDragHandlers;
 }
 
-export function Sidebar({ route, onSearch, header }: SidebarProps) {
+export function Sidebar({ route, onSearch, header, showArchived, onShowArchived }: SidebarProps) {
 	const [folded, setFolded] = useState<ReadonlySet<string>>(() => readFolded());
 	const foldSection = (id: string) =>
 		setFolded((current) => {
@@ -99,7 +101,6 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 	const { data } = useBots();
 	const store = useStore();
 	const toast = useToast();
-	const [showArchived, setShowArchived] = useState(false);
 	const {
 		data: archived,
 		error: archivedError,
@@ -224,7 +225,7 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 								Skills
 							</MenuItem>
 							<MenuSeparator />
-							<MenuItem icon={<Archive size={14} />} onSelect={() => setShowArchived(true)}>
+							<MenuItem icon={<Archive size={14} />} onSelect={() => onShowArchived(true)}>
 								Archived bots
 							</MenuItem>
 						</Menu>
@@ -244,7 +245,7 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 							<button
 								type="button"
 								className="kb-sidebar__section"
-								onClick={() => setShowArchived(false)}
+								onClick={() => onShowArchived(false)}
 								style={{ border: 0, background: "none", textAlign: "start", cursor: "pointer" }}
 							>
 								{collapsed ? "Back" : "Archived · Back to bots"}

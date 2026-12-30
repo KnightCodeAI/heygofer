@@ -37,7 +37,7 @@ const HIDDEN_REFRESH_MS = 5_000;
 
 const SAVE_MS = 30_000;
 
-const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-tools:"];
+const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-tools:", "catch-up"];
 
 export class BotsStore {
 	readonly api: ApiClient;

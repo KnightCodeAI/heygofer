@@ -19,6 +19,11 @@
 	line-height: var(--kb-line-height-lg);
 	text-wrap: pretty;
 }
+.kb-view__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--kb-space-8);
+}
 .kb-list--card {
 	padding: var(--kb-space-4);
 	border: 1px solid var(--kb-color-border-subtle);

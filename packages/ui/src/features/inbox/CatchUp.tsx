@@ -34,14 +34,12 @@ export function markActive(now = Date.now()): void {
 export function CatchUp({ catchUp, onDone }: { catchUp: CatchUpData; onDone: () => void }) {
 	const { data } = useBots();
 	const name = (item: InboxItem) => data?.bots.find((b) => b.id === item.botId)?.name ?? "A bot";
-	const go = (item: InboxItem) => {
-		onDone();
+	const go = (item: InboxItem) =>
 		navigate(
 			item.entryId
 				? `/bots/${encodeURIComponent(item.botId)}?entry=${encodeURIComponent(item.entryId)}`
 				: { name: "bot", botId: item.botId, pane: "closed" },
 		);
-	};
 	const group = (title: string, items: InboxItem[]) =>
 		items.length > 0 && (
 			<section className="kb-inbox__group" aria-label={title}>
