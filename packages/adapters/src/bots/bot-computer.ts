@@ -3,6 +3,7 @@ import {
 	botApprovals,
 	computerChecker,
 	gate,
+	getApproval,
 	isOutside,
 	markOutside,
 	siteChecker,
@@ -403,13 +404,15 @@ async function askForComputer(
 		return waiting;
 	}
 	for (const stale of pending) {
-		await actions.database.account(accountId, async (sql) => {
+		const allowed = await actions.database.account(accountId, async (sql) => {
 			const { rowCount } = await sql.query(
 				"UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'",
 				[Date.now(), stale.id],
 			);
 			if (rowCount) await cardsEnded(sql, botId, [stale.id]);
+			return !rowCount && (await getApproval(sql, stale.id))?.state === "allowed";
 		});
+		if (allowed) return undefined;
 		await resolveInboxItem(actions, accountId, { approvalId: stale.id });
 	}
 	const result = await gate(gateContext(actions, accountId, botId), {

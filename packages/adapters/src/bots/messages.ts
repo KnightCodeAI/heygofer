@@ -15,6 +15,7 @@ import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
+import { MODEL_FAILURES } from "./lane.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -272,7 +273,8 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 		await config.database.account(accountId, (sql) =>
 			sql.query("DELETE FROM bot_requests WHERE bot_id = $1 AND request_id = $2", [botId, row.request_id]),
 		);
-		if (!answered || !text || isQuiet(text)) continue;
+		const failed = !row.result_sent && record?.status === "unanswered" && MODEL_FAILURES.has(record.reason);
+		if (!failed && (!answered || !text || isQuiet(text))) continue;
 		const fromName = await config.database.account(
 			accountId,
 			async (sql) => (await new SettingsStore(sql, accountId, botId).read()).name,
@@ -282,7 +284,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			fromBot: botId,
 			fromName,
 			toBot: row.from_bot,
-			text: storedText(text.slice(0, MESSAGE_MAX)),
+			text: failed ? `${fromName} couldn't answer: its model failed.` : storedText(text.slice(0, MESSAGE_MAX)),
 			intent: "result",
 			hop: row.hop,
 			replyTo: row.message_id,

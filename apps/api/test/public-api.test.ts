@@ -166,6 +166,18 @@ describe.skipIf(!testServerUrl)("public api", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("tells the bot that asked for it when the model fails and there is no backup", async () => {
+		const { client } = await accountWithBot(front, "Fallen");
+		const asker = (await (await client.post("/api/bots", { name: "Asking" })).json()) as { id: string };
+		await harness.models.script({ forBot: { Fallen: [{ error: "401 Unauthorized: invalid api key" }], Asking: [{ tool: "message_bot", args: { to: "Fallen", text: "What time is it?", intent: "request" } }, "Asked Fallen.", "Good."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "submit", botId: asker.id, text: "Ask Fallen the time", requestId: `r-${crypto.randomUUID()}` });
+		await expect
+			.poll(async () => (await harness.database.query<{ text: string }>("SELECT entry->>'text' AS text FROM host_entries WHERE bot_id = $1 AND entry->>'intent' = 'result'", [asker.id])).rows, { timeout: 30_000 })
+			.toEqual([{ text: "Fallen couldn't answer: its model failed." }]);
+		socket.ws.close();
+	}, 60_000);
+
 	it("waits for its own card, not for an action that needed none", async () => {
 		const { client, bot } = await accountWithBot(front, "Free");
 		await takeHandle(client);

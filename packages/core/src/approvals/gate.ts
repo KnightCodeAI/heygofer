@@ -428,12 +428,13 @@ export async function deliverAction(
 }
 
 export async function giveUpDelivery(context: GateContext, actionId: string, error: unknown): Promise<void> {
-	const told = await context.database.account(context.accountId, async (sql) => {
+	const { told, sending } = await context.database.account(context.accountId, async (sql) => {
 		const ended = await giveUp(sql, actionId, error instanceof Error ? error.message : String(error));
-		return (ended && (await context.tell?.(sql, ended))) ?? false;
+		if (ended) return { told: (await context.tell?.(sql, ended)) ?? false, sending: false };
+		return { told: false, sending: (await getAction(sql, actionId))?.state === "unknown" };
 	});
 	if (told) context.told?.();
-	await context.settled?.(actionId);
+	await (sending ? context.queueDelivery?.(actionId) : context.settled?.(actionId));
 }
 
 export function siteChecker(

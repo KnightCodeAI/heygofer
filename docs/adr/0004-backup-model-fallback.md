@@ -17,6 +17,7 @@ backup.
 - While the bot's own model rests after a failure (`MODEL_REST`), the conversation stays on the backup that answered,
   instead of retrying the failing model at every run. When every model failed it goes back anyway, for Try again.
 - Whoever waits for the failed run, a chat or another bot, waits for the backup's run instead (`waitOnRunInstead`).
+  When no model is left, a bot that asked is told so, as a chat is.
 - When nothing is left, a failure matching `REFUSED` (a content filter or a region the provider does not serve, as
   `guardModelReply` names them) gets no Try again: the same request would be refused again.
 
