@@ -28,7 +28,7 @@ const normal = (text: string) =>
 	text
 		.normalize("NFC")
 		.toLowerCase()
-		.replace(/[\p{Variation_Selector}\p{Me}]/gu, "");
+		.replace(/(?<![\p{L}\p{M}\p{N}])[\p{Variation_Selector}\p{Me}]+/gu, "");
 
 function endingsOf(word: string): string[] {
 	if (word === "news") return [word];
@@ -118,14 +118,14 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 	};
 }
 
-export function spellings({ forms }: SearchTerm): string[] {
+export function spellings({ forms, part }: SearchTerm): string[] {
 	const base = forms.reduce((a, b) => (b.length < a.length ? b : a));
 	const plural = /[^aeiou]y$/.test(base)
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
 	const single = !STOP_WORDS.has(base) && !/..[^s]s$/.test(base);
 	const known = single && formsOf(plural).includes(base) ? [...new Set([...forms, plural])] : forms;
-	return known.flatMap((form) => (/^\p{N}+$/u.test(form) ? [form, `-${form}`] : [form]));
+	return known.flatMap((form) => (part && /^\p{N}+$/u.test(form) ? [form, `-${form}`] : [form]));
 }
 
 export const tsqueryOf = (term: SearchTerm): string =>

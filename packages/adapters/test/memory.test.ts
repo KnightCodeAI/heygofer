@@ -598,6 +598,8 @@ ${TEXTING_NOTE}`,
 			},
 			{ role: "user", text: "Flight LH-441 leaves at nine.", at: 10_000 },
 			{ role: "user", text: "LH and 441 are both codes.", at: 11_000 },
+			{ role: "user", text: "Gate 14 opens at six.", at: 12_000 },
+			{ role: "user", text: "The gate opens again on 2026-03-14.", at: 13_000 },
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
@@ -614,6 +616,8 @@ ${TEXTING_NOTE}`,
 			"Flight LH-441 leaves at nine.",
 			"LH and 441 are both codes.",
 		]);
+		const gate = (await callTool("namesake", "search_history", { query: "Gate 14 opens" })) as { hits: Hit[] };
+		expect(gate.hits[0]!.excerpt).toBe("Gate 14 opens at six.");
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");

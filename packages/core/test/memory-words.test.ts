@@ -89,7 +89,8 @@ it("looks in messages for a word and its plural, not for another word that start
 	expect(looked("menus")).toBe("menus:* | menu");
 	expect(looked("wills")).toBe("wills:*");
 	expect(looked("cans")).toBe("cans");
-	expect(looked("441")).toBe("441 | -441 | 441s");
+	expect(looked("441")).toBe("441 | 441s");
+	expect(searchTerms("LH-441").map(tsqueryOf)).toContain("441 | -441 | 441s");
 	expect(looked("passes")).toBe("passes:* | pass | passe");
 	for (const word of ["API", "GPU", "taxi", "menu"]) expect(looked(word)).toBe(`${word} | ${word}s`.toLowerCase());
 	for (const word of ["ly", "ty", "ha", "hi", "ui", "us", "wa", "doe", "thi", "thu", "you"])
@@ -149,6 +150,7 @@ it("finds an address, a date or an id written against text without spaces or bef
 	expect(first("2026-03-14에 출발하는 비행기")).toBe("2026-03-14");
 	expect(first("\u2709\uFE0F:billing@acme.example")).toBe("billing@acme.example");
 	expect(first("\u2708\uFE0FLH-441")).toBe("lh-441");
+	expect(first("4\uFE0F\u20E32\uFE0F\u20E3")).toBe("4\uFE0F\u20E32\uFE0F\u20E3");
 	expect(first("भारत-पाकिस्तान मैच कब है")).toBe("भारत-पाकिस्तान");
 	expect(first("https://acme.example/a_b-c")).toBe("acme.example/a_b-c");
 });

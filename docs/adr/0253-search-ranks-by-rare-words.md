@@ -23,9 +23,12 @@ matched any word of two letters or more, whole words only.
 - A word matches its singular and plural, and from five letters on also as a beginning. Only the word as written is
   matched as a beginning, not the forms made from it: "John" must not find "Johnson" through "johns", nor "passes" find
   "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
-  taken for a form of another: "WA" must not find "was", nor "wills" find "will".
-- Postgres keeps the number after a hyphen as a negative one ("LH-441" holds "-441"), so a number is looked for both
-  ways. An emoji's invisible second character is dropped, or an address written right after one is not found.
+  taken for a form of another: "WA" must not find "was", nor "wills" find "will". A name and the same name with an s
+  find each other ("Pari" and "Paris"): nothing tells them from a plural.
+- Postgres keeps the number after a hyphen as a negative one ("LH-441" holds "-441"), so a number inside an id or a
+  date is looked for both ways. A number on its own is not: "gate 14" must not find every date on the 14th. An emoji's
+  invisible second character is dropped, or an address written right after one is not found. After a letter or a digit
+  it stays, as Postgres keeps it there.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain
