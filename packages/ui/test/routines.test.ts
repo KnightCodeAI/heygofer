@@ -47,5 +47,8 @@ describe("the routines calendar", () => {
 		expect(dayState([ran, {}])).toBe("next");
 		expect(dayState([ran, failed, {}])).toBe("failed");
 		expect(dayState([ran, ran])).toBe("done");
+		const stopped = { done: { status: "stopped" } as never };
+		expect(dayState([ran, stopped])).toBe("stopped");
+		expect(dayState([ran, stopped, {}])).toBe("next");
 	});
 });

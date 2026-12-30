@@ -1,8 +1,6 @@
 import type { Database, Sql } from "@heygofer/ports";
-import { type NoteInput, NotesStore, type StoredNote } from "./notes.ts";
+import { absoluteDates, isoDay, type NoteInput, noteName, NotesStore, type StoredNote } from "./notes.ts";
 import type { Helper } from "./recall.ts";
-
-const DAY = 86_400_000;
 
 export async function countRun(sql: Sql, accountId: string, botId: string): Promise<void> {
 	await sql.query(
@@ -11,26 +9,30 @@ export async function countRun(sql: Sql, accountId: string, botId: string): Prom
 	);
 }
 
-const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+type Plan = { delete: string[]; merge: { name: string; description: string; body: string; from: string[] }[] };
 
-export function absoluteDates(text: string, writtenAt: number): string {
-	return text
-		.replace(/\byesterday\b/gi, `on ${isoDay(writtenAt - DAY)}`)
-		.replace(/\btomorrow\b/gi, `on ${isoDay(writtenAt + DAY)}`)
-		.replace(/\btoday\b/gi, `on ${isoDay(writtenAt)}`);
-}
-
-type Plan = { delete?: string[]; merge?: { name: string; description: string; body: string; from: string[] }[] };
+const texts = (value: unknown): string[] =>
+	Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 
 function parsePlan(reply: string): Plan {
+	const plan: Plan = { delete: [], merge: [] };
 	const start = reply.indexOf("{");
 	const end = reply.lastIndexOf("}");
-	if (start < 0 || end <= start) return {};
+	if (start < 0 || end <= start) return plan;
+	let given: Record<string, unknown>;
 	try {
-		return JSON.parse(reply.slice(start, end + 1)) as Plan;
+		given = JSON.parse(reply.slice(start, end + 1)) as Record<string, unknown>;
 	} catch {
-		return {};
+		return plan;
 	}
+	for (const item of Array.isArray(given.merge) ? (given.merge as unknown[]) : []) {
+		const merge = (item ?? {}) as Record<string, unknown>;
+		const name = typeof merge.name === "string" ? noteName(merge.name) : "";
+		if (!name || typeof merge.body !== "string") continue;
+		const description = typeof merge.description === "string" ? merge.description : name;
+		plan.merge.push({ name, description, body: merge.body, from: texts(merge.from) });
+	}
+	return { ...plan, delete: texts(given.delete) };
 }
 
 export async function dream(
@@ -54,6 +56,7 @@ export async function dream(
 	const deleted: string[] = [];
 	const merged: string[] = [];
 	const notes = await inBot(async (store) => {
+		await store.lock();
 		await store.letGoEnded(now);
 		for (const note of await store.active(now)) {
 			const body = absoluteDates(note.body, note.updatedAt);
@@ -79,29 +82,37 @@ export async function dream(
 					.join("\n\n"),
 			),
 		);
-		const names = new Set(notes.map((note) => note.name));
+		const read = new Map(notes.map((note) => [note.name, note.version]));
 		await inBot(async (store) => {
-			for (const merge of plan.merge ?? []) {
-				const from = (merge.from ?? []).filter((name) => names.has(name));
-				if (from.length === 0 || typeof merge.name !== "string" || typeof merge.body !== "string") continue;
-				const sources = (await Promise.all(from.map((name) => store.get(name)))).filter((note) => note !== undefined);
-				if (sources.length === 0) continue;
+			await store.lock();
+			const asRead = async (name: string) => {
+				const note = read.has(name) ? await store.get(name) : undefined;
+				return note && note.version === read.get(name) && !note.letGo && !note.pending ? note : undefined;
+			};
+			const current = new Map((await store.active(now)).map((note) => [note.name, note.version]));
+			const unchanged = current.size === read.size && notes.every((note) => current.get(note.name) === note.version);
+			for (const merge of plan.merge) {
+				const from = [...new Set(merge.from)].filter((name) => read.has(name));
+				if (from.length === 0) continue;
+				const sources = (await Promise.all(from.map(asRead))).filter((note) => note !== undefined);
+				if (sources.length < from.length || (!from.includes(merge.name) && (await store.get(merge.name)))) continue;
 				const newest = Math.max(...sources.map((note) => note.updatedAt));
 				for (const name of from) if (name !== merge.name) await store.letGo(name, "merged", now);
 				await store.write(
-					{ name: merge.name, description: merge.description ?? merge.name, body: merge.body, ...mergedKeeps(sources) },
+					{ name: merge.name, description: merge.description, body: merge.body, ...mergedKeeps(sources) },
 					newest,
 				);
 				merged.push(merge.name);
 			}
-			for (const name of plan.delete ?? [])
-				if (names.has(name) && (await store.get(name))) {
+			for (const name of plan.delete)
+				if (unchanged && (await asRead(name))) {
 					await store.letGo(name, "contradicted", now);
 					deleted.push(name);
 				}
 		});
 	}
 	await inBot(async (store, sql) => {
+		await store.lock();
 		await store.purgeLetGo(now);
 		await sql.query("UPDATE memory_dream_state SET last_at = $1, runs = 0 WHERE bot_id = $2", [now, bot.botId]);
 	});
@@ -109,8 +120,8 @@ export async function dream(
 }
 
 export function mergedKeeps(
-	sources: readonly Pick<StoredNote, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "updatedAt">[],
-): Pick<NoteInput, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "pending"> {
+	sources: readonly Pick<StoredNote, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "site" | "updatedAt">[],
+): Pick<NoteInput, "type" | "evergreen" | "endsOn" | "quote" | "outside" | "site" | "pending"> {
 	const newestFirst = [...sources].sort((a, b) => b.updatedAt - a.updatedAt);
 	const quote = newestFirst.find((note) => note.quote)?.quote;
 	const ends = sources.every((note) => note.endsOn)
@@ -120,8 +131,10 @@ export function mergedKeeps(
 				.at(-1)
 		: undefined;
 	const type = sources.every((note) => note.type === sources[0]!.type) ? sources[0]!.type : newestFirst[0]!.type;
+	const sites = new Set(sources.flatMap((note) => note.site ?? []));
 	return {
 		type,
+		...(sites.size === 1 ? { site: [...sites][0] } : {}),
 		...(sources.every((note) => note.evergreen) ? { evergreen: true } : {}),
 		...(ends ? { endsOn: ends } : {}),
 		...(quote ? { quote } : {}),

@@ -3,7 +3,7 @@ import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/rou
 import { addHostEntry, hostEntry, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
-import type { RoutineRunEntry } from "@heygofer/protocol";
+import { jsonbText, type RoutineRunEntry } from "@heygofer/protocol";
 import type { Extension, Harness, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
@@ -124,7 +124,7 @@ export async function startAlongside(
 				accountId,
 				botId,
 				String(submission.id),
-				input.grant ? JSON.stringify(input.grant) : null,
+				input.grant ? jsonbText(input.grant) : null,
 				running.startedAt!,
 			],
 		);

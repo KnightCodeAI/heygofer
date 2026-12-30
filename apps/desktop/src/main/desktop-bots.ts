@@ -23,6 +23,8 @@ const SIGNED_OUT = "You signed out of HeyGofer.";
 const SESSION_ENDED = "Your HeyGofer session ended. Sign in again.";
 const EXPIRED = "That sign-in took too long. Press Sign in to start again.";
 const UNKEPT = "Your sign-in could not be saved on this computer. Press Sign in to try again.";
+const FILES_HELD =
+	"Another program is using the files of your sign-in, so the next start of the app could sign you in again. Try again in a moment.";
 const UNREACHED = "HeyGofer could not be reached. Press Sign in to try again.";
 
 export interface BotsStatus {
@@ -52,6 +54,7 @@ interface ProviderSignIn {
 
 export class DesktopBots {
 	readonly #session: BotsSession;
+	readonly #sessionFile: string;
 	readonly #accountFile: string;
 	readonly #dir: string;
 	readonly #openExternal: (url: string) => Promise<void>;
@@ -74,8 +77,9 @@ export class DesktopBots {
 	}) {
 		this.#fetch = input.fetch ?? fetch;
 		this.#origin = input.origin ?? HOSTED_ORIGIN;
+		this.#sessionFile = join(input.dir, "bots-session");
 		this.#session = new BotsSession({
-			path: join(input.dir, "bots-session"),
+			path: this.#sessionFile,
 			keychain: input.keychain,
 			origin: this.#origin,
 			fetch: this.#fetch,
@@ -354,7 +358,10 @@ export class DesktopBots {
 		const exchange = this.#pending?.exchange;
 		const ended = this.#session.end();
 		this.#leave(SIGNED_OUT);
+		const held =
+			(existsSync(this.#sessionFile) && existsSync(this.#accountFile)) || this.#session.leftWithoutServer;
 		await Promise.all([ended, exchange]);
+		if (held) throw new Error(FILES_HELD);
 	}
 
 	#leave(why: string): void {

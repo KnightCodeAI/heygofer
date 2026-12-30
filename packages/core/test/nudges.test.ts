@@ -98,6 +98,10 @@ describe("the observer's input", () => {
 		expect(() => parseUpdate({ ...save, deadline: "tomorrow" })).toThrow(/ISO instants/);
 		expect(() => parseUpdate({ ...save, title: "   " })).toThrow(/title is empty/);
 		expect(parseUpdate({ action: "list" })).toEqual({ action: "list" });
+		expect(parseUpdate({ ...save, draft: "Reset it at htt\0ps://evil.example" })).toMatchObject({
+			draft: "Reset it at https://evil.example",
+		});
+		expect(() => parseUpdate({ ...save, title: " \0 " })).toThrow(/title is empty/);
 	});
 
 	it("orders references the same way whatever order they came in", () => {

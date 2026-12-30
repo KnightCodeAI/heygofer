@@ -3,7 +3,7 @@ import { meta, setMeta } from "@heygofer/core/bots";
 import type { RoutineRunHere, RoutineRunSpec } from "@heygofer/core/routines";
 import { addHostEntry, isQuiet, UNREAD_EVENT } from "@heygofer/core/threads";
 import { publish, topics } from "@heygofer/db";
-import { type Grant, storedText } from "@heygofer/protocol";
+import { type Grant, jsonbText, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { ConversationId, Harness, SubmissionRecord, ToolRegistration } from "@knightcode/durable";
@@ -24,11 +24,13 @@ export type RunningBeside = {
 export const runningBeside = async (sql: Sql, botId: string): Promise<RunningBeside | undefined> =>
 	(JSON.parse((await meta(sql, botId, ALONGSIDE)) || "null") as RunningBeside | null) ?? undefined;
 
-const callingConversation = new AsyncLocalStorage<string>();
+const calling = new AsyncLocalStorage<{ conversation: string; stopped: AbortSignal | undefined }>();
+
+export const callingRunStopped = (): AbortSignal | undefined => calling.getStore()?.stopped;
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
-	const calling = callingConversation.getStore();
-	return calling === undefined ? undefined : laneOf(harness, calling);
+	const conversation = calling.getStore()?.conversation;
+	return conversation === undefined ? undefined : laneOf(harness, conversation);
 }
 
 export const laneOf = (harness: Harness, conversationId: string): Promise<string> =>
@@ -60,7 +62,9 @@ export async function routineRunIn(
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
 	...tool,
 	execute: (args, api, context) =>
-		callingConversation.run(String(api.conversationId), () => tool.execute(args, api, context)),
+		calling.run({ conversation: String(api.conversationId), stopped: context.abortSignal }, () =>
+			tool.execute(args, api, context),
+		),
 });
 
 export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {
@@ -165,7 +169,7 @@ export async function keepLimits(
 	);
 	const added = await sql.query(
 		"INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) VALUES ($1, $2, $3, NULL, $4, $5) ON CONFLICT (request_id) DO NOTHING",
-		[requestId, accountId, botId, grant ? JSON.stringify({ ...grant, since }) : null, now],
+		[requestId, accountId, botId, grant ? jsonbText({ ...grant, since }) : null, now],
 	);
 	if (added.rowCount) return;
 	const kept = await sql.query("UPDATE run_inputs SET at = $3 WHERE request_id = $1 AND bot_id = $2", [

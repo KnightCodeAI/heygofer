@@ -232,6 +232,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		const hooks = {
 			stopped: async () => void (await new Promise((resolve) => setTimeout(resolve, 50)), stops.push("stop")),
 		};
+		await addBot(pool, "overlap");
 		await inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "overlap", { kind: "stop", requestId: "o-stop" }));
 		await runner.wake("overlap", ACCOUNT, async (bot) => {
 			const first = takeInputs(pool, bot, hooks);

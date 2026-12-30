@@ -75,10 +75,13 @@ export interface ApiServer {
 	stop(): Promise<void>;
 }
 
+const HEARINGS_END_MS = 20_000;
+
 export interface ApiServerOptions {
 	idleMs?: number;
 	leaseTtlMs?: number;
 	sessionRecheckMs?: number;
+	imessageAnswerMs?: number;
 	observations?: BotNudgesConfig["observations"];
 }
 
@@ -91,6 +94,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
 	const judge: RouteJudge = (accountId, model, system, user, botId) =>
 		modelHelper(countedModels({ database, models: composition.models, kek: composition.kek }, accountId, botId, { helper: true, routineId: null }), model)(system, user);
+	const hearings = new Set<Promise<unknown>>();
 	const chatRouting: ChatAppRouting = {
 		database,
 		judge,
@@ -390,6 +394,8 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					...(channels.teams ? { teams: channels.teams } : {}),
 					...(channels.googleChat ? { googleChat: channels.googleChat } : {}),
 					imessage: channels.imessage,
+					...(options.imessageAnswerMs ? { imessageAnswerMs: options.imessageAnswerMs } : {}),
+					hearings,
 				},
 				completeSlackInstall: async (query) => {
 					if (!(await database.system("slack: use up an install code", (sql) => spendSlackCode(sql, query.code ?? "")))) return "failed";
@@ -451,7 +457,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const server = await new Promise<Server>((resolve) => {
 		const started = serve({ fetch: app.fetch, port: composition.port, hostname: "0.0.0.0" }, () => resolve(started as Server));
 	});
-	const stopDiscord = channels.discord ? holdDiscordGateway(pool, channels.discord, chatRouting) : undefined;
+	const stopDiscord = channels.discord ? holdDiscordGateway(pool, channels.discord, chatRouting, hearings) : undefined;
 	const hub = new SocketHub(composition.fanout);
 	const socketTicket = (ticket: string) => verifyTicket(composition.sessionSecret, database, ticket, "socket");
 	const handle = (principal: { accountId: string }, botId: string, frame: Parameters<typeof botFrame>[3]) => botFrame(work, principal, botId, frame);
@@ -540,6 +546,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			hub.close();
 			signIns.close();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
+			await Promise.race([Promise.allSettled(hearings), new Promise((resolve) => setTimeout(resolve, HEARINGS_END_MS).unref())]);
 			await runner.drain();
 		},
 	};
