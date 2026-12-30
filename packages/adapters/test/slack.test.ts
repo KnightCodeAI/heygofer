@@ -58,24 +58,33 @@ describe("a Slack notice", () => {
 });
 
 describe("Slack channel and user names", () => {
-	it("asks Slack once per account and workspace within the cache time, again after it", async () => {
+	it("asks Slack once per workspace within the cache time, whoever asks, again after it", async () => {
 		const { app, asked } = await slackApi(true);
 		const now = Date.now();
 		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
 		const events = await Promise.all(
-			["acct-a", "acct-a", "acct-a"].map(async (account) => ({
+			["acct-a", "acct-a", "acct-b"].map(async (account) => ({
 				channel: await app.channelName(account, "T1:C7"),
 				user: await app.userName(account, "T1", "U7"),
 			})),
 		);
 		expect(events).toEqual(Array(3).fill({ channel: "deploys", user: "asha" }));
 		expect(asked).toEqual(["/conversations.info?channel=C7", "/users.info?user=U7"]);
-		expect(await app.channelName("acct-b", "T1:C7")).toBe("deploys");
 		expect(await app.channelName("acct-a", "T2:C7")).toBe("deploys");
-		expect(asked).toHaveLength(4);
+		expect(asked).toHaveLength(3);
 		clock.mockReturnValue(now + SLACK_NAME_TTL_MS + 1);
 		expect(await app.channelName("acct-a", "T1:C7")).toBe("deploys");
-		expect(asked).toHaveLength(5);
+		expect(asked).toHaveLength(4);
+	});
+
+	it("drops only the oldest answer when it holds too many", async () => {
+		let asked = 0;
+		vi.stubGlobal("fetch", async () => Response.json({ ok: true, user: { real_name: `Person ${++asked}` } }));
+		onTestFinished(() => void vi.unstubAllGlobals());
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token: async () => "xoxb" });
+		for (let user = 1; user <= 5_001; user++) await app.userName("a", "T1", `U${user}`);
+		expect(await app.userName("a", "T1", "U2")).toBe("Person 2");
+		expect(await app.userName("a", "T1", "U1")).toBe("Person 5002");
 	});
 
 	it("does not keep a name Slack did not give", async () => {
@@ -89,6 +98,24 @@ describe("Slack channel and user names", () => {
 });
 
 describe("a Slack lookup that fails", () => {
+	it("gives up on a Slack that never answers", async () => {
+		server = createServer(() => undefined);
+		await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+		const app = slack({
+			apiUrl: addressOf(server),
+			sessionSecret: "s",
+			appOrigin: "https://bots.example",
+			token: async () => "xoxb",
+		});
+		const limit = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+			const stop = new AbortController();
+			setTimeout(() => stop.abort(), 50);
+			return stop.signal;
+		});
+		expect(await app.isPublic("a", "T1:C1")).toBe(false);
+		expect(limit).toHaveBeenCalledWith(5_000);
+	}, 5_000);
+
 	it("tells its caller, is not kept, and leaves no unhandled rejection", async () => {
 		const unhandled = vi.fn();
 		process.on("unhandledRejection", unhandled);
@@ -123,7 +150,8 @@ describe("who can read a Slack channel", () => {
 		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token: async () => "xoxb" });
 		expect(await app.isPublic("a", "T1:C1")).toBe(false);
 		channel.is_private = false;
-		expect(await app.isPublic("a", "T1:C1")).toBe(true);
+		expect([await app.isPublic("a", "T1:C1"), await app.isPublic("b", "T1:C1")]).toEqual([true, true]);
+		expect(asked).toHaveLength(2);
 		const isMember = () => app.isMember("a", "T1:C1", "U-IN");
 		expect([await isMember(), await isMember()]).toEqual([false, false]);
 		channel.is_private = true;

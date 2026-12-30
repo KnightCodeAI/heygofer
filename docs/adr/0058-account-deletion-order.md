@@ -2,8 +2,10 @@
 
 - Status: accepted
 - Code: `packages/adapters/src/account/delete-account.ts` (`deleteAccount`, `finishDeletion`, `sweepDeletions`),
-  `packages/adapters/src/bots/computers.ts` (`ensureRunning`, `computerAlarm`, `withComputer`), `apps/api/src/app.ts`
-  (`/hooks/stripe`, `servePanel`), `packages/core/src/account/deletion.ts` (`closeAccount`, `revokeIntegrations`,
+  `packages/adapters/src/bots/billing.ts` (`revokeBilling`, `applyStripeEvent`),
+  `packages/adapters/src/bots/computers.ts` (`ensureRunning`, `computerAlarm`, `withComputer`),
+  `packages/adapters/src/providers/answer-within.ts`, `packages/core/src/routines/app-events.ts` (`connectionOwner`),
+  `apps/api/src/app.ts` (`servePanel`), `packages/core/src/account/deletion.ts` (`closeAccount`, `revokeIntegrations`,
   `deleteAccountRows`)
 
 ## Context
@@ -15,21 +17,30 @@ computers, object storage and rows. Jobs and webhooks can arrive during or after
 
 1. `closeAccount` writes a tombstone, signs every device out, and takes back what can be opened without signing in
    (shared pages and teams, calendar feeds, link codes), in its own commit. Every job checks `isDeleted` before
-   recreating anything, and no start of a computer begins from here on; one that was under way ends, and a pass after it
-   destroys that computer too. No session of a closed account is accepted, and an app's panel is no longer served. What a
-   session had open (chat connections, bot screens, a call, the desktop app's link) is closed by the next check, which
-   the API makes every 30 seconds (`apps/api/src/sockets/serve.ts`). A late Stripe event for the account changes nothing
-   here, and a customer it names, from a checkout paid after the closing, is removed.
-2. The Stripe customers are removed first, since the person can no longer sign in to cancel. Then every bot is stopped,
-   all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A bot that
-   no process holds is not woken just to be told to stop. Then the integration connections are revoked and the computers
-   destroyed, while the credentials to do so still exist. Each of these, and each customer, connection and computer, is
-   tried on every pass, also when one before it failed: a connection that cannot be revoked must not keep a plan
-   billing. The exception is a connection with a registered event that could not be removed. It waits for the next pass,
-   because the provider lists only active events and may stop naming one whose connection is gone. The rows that name
-   them all stay until the end, so a pass after one that failed finds everything again. A computer is destroyed under
-   its lease, which the pass waits up to two minutes for, so a save or an update under way ends first. When the wait is
-   not enough, the next pass destroys what the update left.
+   recreating anything, or finds nothing to do because its rows went at the closing (held notifications), and no start
+   of a computer begins from here on; one that was under way ends, and a pass after it destroys that computer too. No
+   session of a closed account is accepted, and an app's panel is no longer served. What a session had open (chat
+   connections, bot screens, a call, the desktop app's link) is closed by the next check, which the API makes every 30
+   seconds (`apps/api/src/sockets/serve.ts`). An event from a connected app is dropped. A late Stripe event for the
+   account changes nothing here: a customer it names, from a checkout paid after the closing, is removed, and a top-up
+   paid after the closing is refunded. A top-up paid before it is not, like any credit that is left. The account is
+   looked up again after an event is stored: when it closed in between, the deletion may have read the customers before
+   this one was there.
+2. The Stripe customers are removed first, since the person can no longer sign in to cancel: all of them, because every
+   plan checkout makes a new customer, and a plan paid in two tabs gives two (`stripeCustomers`). Then every bot is
+   stopped, all at once: a running bot closes only after its idle time, so one at a time would pass the 60 s deadline. A
+   bot that no process holds is not woken just to be told to stop. Then the integration connections are revoked and the
+   computers destroyed, while the credentials to do so still exist. Each of these, and each customer, connection and
+   computer, is tried on every pass, also when one before it failed: a connection that cannot be revoked must not keep a
+   plan billing. The exception is a connection with a registered event that could not be removed, and every connection
+   when the events could not be listed. They wait for the next pass, because the provider lists only active events and
+   may stop naming one whose connection is gone. They wait for a day after the closing and are then revoked anyway: a
+   connection can read the person's data and an event without one cannot. The rows that name them all stay until the
+   end, so a pass after one that failed finds everything again. A computer is destroyed under its lease, so a save or an
+   update under way ends first. The pass waits up to two minutes for a lease that another process holds, and in its own
+   process for as long as the work before it takes. When the wait is not enough, the next pass destroys what the update
+   left. Each request to Stripe and Composio is given up after 30 seconds, and each removal of a computer after 60: a
+   service that takes connections and never answers would hold one of the worker's four slots for most of an hour.
 3. Only when all of them worked are the stored objects deleted, then every account row. No bot of the account runs
    anywhere by then, so no run writes after its rows are gone.
 
@@ -43,9 +54,10 @@ start its waits again, so a deletion that cannot finish would be tried about eig
 
 Confirming the deletion answers that it is done also when the job has to finish it, since the person can do nothing
 more. It answers after 30 seconds at the latest: a service that takes connections and never replies would otherwise hold
-the request until a proxy cuts it and the person reads an error. Until it is done, a sign-in to the account is refused
-and says why (`AccountClosing`). Before, the person stayed signed in to an account whose bots never start, and only
-pressing Delete again finished it.
+the request until a proxy cuts it and the person reads an error. The pass goes on after that answer and can run beside
+the job's. That is safe, since every step finds what the other already did and counts it as done. Until it is done, a
+sign-in to the account is refused and says why (`AccountClosing`). Before, the person stayed signed in to an account
+whose bots never start, and only pressing Delete again finished it.
 
 Rejected: deleting rows first and cleaning outside resources from a log (credentials needed for revocation would be
 gone) and one transaction for everything (outside calls cannot roll back).

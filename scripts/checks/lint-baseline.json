@@ -170,9 +170,6 @@
 	"packages/core/src/routines/schedule.ts": {
 		"bots(no-comments)": 4
 	},
-	"packages/core/src/routines/slack-trigger.ts": {
-		"bots(no-comments)": 1
-	},
 	"packages/core/src/skills/tools.ts": {
 		"bots(no-comments)": 1
 	},

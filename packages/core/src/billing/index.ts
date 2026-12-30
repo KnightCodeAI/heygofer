@@ -26,6 +26,7 @@ export {
 	reserveFor,
 	setAutoTopUp,
 	setCountry,
+	stripeCustomers,
 } from "./billing.ts";
 export {
 	computerHoursCredits,

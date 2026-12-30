@@ -106,7 +106,14 @@ export async function handleOf(sql: Sql, accountId: string): Promise<string | un
 	return rows[0]?.handle;
 }
 
+export async function closedAt(sql: Sql, accountId: string): Promise<number | undefined> {
+	const { rows } = await sql.query<{ deleted_at: string }>(
+		"SELECT deleted_at FROM deleted_accounts WHERE account_id = $1",
+		[accountId],
+	);
+	return rows[0] && Number(rows[0].deleted_at);
+}
+
 export async function isDeleted(sql: Sql, accountId: string): Promise<boolean> {
-	const { rows } = await sql.query("SELECT 1 FROM deleted_accounts WHERE account_id = $1", [accountId]);
-	return rows.length > 0;
+	return (await closedAt(sql, accountId)) !== undefined;
 }
