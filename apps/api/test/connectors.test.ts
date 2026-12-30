@@ -1172,6 +1172,49 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 90_000);
 
+	it.each([
+		["before the approval check", 1],
+		["during the last lookup", 2],
+	])("does not send an app action when the owner presses Stop %s", async (_when, held) => {
+		const name = `Halted ${held}`;
+		const { client, bot, accountId } = await gmailBot(name);
+		await client.patch("/api/connections/gmail", { permissions: { reads: "auto", writes: "auto", tools: {} } });
+		await harness.models.script({
+			reset: true,
+			forBot: { [name]: [{ tool: "tool_search", args: { query: "GMAIL_SEND_EMAIL" } }, { tool: "GMAIL_SEND_EMAIL", args: { to: `halted-${held}@example.com` } }, "ok"] },
+		});
+		const release = Promise.withResolvers<void>();
+		let lookups = 0;
+		let signal: AbortSignal | undefined;
+		const status = vi.spyOn(provider, "connectionStatus").mockImplementation(async (_id, stop) => {
+			if (++lookups === held) {
+				signal = stop;
+				await release.promise;
+			}
+			return "ACTIVE";
+		});
+		const socket = await uiSocket(front, await socketTicket(client));
+		try {
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			socket.send({ type: "submit", botId: bot.id, text: "Email them my thanks", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => lookups, { timeout: 30_000 }).toBe(held);
+			socket.send({ type: "stop", botId: bot.id });
+			await expect.poll(() => signal?.aborted, { timeout: 10_000 }).toBe(true);
+			release.resolve();
+			const sends = async () =>
+				(await harness.database.query<{ state: string; error: string }>("SELECT state, error FROM actions WHERE account_id = $1", [accountId])).rows;
+			await expect.poll(sends, { timeout: 10_000 }).toEqual([{ state: "failed", error: "The run was stopped, so this was not sent to the app." }]);
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+			const { executed } = (await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { arguments: { to?: string } }[] };
+			expect(executed.filter((call) => call.arguments.to === `halted-${held}@example.com`)).toEqual([]);
+		} finally {
+			release.resolve();
+			status.mockRestore();
+			socket.ws.close();
+		}
+	}, 60_000);
+
 	it("sends after outside text when the owner's reply is a plain 'send it', with Auto-Review checking it", async () => {
 		const { client, bot } = await gmailBot("Sender", "auto");
 		await client.patch("/api/settings/approvals", { reviewer: { provider: "fake", modelId: "fake-model" } });

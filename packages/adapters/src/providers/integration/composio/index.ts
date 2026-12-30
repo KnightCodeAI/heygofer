@@ -23,7 +23,7 @@ export interface ComposioOptions {
 }
 
 const ANSWER_WAIT_S = 30;
-const READ_WAIT_S = 120;
+const READ_WAIT_S = 290;
 const BUSY = new Set([429, 503]);
 const BUSY_WAIT_MAX_MS = 5_000;
 const COMPOSIO = "Composio, the service that connects apps,";
@@ -155,10 +155,13 @@ export class ComposioClient implements IntegrationProvider {
 		});
 	}
 
-	async #sendRead<T>(path: string, init: RequestInit, seconds: number): Promise<T> {
-		const late = AbortSignal.timeout(seconds * 1_000);
+	async #sendRead<T>(
+		path: string,
+		init: RequestInit,
+		{ seconds, late, stop }: { seconds: number; late: AbortSignal; stop: AbortSignal | undefined },
+	): Promise<T> {
 		try {
-			return await this.#send<T>(path, { ...init, signal: late });
+			return await this.#send<T>(path, { ...init, signal: stop ? AbortSignal.any([stop, late]) : late });
 		} catch (cause) {
 			const { status, retryAfter } = cause as { status?: number; retryAfter?: string | null };
 			if (status !== undefined && mayPass(status))
@@ -171,6 +174,7 @@ export class ComposioClient implements IntegrationProvider {
 	}
 
 	async #onceMore<T>(read: () => Promise<T>, stop: AbortSignal | undefined): Promise<T> {
+		stop?.throwIfAborted();
 		try {
 			return await read();
 		} catch (first) {
@@ -185,7 +189,24 @@ export class ComposioClient implements IntegrationProvider {
 	}
 
 	#lookUp<T>(path: string, stop?: AbortSignal): Promise<T> {
-		return this.#onceMore(() => this.#sendRead<T>(path, {}, ANSWER_WAIT_S), stop);
+		const seconds = ANSWER_WAIT_S;
+		return this.#onceMore(
+			() => this.#sendRead<T>(path, {}, { seconds, late: AbortSignal.timeout(seconds * 1_000), stop }),
+			stop,
+		);
+	}
+
+	#read(tool: string, path: string, init: RequestInit, stop: AbortSignal | undefined): Promise<Executed> {
+		const late = AbortSignal.timeout(READ_WAIT_S * 1_000);
+		return this.#onceMore(
+			async () => {
+				const answer = await this.#sendRead<Executed>(path, init, { seconds: READ_WAIT_S, late, stop });
+				const trouble = appTrouble(answer);
+				if (trouble) throw new PassingFailure(`${tool}: the app ${trouble}`, { advice: composioFailure(tool, answer) });
+				return answer;
+			},
+			stop ? AbortSignal.any([stop, late]) : late,
+		);
 	}
 
 	async #sendOnce<T>(path: string, init: RequestInit): Promise<T> {
@@ -355,12 +376,13 @@ export class ComposioClient implements IntegrationProvider {
 		return body.status;
 	}
 
-	async tools(toolkit: string): Promise<ComposioTool[]> {
+	async tools(toolkit: string, signal?: AbortSignal): Promise<ComposioTool[]> {
 		const tools: ComposioTool[] = [];
 		let cursor: string | undefined;
 		for (let page = 0; page < 20; page++) {
 			const body = await this.#lookUp<{ items: ComposioTool[]; next_cursor?: string | null }>(
 				`/tools?toolkit_slug=${encodeURIComponent(toolkit)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+				signal,
 			);
 			tools.push(...body.items);
 			cursor = body.next_cursor ?? undefined;
@@ -467,13 +489,7 @@ export class ComposioClient implements IntegrationProvider {
 			}),
 		};
 		const body = input.read
-			? await this.#onceMore(async () => {
-					const answer = await this.#sendRead<Executed>(path, init, READ_WAIT_S);
-					const trouble = appTrouble(answer);
-					if (trouble)
-						throw new PassingFailure(`${tool}: the app ${trouble}`, { advice: composioFailure(tool, answer) });
-					return answer;
-				}, input.signal)
+			? await this.#read(tool, path, init, input.signal)
 			: await this.#sendOnce<Executed>(path, init);
 		if (!body.successful) throw new Error(composioFailure(tool, body));
 		return body.data;

@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, vi } from "vitest";
 import { ComposioClient } from "../src/providers/integration/composio/index.ts";
@@ -228,22 +228,25 @@ it("does not repeat a read for a failure that would come back, or one of our own
 	}
 });
 
-it("does not repeat a read or a lookup once the run was stopped, before or during the wait", async () => {
-	for (const during of [false, true]) {
-		for (const ask of ["read", "lookup"]) {
+it.each(["read", "lookup", "a list of tools"])(
+	"sends no %s after the run was stopped, and does not repeat one that failed",
+	async (ask) => {
+		for (const during of [false, true]) {
 			const stop = new AbortController();
 			if (!during) stop.abort();
 			const { composio, sent, waits } = client([busy(502), Response.json(executed)], during ? stop : undefined);
 			const asked =
 				ask === "read"
 					? composio.execute("GMAIL_FETCH_EMAILS", { ...read, signal: stop.signal })
-					: composio.tool("GMAIL_FETCH_EMAILS", stop.signal);
-			await expect(asked).rejects.toThrow("failed (it answered 502). Try again in a minute.");
-			expect(sent).toHaveLength(1);
+					: ask === "lookup"
+						? composio.tool("GMAIL_FETCH_EMAILS", stop.signal)
+						: composio.tools("gmail", stop.signal);
+			await expect(asked).rejects.toThrow(during ? "failed (it answered 502). Try again in a minute." : /aborted/);
+			expect(sent).toHaveLength(during ? 1 : 0);
 			expect(waits).toHaveLength(during ? 1 : 0);
 		}
-	}
-});
+	},
+);
 
 it("ends its own wait at once when the run is stopped", async () => {
 	const stop = new AbortController();
@@ -258,19 +261,12 @@ it("ends its own wait at once when the run is stopped", async () => {
 	expect(send).toHaveBeenCalledOnce();
 });
 
-it("gives up a lookup or a read that is not answered in time and tries it once more", async () => {
-	const late = vi.spyOn(AbortSignal, "timeout");
-	const asked: number[] = [];
-	late.mockImplementation((ms) => {
-		asked.push(ms);
-		const over = new AbortController();
-		setTimeout(() => over.abort(new DOMException("The operation timed out", "TimeoutError")), 100);
-		return over.signal;
-	});
+async function withHanging(
+	test: (composio: ComposioClient, requests: () => number) => Promise<void>,
+	answer: (request: number, response: ServerResponse) => void = () => undefined,
+) {
 	let requests = 0;
-	const server = createServer((_request, response) => {
-		if (++requests % 2 === 0) response.end(JSON.stringify(executed));
-	});
+	const server = createServer((_request, response) => answer(++requests, response));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const { port } = server.address() as AddressInfo;
 	const composio = new ComposioClient({
@@ -279,13 +275,63 @@ it("gives up a lookup or a read that is not answered in time and tries it once m
 		wait: async () => undefined,
 	});
 	try {
-		expect(await composio.execute("GMAIL_FETCH_EMAILS", read)).toEqual({ messages: ["hi"] });
-		expect(await composio.tool("GMAIL_FETCH_EMAILS")).toEqual(executed);
-		expect(requests).toBe(4);
-		expect(asked).toEqual([120_000, 120_000, 30_000, 30_000]);
+		await test(composio, () => requests);
 	} finally {
-		late.mockRestore();
 		server.closeAllConnections();
 		server.close();
+	}
+}
+
+it("cuts off a read or a lookup that is on its way when the run is stopped", () =>
+	withHanging(async (composio, requests) => {
+		for (const ask of [
+			(signal: AbortSignal) => composio.execute("GMAIL_FETCH_EMAILS", { ...read, signal }),
+			(signal: AbortSignal) => composio.tool("GMAIL_FETCH_EMAILS", signal),
+		]) {
+			const stop = new AbortController();
+			const before = requests();
+			const asked = ask(stop.signal);
+			const failed = expect(asked).rejects.toThrow(/aborted/);
+			await expect.poll(requests).toBe(before + 1);
+			stop.abort();
+			await failed;
+			expect(requests()).toBe(before + 1);
+		}
+	}));
+
+it("tries a lookup that is not answered in time once more, and gives both tries of a read one limit", async () => {
+	const late = vi.spyOn(AbortSignal, "timeout");
+	const asked: number[] = [];
+	late.mockImplementation((ms) => {
+		asked.push(ms);
+		const over = new AbortController();
+		setTimeout(() => over.abort(new DOMException("The operation timed out", "TimeoutError")), 200);
+		return over.signal;
+	});
+	try {
+		await withHanging(
+			async (composio) => expect(await composio.tool("GMAIL_FETCH_EMAILS")).toEqual(tool),
+			(request, response) => void (request === 2 && response.end(JSON.stringify(tool))),
+		);
+		expect(asked.splice(0)).toEqual([30_000, 30_000]);
+		await withHanging(async (composio, requests) => {
+			await expect(composio.execute("GMAIL_FETCH_EMAILS", read)).rejects.toThrow(
+				/did not answer within 290 seconds\. Try again/,
+			);
+			expect(requests()).toBe(1);
+		});
+		expect(asked.splice(0)).toEqual([290_000]);
+		await withHanging(
+			async (composio, requests) => {
+				await expect(composio.execute("GMAIL_FETCH_EMAILS", read)).rejects.toThrow(
+					/did not answer within 290 seconds; this was tried twice/,
+				);
+				expect(requests()).toBe(2);
+			},
+			(request, response) => void (request === 1 && response.writeHead(502).end()),
+		);
+		expect(asked).toEqual([290_000]);
+	} finally {
+		late.mockRestore();
 	}
 });

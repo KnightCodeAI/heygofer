@@ -92,7 +92,7 @@ function botAppsReader(config: BotNudgesConfig, connectors: ConnectorsConfig, ac
 				: error;
 		}
 	}
-	async function findTools(app: ReadableApp, query: string) {
+	async function findTools(app: ReadableApp, query: string, signal: AbortSignal) {
 		const words = query.toLowerCase().split(/\W+/).filter(Boolean);
 		const tools = app.mcp
 			? ((await account().mcpTools([app.appId]))[0]?.tools ?? []).map((tool) => ({
@@ -102,7 +102,7 @@ function botAppsReader(config: BotNudgesConfig, connectors: ConnectorsConfig, ac
 					parameters: tool.inputSchema,
 					version: fingerprint(tool.inputSchema).slice(0, 16),
 				}))
-			: (await provider!.tools(app.appId))
+			: (await provider!.tools(app.appId, signal))
 					.filter((tool) => tool.toolkit.slug === app.appId)
 					.map((tool) => ({
 						name: tool.slug,
@@ -129,7 +129,7 @@ function botAppsReader(config: BotNudgesConfig, connectors: ConnectorsConfig, ac
 		args: Record<string, unknown>,
 		signal: AbortSignal,
 	): Promise<unknown> {
-		const found = (await findTools(app, tool)).find((candidate) => candidate.name === tool);
+		const found = (await findTools(app, tool, signal)).find((candidate) => candidate.name === tool);
 		if (!found) throw Object.assign(new Error(`${tool} is not a read tool preparation may use.`), { blocked: true });
 		const check = compile(found.parameters as never);
 		if (!check.check(args))
@@ -185,7 +185,7 @@ function appsProvider(reader: AppsReader): ObservationProvider {
 			if (!app) throw new Error("This app is no longer connected to this bot.");
 			if (query.query !== undefined)
 				return {
-					records: (await reader.findTools(app, query.query)).map((tool) => ({
+					records: (await reader.findTools(app, query.query, signal)).map((tool) => ({
 						id: tool.name,
 						version: tool.version,
 						available: true,
@@ -312,6 +312,7 @@ function mailProvider(reader: AppsReader): ObservationProvider {
 			if (query.ids) {
 				const records: ObservationBatch["records"] = [];
 				for (const id of query.ids) {
+					signal.throwIfAborted();
 					try {
 						const data = await reader.call(MAIL, "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id }, signal);
 						const messages = field(data, "messages");

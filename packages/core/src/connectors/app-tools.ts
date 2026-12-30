@@ -156,6 +156,7 @@ export async function executeAppTool(
 				provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes }),
 			);
 	}
+	if (context.signal?.aborted) throw new Error("The run was stopped, so this was not sent to the app.");
 	return resolved.provider
 		.execute(tool, {
 			connectionId: resolved.connectionId,
@@ -196,7 +197,7 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 		throw new NotAllowed(`This bot has no access to ${appId}. Enable it in the bot's settings.`);
 	const provider = context.provider;
 	if (!provider) throw new Error("Composio is not configured.");
-	const app = (await context.connectors.catalog({ ids: [appId] }))[0];
+	const app = (await context.connectors.catalog({ ids: [appId] }, context.signal))[0];
 	if (app?.connection?.status !== "connected") throw new Error(`${appId} needs to be connected first.`);
 	const tool = await provider.tool(slug, context.signal);
 	const ownAccountParameter = Boolean(

@@ -41,7 +41,7 @@ export interface IntegrationProvider {
 	): Promise<{ connectionId: string }>;
 	connectionStatus(connectionId: string, signal?: AbortSignal): Promise<string>;
 	deleteConnection(connectionId: string): Promise<boolean>;
-	tools(toolkit: string): Promise<IntegrationTool[]>;
+	tools(toolkit: string, signal?: AbortSignal): Promise<IntegrationTool[]>;
 	tool(slug: string, signal?: AbortSignal): Promise<IntegrationTool>;
 	execute(
 		tool: string,
