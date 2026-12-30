@@ -1,5 +1,5 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, routineOutcome, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
@@ -8,6 +8,7 @@ import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, ConversationView, Routine, Run } from "@heygofer/protocol";
+import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
@@ -337,7 +338,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const row = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "routine-run" && entry.name === "Slow sweep");
 		await expect.poll(() => row(), { timeout: 15_000 }).toMatchObject({ status: "running" });
 		await expect.poll(async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine'", [bot.id])).rows[0]?.value ?? "", { timeout: 10_000 }).toContain("conversationId");
-		await harness.database.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 2, NULL, '{}')", [routine.id, accountId, bot.id]);
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) SELECT $1, request_id, $2, $3, 2, NULL, '{}' FROM routine_runs WHERE routine_id = $1", [routine.id, accountId, bot.id]);
 		socket.send({ type: "stop", botId: bot.id });
 		await expect.poll(() => row(), { timeout: 10_000 }).toMatchObject({ status: "failed", messages: [] });
 		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
@@ -1671,13 +1672,140 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await fireDue(routines, accountId, bot.id);
 			await failed(count);
 		}
-		await expect.poll(failures, { timeout: 10_000 }).toEqual([2, 2]);
-		now += 6 * 60_000;
-		await fireDue(routines, accountId, bot.id);
 		await expect.poll(async () => ((await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine).active, { timeout: 30_000 }).toBe(false);
-		await failed(6);
-		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1 AND due_at IS NOT NULL", [routine.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		await expect.poll(failures, { timeout: 10_000 }).toEqual([]);
 	}, 120_000);
+
+	const chatNotes = async (accountId: string, botId: string) => (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+	const readRoutine = async (client: { get(path: string): Promise<Response> }, id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
+
+	it("pauses a routine once its last three runs failed, whatever runs they retry, and gives it all its tries again after it is turned on", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 0);
+		setRoutineClock(() => now);
+		const { client, accountId, bot, routine, post, retries, ended } = await hookedOrders("Breaker");
+		now += 1_000;
+		await harness.models.script({ forBot: { Breaker: Array.from({ length: 4 }, () => refusedKey) } });
+		for (const [index, order] of ["one", "two", "three"].entries()) {
+			await post(`order-${order}`);
+			await ended(index + 1);
+		}
+		await expect.poll(() => chatNotes(accountId, bot.id), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Routine "Orders" failed 3 times in a row \(.*401.*\) and is paused/));
+		expect([(await readRoutine(client, routine.id)).active, await retries()]).toEqual([false, []]);
+		now += 60_000;
+		await client.patch(`/api/routines/${routine.id}`, { active: true });
+		now += 60_000;
+		await post("order-four");
+		await ended(4);
+		await expect.poll(retries, { timeout: 10_000 }).toEqual([{ failures: 1, waits: true, order: "order-four" }]);
+		expect((await readRoutine(client, routine.id)).active).toBe(true);
+	}, 120_000);
+
+	it("never runs a routine again that the bot finished, also when the run that finished it fails", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 0);
+		setRoutineClock(() => now);
+		const { client, accountId, bot, routine, post, retries, ended, asked } = await hookedOrders("Finisher");
+		await client.patch(`/api/routines/${routine.id}`, { until: "the order is delivered" });
+		await harness.models.script({
+			forBot: { Finisher: [refusedKey, { tool: "tool_search", args: { query: "my_routines" } }, { tool: "my_routines", args: { action: "finish", id: routine.id, reached: "delivered" } }, refusedKey] },
+		});
+		await post("order-one");
+		await ended(1);
+		await expect.poll(async () => (await retries()).length, { timeout: 10_000 }).toBe(1);
+		await post("order-two");
+		await ended(2);
+		await expect.poll(async () => (await chatNotes(accountId, bot.id)).filter((text) => text.startsWith('Routine "Orders"')), { timeout: 15_000 }).toEqual([expect.stringMatching(/Trying again in 1 minute\.$/), expect.stringMatching(/^Routine "Orders" failed \(.*\)\.$/)]);
+		expect([(await readRoutine(client, routine.id)).ended, await retries()]).toEqual(["Reached: delivered", []]);
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, 'late', $2, $3, 1, $4, '{}')", [routine.id, accountId, bot.id, now]);
+		now += 61_000;
+		await fireDue(routines, accountId, bot.id);
+		expect([(await runsOf(client, routine.id)).length, await asked("order-one"), await retries()]).toEqual([2, 1, []]);
+	}, 120_000);
+
+	it("gives a failed run up, and says so, after its retry met the limit of runs for ten minutes", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 0);
+		setRoutineClock(() => now);
+		const { accountId, bot, routine, post, retries, ended } = await hookedOrders("Crowded");
+		await harness.models.script({ forBot: { Crowded: [refusedKey] } });
+		await post("order-late");
+		await ended(1);
+		await expect.poll(async () => (await retries()).length, { timeout: 10_000 }).toBe(1);
+		await harness.database.query(
+			"INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id, ended_at) SELECT 'crowd-' || $3 || n, $1, $2, $3, 0, 'Orders', 'webhook', 0, 'crowd-' || $3 || n, 0 FROM generate_series(1, 30) n",
+			[accountId, bot.id, routine.id],
+		);
+		const waiting: number[] = [];
+		for (let minute = 1; minute <= 11; minute++) {
+			now += 61_000;
+			await harness.database.query("UPDATE routine_runs SET fired_at = $2 WHERE routine_id = $1 AND id LIKE 'crowd-%'", [routine.id, now - 1_000]);
+			await fireDue(routines, accountId, bot.id);
+			waiting.push((await retries()).length);
+		}
+		expect(waiting).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0]);
+		expect((await chatNotes(accountId, bot.id)).at(-1)).toBe('Routine "Orders" had a failed run that is not tried again: the routine has run too often for 10 minutes.');
+	}, 60_000);
+
+	it("tries the last run before an end date again after that date, and says that a routine that is over will not run again once three tries failed", async () => {
+		let now = Date.UTC(2026, 0, 5, 17, 0);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Lastly");
+		const last = await create(client, bot.id, { name: "Closing", prompt: "Close the day.", triggers: [{ kind: "schedule", cron: "55 17 * * *", timeZone: "UTC" }], grant: noGrant, endsAt: Date.UTC(2026, 0, 5, 18, 0) } as never);
+		await harness.models.script({ forBot: { Lastly: Array.from({ length: 3 }, () => refusedKey) } });
+		for (const [index, at] of [Date.UTC(2026, 0, 5, 17, 55, 5), Date.UTC(2026, 0, 5, 17, 56, 10), Date.UTC(2026, 0, 5, 18, 1, 20)].entries()) {
+			now = at;
+			await fireDue(routines, accountId, bot.id);
+			await expect.poll(async () => (await runsOf(client, last.id)).filter((run) => run.status === "failed").length, { timeout: 30_000 }).toBe(index + 1);
+		}
+		await expect.poll(async () => (await chatNotes(accountId, bot.id)).at(-1), { timeout: 15_000 }).toMatch(/^Routine "Closing" failed 3 times in a row \(.*401.*\) and will not run again\.$/);
+		expect(((await (await client.get("/api/inbox")).json()) as { items: { botId: string }[] }).items.filter((item) => item.botId === bot.id)).toEqual([]);
+		expect((await readRoutine(client, last.id)).ended).toBe("Its end date passed");
+	}, 90_000);
+
+	it("records a run as failed by its own failure, although a later message ended well before the outcome was saved", async () => {
+		setRoutineClock(() => Date.UTC(2026, 0, 5, 10, 0));
+		const { client, bot, accountId } = await owner("Belated");
+		const routine = await create(client, bot.id, { name: "Orders", prompt: "Look at the order.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		await harness.models.script({ forBot: { Belated: [refusedKey] } });
+		await harness.database.query("CREATE FUNCTION no_outcome() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.ended_at IS NOT NULL THEN RAISE EXCEPTION 'not now'; END IF; RETURN NEW; END $$");
+		await harness.database.query(`CREATE TRIGGER no_outcome BEFORE UPDATE ON routine_runs FOR EACH ROW WHEN (NEW.routine_id = '${routine.id}') EXECUTE FUNCTION no_outcome()`);
+		const pending = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'routine_input'", [bot.id])).rows[0]?.value ?? "";
+		const socket = await uiSocket(front, await socketTicket(client));
+		try {
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(() => chatNotes(accountId, bot.id), { timeout: 30_000 }).toContainEqual(expect.stringContaining("did not answer"));
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
+			expect(await pending()).toContain(routine.id);
+			await harness.models.script({ reset: true, forBot: { Belated: ["Hello."] } });
+			const root = await routines.runner().held(bot.id)!.harness.root(BACKGROUND_CONTEXT);
+			const later = await root.submit({ type: "input", content: "Hi", requestId: "later" }, BACKGROUND_CONTEXT);
+			expect((await later.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(false);
+			expect(await pending()).toContain(routine.id);
+		} finally {
+			await harness.database.query("DROP TRIGGER no_outcome ON routine_runs");
+			await harness.database.query("DROP FUNCTION no_outcome()");
+		}
+		await routineOutcome(routines, routines.runner().held(bot.id)!);
+		expect((await runsOf(client, routine.id))[0]?.status).toBe("failed");
+		expect(await chatNotes(accountId, bot.id)).toContainEqual(expect.stringMatching(/^Routine "Orders" failed \(.*401.*\)\. Trying again in 1 minute\.$/));
+		socket.ws.close();
+	}, 90_000);
+
+	it("records a run that a backup model carried on by how that model's work ended", async () => {
+		setRoutineClock(() => Date.UTC(2026, 0, 5, 10, 0));
+		const { client, bot } = await owner("Spare");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const make = (name: string) => create(client, bot.id, { name, prompt: "Look at the order.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		const [rescued, lost] = [await make("Rescued"), await make("Lost")];
+		const outcome = async (id: string) => (await runsOf(client, id)).find((run) => run.endedAt !== undefined)?.status;
+		await harness.models.script({ forBot: { Spare: [refusedKey, "All good."] } });
+		await client.post(`/api/routines/${rescued.id}/test`, {});
+		await expect.poll(() => outcome(rescued.id), { timeout: 30_000 }).toBe("succeeded");
+		await harness.models.script({ reset: true, forBot: { Spare: [refusedKey, refusedKey] } });
+		await client.post(`/api/routines/${lost.id}/test`, {});
+		await expect.poll(() => outcome(lost.id), { timeout: 30_000 }).toBe("failed");
+	}, 90_000);
 
 	it("tries a reminder again when its run fails, and says no retry comes for a failed Test run of a routine that is off", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);
@@ -1696,6 +1824,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await harness.models.script({ forBot: { Reminded: [refusedKey] } });
 		await client.post(`/api/routines/${off.id}/test`, {});
 		await expect.poll(notes, { timeout: 30_000 }).toContainEqual(expect.stringMatching(/^Routine "Asleep" failed \(.*\)\.$/));
+		const later = await create(client, bot.id, { name: "Call dad", prompt: "Remind me to call dad.", triggers: [{ kind: "schedule", at: Date.UTC(2026, 0, 6, 11, 0), timeZone: "UTC" }], grant: noGrant, active: false });
+		await harness.models.script({ reset: true, forBot: { Reminded: [refusedKey] } });
+		await client.post(`/api/routines/${later.id}/test`, {});
+		await expect.poll(notes, { timeout: 30_000 }).toContainEqual(expect.stringMatching(/^Routine "Call dad" failed \(.*\)\.$/));
 		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
 	}, 90_000);
 
@@ -1707,6 +1839,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await post("order-late");
 		await ended(1);
 		await expect.poll(async () => (await retries()).length, { timeout: 10_000 }).toBe(1);
+		const store = <T>(work: (store: RoutineStore) => Promise<T>) => scopedDatabase(pool).account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
+		await harness.database.query("INSERT INTO routine_retries (routine_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, 2, NULL, '{}')", [routine.id, accountId, bot.id]);
+		expect(await store((at) => at.endRetry(routine.id, `routine:${routine.id}:other`))).toBe(0);
+		expect(await store((at) => at.endRetry(routine.id, `routine:${routine.id}:other:retry2-${now}`))).toBe(2);
 		now += 61_000;
 		await harness.database.query(
 			"INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id, ended_at) SELECT 'flood-' || $3 || n, $1, $2, $3, $4, 'Orders', 'webhook', 0, 'flood-' || $3 || n, $4 FROM generate_series(1, 30) n",

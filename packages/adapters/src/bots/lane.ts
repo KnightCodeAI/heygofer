@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { meta, setMeta } from "@heygofer/core/bots";
+import type { RoutineRunSpec } from "@heygofer/core/routines";
 import { publish, topics } from "@heygofer/db";
 import type { Grant } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import type { ConversationId, Harness, ToolRegistration } from "@knightcode/durable";
+import type { ConversationId, Harness, SubmissionRecord, ToolRegistration } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
 
 export const ALONGSIDE = "alongside_routine";
@@ -205,6 +206,37 @@ function limitsOf(row: Pick<RunInputRow, "grant_json" | "at">): RunLimits {
 	if (!row.grant_json) return { grant: null, at: Number(row.at) };
 	const { since, ...grant } = row.grant_json;
 	return { grant, at: since ?? Number(row.at) };
+}
+
+export const ROUTINE_INPUT = "routine_input";
+
+export type PendingRoutine = {
+	requestId: string;
+	submission?: string;
+	carriedOn?: string;
+	routineId: string;
+	run: RoutineRunSpec;
+};
+
+export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
+	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
+
+export async function routineRecord(harness: Harness, pending: PendingRoutine): Promise<SubmissionRecord | undefined> {
+	const carried = pending.carriedOn
+		? (await submissionsOf(harness, [pending.carriedOn])).get(pending.carriedOn)
+		: undefined;
+	const submission = await harness.submission((carried ?? pending.submission) as never, BACKGROUND_CONTEXT);
+	return submission ? submission.status(BACKGROUND_CONTEXT) : undefined;
+}
+
+export async function failedRoutine(
+	database: Database,
+	{ accountId, botId, harness }: RunningBot,
+	inputs: readonly unknown[],
+): Promise<PendingRoutine | undefined> {
+	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
+	const record = pending?.submission ? await routineRecord(harness, pending) : undefined;
+	return pending && record && inputs.map(String).includes(String(record.id)) ? pending : undefined;
 }
 
 async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {

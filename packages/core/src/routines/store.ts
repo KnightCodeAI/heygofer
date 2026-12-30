@@ -299,10 +299,22 @@ export class RoutineStore {
 
 	async endRetry(routineId: string, requestId: string): Promise<number> {
 		const { rows } = await this.#sql.query<{ failures: number }>(
-			"DELETE FROM routine_retries WHERE routine_id = $1 AND (request_id = $2 OR (request_id = '' AND due_at IS NULL)) RETURNING failures",
+			"DELETE FROM routine_retries WHERE routine_id = $1 AND (request_id = $2 OR (request_id = '' AND due_at IS NULL AND $2 ~ (':retry' || failures || '-[0-9]+$'))) RETURNING failures",
 			[routineId, requestId],
 		);
 		return Math.max(0, ...rows.map((row) => row.failures));
+	}
+
+	async dropRetries(routineId: string): Promise<void> {
+		await this.#sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [routineId]);
+	}
+
+	async lastRunsFailed(routine: Routine, count: number): Promise<boolean> {
+		const { rows } = await this.#sql.query<{ failed: boolean }>(
+			"SELECT failed AND fail_reason IS NULL AS failed FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL AND fired_at >= $2 ORDER BY ended_at DESC, fired_at DESC LIMIT $3",
+			[routine.id, routine.updatedAt ?? 0, count],
+		);
+		return rows.length === count && rows.every((row) => row.failed);
 	}
 
 	async delete(id: string): Promise<void> {

@@ -9,7 +9,7 @@ import { appEventMatches } from "./app-events.ts";
 import { emailMatches } from "./email-trigger.ts";
 import { githubMatches } from "./github.ts";
 import { slackDescribe, slackMatches } from "./slack-trigger.ts";
-import { nextRunBefore, type RoutineRun } from "./store.ts";
+import { END_DATE_PASSED, nextRunBefore, nextScheduledAt, type RoutineRun } from "./store.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 import { webhookMatches } from "./webhook.ts";
 
@@ -19,8 +19,12 @@ export const ROUTINE_RETRY_MS = [60_000, 5 * 60_000];
 export const ROUTINE_MAX_FAILURES = ROUTINE_RETRY_MS.length + 1;
 export const TRIGGERS_PER_MINUTE = 30;
 
-export const mayRetry = (routine: Pick<Routine, "active" | "ended" | "triggers">): boolean =>
-	routine.active || routine.ended !== undefined || isReminder(routine.triggers);
+export function mayRetry(routine: Pick<Routine, "active" | "ended" | "triggers">, now: number): boolean {
+	if (routine.active || routine.ended === END_DATE_PASSED) return true;
+	return (
+		routine.ended === undefined && isReminder(routine.triggers) && nextScheduledAt(routine.triggers, now) === undefined
+	);
+}
 
 export interface RoutineRunSpec {
 	firedAt: number;
@@ -32,6 +36,7 @@ export interface RoutineRunSpec {
 	after?: { name: string; hops: number; runId?: string };
 	watched?: { title: string; change: string; url: string };
 	retryOf?: string;
+	waits?: number;
 }
 
 const MATCHERS: { [K in Trigger["kind"]]?: TriggerMatch<K> } = {
