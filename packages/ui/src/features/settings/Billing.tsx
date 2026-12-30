@@ -1,11 +1,13 @@
 import type { Billing as BillingState } from "@heygofer/protocol";
 import { useState } from "react";
+import { useLeave } from "../../framework/hooks.ts";
 import { lateWindow } from "../../framework/late-window.ts";
 import { usePlatform } from "../../framework/platform.ts";
 import { formatDay } from "../../framework/time.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
 import { Input } from "../../primitives/Input.tsx";
+import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
@@ -23,8 +25,18 @@ export function cancelWords(billing: Pick<BillingState, "plan" | "renewsAt" | "t
 	return `${until}, and nothing more is charged. Then your routines and your bots' computer stop. Your bots and their chats stay, and you can subscribe again at any time.`;
 }
 
+const dollars = (typed: string) => Number(typed.trim().replace(/[$,\s]/g, "") || Number.NaN);
+
+export function autoTopUpProblem(threshold: string, amount: string): string | undefined {
+	const balance = dollars(threshold);
+	if (!Number.isFinite(balance) || balance < 1) return "Type a balance of at least $1.00.";
+	if (!validTopUp(dollars(amount))) return `The smallest top-up is ${money(MIN_TOP_UP)}.`;
+	return undefined;
+}
+
 export function Billing() {
 	const store = useStore();
+	const toast = useToast();
 	const { data: billing } = useResource("billing", (api) => api.getBilling({}));
 	const [amount, setAmount] = useState("15");
 	const [threshold, setThreshold] = useState<string>();
@@ -47,20 +59,37 @@ export function Billing() {
 			setPaying(undefined);
 		}
 	};
+	const auto = billing?.autoTopUp ?? { enabled: false };
+	const shown = {
+		threshold: threshold ?? String(auto.threshold ?? 5),
+		refill: refill ?? String(auto.amount ?? 15),
+	};
+	const problem = autoTopUpProblem(shown.threshold, shown.refill);
+	const saveAuto = (enabled: boolean) => {
+		if (problem && enabled) return toast({ text: "Automatic top-up is not on", detail: problem, tone: "warning" });
+		const next = problem
+			? { ...auto, enabled }
+			: { enabled, threshold: dollars(shown.threshold), amount: dollars(shown.refill) };
+		void store
+			.save<BillingState>(
+				"billing",
+				(now) => ({ ...now, autoTopUp: next }),
+				() => store.api.setAutoTopUp(next),
+			)
+			.then(() => {
+				if (problem) return;
+				setThreshold((typed) => (typed === threshold ? undefined : typed));
+				setRefill((typed) => (typed === refill ? undefined : typed));
+			})
+			.catch(() => toast({ text: "Automatic top-up did not change", detail: "Try again.", tone: "error" }));
+	};
+	const leaveAuto = useLeave<HTMLInputElement>(() => {
+		if (threshold === undefined && refill === undefined) return;
+		if (problem) return toast({ text: "Automatic top-up did not change", detail: problem, tone: "warning" });
+		if (dollars(shown.threshold) !== auto.threshold || dollars(shown.refill) !== auto.amount) saveAuto(auto.enabled);
+	});
 	if (!billing?.metered) return null;
 	const plan = billing.plan;
-	const shown = {
-		threshold: threshold ?? String(billing.autoTopUp.threshold ?? 5),
-		refill: refill ?? String(billing.autoTopUp.amount ?? 15),
-	};
-	const saveAuto = (enabled: boolean) =>
-		void store.api
-			.setAutoTopUp({
-				enabled,
-				threshold: enabled ? Math.max(1, Number(shown.threshold) || 5) : undefined,
-				amount: enabled ? Math.max(MIN_TOP_UP, Number(shown.refill) || 15) : undefined,
-			})
-			.then((next) => store.set("billing", () => next));
 	return (
 		<div className="kb-billing" id="kb-billing">
 			<SettingsSection title="Plan">
@@ -192,7 +221,7 @@ export function Billing() {
 								inputMode="decimal"
 								value={shown.threshold}
 								onChange={(e) => setThreshold(e.target.value)}
-								onBlur={() => billing?.autoTopUp.enabled && saveAuto(true)}
+								{...leaveAuto}
 							/>
 						</span>
 						<span>add</span>
@@ -203,7 +232,7 @@ export function Billing() {
 								inputMode="decimal"
 								value={shown.refill}
 								onChange={(e) => setRefill(e.target.value)}
-								onBlur={() => billing?.autoTopUp.enabled && saveAuto(true)}
+								{...leaveAuto}
 							/>
 						</span>
 					</div>
