@@ -40,7 +40,7 @@ it("asks about an app action on the account it runs on, however the bot spells t
 		takeResult: () => undefined,
 	});
 	const call = (args: Record<string, unknown>) =>
-		(send!.execute as (args: unknown) => Promise<{ isError?: boolean }>)(args);
+		(send!.execute as (args: unknown, api: unknown, context: unknown) => Promise<{ isError?: boolean }>)(args, {}, {});
 	await call({ "account\0": "Work" });
 	expect(asked).toMatchObject([{ target: "gmail:work", args: { account: "Work" } }]);
 	expect(await call({ account: "Personal", "account\0": "Work" })).toMatchObject({ isError: true });

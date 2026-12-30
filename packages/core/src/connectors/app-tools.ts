@@ -22,6 +22,7 @@ export interface AppToolContext {
 	accountId: string;
 	appIds(): Promise<readonly string[]>;
 	readFile?: ReadLibraryFile;
+	signal?: AbortSignal | undefined;
 }
 
 interface ToolDeps extends AppToolContext {
@@ -89,11 +90,16 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 					description: `${app.name}: ${definition.description}${app.usageNote ? `\nOwner's usage note: ${app.usageNote}` : ""}`,
 					deferred: true,
 					parameters: withAccount as never,
-					execute: async (given) => {
+					execute: async (given, _api, context) => {
 						try {
 							const args = asStored(given) as Record<string, unknown>;
 							const named = withAccount !== parameters ? accountOf(args) : undefined;
-							const current = await resolveTool(app.id, definition.slug, deps, named);
+							const current = await resolveTool(
+								app.id,
+								definition.slug,
+								{ ...deps, signal: context.abortSignal },
+								named,
+							);
 							const schema = current.tool.input_parameters;
 							let input = args;
 							if (hasFileSlots(schema) && deps.readFile && provider.upload)
@@ -152,6 +158,7 @@ export async function executeAppTool(
 				provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes }),
 			);
 	}
+	if (context.signal?.aborted) throw new Error("The run was stopped, so this was not sent to the app.");
 	return resolved.provider
 		.execute(tool, {
 			connectionId: resolved.connectionId,
@@ -159,6 +166,7 @@ export async function executeAppTool(
 			args: input,
 			version: resolved.tool.version,
 			read: resolved.read,
+			...(resolved.read && context.signal ? { signal: context.signal } : {}),
 		})
 		.catch((error: unknown) => {
 			throw resolved.read ? error : outcomeUnknown(error);
@@ -191,9 +199,9 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 		throw new NotAllowed(`This bot has no access to ${appId}. Enable it in the bot's settings.`);
 	const provider = context.provider;
 	if (!provider) throw new Error("Composio is not configured.");
-	const app = (await context.connectors.catalog({ ids: [appId] }))[0];
+	const app = (await context.connectors.catalog({ ids: [appId] }, context.signal))[0];
 	if (app?.connection?.status !== "connected") throw new Error(`${appId} needs to be connected first.`);
-	const tool = await provider.tool(slug);
+	const tool = await provider.tool(slug, context.signal);
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
 	);
@@ -211,7 +219,7 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const permission = permissionFor(app.permissions, marked, appId);
 	const destructive = isDestructive(marked, appId);
 	if (permission === "blocked") throw new NotAllowed(`${slug} is blocked in this app's permissions.`);
-	const status = await provider.connectionStatus(connectionId);
+	const status = await provider.connectionStatus(connectionId, context.signal);
 	if (status !== "ACTIVE") {
 		if (ENDED.has(status)) await context.connectors.appSignInExpired(appId, connectionId).catch(() => false);
 		throw new Error(`${appId} needs to be reconnected.`);

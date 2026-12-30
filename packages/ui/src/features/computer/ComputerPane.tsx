@@ -502,7 +502,7 @@ function FullView({
 	const [hint, setHint] = useState(0);
 	usePromise((signal) => delay(2500, signal).then(() => setHint(0)), hint === 0 ? null : [hint]);
 	const [pointing, setPointing] = useState(false);
-	// A phone's keyboard covers the bottom of the window without resizing it: the view ends where the keyboard begins,
+	// An iPhone's keyboard covers the bottom of the window without resizing it: the view ends where the keyboard begins,
 	// so the screen being typed into stays in sight. (Zooming the page is not a keyboard: the scale cancels it out.)
 	const root = useRef<HTMLDivElement>(null);
 	const viewport = pageWindow?.visualViewport ?? null;

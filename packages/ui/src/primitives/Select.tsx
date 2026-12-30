@@ -1,6 +1,8 @@
 import { ChevronDown } from "./icons/index.ts";
 import { Select as SelectPrimitive } from "radix-ui";
+import { useState } from "react";
 import { cx } from "./cx.ts";
+import { pageWindow } from "../framework/hooks.ts";
 import { useLayer } from "../framework/layer.tsx";
 
 export interface SelectOption {
@@ -30,8 +32,19 @@ export function Select({
 	onCloseAutoFocus,
 }: SelectProps) {
 	const layer = useLayer();
+	const [open, setOpen] = useState(false);
+	const change = (next: boolean) => {
+		if (!next && pageWindow?.event?.type === "resize") return;
+		setOpen(next);
+	};
 	return (
-		<SelectPrimitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
+		<SelectPrimitive.Root
+			value={value}
+			onValueChange={onValueChange}
+			disabled={disabled}
+			open={open}
+			onOpenChange={change}
+		>
 			<SelectPrimitive.Trigger className={cx("kb-select__trigger", className)} aria-label={label} data-ref={dataRef}>
 				<SelectPrimitive.Value />
 				<SelectPrimitive.Icon className="kb-select__icon">
