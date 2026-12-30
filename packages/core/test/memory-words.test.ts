@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { askedTerms, mainPoint, matchingNotes, searchTerms, telling } from "../src/memory/words.ts";
+import { askedTerms, mainPoint, noteMatcher, searchTerms, telling, tsqueryOf } from "../src/memory/words.ts";
 
 const note = (name: string, body: string) => ({ name, description: "", body });
 const NOTES = [
@@ -10,13 +10,15 @@ const NOTES = [
 	note("plants", "The plants are watered on Sundays"),
 	note("牙医", "我的牙医是王医生，诊所在南京路"),
 	note("trip", "Flight LH-441 leaves on 2026-03-14"),
+	note("fonts", "Likes serif fonts and wants them in reports"),
 ];
-const found = (query: string) => matchingNotes(NOTES, telling(searchTerms(query))).map((match) => match.note.name);
+const found = (query: string) => noteMatcher(NOTES)(telling(searchTerms(query))).map((match) => match.note.name);
 
 it("matches notes on the words that say something, not on the ones every note has", () => {
 	expect(found("What is the make of the TV?")).toEqual(["tv"]);
 	expect(found("when do I see the dentist")).toEqual(["dentist"]);
 	expect(found("ok, do it then")).toEqual([]);
+	expect(found("What's the weather like? I want to know")).toEqual([]);
 	expect(askedTerms("The Who").map((term) => term.word)).toEqual(["the", "who"]);
 });
 
@@ -36,12 +38,7 @@ it("matches words written without spaces, addresses, dates and ids", () => {
 
 it("puts the note with the rarer word first", () => {
 	const notes = [note("a", "Lisbon office"), note("b", "Lisbon office lease"), note("c", "Lisbon"), note("d", "lease")];
-	expect(matchingNotes(notes, searchTerms("Lisbon lease")).map((match) => match.note.name)).toEqual([
-		"b",
-		"d",
-		"a",
-		"c",
-	]);
+	expect(noteMatcher(notes)(searchTerms("Lisbon lease")).map((match) => match.note.name)).toEqual(["b", "d", "a", "c"]);
 });
 
 it("takes the last question of a long message, else its last sentence, and nothing of a short one", () => {
@@ -50,4 +47,41 @@ it("takes the last question of a long message, else its last sentence, and nothi
 	expect(mainPoint(`${mail}\nWho is my dentist?\nThanks!`)).toBe("Who is my dentist?");
 	expect(mainPoint(`${mail}\nRemind me to call the vet\n---`)).toBe("Remind me to call the vet");
 	expect(mainPoint(`${mail}我的牙医是谁？谢谢。`)).toBe("我的牙医是谁？");
+});
+
+it("matches the plural of a word and not another word that starts alike", () => {
+	const notes = [
+		note("copy", "A copy of the lease"),
+		note("cop", "A cop stopped by"),
+		note("city", "Lives in the city"),
+		note("part", "The part arrived"),
+		note("address", "Her address changed"),
+		note("news", "Reads the news"),
+		note("new", "Has a new phone"),
+	];
+	const found = (query: string) => noteMatcher(notes)(searchTerms(query)).map((match) => match.note.name);
+	expect(found("copies")).toEqual(["copy"]);
+	expect(found("cities")).toEqual(["city"]);
+	expect(found("parties")).toEqual([]);
+	expect(found("addresses")).toEqual(["address"]);
+	expect(found("news")).toEqual(["news"]);
+	expect(searchTerms("invoice invoices").length).toBe(1);
+	expect(tsqueryOf(searchTerms("city")[0]!)).toBe("city | cities:*");
+});
+
+it("keeps Japanese and Thai words whole", () => {
+	expect(searchTerms("コーヒー").map((term) => term.word)).toEqual(["コーヒー"]);
+	expect(searchTerms("น้ำ").map((term) => term.word)).toEqual(["น้ำ"]);
+	expect(found("私の牙医")).toEqual(["牙医"]);
+});
+
+it("reads a very long message and thousands of notes quickly", () => {
+	const words = Array.from({ length: 20_000 }, (_, index) => `w${index.toString(36)}`);
+	const notes = Array.from({ length: 2_000 }, (_, index) =>
+		note(`n${index}`, words.slice(index * 9, index * 9 + 40).join(" ")),
+	);
+	const started = performance.now();
+	const matching = noteMatcher(notes);
+	for (const message of ["a".repeat(100_000), "漢字".repeat(20_000), words.join(" ")]) matching(searchTerms(message));
+	expect(performance.now() - started).toBeLessThan(5_000);
 });

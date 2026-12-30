@@ -1,6 +1,6 @@
 # 0155. History search returns only this bot's messages, with secrets redacted
 
-- Status: accepted
+- Status: superseded by 0253
 - Code: `packages/core/src/memory/history.ts` (`HistoryIndex`, `historyTools`)
 
 ## Context
@@ -11,8 +11,8 @@ references it reads.
 ## Decision
 
 Every read checks that the reference is this bot's own message: a model-supplied id is not authorization. Secrets are
-redacted before indexing and in every excerpt. Results come best match first (ADR 0253), and the tool says that a
-later message can correct an earlier one.
+redacted before indexing and in every excerpt. Results are newest first, so later corrections come before what they
+corrected.
 
 ## Consequences
 

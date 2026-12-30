@@ -10,6 +10,7 @@ import {
 	ownerSpoke,
 	transcribeFile,
 	wakeBot,
+	recallText,
 	wakeRun,
 } from "@heygofer/adapters";
 import type { Principal } from "@heygofer/core/auth";
@@ -87,7 +88,7 @@ export async function botFrame(
 		await wakeRun(work.pool, work.runner, accountId, botId, {
 			requestId: frame.requestId,
 			content,
-			recall: frame.text,
+			recall: recallText(frame.text),
 			typed: true,
 			...(frame.later ? { whenBusy: "followUp" as const } : {}),
 		});

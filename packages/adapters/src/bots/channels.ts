@@ -50,7 +50,7 @@ import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, RECALL_TEXT_MAX, wakeBot, wakeRun } from "../runs/wake.ts";
+import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
 import { cardsChanged, markFromOthers, ownerSpoke } from "./actions.ts";
 import { MODEL_FAILURES } from "./backup-models.ts";
@@ -187,7 +187,7 @@ export async function channelToBot(
 	const text = channelInputText(link, said, options.outside, rules);
 	await wakeRun(pool, runner, accountId, botId, {
 		requestId,
-		...(said.text.trim() && !options.outside ? { recall: said.text.slice(0, RECALL_TEXT_MAX) } : {}),
+		...(said.text.trim() && !options.outside ? { recall: recallText(said.text) } : {}),
 		content:
 			!kept.length || options.outside
 				? text

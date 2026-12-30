@@ -1,5 +1,5 @@
 import type { NotesStore, StoredNote } from "./notes.ts";
-import { mainPoint, matchingNotes, searchTerms, telling } from "./words.ts";
+import { mainPoint, noteMatcher, SEARCH_TEXT_MAX, searchTerms, telling } from "./words.ts";
 
 export interface Embedder {
 	model: string;
@@ -60,7 +60,7 @@ export async function searchNotes(
 	const notes = await store.active();
 	if (notes.length === 0) return [];
 	const point = mainPoint(message);
-	const queries = point === undefined ? [message] : [point, message];
+	const queries = [...(point === undefined ? [] : [point]), message.slice(0, SEARCH_TEXT_MAX)];
 	const similar = queries.map(() => new Map<string, number>());
 	if (options.embedder) {
 		try {
@@ -73,16 +73,23 @@ export async function searchNotes(
 		} catch {}
 	}
 	const now = options.now ?? Date.now();
-	const ranked = queries.map((query, index) => ranking(notes, query, similar[index]!, now));
+	const matching = noteMatcher(notes);
+	const ranked = queries.map((query, index) =>
+		ranking(notes, matching(telling(searchTerms(query))), similar[index]!, now),
+	);
 	const hits = new Map<string, NoteHit>();
 	for (let place = 0; place < notes.length; place++)
 		for (const hit of ranked.flatMap((list) => list[place] ?? [])) if (!hits.has(hit.name)) hits.set(hit.name, hit);
 	return [...hits.values()].slice(0, options.limit);
 }
 
-function ranking(notes: StoredNote[], query: string, similar: Map<string, number>, now: number): NoteHit[] {
+function ranking(
+	notes: StoredNote[],
+	matches: { note: StoredNote; score: number }[],
+	similar: Map<string, number>,
+	now: number,
+): NoteHit[] {
 	const scores = new Map(similar);
-	const matches = matchingNotes(notes, telling(searchTerms(query)));
 	for (const { note, score } of matches)
 		scores.set(note.name, (scores.get(note.name) ?? 0) + score / matches[0]!.score);
 	const named = new Map(notes.map((note) => [note.name, note]));

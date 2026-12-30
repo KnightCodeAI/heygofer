@@ -3,7 +3,7 @@ import type { Sql } from "@heygofer/ports";
 import { SettingsStore } from "../bots/settings.ts";
 import { Inbox } from "../inbox/inbox.ts";
 import { redactSecrets } from "./redact.ts";
-import { askedTerms, matchingNotes } from "./words.ts";
+import { askedTerms, noteMatcher } from "./words.ts";
 
 export type LetGoReason = NoteLetGo["reason"];
 
@@ -217,7 +217,7 @@ export class NotesStore {
 			[this.#botId, lastDayEverywhere(now)],
 		);
 		const notes = rows.map(toNote);
-		const found = query === undefined ? notes : matchingNotes(notes, askedTerms(query)).map((match) => match.note);
+		const found = query === undefined ? notes : noteMatcher(notes)(askedTerms(query)).map((match) => match.note);
 		return found.slice(0, limit);
 	}
 

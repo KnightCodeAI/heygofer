@@ -53,7 +53,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
+import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
 import { callingLane, claimBeside, laneBusy, lockLane, runningBeside } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
@@ -255,10 +255,7 @@ async function fireIn(
 	await queueInput(sql, accountId, botId, {
 		requestId: input.requestId,
 		content: input.content,
-		recall: [routine.prompt, run.event?.text, run.watched?.change]
-			.filter(Boolean)
-			.join("\n\n")
-			.slice(0, RECALL_TEXT_MAX),
+		recall: recallText([routine.prompt, run.event?.text, run.watched?.change].filter(Boolean).join("\n\n")),
 		entry: input.entry,
 		whenBusy: "idle",
 		grant: routine.tellOnly ? ({ ...routine.grant, tellOnly: true } as Grant) : routine.grant,

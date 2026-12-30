@@ -415,6 +415,7 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "我的牙医是王医生，诊所在南京路。", at: 2_000 },
 			{ role: "user", text: "Lisbon was sunny.", at: 3_000 },
 			{ role: "assistant", text: "Send both invoices to billing@acme.example.", at: 4_000 },
+			{ role: "user", text: "พรุ่งนี้ต้องซื้อน้ำสองขวด", at: 5_000 },
 			...Array.from({ length: 30 }, (_, index) => ({
 				role: "user" as const,
 				text: `I went to the shop for milk, trip ${index}.`,
@@ -429,6 +430,7 @@ ${TEXTING_NOTE}`,
 			"Lisbon was sunny.",
 		]);
 		expect(await texts("牙医")).toEqual(["我的牙医是王医生，诊所在南京路。"]);
+		expect(await texts("น้ำ")).toEqual(["พรุ่งนี้ต้องซื้อน้ำสองขวด"]);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");
@@ -438,7 +440,10 @@ ${TEXTING_NOTE}`,
 		expect(new Set([...first.hits, ...second.hits].map((hit) => hit.ref)).size).toBe(
 			first.hits.length + second.hits.length,
 		);
+		await seedMessages("polyglot", [{ role: "user", text: "One more thing about the shop.", at: 20_000 }]);
+		expect((await search("shop", { cursor: first.next })).hits).toEqual(second.hits);
 		expect((await search("the")).hits.length).toBeGreaterThan(0);
+		expect((await search("shop ".repeat(5_000), { to: 1.5e300, cursor: "x" })).hits.length).toBe(10);
 		expect((await search("Lisbon", { from: 2_500 })).hits.map((hit) => hit.excerpt)).toEqual(["Lisbon was sunny."]);
 	});
 

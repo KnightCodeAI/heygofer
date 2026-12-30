@@ -1,16 +1,16 @@
 # 0253. Search over notes and old messages ranks by the words that tell them apart
 
 - Status: accepted
-- Code: `packages/core/src/memory/words.ts`, `searchNotes` in `packages/core/src/memory/search.ts`, `HistoryIndex.search`
-  in `packages/core/src/memory/history.ts`
+- Code: `packages/core/src/memory/words.ts`, `searchNotes` in `packages/core/src/memory/search.ts`, `HistoryIndex` in
+  `packages/core/src/memory/history.ts`
 
 ## Context
 
 Three things used the same word search: the notes recalled for a message, `past_notes` and `search_history`. It
 matched any word of two letters or more, whole words only.
 
-- "What did we decide about the Lisbon trip?" matched every message with "what", "did" or "the". `search_history` showed
-  the newest of them, so the one with "Lisbon" could be on page nine.
+- "What did we decide about the Lisbon trip?" matched every message with "what", "did" or "the". `search_history`
+  showed the newest of them, so the one with "Lisbon" could be on page nine.
 - "invoice" did not find "invoices".
 - Chinese, Japanese and Thai have no spaces, so a whole sentence was one word and nothing was found.
 - With a long pasted mail and "when does she land?" under it, the mail's words decided which notes were recalled.
@@ -20,22 +20,31 @@ matched any word of two letters or more, whole words only.
 - Words such as "the" and "what" are dropped, unless the query has no others.
 - A word counts more the fewer notes or messages have it, and a result's score is the sum over its words. Equal ones
   come newest first.
-- A word of five letters or more matches as a beginning; a shorter one matches in singular and plural.
-- Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id, are
-  looked for anywhere in the text.
-- For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the two
-  lists take turns.
+- A word matches its singular and plural, and from five letters on also as a beginning.
+- Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
+  are looked for anywhere in the text. The query is not normalized further than the stored messages are, or a Thai word
+  would not be found in them.
+- For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the
+  two lists take turns.
+- A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up
+  after five seconds. The model writes the query, and a mail or a page can steer the model.
+- A page's cursor names the newest message of the first page, so later pages keep its order.
 
-Notes are ranked in the process: a bot has at most a few thousand. Messages are ranked by Postgres over the index they
-already have.
+As before (ADR 0155): every read checks that the reference is this bot's own message, because an id from the model is
+not authorization, and secrets are redacted before indexing and in every excerpt.
+
+Notes are ranked in the process: a bot has at most a few thousand.
 
 ## Consequences
 
 Results no longer come newest first, so the tool says that a later message can correct an earlier one.
 
-A word that is in most messages costs the most, because each is counted: on 50,000 messages "weekly schedule", with
-"weekly" in all of them, took 5.5 seconds the first time and others 0.5 to 1.5. Ranking 2,000 notes took 67 ms.
+The account rules of the database keep Postgres from using the text index, so every search reads all of the bot's
+messages, as before. On 50,000 messages a search takes 0.4 to 0.7 seconds. Ranking 2,000 notes takes under 0.1.
 
 Stop words are English only. In another language common words stay, and weigh little because they are everywhere.
+
+A Latin word written against Chinese text ("PDF文件") is found in notes but not in messages, where Postgres holds both
+as one word.
 
 The `notes.search` column and its index are no longer read. They stay until a migration removes them.
