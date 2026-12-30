@@ -122,9 +122,15 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 					...(await options.harnessOptions(botId, accountId)),
 					onWake: (wake) => {
 						if (bot === undefined) return;
-						void Promise.resolve(options.onWake?.(bot, wake)).catch((error: unknown) =>
-							console.error(`bot ${botId}: arming its alarm failed`, error),
-						);
+						const open = bot;
+						const kept = open.begin();
+						void Promise.resolve(options.onWake?.(open, wake))
+							.catch(async (error: unknown) => {
+								console.error(`bot ${botId}: the end of its turn failed`, error);
+								if (!wake.active) await publish(options.pool, { topic: topics.botWork(botId) });
+							})
+							.catch((error: unknown) => console.error(`bot ${botId}: waiting input`, error))
+							.finally(() => kept && open.end());
 						sleep?.();
 						sleep = undefined;
 						if (wake.at !== undefined) {

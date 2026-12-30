@@ -7,7 +7,6 @@ import {
 	copyFilesToComputer,
 	type BotRunner,
 	type OwnerAnswerConfig,
-	ownerSpoke,
 	transcribeFile,
 	wakeBot,
 	recallText,
@@ -22,6 +21,7 @@ import {
 	meta,
 	type ModelsConfig,
 	ownedBot,
+	ownerSaid,
 	pausedText,
 	SettingsStore,
 } from "@heygofer/core/bots";
@@ -71,7 +71,7 @@ export async function botFrame(
 				const settings = await new SettingsStore(sql, accountId, botId).read();
 				return !settings.purpose.trim() && !settings.instructions.trim();
 			}));
-		await ownerSpoke(work.database, accountId, botId, frame.text, replied?.kind === "message" ? (replied.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined);
+		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, replied?.kind === "message" ? (replied.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined));
 		await answerOpenQuestions(work.cards, accountId, botId, frame.text);
 		const typed = withReplyContext(frame.text, {
 			...(setup ? { setup: true } : {}),
@@ -90,6 +90,7 @@ export async function botFrame(
 			content,
 			recall: recallText(frame.text),
 			typed: true,
+			spoke,
 			outside: null,
 			...(frame.later ? { whenBusy: "followUp" as const } : {}),
 		});

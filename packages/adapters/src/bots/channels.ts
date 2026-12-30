@@ -47,7 +47,7 @@ import { type FileStore, getFile } from "@heygofer/core/files";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
 import { CHANNEL_FILES_MAX, type ChannelFilesConfig, receiveChannelFiles } from "./channel-files.ts";
-import { isArchived, isPaused, meta, restingText, SettingsStore } from "@heygofer/core/bots";
+import { isArchived, isPaused, meta, ownerSaid, restingText, SettingsStore } from "@heygofer/core/bots";
 import { botWaitingCount } from "@heygofer/core/inbox";
 import { NotesStore, OpenWork } from "@heygofer/core/memory";
 import { usageRows } from "@heygofer/core/billing";
@@ -57,7 +57,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, noteInput, queueInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
-import { cardsChanged, ownerSpoke } from "./actions.ts";
+import { cardsChanged } from "./actions.ts";
 import { MODEL_FAILURES } from "./lane.ts";
 import { setPaused } from "./pause.ts";
 
@@ -252,10 +252,11 @@ async function hearMessage(
 		text: [inbound.text, ...own.words, ...(outside ? own.named : [])].filter(Boolean).join("\n\n"),
 		...(inbound.shared ? { shared: [...inbound.shared, ...passed.words, ...passed.named] } : {}),
 	};
-	if (!outside) await ownerSpoke(database, accountId, botId, said.text);
+	const spoke = outside ? undefined : await database.account(accountId, (sql) => ownerSaid(sql, botId, said.text));
 	const text = channelInputText(link, said, outside, rules);
 	const input: BotInput = {
 		requestId,
+		...(spoke ? { spoke } : {}),
 		outside: !outside && !inbound.shared ? null : inbound.channel === "email" ? "email" : "channel",
 		...(said.text.trim() && !outside ? { recall: recallText(said.text) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,

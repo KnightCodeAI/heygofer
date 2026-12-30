@@ -85,6 +85,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 				forBot.clear();
 				memoryFor.clear();
 				memoryDelayMs = 0;
+				learned.length = 0;
 				requests.length = 0;
 			}
 			scripted.push(...(script.replies ?? []));

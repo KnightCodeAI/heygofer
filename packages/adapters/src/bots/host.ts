@@ -2,10 +2,10 @@ import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import { counted, countUsage } from "./counted-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
-import type { InputHooks } from "../runs/wake.ts";
+import { betweenInputs, type InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
-import { type BotActionsConfig, cardsChanged, gateContext, viewExtras } from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
 import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
@@ -39,6 +39,7 @@ import {
 	noteActivity,
 	noteBotSaid,
 	noteCurrentTime,
+	lockStatus,
 	quickToAnswer,
 	setBotStatus,
 	setMeta,
@@ -137,7 +138,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
-				if (input.outside !== undefined) await noteWhoSpeaks(database, bot, input.outside);
+				if (input.outside !== undefined)
+					await noteWhoSpeaks(database, bot, input.outside === null ? [] : [input.outside]);
+				if (input.spoke) await ownerSpoke(database, bot.accountId, bot.botId, input.spoke.text, input.spoke.answered);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
 					const root = await bot.harness.root(context);
 					await root.submit(
@@ -346,9 +349,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 							console.error(`bot ${botId}: the run to learn from`, error),
 						);
 			const status = wake.active ? "working" : "idle";
-			const changed = await database.account(accountId, (sql) =>
-				setBotStatus(sql, accountId, botId, status, wake.at !== undefined),
-			);
+			const changed = await database.account(accountId, async (sql) => {
+				await lockStatus(sql, botId);
+				if (!wake.active && bot.harness.wake().active) return false;
+				return setBotStatus(sql, accountId, botId, status, wake.at !== undefined);
+			});
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
 			const reply = wake.active ? undefined : entry?.lastReply;
 			const bySomeBot =
@@ -412,7 +417,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const next = (delivering.get(botId) ?? Promise.resolve())
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
-				.then(() => fallBack(fallBackConfig, bot))
+				.then(() => betweenInputs(bot.harness, () => fallBack(fallBackConfig, bot)))
 				.catch((error: unknown) => {
 					console.error(`bot ${botId}: backup model`, error);
 					return false;

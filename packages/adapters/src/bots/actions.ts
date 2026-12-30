@@ -8,7 +8,6 @@ import {
 	botApprovals,
 	clientApproval,
 	type GateContext,
-	clearOutside,
 	isOutside,
 	markOutside,
 	type OutsideSource,
@@ -30,8 +29,8 @@ import { type BotChannelsConfig, emailWriteAdapter, tellWaitingChats } from "./c
 import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/source-control/github/index.ts";
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
-import { COMPUTER_ALLOWED_KEY, computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, laneBusy, runGrant } from "./lane.ts";
+import { computerUseAdapter } from "./bot-computer.ts";
+import { askingTurn, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -41,7 +40,6 @@ export const RUN_KEY = "current-run";
 export const OTHERS_KEY = "current-run:others";
 
 export async function markFromOthers(sql: Sql, accountId: string, botId: string, source: OutsideSource): Promise<void> {
-	if (!(await laneBusy(sql, botId))) await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
 	await markOutside(sql, accountId, botId, RUN_KEY, source);
 	await markOutside(sql, accountId, botId, OTHERS_KEY, source);
 }

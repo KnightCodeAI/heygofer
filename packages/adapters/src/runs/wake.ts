@@ -36,6 +36,7 @@ export type BotInput =
 			routine?: RoutineStart;
 			handover?: string;
 			typed?: true;
+			spoke?: { text: string; answered: string };
 	  }
 	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
@@ -160,15 +161,14 @@ export interface InputHooks {
 
 const taking = new WeakMap<RunningBot["harness"], Promise<unknown>>();
 
-export function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
-	const before = taking.get(bot.harness) ?? Promise.resolve();
-	const next = before.then(
-		() => takeStored(pool, bot, hooks),
-		() => takeStored(pool, bot, hooks),
-	);
-	taking.set(bot.harness, next);
+export function betweenInputs<T>(harness: RunningBot["harness"], work: () => Promise<T>): Promise<T> {
+	const next = (taking.get(harness) ?? Promise.resolve()).then(work, work);
+	taking.set(harness, next);
 	return next;
 }
+
+export const takeInputs = (pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> =>
+	betweenInputs(bot.harness, () => takeStored(pool, bot, hooks));
 
 async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
 	const { rows } = await inAccount(pool, bot.accountId, (db) =>

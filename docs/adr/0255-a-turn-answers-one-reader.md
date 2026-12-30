@@ -15,24 +15,29 @@ dentist is at three." The lines the bot says between its steps went to every cha
 ## Decision
 
 A turn has one reader. The app and the owner's own direct chats are one reader, "owner", because only the owner sees
-them. Every room is a reader of its own, and so is each mail address and each task sent through the API.
+them. Every room is a reader of its own, and so is each mail address, each task sent through the API, and each other bot
+that asks for something, because it may pass the answer on to a room.
 
 1. An input whose reader is not the running turn's waits in `bot_inputs`, as a routine does (ADR 0231), and starts a
    turn of its own when the bot goes idle. An input of the same reader still joins the turn.
 2. Input of a reader that is not the owner also waits when an earlier input already waits, so a busy room cannot keep
-   the others out.
+   the others out. The owner may: as long as they keep writing into their own turn, a room waits.
 3. Whether the bot is idle is decided once. An input that was judged to start a turn is submitted with `whenBusy:
    "reject"`. When a turn began in between, it is judged again.
 4. A message that a failed run left in the engine's inbox would join the next turn, whoever's that is. When the next
-   input has another reader, the kept messages get a turn first.
+   input has another reader, the kept messages get a turn first. A failed run goes on with a backup model in a step of
+   its own between inputs, so nobody's message is judged before the continued run has its reader.
 5. Lines between steps go only to the chats whose messages are in the turn, and only for the chat's own turn, not for a
    helper's.
 6. The outside marks are set when an input is submitted, not when it arrives. Otherwise a stranger's message that waits
    would mark the owner's running turn, and the owner's message that waited behind a room's would run under the room's
    marks. The marks of a turn go only when the engine has no turn: the bot's stored state still says "idle" for a moment
-   after a turn began, and the owner's next words must not clear the mark of what they forwarded into it.
+   after a turn began, and the owner's next words must not clear the mark of what they forwarded into it. A message
+   that a failed run left waiting keeps them, too. The owner's words are noted for the approval check at the same moment,
+   so words that wait never count for the stranger's turn before them.
 7. When an input waited for a turn that has ended by now, the inputs after it wait too, until all are taken in their
-   order again. Otherwise a later message could start a turn before an earlier one.
+   order again. Otherwise a later message could start a turn before an earlier one. The bot stays open until the end of
+   a turn is worked through, and a server that starts takes messages that waited for up to a day.
 8. Waiting messages are taken as soon as the turn's answer is sent. The notes and the skill review of a turn come after
    that, by themselves. They read only up to that turn's last entry and keep its outside mark, so what a room says next
    is never noted as the owner's words.

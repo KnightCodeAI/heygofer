@@ -18,6 +18,7 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 	let pool: pg.Pool;
 	let database: Database;
 	let run: { inputs: number[] } | undefined;
+	let kept: { id: number; mode: string }[] = [];
 	const bot = {
 		accountId: ACCOUNT,
 		botId: BOT,
@@ -25,7 +26,7 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 			root: async () => ({ id: 1 }),
 			commit: async (work: (tx: { submissionByRequest(): undefined }) => unknown) =>
 				work({ submissionByRequest: () => undefined }),
-			snapshot: async (doc: unknown) => (doc === LiveDoc ? { run } : { items: [] }),
+			snapshot: async (doc: unknown) => (doc === LiveDoc ? { run } : { items: kept }),
 		} as unknown as Harness,
 	} as RunningBot;
 	const marked = () =>
@@ -50,6 +51,7 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 
 	beforeEach(async () => {
 		run = undefined;
+		kept = [];
 		await database.account(ACCOUNT, (sql) => setMeta(sql, ACCOUNT, BOT, "status", "idle"));
 	});
 
@@ -59,7 +61,7 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 	});
 
 	it("keeps a room's outside mark on the turn that has just begun when the owner writes", async () => {
-		await noteWhoSpeaks(database, bot, "channel");
+		await noteWhoSpeaks(database, bot, ["channel"]);
 		run = { inputs: [2] };
 		await ownerSpoke(database, ACCOUNT, BOT, "When is my salary due?");
 		expect(await marked()).toEqual([true, true]);
@@ -75,7 +77,8 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 			"an API task": { channel: "api", externalChat: "task-1", mode: "direct" },
 			"another API task": { channel: "api", externalChat: "task-2", mode: "direct" },
 		};
-		const names = ["the app or a routine", ...Object.keys(chats)];
+		const bots = ["another bot", "a third bot"];
+		const names = ["the app or a routine", ...Object.keys(chats), ...bots];
 		await database.account(ACCOUNT, async (sql) => {
 			for (const [name, link] of Object.entries(chats))
 				for (const [id, submission] of [
@@ -85,6 +88,15 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 					await sql.query(
 						"INSERT INTO channel_replies (request_id, account_id, bot_id, submission_id, link, created_at) VALUES ($1, $2, $3, $4, $5, 0)",
 						[id, ACCOUNT, BOT, submission, JSON.stringify(link)],
+					);
+			for (const name of bots)
+				for (const [id, submission] of [
+					[`in ${name}`, String(names.indexOf(name))],
+					[`new in ${name}`, null],
+				])
+					await sql.query(
+						"INSERT INTO bot_requests (request_id, account_id, bot_id, submission_id, from_bot, message_id, hop) VALUES ($1, $2, $3, $4, $5, 'm', 1)",
+						[id, ACCOUNT, BOT, submission, name],
 					);
 		});
 		const joins = async (turn: string, words: string, behind = false) => {
@@ -105,12 +117,16 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 	});
 
 	it("keeps the mark of what the owner forwarded when their next words join that turn", async () => {
-		await noteWhoSpeaks(database, bot, "channel");
+		await noteWhoSpeaks(database, bot, ["channel"]);
 		run = { inputs: [2] };
-		await noteWhoSpeaks(database, bot, null);
+		await noteWhoSpeaks(database, bot, []);
 		expect(await marked()).toEqual([true, true]);
 		run = undefined;
-		await noteWhoSpeaks(database, bot, null);
+		kept = [{ id: 3, mode: "steer" }];
+		await noteWhoSpeaks(database, bot, []);
+		expect(await marked()).toEqual([true, true]);
+		kept = [];
+		await noteWhoSpeaks(database, bot, []);
 		expect(await marked()).toEqual([false, false]);
 	});
 });

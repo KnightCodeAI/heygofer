@@ -722,8 +722,12 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postTelegramUpdate(front, -5164, "Between, when is lunch?", undefined, { type: "group", from: 979, reply_to_message: { from: { id: 123456 } } });
 		await expect.poll(() => userMessages("Between"), { timeout: 20_000 }).toHaveLength(1);
 		socket.send({ type: "submit", botId: bot.id, text: "When is my salary due?", requestId: "r-between" });
+		const ownersWords = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'owner_request'", [bot.id])).rows[0]?.value;
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 2_000 }).toBe(1);
+		expect(await ownersWords()).toBeUndefined();
 		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: Your salary is due on Friday.");
 		expect((await telegramSent(-5164)).map((message) => message.text)).toEqual(["Lunch is at noon."]);
+		expect(await ownersWords()).toBe("When is my salary due?");
 		const marks = await harness.database.query("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id]);
 		expect(marks.rows).toEqual([]);
 		socket.ws.close();

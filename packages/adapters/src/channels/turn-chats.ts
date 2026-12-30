@@ -13,7 +13,7 @@ import type { BotInput } from "../runs/wake.ts";
 const context = BACKGROUND_CONTEXT;
 
 const KEPT_NOTE =
-	"The run before this one failed while the messages above were waiting for it. Answer them now, and only them.";
+	"The run before this one failed. The messages after this note were waiting for it. Answer them now, and only them, and do not start the failed request again.";
 
 async function openInputs(harness: Harness): Promise<{ running: boolean; placed: string[]; queued: string[] }> {
 	const { id } = await harness.root(context);
@@ -26,13 +26,13 @@ async function openInputs(harness: Harness): Promise<{ running: boolean; placed:
 export async function noteWhoSpeaks(
 	database: Database,
 	{ accountId, botId, harness }: RunningBot,
-	outside: OutsideSource | null,
+	sources: readonly OutsideSource[],
 ): Promise<void> {
-	const { running } = await openInputs(harness);
+	const { running, queued } = await openInputs(harness);
 	await database.account(accountId, async (sql) => {
-		if (outside) await markFromOthers(sql, accountId, botId, outside);
-		else if (!running && !(await laneBusy(sql, botId)))
+		if (!running && queued.length === 0 && !(await laneBusy(sql, botId)))
 			await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
+		for (const source of sources) await markFromOthers(sql, accountId, botId, source);
 	});
 }
 
