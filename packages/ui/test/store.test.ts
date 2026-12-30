@@ -88,6 +88,20 @@ it("does not add a second row of retries when a failed read is tried again by ha
 	}
 });
 
+it("goes on waiting for a newer try when an older one fails last", async () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	const answers: { give: (data: unknown) => void; fail: (error: Error) => void }[] = [];
+	const entry = store.read("home", () => new Promise((give, fail) => void answers.push({ give, fail })));
+	store.reload("home");
+	answers[0]!.fail(new ApiError(404, "not_found"));
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(entry.error).toBeUndefined();
+	expect(entry.pending).toBeDefined();
+	answers[1]!.give("loaded");
+	await vi.waitFor(() => expect(store.peek("home")).toBe("loaded"));
+});
+
 it("reads every loaded screen again after a reconnect, except what never changes", () => {
 	let ready: (resumed: boolean) => void = () => {};
 	const socket = {
