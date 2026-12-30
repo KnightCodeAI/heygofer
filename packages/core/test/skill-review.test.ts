@@ -69,6 +69,8 @@ it("takes a new skill or a change to one of the bot's own, and nothing else", ()
 	expect(parseReview(`Here: ${JSON.stringify({ proposal: create })}`, skills)).toEqual(create);
 	expect(parseReview('{"proposal": null}', skills)).toBeUndefined();
 	expect(parseReview("not json", skills)).toBeUndefined();
+	const key = "ghp_\0abcdefghijklmnopqrstuvwxyz";
+	expect(parseReview(JSON.stringify({ proposal: { ...create, content: key } }), skills)).toBeUndefined();
 	expect(parseReview(JSON.stringify({ proposal: { ...create, name: "rail booking" } }), skills)).toBeUndefined();
 	expect(
 		parseReview(

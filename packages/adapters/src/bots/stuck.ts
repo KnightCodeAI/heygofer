@@ -31,7 +31,11 @@ export async function checkStuck(
 			await say(
 				`Stopped: ${name} has worked on this for ${Math.round(RUN_MAX_MS / 3_600_000)} hours. Send a message to carry on.`,
 			);
-			await queueInput(sql, accountId, botId, { kind: "stop", requestId: `stuck:${crypto.randomUUID()}` });
+			await queueInput(sql, accountId, botId, {
+				kind: "stop",
+				requestId: `stuck:${crypto.randomUUID()}`,
+				why: `The bot was stopped after working for ${Math.round(RUN_MAX_MS / 3_600_000)} hours.`,
+			});
 			await setMeta(sql, accountId, botId, "working_since", String(now));
 			return { kind: "stopped" as const, name, why: `working for ${Math.round(RUN_MAX_MS / 3_600_000)} hours` };
 		}
@@ -40,7 +44,11 @@ export async function checkStuck(
 		const quiet = now - seen;
 		if (quiet >= STUCK_STOP_MS) {
 			await say(`Stopped: ${name} made no progress for ${minutes(quiet)}. Send a message to carry on.`);
-			await queueInput(sql, accountId, botId, { kind: "stop", requestId: `stuck:${crypto.randomUUID()}` });
+			await queueInput(sql, accountId, botId, {
+				kind: "stop",
+				requestId: `stuck:${crypto.randomUUID()}`,
+				why: `Stopped because the bot made no progress for ${minutes(quiet)}.`,
+			});
 			await setMeta(sql, accountId, botId, "progress_at", String(now));
 			return { kind: "stopped" as const, name, why: "making no progress" };
 		}

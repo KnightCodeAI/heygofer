@@ -1,3 +1,4 @@
+import { jsonbText, storedText } from "@heygofer/protocol";
 import { latestOwnerWords } from "../bots/bots.ts";
 import { redactSecrets } from "../memory/redact.ts";
 import {
@@ -296,7 +297,7 @@ export function engineReads(deps: EngineDeps) {
 						botId,
 						descriptor.id,
 						checkId,
-						JSON.stringify(input.query ? { query: input.query } : { tool: input.tool, args: input.args ?? {} }),
+						jsonbText(input.query ? { query: input.query } : { tool: input.tool, args: input.args ?? {} }),
 					],
 				);
 			if (!ids) {
@@ -370,7 +371,7 @@ export function engineReads(deps: EngineDeps) {
 					) i WHERE primary_record->>'sourceId'=$2 AND primary_record->>'id'=ANY(SELECT jsonb_array_elements_text($4::jsonb))
 					  AND sources @> jsonb_build_array(jsonb_build_object('sourceId',$2::text,'revision',$3::text))
 					ORDER BY updated_at DESC LIMIT 20`,
-					[botId, descriptor.id, descriptor.revision, JSON.stringify(snapshot.records.map(({ id }) => id))],
+					[botId, descriptor.id, descriptor.revision, jsonbText(snapshot.records.map(({ id }) => id))],
 				)
 			).rows.map((row) => ({
 				matterKey: row.matter_key,
@@ -481,7 +482,14 @@ export function engineReads(deps: EngineDeps) {
 				status=CASE WHEN nudge_sources.revision=EXCLUDED.revision THEN nudge_sources.status ELSE 'pending' END,
 				policy=CASE WHEN nudge_sources.revision=EXCLUDED.revision THEN nudge_sources.policy ELSE NULL END,
 				scan_started=CASE WHEN nudge_sources.revision=EXCLUDED.revision THEN nudge_sources.scan_started ELSE NULL END`,
-				[accountId, botId, sourceId, descriptor.label, descriptor.revision, summary?.slice(0, EVENT_LENGTH) ?? null],
+				[
+					accountId,
+					botId,
+					sourceId,
+					descriptor.label,
+					descriptor.revision,
+					summary === undefined ? null : storedText(summary.slice(0, EVENT_LENGTH)),
+				],
 			),
 		);
 		return true;

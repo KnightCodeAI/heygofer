@@ -46,9 +46,11 @@ export async function recallNotes(input: {
 				...(input.helper ? { helper: input.helper } : {}),
 			})
 		: [];
-	const notes = (await inBot((store) => Promise.all(names.map((name) => store.get(name))))).filter(
-		(note) => note !== undefined,
-	);
+	const notes = await inBot(async (store) => {
+		const read = [];
+		for (const name of names) read.push(await store.get(name));
+		return read.filter((note) => note !== undefined);
+	});
 	if (notes.length === 0 && rules.length === 0) return [];
 	const data: RecallData = { notes: notes.map((note) => ({ name: note.name, version: note.version })) };
 	const content = [notes.length ? renderRecalled(notes) : "", renderStandingRules(rules)].filter(Boolean).join("\n\n");
