@@ -207,7 +207,7 @@ describe("a Slack lookup that fails", () => {
 		expect(await app.isMember("a", "T1:C2", "U1")).toBe(true);
 	});
 
-	it("is not asked for the next accounts for a moment when Slack did not answer in time", async () => {
+	it("is not asked about a workspace for a moment when Slack did not answer in time, whichever account asks", async () => {
 		shortWaits({ 5_000: 50, 15_000: 150 });
 		const now = Date.now();
 		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -225,6 +225,8 @@ describe("a Slack lookup that fails", () => {
 			]);
 		expect(asked).toEqual(["xoxb-a"]);
 		dead = false;
+		expect(await app.isPublic("d", "T2:C9")).toBe(true);
+		expect(await app.isPublic("b", "T1:C1")).toBe(false);
 		clock.mockReturnValue(now + SLACK_SILENT_MS);
 		expect(await app.isPublic("b", "T1:C1")).toBe(true);
 	});

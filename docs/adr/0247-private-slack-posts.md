@@ -42,9 +42,11 @@ be read in 15 seconds is missed like one with more than 20,000.
 When there is no answer in time, or when Slack refuses, for example because the limit is passed, all the account's
 routines miss that event: any event in a private channel, and mentions and reactions in a public one. A routine that
 names its channel (`#deploys`, not its id) also misses any post in a public one while the name cannot be looked up. It
-is not asked again for each routine. After no answer in time, no account asks for five seconds, because that says
-something about Slack and not about an account's token. So an event costs one wait of five seconds when Slack is down,
-not one or two for each account. A refusal counts for its own account only.
+is not asked again for each routine. After no answer in time, no account asks about that workspace for five seconds,
+because that says something about Slack and not about an account's token. An event belongs to one workspace, so it costs
+one wait of five seconds when Slack is down, not one or two for each account. Other workspaces are still asked: one
+large channel that Slack is slow to list must not make them miss their events. A refusal counts for its own account
+only.
 
 Slack limits these lookups for the whole workspace, at about 50 a minute for a channel's kind. One answer gives both a
 channel's kind and its name, and both are kept. An answer serves every account: it is a fact about the workspace, and

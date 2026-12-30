@@ -66,16 +66,17 @@ export function slack(config: SlackConfig) {
 	const api = config.apiUrl ?? "https://slack.com/api";
 	const callbackUrl = `${config.appOrigin}/auth/slack/callback`;
 
-	let silentUntil = 0;
+	const silentUntil = new Map<string, number>();
 	const reader = async (accountId: string, team: string | undefined, allPagesMs?: number) => {
 		const token = team ? await config.token(accountId, team) : undefined;
-		if (!token) return undefined;
+		if (!team || !token) return undefined;
 		const all = allPagesMs === undefined ? undefined : AbortSignal.timeout(allPagesMs);
 		return async (path: string) => {
-			if (silentUntil > Date.now()) return undefined;
+			if ((silentUntil.get(team) ?? 0) > Date.now()) return undefined;
+			silentUntil.delete(team);
 			const page = AbortSignal.timeout(LOOKUP_WAIT_MS);
 			const found = await read(token, path, all ? AbortSignal.any([all, page]) : page);
-			if (!found && page.aborted) silentUntil = Date.now() + SLACK_SILENT_MS;
+			if (!found && page.aborted) silentUntil.set(team, Date.now() + SLACK_SILENT_MS);
 			return found;
 		};
 	};
