@@ -163,10 +163,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);
 				await Promise.all([stopAlongside(database, bot).catch(failed), stopObserver(nudges, bot).catch(failed)]);
 			},
-			taken: (bot) =>
-				resumeAlongside(alongsideFor(bot.accountId), bot).catch((error: unknown) =>
-					console.error(`bot ${bot.botId}: routine beside the chat`, error),
-				),
+			taken: (bot) => resumeAlongside(alongsideFor(bot.accountId), bot),
 			onAdmitted: async (bot, input, id) => {
 				await channelInputAdmitted(database, bot, input, id);
 				await routineInputAdmitted(database, bot, input, id);
@@ -241,9 +238,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			void resumeObserverCheck(nudges, bot).catch((error: unknown) =>
 				console.error(`bot ${botId}: preparation check`, error),
 			);
-			void resumeAlongside(alongsideFor(bot.accountId), bot).catch((error: unknown) =>
-				console.error(`bot ${botId}: routine beside the chat`, error),
-			);
+			void resumeAlongside(alongsideFor(bot.accountId), bot);
 			const model = await database.account(accountId, (sql) => botModel(sql, botId));
 			const settings = await settingsOf(botId, accountId);
 			const root = await harness.root(context, {

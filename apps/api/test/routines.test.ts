@@ -865,6 +865,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await answering("Handed", [
 			{ tool: "set_status", args: { status: "Starting the long job" } },
 			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
+			{ tool: "tool_search", args: { query: "run_on_my_computer" } },
+			{ tool: "run_on_my_computer", args: { command: "dir" } },
 			{ tool: "send_email", args: { to: "routine@example.com", subject: "Hi", body: "Report" } },
 			"Asked.",
 		]);
@@ -880,6 +882,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const approvals = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
 		await expect.poll(async () => (await approvals()).map((approval) => approval.why?.kind), { timeout: 30_000 }).toEqual(["tell"]);
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; tool?: string }[] };
+		expect(requests.filter((request) => request.bot === "Handed" && request.tool?.startsWith("Not done: a routine that only tells"))).toHaveLength(1);
 		expect(sent).toEqual([]);
 		socket.ws.close();
 	}, 90_000);
@@ -899,6 +903,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 	it("still asks for a tell-only routine that a backup model carries on, in Never ask", async () => {
 		const { client, routine, why, limitsKept } = await tellingRoutine("Relayed");
 		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const quiet = await owner("Quiet");
+		await harness.database.query("INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) SELECT 'backup:' || n, $1, $2, '1', NULL, 0 FROM generate_series(1, 5000) n", [quiet.accountId, quiet.bot.id]);
 		await harness.models.script({ forBot: { Relayed: [refusedKey, routineMail, "Asked."] } });
 		await client.post(`/api/routines/${routine.id}/test`, {});
 		await expect.poll(async () => [...(await why()), ...sent], { timeout: 30_000 }).toEqual(["tell"]);
