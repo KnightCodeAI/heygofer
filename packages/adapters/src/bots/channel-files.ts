@@ -21,11 +21,12 @@ export async function receiveChannelFiles(
 	config: ChannelFilesConfig,
 	link: Pick<ChannelLink, "accountId" | "botId">,
 	attachments: readonly InboundAttachment[],
+	room = CHANNEL_FILES_MAX,
 ): Promise<ReceivedFiles> {
 	const received: ReceivedFiles = { heard: [], kept: [] };
 	for (const [index, attachment] of attachments.entries()) {
 		const what = attachment.voice ? "A voice note" : attachment.name;
-		if (index >= CHANNEL_FILES_MAX) {
+		if (index >= room) {
 			received.heard.push(`(${what} was not kept: a message keeps at most ${CHANNEL_FILES_MAX} files.)`);
 			continue;
 		}
