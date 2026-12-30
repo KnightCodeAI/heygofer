@@ -8,7 +8,7 @@ import { githubTitle, ROUTINE_RUN_ENTRY, type RoutineRunData, slackTitle } from 
 import { appEventMatches } from "./app-events.ts";
 import { emailMatches } from "./email-trigger.ts";
 import { githubMatches } from "./github.ts";
-import { nextRunBefore, type RoutineRun } from "./store.ts";
+import { endsWithSchedule, nextRunBefore, type RoutineRun } from "./store.ts";
 import { slackMatches } from "./slack-trigger.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 import { webhookMatches } from "./webhook.ts";
@@ -152,11 +152,9 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 		!run.test &&
 		!run.event &&
 		!run.after &&
-		(attempt === 0 || routine.nextRunAt === undefined) &&
-		routine.endsAt !== undefined &&
-		routine.triggers.length > 0 &&
-		routine.triggers.every((trigger) => trigger.kind === "schedule") &&
-		nextRunBefore(routine.triggers, routine.nextRunAt ?? run.firedAt, routine.endsAt) === undefined
+		(attempt === 0 || !routine.active) &&
+		endsWithSchedule(routine) &&
+		nextRunBefore(routine.triggers, run.firedAt, routine.endsAt) === undefined
 			? `\n\n${ROUTINE_NOTE}is on its last run: its end date comes before the next one, so it turns itself off after this run. Say so at the end of your report.)`
 			: "";
 	const unattended = run.test

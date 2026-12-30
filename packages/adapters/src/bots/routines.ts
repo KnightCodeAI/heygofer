@@ -130,7 +130,7 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 
 type PendingRoutine = { requestId: string; submission?: string; routineId: string; run: RoutineRunSpec };
 
-export type Fired = { ran: true } | { ran: false; why?: string; noted?: boolean };
+export type Fired = { ran: true; runId?: string } | { ran: false; why?: string; noted?: boolean };
 
 const RATE_WAIT_MS = 60_000;
 
@@ -241,13 +241,13 @@ async function fireIn(
 			shown: routineRunShown(input.entry.data),
 		});
 		await admitted?.();
-		await store.recordRun(
+		const { id: runId } = await store.recordRun(
 			routine,
 			{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 			input.requestId,
 			due,
 		);
-		return { ran: true };
+		return { ran: true, runId };
 	}
 	if (busy) {
 		await setMeta(sql, accountId, botId, HANDOVER_AT, String(routineNow() + HANDOVER_MS));
@@ -271,13 +271,13 @@ async function fireIn(
 		routine: { routineId: routine.id, run, ownerRequest: input.ownerRequest, outside },
 	});
 	await admitted?.();
-	await store.recordRun(
+	const { id: runId } = await store.recordRun(
 		routine,
 		{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 		input.requestId,
 		due,
 	);
-	return { ran: true };
+	return { ran: true, runId };
 }
 
 const hops = (run: RoutineRunSpec) => (run.after ? { chainHops: run.after.hops } : {});
@@ -583,12 +583,12 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 				const step = watchStep(routine.watch, await store.watchState(routine.id), reading);
 				if (step.kind !== "run") {
 					await store.setWatchState(routine.id, step.state);
-					await store.skipRun(routine);
+					const { over } = await store.timeUsed(routine);
 					if (step.kind === "failed" && step.tell)
 						await addHostEntry(sql, accountId, botId, {
 							kind: "event",
 							id: `event-${crypto.randomUUID()}`,
-							text: `Routine "${routine.name}": ${step.tell} It keeps checking at its times.`,
+							text: `Routine "${routine.name}": ${step.tell}${over ? "" : " It keeps checking at its times."}`,
 							createdAt: Date.now(),
 						});
 					continue;

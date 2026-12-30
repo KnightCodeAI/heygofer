@@ -833,6 +833,76 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(((await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine).nextRunAt).toBe(Date.UTC(2026, 0, 5, 16, 0));
 	}, 60_000);
 
+	const daily = { kind: "schedule" as const, cron: "0 9 * * *", timeZone: "UTC" };
+	const jan = (day: number, hour: number, minute = 0) => Date.UTC(2026, 0, day, hour, minute);
+	const readRoutine = async (client: Browser, id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
+
+	it("keeps a run whose time has come when the routine is edited, unless its schedule changes", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Editor");
+		const made = await create(client, bot.id, { name: "Brief", prompt: "Say hi.", triggers: [daily], grant: noGrant });
+		now = jan(5, 9, 30);
+		const { name: _name, ...same } = await readRoutine(client, made.id);
+		expect((await client.patch(`/api/routines/${made.id}`, { name: "Morning brief", prompt: same.prompt, triggers: same.triggers, grant: same.grant })).status).toBe(200);
+		await client.post(`/api/routines/${made.id}/webhook`, {});
+		expect(await readRoutine(client, made.id)).toMatchObject({ name: "Morning brief", nextRunAt: jan(5, 9) });
+		await fireDue(routines, accountId, bot.id);
+		expect(await runsOf(client, made.id)).toMatchObject([{ title: "Scheduled run of Morning brief", late: true }]);
+		now = jan(6, 9, 30);
+		await client.patch(`/api/routines/${made.id}`, { triggers: [{ ...daily, cron: "0 11 * * *" }] });
+		expect((await readRoutine(client, made.id)).nextRunAt).toBe(jan(6, 11));
+	}, 60_000);
+
+	it("answers a Test with the Test's own run, also when another run was stored meanwhile", async () => {
+		const { client, bot } = await owner("Pair");
+		const routine = await create(client, bot.id, { name: "Pair", prompt: "Say hi.", triggers: [daily], grant: noGrant });
+		await harness.database.query(`
+			CREATE FUNCTION run_beside() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id) VALUES ('run_beside', NEW.account_id, NEW.bot_id, NEW.routine_id, NEW.fired_at + 1, 'Scheduled run of Pair', 'routine', 0, 'beside');
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER run_beside AFTER INSERT ON routine_runs FOR EACH ROW WHEN (NEW.routine_id = '${routine.id}' AND NEW.id <> 'run_beside') EXECUTE FUNCTION run_beside();`);
+		try {
+			expect(await (await client.post(`/api/routines/${routine.id}/test`, {})).json()).toMatchObject({ title: "Test run of Pair" });
+		} finally {
+			await harness.database.query("DROP TRIGGER run_beside ON routine_runs; DROP FUNCTION run_beside");
+		}
+	}, 60_000);
+
+	it("ends a routine at the last time of its schedule and not before: watched pages, routines after another, reminders with two times", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Lasting");
+		const endsAt = jan(6, 12);
+		const add = (body: object) => create(client, bot.id, { prompt: "Say hi.", triggers: [daily], grant: noGrant, ...body } as never);
+		const watched = await add({ name: "Kettle", endsAt, watch: { kind: "price", url: "https://shop.example/kettle" } });
+		const after = await add({ name: "After", endsAt, chain: { after: [watched.id] } });
+		const twice = await add({ name: "Twice", triggers: [5, 6].map((day) => ({ kind: "schedule", at: jan(day, 9), timeZone: "UTC" })) });
+		const reading: BotRoutinesConfig = { ...routines, readPage: async () => '<html><body><span class="price">₹999</span></body></html>' };
+		const fireAt = async (day: number) => {
+			now = jan(day, 9, 1);
+			await fireDue(reading, accountId, bot.id);
+			return Promise.all([watched, after, twice].map(async ({ id }) => (await readRoutine(client, id)).active));
+		};
+		expect(await fireAt(5)).toEqual([true, true, true]);
+		expect(await fireAt(6)).toEqual([false, true, false]);
+		expect(await readRoutine(client, watched.id)).toMatchObject({ ended: "Its end date passed" });
+		expect(await runsOf(client, twice.id)).toHaveLength(2);
+	}, 60_000);
+
+	it("tells a late run that it is the last one when its end date comes before the next time from now", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Latecomer");
+		const routine = await create(client, bot.id, { name: "Late", prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(7, 8) } as never);
+		now = jan(6, 10);
+		await fireDue(routines, accountId, bot.id);
+		expect((await readRoutine(client, routine.id)).active).toBe(false);
+		const asked = async () => ((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; user: string }[] }).requests.filter((request) => request.bot === "Latecomer").map((request) => request.user);
+		await expect.poll(asked, { timeout: 30_000 }).toContainEqual(expect.stringContaining("is on its last run"));
+	}, 60_000);
+
 	it("ends a schedule on its end date: the last run before it turns the routine off, and a late event starts nothing", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 30);
 		setRoutineClock(() => now);

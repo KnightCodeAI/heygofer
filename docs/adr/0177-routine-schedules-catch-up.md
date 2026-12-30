@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Code: `packages/core/src/routines/schedule.ts` (`nextFire`, `missedSince`), `packages/core/src/routines/store.ts`
-  (`recordRun`, `skipRun`)
+  (`timeUsed`, `skipRun`, `update`)
 
 ## Context
 
@@ -20,6 +20,13 @@ routine whose end date comes before the next time. A Test, an event, a run after
 of that alone. Example: a routine is due at 9:00, and the owner presses Test at 9:00 and a few seconds, before the alarm
 came. Every run used to move the routine on, so the 9:00 run was skipped without a word. A Test of a reminder for
 tomorrow turned the reminder off.
+
+An edit leaves that time alone too, unless it changes the schedule, the end date or whether the routine is on. Example:
+the alarm is down from 9:00 to 10:00 and the owner renames the 9:00 routine at 9:30. Every edit used to look for the
+next time from now, so the missed run was gone.
+
+A schedule's last time before the end date ends the routine, also when it was a watched page's quiet check. A routine
+that also runs after another one stays on until its end date, and a reminder with several times until the last of them.
 
 A due firing that may not run (the plan has lapsed, the bot is paused or archived, a usage cap is reached) moves to the
 next time all the same. The bot's alarm is set to the earliest due time, so one left in the past sets the alarm to now,
