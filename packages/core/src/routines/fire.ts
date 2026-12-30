@@ -160,6 +160,8 @@ ${ROUTINE_NOTE}remembers items: when a run goes through a list (emails, posts, l
 	const last =
 		!run.test &&
 		!run.event &&
+		!run.after &&
+		(attempt === 0 || routine.nextRunAt === undefined) &&
 		routine.endsAt !== undefined &&
 		routine.triggers.length > 0 &&
 		routine.triggers.every((trigger) => trigger.kind === "schedule") &&

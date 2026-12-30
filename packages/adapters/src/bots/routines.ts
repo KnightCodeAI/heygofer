@@ -199,7 +199,12 @@ async function fireIn(
 	await lockLane(sql, botId);
 	const store = new RoutineStore(sql, accountId, botId);
 	const due =
-		!run.test && !run.event && !run.after && routine.nextRunAt !== undefined && routine.nextRunAt <= routineNow();
+		attempt === 0 &&
+		!run.test &&
+		!run.event &&
+		!run.after &&
+		routine.nextRunAt !== undefined &&
+		routine.nextRunAt <= routineNow();
 	const notRun = async (why: string, note?: () => Promise<boolean>): Promise<Fired> => {
 		const over = due && (await store.skipRun(routine)) === undefined;
 		if (!over || routine.triggers.some((trigger) => trigger.kind !== "schedule"))
@@ -252,6 +257,7 @@ async function fireIn(
 			routine,
 			{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 			input.requestId,
+			due,
 		);
 		return { ran: true };
 	}
@@ -281,6 +287,7 @@ async function fireIn(
 		routine,
 		{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 		input.requestId,
+		due,
 	);
 	return { ran: true };
 }

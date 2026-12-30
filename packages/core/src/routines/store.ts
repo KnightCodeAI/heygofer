@@ -334,6 +334,7 @@ export class RoutineStore {
 		routine: Routine,
 		run: Omit<RoutineRun, "id" | "routineId"> & { delivery?: string | undefined },
 		requestId: string,
+		scheduled: boolean,
 	): Promise<RoutineRun> {
 		const id = `run_${crypto.randomUUID()}`;
 		await this.#sql.query(
@@ -352,20 +353,23 @@ export class RoutineStore {
 				requestId,
 			],
 		);
-		const next = nextRunBefore(routine.triggers, routineNow(), routine.endsAt);
+		await this.#sql.query("UPDATE routines SET last_run_at = $1 WHERE id = $2", [run.firedAt, routine.id]);
+		if (scheduled) await this.#afterScheduledRun(routine);
+		const { delivery: _named, ...recorded } = run;
+		return { id, routineId: routine.id, ...recorded };
+	}
+
+	async #afterScheduledRun(routine: Routine): Promise<void> {
+		const next = await this.skipRun(routine);
 		const lastBeforeEnd =
 			routine.endsAt !== undefined &&
 			next === undefined &&
 			routine.triggers.every((trigger) => trigger.kind === "schedule");
-		await this.#sql.query("UPDATE routines SET last_run_at = $1, next_at = $2, active = $3, ended = $4 WHERE id = $5", [
-			run.firedAt,
-			next ?? null,
-			(isReminder(routine.triggers) && run.startedBy === "routine") || lastBeforeEnd ? false : routine.active,
-			lastBeforeEnd ? endedOn(routine.endsAt!) : (routine.ended ?? null),
-			routine.id,
-		]);
-		const { delivery: _named, ...recorded } = run;
-		return { id, routineId: routine.id, ...recorded };
+		if (lastBeforeEnd || isReminder(routine.triggers))
+			await this.#sql.query("UPDATE routines SET active = false, ended = COALESCE($1, ended) WHERE id = $2", [
+				lastBeforeEnd ? endedOn(routine.endsAt!) : null,
+				routine.id,
+			]);
 	}
 
 	async ranDelivery(routineId: string, delivery: string): Promise<boolean> {
