@@ -78,7 +78,7 @@ export function startHelperTool(deps: {
 						...(result ? { result: result.slice(0, 2000) } : {}),
 					});
 				} catch (error) {
-					console.error(`helper ${childId}: its card was not stored as ${state}`, error);
+					console.error(`helper ${childId}: its card was not updated to ${state}`, error);
 				}
 			};
 			await api.details({ helper: String(childId), status: "running" }, context);

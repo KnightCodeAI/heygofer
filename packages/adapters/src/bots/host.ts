@@ -129,7 +129,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		},
 		inputHooks: {
 			waits: (bot, input) => routineWaits(database, bot, input),
-			refused: (bot, input) => refusedInput({ database, pool }, bot, input),
+			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {

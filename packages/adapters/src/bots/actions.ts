@@ -17,7 +17,7 @@ import {
 } from "@heygofer/core/approvals";
 import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { chatsWaitingAfterCard } from "@heygofer/core/channels";
+import { cardAsked, type ChannelLink, waitingChats, waitingOnCard } from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -31,9 +31,9 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { COMPUTER_ALLOWED_KEY, computerUseAdapter } from "./bot-computer.ts";
-import { laneBusy, runGrant } from "./lane.ts";
+import { askingTurn, laneBusy, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
-import { noteInput, queueInput } from "../runs/wake.ts";
+import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
 
 export const RUN_KEY = "current-run";
@@ -64,6 +64,8 @@ export interface BotActionsConfig {
 }
 
 const DELIVERY_BACKUP_MS = 2 * 60_000;
+const DELIVERY_BACKUP_MAX_MS = 4 * 60 * 60_000;
+export const DELIVERY_FAILURES_MAX = 13;
 
 const NOT_SET_UP: Record<string, string> = {
 	"email.send": "email sending is not set up",
@@ -186,12 +188,14 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			return model && { models: countedModels(config, accountId, botId), model };
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
-		queueDelivery: (actionId, failures) =>
-			config.jobs.add(
+		queueDelivery: (actionId, failures = 0) => {
+			const wait = Math.min(DELIVERY_BACKUP_MS * 2 ** Math.max(0, failures - 1), DELIVERY_BACKUP_MAX_MS);
+			return config.jobs.add(
 				"action-delivery",
 				{ botId, accountId, actionId, ...(failures ? { failures } : {}) },
-				{ jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) },
-			),
+				{ jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + wait) },
+			);
+		},
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),
 		...(config.wakeBot
 			? {
@@ -200,7 +204,12 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 						const queue = (note: string, requestId: string) =>
 							queueInput(sql, accountId, botId, noteInput(cardAnswerNote(note), requestId));
 						if (ended.state === "sent" || ended.state === "confirmed") {
-							if (!afterCutOff && !(await chatsWaitingAfterCard(sql, botId))) return false;
+							if (
+								!afterCutOff &&
+								((await cardNoteQueued(sql, botId, ended.id)) ||
+									(await waitingOnCard(sql, botId, ended.id)).length === 0)
+							)
+								return false;
 							await queue(
 								`"${title}" was allowed and is done. Tell the owner in one short line.`,
 								`action-done:${ended.id}`,
@@ -222,7 +231,8 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 					told: () => config.wakeBot!(accountId, botId),
 				}
 			: {}),
-		waiting: async (title, approval) => {
+		waiting: async (title, approval, actionId) => {
+			const asking = await noteCard(config, accountId, botId, [approval.id, actionId]);
 			await addInboxItem(config, accountId, { kind: "approval", botId, title, approvalId: approval.id });
 			await cardsChanged(config.pool, botId);
 			await appendAccountEvent(config.pool, accountId, { kind: "approval", approval });
@@ -230,16 +240,29 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			const purchase = approval.action.spend !== undefined || approval.why?.kind === "spend";
 			if (config.channels)
 				await tellWaitingChats(
-					config.database,
 					config.channels,
-					accountId,
 					botId,
+					asking,
 					title,
 					purchase ? false : "approval",
 					purchase ? [] : ["Yes", "No"],
 				);
 		},
 	};
+}
+
+export async function noteCard(
+	config: Pick<BotActionsConfig, "database" | "harnessOf">,
+	accountId: string,
+	botId: string,
+	cards: readonly string[],
+): Promise<ChannelLink[]> {
+	const asking = await askingTurn(config.harnessOf?.(botId));
+	if (asking.length === 0) return [];
+	return config.database.account(accountId, async (sql) => {
+		await cardAsked(sql, botId, asking, cards);
+		return waitingChats(sql, botId, asking);
+	});
 }
 
 export async function ownerSpoke(
