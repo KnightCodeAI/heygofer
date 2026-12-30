@@ -603,11 +603,6 @@
 	opacity: 0.6;
 }
 @media (width <= 639px) and (pointer: coarse) {
-	.kb-textarea.kb-set-note__field,
-	.kb-settings-panel .kb-input,
-	.kb-settings-panel .kb-vault__search input {
-		font-size: 16px;
-	}
 	.kb-textarea.kb-set-note__field {
 		line-height: 22px;
 	}
