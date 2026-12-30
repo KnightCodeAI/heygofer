@@ -262,7 +262,8 @@ export class RoutineStore {
 		};
 		const over = next.active && nextAt === undefined && overWithSchedule(planned);
 		const reopened = patch.active === true || ("endsAt" in patch && (endsAt === null || endsAt > routineNow()));
-		const ended = over && endsWithSchedule(planned) ? endedOn(endsAt!) : reopened ? null : (current.ended ?? null);
+		const ended =
+			over && endsWithSchedule(planned) ? endedOn(endsAt!) : reopened && !over ? null : (current.ended ?? null);
 		await this.#sql.query(
 			"UPDATE routines SET name = $1, prompt = $2, triggers = $3, grant_json = $4, active = $5, model = $6, next_at = $7, updated_at = $8, ends_at = $10, until_text = $11, tell_only = $12, ended = $13, when_busy = $14, color = $15, chain = $16, watch = $17, watch_state = CASE WHEN $17::jsonb IS DISTINCT FROM watch THEN NULL ELSE watch_state END WHERE id = $9",
 			[

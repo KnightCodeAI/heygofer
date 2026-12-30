@@ -598,6 +598,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		const read = async (id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
 		expect(await read(reminder.id)).toMatchObject({ active: false, ended: "It was due and did not run: your plan has lapsed, so routines are off" });
+		expect((await client.patch(`/api/routines/${reminder.id}`, { active: true })).status).toBe(200);
+		expect(await read(reminder.id)).toMatchObject({ active: false, ended: "It was due and did not run: your plan has lapsed, so routines are off" });
 		expect(await read(hooked.id)).toMatchObject({ active: true });
 		const notes = (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, bot.id))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
 		expect(notes.filter((text) => text.includes("Call mum"))).toEqual([expect.stringContaining("It has no later time, so it is over")]);
@@ -942,6 +944,28 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await readRoutine(client, watched.id)).toMatchObject({ ended: "Its end date passed" });
 		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("Kettle"))).toEqual(['Routine "Kettle": nothing changed on the page it watches. That was its last check, so it is over.']);
 		expect(await runsOf(client, twice.id)).toHaveLength(2);
+	}, 60_000);
+
+	it("says what a watch's last check found: nothing new, a page it could not read, or a first reading", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Watcher");
+		const watching = (name: string, endsAt: number) => create(client, bot.id, { name, prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt, watch: { kind: "price", url: "https://shop.example/kettle" } } as never);
+		await watching("Down", jan(6, 12));
+		await watching("Once", jan(5, 12));
+		await watching("Long down", jan(8, 12));
+		const page = async () => '<html><body><span class="price">₹999</span></body></html>';
+		const down = async () => Promise.reject(new Error("it answered 503"));
+		for (const [day, readPage] of [[5, page], [6, down], [7, down], [8, down]] as const) {
+			now = jan(day, 9, 1);
+			await fireDue({ ...routines, readPage }, accountId, bot.id);
+		}
+		const over = "That was its last check, so it is over.";
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.startsWith("Routine")).sort()).toEqual([
+			`Routine "Down": Couldn't check shop.example: it answered 503. ${over}`,
+			`Routine "Long down": Couldn't check shop.example: it answered 503. ${over}`,
+			`Routine "Once": it read the page it watches for the first time, with nothing to compare it to. ${over}`,
+		]);
 	}, 60_000);
 
 	it("tells a late run that it is the last one when its end date comes before the next time from now", async () => {

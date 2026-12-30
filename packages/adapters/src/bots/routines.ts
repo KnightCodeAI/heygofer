@@ -632,13 +632,12 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 				if (step.kind !== "run") {
 					await store.setWatchState(routine.id, step.state);
 					const { over } = await store.timeUsed(routine);
-					const failed = step.kind === "failed" ? step.tell : undefined;
 					const then = over ? "That was its last check, so it is over." : "It keeps checking at its times.";
-					if (failed || over)
+					if (over || (step.kind === "failed" && step.stuck))
 						await addHostEntry(sql, accountId, botId, {
 							kind: "event",
 							id: `event-${crypto.randomUUID()}`,
-							text: `Routine "${routine.name}": ${failed ?? "nothing changed on the page it watches."} ${then}`,
+							text: `Routine "${routine.name}": ${step.found} ${then}`,
 							createdAt: Date.now(),
 						});
 					if (over) checksOver++;
