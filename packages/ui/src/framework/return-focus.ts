@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { pageDocument } from "./hooks.ts";
 
 const openersIn = new WeakMap<Element, HTMLElement[]>();
 let left: HTMLElement[] = [];
@@ -34,7 +35,31 @@ export function useReturnFocus(
 	};
 }
 
-function openersOf(focused: Element): HTMLElement[] {
+export function useViewFocus(view: RefObject<HTMLElement | null>): void {
+	const [openers] = useState(() => openersOf(pageDocument?.activeElement ?? null));
+	useLayoutEffect(() => {
+		const element = view.current;
+		element?.focus({ preventScroll: true });
+		return () =>
+			queueMicrotask(() => {
+				if (element?.isConnected) return;
+				if (document.activeElement && document.activeElement !== document.body) return;
+				const opener = openers.find((one) => one.isConnected) ?? openers.map(redrawn).find((one) => one);
+				opener?.focus({ preventScroll: true });
+			});
+	}, [view, openers]);
+}
+
+function redrawn(gone: HTMLElement): HTMLElement | undefined {
+	return [...document.querySelectorAll<HTMLElement>(gone.tagName)].find(
+		(element) =>
+			element.className === gone.className &&
+			element.ariaLabel === gone.ariaLabel &&
+			element.textContent === gone.textContent,
+	);
+}
+
+function openersOf(focused: Element | null): HTMLElement[] {
 	const found: HTMLElement[] = [];
 	let element: Element | null | undefined = focused;
 	while (element instanceof HTMLElement && element !== document.body && !found.includes(element)) {

@@ -14,6 +14,7 @@ import { MAX_MEMBERS, MIN_MEMBERS } from "./CreateGroup.tsx";
 import { useDerivedState, useLeave } from "../../framework/hooks.ts";
 import { useToast } from "../../primitives/Toast.tsx";
 import { useCopy } from "../../primitives/use-copy.ts";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 
 type GroupPatch = Partial<Pick<Group, "name" | "leadId" | "turnBudget" | "memberIds" | "autoAnswer">>;
 
@@ -106,7 +107,12 @@ function GroupDetails({ group }: { group: Group }) {
 	const copyText = useCopy();
 	const [shared, setShared] = useState<string>();
 	const linkKey = `team-link:${group.id}`;
-	const { data: link } = useResource(linkKey, (api) => api.getTeamLink({ groupId: group.id }));
+	const {
+		data: link,
+		error: linkError,
+		reload: reloadLink,
+	} = useResource(linkKey, (api) => api.getTeamLink({ groupId: group.id }));
+	const linkUnknown = !link && linkError !== undefined;
 	const [linking, setLinking] = useState(false);
 	const shareLink = async () => {
 		setLinking(true);
@@ -217,18 +223,24 @@ function GroupDetails({ group }: { group: Group }) {
 							<span className="kb-group__value">Its bots and this chat</span>
 						</button>
 					</li>
-					<li>
-						<button
-							type="button"
-							className="kb-group__row kb-group__row--button"
-							data-ref="share-team-link"
-							disabled={linking}
-							onClick={() => void shareLink()}
-						>
-							<span>{link?.url ? "Update the link" : "Share a link"}</span>
-							<span className="kb-group__value">{link?.url ? "Copies it again" : "To add it elsewhere"}</span>
-						</button>
-					</li>
+					{linkUnknown ? (
+						<li className="kb-group__row">
+							<NotLoaded error={linkError} onRetry={reloadLink} what="whether this group has a link" />
+						</li>
+					) : (
+						<li>
+							<button
+								type="button"
+								className="kb-group__row kb-group__row--button"
+								data-ref="share-team-link"
+								disabled={linking}
+								onClick={() => void shareLink()}
+							>
+								<span>{link?.url ? "Update the link" : "Share a link"}</span>
+								<span className="kb-group__value">{link?.url ? "Copies it again" : "To add it elsewhere"}</span>
+							</button>
+						</li>
+					)}
 					{link?.url && (
 						<li className="kb-group__row kb-group__link">
 							<span className="kb-group__value" data-ref="team-link">

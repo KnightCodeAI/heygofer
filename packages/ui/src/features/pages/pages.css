@@ -497,6 +497,9 @@
 	background: var(--kb-color-page);
 	animation: kb-page-in var(--kb-duration-base) var(--kb-ease-out);
 }
+.kb-page-stage:focus {
+	outline: none;
+}
 @keyframes kb-page-in {
 	from {
 		opacity: 0;

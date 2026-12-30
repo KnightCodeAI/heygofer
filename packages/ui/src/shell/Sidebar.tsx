@@ -687,6 +687,19 @@ function BotMenu({
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
 	const [naming, setNaming] = useState<"rename" | "section">();
+	const [copying, setCopying] = useState(false);
+	const duplicate = async () => {
+		setCopying(true);
+		try {
+			const copy = await store.api.duplicateBot({ botId: bot.id });
+			store.reload(BOTS);
+			navigate({ name: "bot", botId: copy.id, pane: "closed" });
+		} catch {
+			toast({ text: `Couldn't duplicate ${bot.name}`, detail: "Try again.", tone: "error", bot });
+		} finally {
+			setCopying(false);
+		}
+	};
 	const inSection = sections.find((s) => s.itemIds.includes(bot.id));
 	return (
 		<>
@@ -785,15 +798,8 @@ function BotMenu({
 				>
 					New group with {bot.name}
 				</MenuItem>
-				<MenuItem
-					icon={<Copy size={14} />}
-					onSelect={async () => {
-						const copy = await store.api.duplicateBot({ botId: bot.id });
-						store.reload(BOTS);
-						navigate({ name: "bot", botId: copy.id, pane: "closed" });
-					}}
-				>
-					Duplicate
+				<MenuItem icon={<Copy size={14} />} disabled={copying} onSelect={() => void duplicate()}>
+					{copying ? "Duplicating…" : "Duplicate"}
 				</MenuItem>
 				<MenuSeparator />
 				{!bot.archived &&
