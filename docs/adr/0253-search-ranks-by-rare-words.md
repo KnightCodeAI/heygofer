@@ -25,15 +25,15 @@ matched any word of two letters or more, whole words only.
   "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
   taken for a form of another: "WA" must not find "was", nor "wills" find "will". A name and the same name with an s
   find each other ("Pari" and "Paris"): nothing tells them from a plural.
-- Postgres keeps the number after a hyphen as a negative one ("LH-441" holds "-441"), so a number inside an id or a
-  date is looked for both ways. A number on its own is not: "gate 14" must not find every date on the 14th. An emoji's
-  invisible second character is dropped, or an address written right after one is not found. After a letter or a digit
-  it stays, as Postgres keeps it there.
+- Postgres keeps the number after a hyphen as a negative one ("LH-441" holds "-441"), so a number right after a
+  hyphen is looked for both ways. Any other number is not: "gate 14", "10.0.0.14" and "$12.14" must not find every
+  date on the 14th. An emoji's invisible second character is dropped, or an address written right after one is not
+  found. After a letter or a digit it stays, as Postgres keeps it there.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain
-  and by the name. The query is only put into the usual composed form (NFC): the stored messages are not normalized, and
-  a stronger form would split a Thai word they hold whole.
+  and by the name. The query is put into the usual composed form (NFC) and no stronger one: the stored
+  messages are not normalized, and a stronger form would split a Thai word they hold whole.
 - For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the
   two lists take turns.
 - A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up
