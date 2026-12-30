@@ -45,6 +45,8 @@ export async function createClient(): Promise<Client> {
 		const send = socket.send.bind(socket);
 		socket.send = (data) => {
 			const frame = JSON.parse(data) as { type: string };
+			const code = refused.get(frame.type) ?? 0;
+			if (code >= 4000) return socket.close(code);
 			send(refused.has(frame.type) ? JSON.stringify({ ...frame, type: "refused" }) : data);
 		};
 		return socket;

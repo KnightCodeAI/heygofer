@@ -55,7 +55,7 @@ import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, RECALL_TEXT_MAX, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
-import { claimBeside, laneBusy, limitsAdmitted, lockLane } from "./lane.ts";
+import { answerText, claimBeside, laneBusy, limitsAdmitted, lockLane, lockSettling, tellUnread } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -187,7 +187,12 @@ async function fireIn(
 	await lockLane(sql, botId);
 	const store = new RoutineStore(sql, accountId, botId);
 	const due =
-		!run.test && !run.event && !run.after && routine.nextRunAt !== undefined && routine.nextRunAt <= routineNow();
+		attempt === 0 &&
+		!run.test &&
+		!run.event &&
+		!run.after &&
+		routine.nextRunAt !== undefined &&
+		routine.nextRunAt <= routineNow();
 	const notRun = async (why: string, note?: () => Promise<boolean>): Promise<Fired> => {
 		const over = due && (await store.skipRun(routine)) === undefined;
 		if (!over || routine.triggers.some((trigger) => trigger.kind !== "schedule"))
@@ -240,6 +245,7 @@ async function fireIn(
 			routine,
 			{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 			input.requestId,
+			due,
 		);
 		return { ran: true };
 	}
@@ -269,6 +275,7 @@ async function fireIn(
 		routine,
 		{ ...run, ...hops(run), delivery: attempt === 0 ? delivery : undefined },
 		input.requestId,
+		due,
 	);
 	return { ran: true };
 }
@@ -647,11 +654,7 @@ export async function routineStarting(
 	});
 }
 
-export async function routineOutcome(
-	config: BotRoutinesConfig,
-	bot: RunningBot,
-	reply?: string,
-): Promise<string | undefined> {
+export async function routineOutcome(config: BotRoutinesConfig, bot: RunningBot): Promise<string | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(
@@ -671,14 +674,19 @@ export async function routineOutcome(
 		ours &&
 		failure!.reason !== "aborted" &&
 		failure!.reason !== "nothing_to_answer";
+	const report = record ? await answerText(harness, record) : "";
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
 	let chained: ChainFollowUp | undefined;
+	let unread: string | undefined;
 	const retryAt = await database.account(accountId, async (sql) => {
+		await lockSettling(sql, pending.requestId);
+		const waiting = JSON.parse((await meta(sql, botId, "routine_input")) || "null") as PendingRoutine | null;
+		if (waiting?.requestId !== pending.requestId) return undefined;
 		const store = new RoutineStore(sql, accountId, botId);
 		await setMeta(sql, accountId, botId, "routine_input", "");
 		const clear = () => sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [pending.routineId]);
-		const verdict = await takeRunVerdict(sql, botId, pending.requestId);
+		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const stopped = record?.status !== "done" && ours && failure?.reason === "aborted";
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		await settleRunItems(
@@ -690,12 +698,16 @@ export async function routineOutcome(
 			!failed && !stopped && !(verdict && "failed" in verdict),
 		);
 		await store.markEnded(pending.requestId, stopped, Date.now(), quiet);
-		if (!failed && !stopped && !quiet && !(verdict && "failed" in verdict) && !pending.run.test && reply?.trim())
-			chained = await chainAfterReport(sql, accountId, store, pending, reply);
+		if (!failed && !stopped && !quiet && !(verdict && "failed" in verdict) && !pending.run.test && report)
+			chained = await chainAfterReport(sql, accountId, store, pending, report);
 		await store.closeLegacy();
-		if (!failed && verdict && "failed" in verdict) await store.markFailed(pending.requestId, verdict.failed);
-		const routine = failed ? await store.get(pending.routineId) : undefined;
-		if (!routine) return void (await clear());
+		const routine = await store.get(pending.routineId);
+		if (!failed && verdict && "failed" in verdict) {
+			await store.markFailed(pending.requestId, verdict.failed);
+			if (verdict.unread && routine)
+				unread = await tellUnread(sql, accountId, botId, { ...pending, name: routine.name }, verdict.unread);
+		}
+		if (!failed || !routine) return void (await clear());
 		await store.markFailed(pending.requestId);
 		const { rows } = await sql.query<{ failures: number }>(
 			"SELECT failures FROM routine_retries WHERE routine_id = $1",
@@ -737,6 +749,10 @@ export async function routineOutcome(
 	});
 	await routinesChanged(config.pool, accountId, botId);
 	if (chained) await followChain(config, accountId, chained);
+	if (unread) {
+		await cardsChanged(config.pool, botId);
+		await notifyOwner(config, accountId, botId, "input", unread, "routines");
+	}
 	if (!failed) return pending.routineId;
 	await cardsChanged(config.pool, botId);
 	if (paused) {

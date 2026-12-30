@@ -56,8 +56,11 @@ export class BotsSession {
 
 	async end(): Promise<void> {
 		const token = this.#token();
-		this.signOut();
-		if (token) await this.revoke(token);
+		try {
+			this.signOut();
+		} finally {
+			if (token) await this.revoke(token);
+		}
 	}
 
 	async revoke(token: string): Promise<void> {
@@ -82,8 +85,8 @@ export class BotsSession {
 		});
 		if (response.status === 401) {
 			if (this.#token() === token) {
-				this.signOut();
 				this.#ended?.();
+				this.signOut();
 			}
 			throw new Error("The HeyGofer session ended; sign in again.");
 		}

@@ -1,7 +1,8 @@
 # 0177. Missed schedule firings become one catch-up run, and schedules step minute by minute in the zone
 
 - Status: accepted
-- Code: `packages/core/src/routines/schedule.ts` (`nextFire`, `missedSince`), `packages/core/src/routines/store.ts` (`recordRun`)
+- Code: `packages/core/src/routines/schedule.ts` (`nextFire`, `missedSince`), `packages/core/src/routines/store.ts`
+  (`recordRun`, `skipRun`)
 
 ## Context
 
@@ -13,6 +14,12 @@ a while.
 Firings missed during an outage become one catch-up run that is told it is late. The next firing is found minute by
 minute in the zone, so DST is exact: a skipped time fires once just after the jump and a repeated time fires only the
 first time, skipping whole days and hours that cannot match.
+
+Only the scheduled run uses up its time: it alone moves the routine to its next time, turns a reminder off and ends a
+routine whose end date comes before the next time. A Test, an event, a run after another routine and a retry leave all
+of that alone. Example: a routine is due at 9:00, and the owner presses Test at 9:00 and a few seconds, before the alarm
+came. Every run used to move the routine on, so the 9:00 run was skipped without a word. A Test of a reminder for
+tomorrow turned the reminder off.
 
 A due firing that may not run (the plan has lapsed, the bot is paused or archived, a usage cap is reached) moves to the
 next time all the same. The bot's alarm is set to the earliest due time, so one left in the past sets the alarm to now,
