@@ -65,14 +65,26 @@ function botAppsReader(config: BotNudgesConfig, connectors: ConnectorsConfig, ac
 		if (!read || level !== "auto")
 			throw Object.assign(new Error(`${tool} needs the owner's approval, so preparation skips it.`), { blocked: true });
 	}
-	async function call(appId: string, slug: string, args: Record<string, unknown>): Promise<unknown> {
+	async function call(
+		appId: string,
+		slug: string,
+		args: Record<string, unknown>,
+		signal?: AbortSignal,
+	): Promise<unknown> {
 		if (!provider) throw new Error("No integration provider is set up.");
 		const connectionId = await account().latestConnection(appId);
 		if (!connectionId) throw new Error(`${appId} is not connected.`);
 		const tool = await toolDefinition(provider, slug);
 		await allowed(appId, slug, tool.tags.includes("readOnlyHint"));
 		try {
-			return await provider.execute(slug, { connectionId, userId: accountId, args, version: tool.version, read: true });
+			return await provider.execute(slug, {
+				connectionId,
+				userId: accountId,
+				args,
+				version: tool.version,
+				read: true,
+				...(signal ? { signal } : {}),
+			});
 		} catch (error) {
 			const status = /answered (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1];
 			throw status
@@ -111,7 +123,12 @@ function botAppsReader(config: BotNudgesConfig, connectors: ConnectorsConfig, ac
 			words.filter((word) => `${tool.name} ${tool.description}`.toLowerCase().includes(word)).length;
 		return readable.sort((left, right) => score(right) - score(left)).slice(0, 10);
 	}
-	async function runTool(app: ReadableApp, tool: string, args: Record<string, unknown>): Promise<unknown> {
+	async function runTool(
+		app: ReadableApp,
+		tool: string,
+		args: Record<string, unknown>,
+		signal: AbortSignal,
+	): Promise<unknown> {
 		const found = (await findTools(app, tool)).find((candidate) => candidate.name === tool);
 		if (!found) throw Object.assign(new Error(`${tool} is not a read tool preparation may use.`), { blocked: true });
 		const check = compile(found.parameters as never);
@@ -123,7 +140,7 @@ function botAppsReader(config: BotNudgesConfig, connectors: ConnectorsConfig, ac
 					.map((error) => `${error.path || "args"} ${error.message}`)
 					.join("; ")}`,
 			);
-		if (!app.mcp) return call(app.appId, tool, args);
+		if (!app.mcp) return call(app.appId, tool, args, signal);
 		const result = await account().mcpCall(app.appId, tool, args, "automatic");
 		if (result.isError) throw new Error(`The tool reported an error: ${result.text.slice(0, 500)}`);
 		return result.text;
@@ -163,7 +180,7 @@ function appsProvider(reader: AppsReader): ObservationProvider {
 					readable: true,
 					tools: true,
 				})),
-		read: async (sourceId, query) => {
+		read: async (sourceId, query, signal) => {
 			const app = (await reader.apps()).find((candidate) => candidate.appId === sourceId);
 			if (!app) throw new Error("This app is no longer connected to this bot.");
 			if (query.query !== undefined)
@@ -181,7 +198,7 @@ function appsProvider(reader: AppsReader): ObservationProvider {
 				};
 			if (!query.tool) throw new Error("Read this app with a query or a tool call.");
 			const args = query.args ?? {};
-			const result = await reader.runTool(app, query.tool, args);
+			const result = await reader.runTool(app, query.tool, args, signal);
 			const data = typeof result === "string" ? result.slice(0, 60_000) : result;
 			return {
 				records: [
@@ -291,12 +308,12 @@ function mailProvider(reader: AppsReader): ObservationProvider {
 				},
 			];
 		},
-		read: async (_sourceId, query: ObservationQuery) => {
+		read: async (_sourceId, query: ObservationQuery, signal) => {
 			if (query.ids) {
 				const records: ObservationBatch["records"] = [];
 				for (const id of query.ids) {
 					try {
-						const data = await reader.call(MAIL, "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id });
+						const data = await reader.call(MAIL, "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: id }, signal);
 						const messages = field(data, "messages");
 						const found = threads((Array.isArray(messages) ? messages : []).map(message)).find(
 							(record) => record.id === id,
@@ -309,13 +326,18 @@ function mailProvider(reader: AppsReader): ObservationProvider {
 				}
 				return { records };
 			}
-			const data = await reader.call(MAIL, "GMAIL_FETCH_EMAILS", {
-				query: "newer_than:30d -in:spam -in:trash",
-				max_results: 20,
-				include_payload: false,
-				verbose: true,
-				...(query.cursor ? { page_token: query.cursor } : {}),
-			});
+			const data = await reader.call(
+				MAIL,
+				"GMAIL_FETCH_EMAILS",
+				{
+					query: "newer_than:30d -in:spam -in:trash",
+					max_results: 20,
+					include_payload: false,
+					verbose: true,
+					...(query.cursor ? { page_token: query.cursor } : {}),
+				},
+				signal,
+			);
 			const messages = field(data, "messages");
 			const next = str(field(data, "nextPageToken"));
 			return {
@@ -362,8 +384,8 @@ function calendarProvider(reader: AppsReader): ObservationProvider {
 			},
 		};
 	};
-	const list = async (extra: Record<string, unknown>) => {
-		const data = await reader.call(CALENDAR, "GOOGLECALENDAR_EVENTS_LIST", { ...window(), ...extra });
+	const list = async (extra: Record<string, unknown>, signal?: AbortSignal) => {
+		const data = await reader.call(CALENDAR, "GOOGLECALENDAR_EVENTS_LIST", { ...window(), ...extra }, signal);
 		const items = field(data, "items", "events");
 		return {
 			events: (Array.isArray(items) ? items : []).map(event).filter((item) => item !== undefined),
@@ -393,16 +415,19 @@ function calendarProvider(reader: AppsReader): ObservationProvider {
 				},
 			];
 		},
-		read: async (_sourceId, query) => {
+		read: async (_sourceId, query, signal) => {
 			if (query.ids) {
-				const { events } = await list({ maxResults: 250 });
+				const { events } = await list({ maxResults: 250 }, signal);
 				return {
 					records: query.ids.map(
 						(id) => events.find((item) => item.id === id) ?? { id, version: "unavailable", available: false, data: {} },
 					),
 				};
 			}
-			const { events, next } = await list({ maxResults: 20, ...(query.cursor ? { pageToken: query.cursor } : {}) });
+			const { events, next } = await list(
+				{ maxResults: 20, ...(query.cursor ? { pageToken: query.cursor } : {}) },
+				signal,
+			);
 			return { records: events.slice(0, 20), ...(next ? { nextCursor: next } : {}) };
 		},
 	};

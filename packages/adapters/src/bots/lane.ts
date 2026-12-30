@@ -20,13 +20,15 @@ export type RunningBeside = {
 export const runningBeside = async (sql: Sql, botId: string): Promise<RunningBeside | undefined> =>
 	(JSON.parse((await meta(sql, botId, ALONGSIDE)) || "null") as RunningBeside | null) ?? undefined;
 
-const callingConversation = new AsyncLocalStorage<string>();
+const calling = new AsyncLocalStorage<{ conversation: string; stopped: AbortSignal | undefined }>();
+
+export const callingRunStopped = (): AbortSignal | undefined => calling.getStore()?.stopped;
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
-	const calling = callingConversation.getStore();
-	if (calling === undefined) return undefined;
+	const conversation = calling.getStore()?.conversation;
+	if (conversation === undefined) return undefined;
 	return harness.commit(async (tx) => {
-		let id = Number(calling) as ConversationId;
+		let id = Number(conversation) as ConversationId;
 		for (;;) {
 			const owner = (await tx.conversation(id))?.owner;
 			if (!owner) return String(id);
@@ -38,7 +40,9 @@ export async function callingLane(harness: Harness): Promise<string | undefined>
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
 	...tool,
 	execute: (args, api, context) =>
-		callingConversation.run(String(api.conversationId), () => tool.execute(args, api, context)),
+		calling.run({ conversation: String(api.conversationId), stopped: context.abortSignal }, () =>
+			tool.execute(args, api, context),
+		),
 });
 
 export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {

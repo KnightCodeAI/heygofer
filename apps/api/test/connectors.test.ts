@@ -1075,6 +1075,48 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool)).toEqual(["gmail.GMAIL_GET_PROFILE"]);
 	}, 60_000);
 
+	it("reads from an app again when Composio fails for a moment, never writes again, and leaves it when the owner presses Stop", async () => {
+		const { client, bot } = await gmailBot("Patient");
+		await client.patch("/api/connections/gmail", { permissions: { reads: "auto", writes: "auto", tools: {} } });
+		const key = { "x-api-key": COMPOSIO_TEST_KEY };
+		const failNext = (count: number, retryAfter: number) =>
+			fetch(`${composio.url}/__fail_executes`, { method: "POST", headers: key, body: JSON.stringify({ count, retryAfter }) });
+		const tries = async (tool: string) =>
+			((await (await fetch(`${composio.url}/__executed`, { headers: key })).json()) as { executed: { tool: string }[] }).executed.filter(
+				(call) => call.tool === tool,
+			).length;
+		const before = { read: await tries("GMAIL_GET_PROFILE"), write: await tries("GMAIL_SEND_EMAIL") };
+		try {
+			await failNext(1, 1);
+			const passed = await turn(client, bot.id, "Which address does my Gmail use?", "GMAIL_GET_PROFILE", { user_id: "me" });
+			expect(passed.result).toContain("owner@example.com");
+			expect(await tries("GMAIL_GET_PROFILE")).toBe(before.read + 2);
+
+			await failNext(1, 1);
+			const unsure = await turn(client, bot.id, "Email Nina my thanks", "GMAIL_SEND_EMAIL", { to: "nina@example.com" });
+			expect(unsure.result).toContain("whether any of it took effect is unknown");
+			expect(await tries("GMAIL_SEND_EMAIL")).toBe(before.write + 1);
+
+			await failNext(5, 5);
+			await harness.models.script({
+				reset: true,
+				forBot: { Patient: [{ tool: "tool_search", args: { query: "GMAIL_GET_PROFILE" } }, { tool: "GMAIL_GET_PROFILE", args: { user_id: "me" } }, "ok"] },
+			});
+			const socket = await uiSocket(front, await socketTicket(client));
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			socket.send({ type: "submit", botId: bot.id, text: "And once more", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => tries("GMAIL_GET_PROFILE"), { timeout: 30_000 }).toBe(before.read + 3);
+			socket.send({ type: "stop", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 4_000 }).toBe(false);
+			await new Promise((resolve) => setTimeout(resolve, 6_000));
+			expect(await tries("GMAIL_GET_PROFILE")).toBe(before.read + 3);
+			socket.ws.close();
+		} finally {
+			await failNext(0, 1);
+		}
+	}, 90_000);
+
 	it("sends after outside text when the owner's reply is a plain 'send it', with Auto-Review checking it", async () => {
 		const { client, bot } = await gmailBot("Sender", "auto");
 		await client.patch("/api/settings/approvals", { reviewer: { provider: "fake", modelId: "fake-model" } });

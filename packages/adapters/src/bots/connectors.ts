@@ -39,6 +39,7 @@ import { accountCredentials } from "@heygofer/core/vault";
 import { publish, topics } from "@heygofer/db";
 import type pg from "pg";
 import { type BotActionsConfig, cardsChanged, gateContext, RUN_KEY } from "./actions.ts";
+import { callingRunStopped } from "./lane.ts";
 import { accountHelper, type BotMemoryConfig, emptyShared, SHARED_MEMORY, type SharedMemory } from "./memory.ts";
 
 export function accountConnectors(config: ConnectorsConfig, kek: CryptoKey, accountId: string): AccountConnectors {
@@ -333,6 +334,7 @@ export function connectorAdapter(
 					accountId,
 					appIds,
 					readFile: libraryFiles(connectors, actions.kek, accountId, botId),
+					signal: callingRunStopped(),
 				}).then(
 					(value) => ({ value }),
 					(error: unknown) => ({ error }),
