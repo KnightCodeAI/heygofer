@@ -9,12 +9,19 @@ export interface Keychain {
 	decryptString(data: Buffer): string;
 }
 
+interface StoredSession {
+	origin: string;
+	token: string;
+}
+
 export class BotsSession {
 	readonly #path: string;
 	readonly #keychain: Keychain;
 	readonly #origin: string;
 	readonly #fetch: typeof fetch;
 	readonly #ended: (() => void) | undefined;
+	#left: string | undefined;
+	#unnamed = false;
 
 	constructor(input: {
 		path: string;
@@ -34,15 +41,54 @@ export class BotsSession {
 		if (!this.#keychain.isEncryptionAvailable())
 			throw new Error("The system keychain is not available, so the session is not kept.");
 		mkdirSync(dirname(this.#path), { recursive: true });
-		writeFileSync(this.#path, this.#keychain.encryptString(token), { mode: 0o600 });
+		this.#write({ origin: this.#origin, token });
+		this.#left = undefined;
+	}
+
+	#write(session: StoredSession): void {
+		writeFileSync(this.#path, this.#keychain.encryptString(JSON.stringify(session)), { mode: 0o600 });
+		this.#unnamed = false;
+	}
+
+	get leftWithoutServer(): boolean {
+		return this.#unnamed && existsSync(this.#path);
+	}
+
+	#stored(): StoredSession | undefined {
+		if (!existsSync(this.#path)) return undefined;
+		try {
+			const text = this.#keychain.decryptString(readFileSync(this.#path));
+			return text.startsWith("{") ? (JSON.parse(text) as StoredSession) : this.#adopt(text);
+		} catch {
+			return undefined;
+		}
+	}
+
+	#adopt(token: string): StoredSession {
+		const session = { origin: this.#origin, token };
+		this.#unnamed = true;
+		try {
+			this.#write(session);
+		} catch (error) {
+			console.error("session: the server of a session from an earlier version was not saved", error);
+		}
+		return session;
 	}
 
 	#token(): string | undefined {
-		if (!existsSync(this.#path)) return undefined;
+		const stored = this.#stored();
+		if (!stored || stored.token === this.#left) return undefined;
+		if (stored.origin === this.#origin) return stored.token;
+		this.#remove(stored.token);
+		return undefined;
+	}
+
+	#remove(token: string | undefined): void {
+		this.#left = token;
 		try {
-			return this.#keychain.decryptString(readFileSync(this.#path));
-		} catch {
-			return undefined;
+			rmSync(this.#path, { force: true });
+		} catch (error) {
+			console.error("session: the stored session was not removed", error);
 		}
 	}
 
@@ -51,16 +97,13 @@ export class BotsSession {
 	}
 
 	signOut(): void {
-		rmSync(this.#path, { force: true });
+		this.#remove(this.#token() ?? this.#left);
 	}
 
 	async end(): Promise<void> {
 		const token = this.#token();
-		try {
-			this.signOut();
-		} finally {
-			if (token) await this.revoke(token);
-		}
+		this.signOut();
+		if (token) await this.revoke(token);
 	}
 
 	async revoke(token: string): Promise<void> {

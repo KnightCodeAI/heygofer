@@ -1,5 +1,12 @@
 import type { Models } from "@knightcode/ai";
-import type { Approval, ApprovalSettings, ApprovalWhy, Grant, ModelRef } from "@heygofer/protocol";
+import {
+	type Approval,
+	type ApprovalSettings,
+	type ApprovalWhy,
+	asStored,
+	type Grant,
+	type ModelRef,
+} from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import {
 	type ActionIntent,
@@ -51,9 +58,9 @@ export interface GateContext {
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval): Promise<void>;
-	tell?(sql: Sql, ended: ActionRecord): Promise<boolean>;
+	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
 	told?(): void;
-	queueDelivery?(actionId: string): Promise<void>;
+	queueDelivery?(actionId: string, failures?: number): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 }
 
@@ -83,9 +90,10 @@ export type AlwaysAsk = boolean | "app";
 
 export async function gate(
 	context: GateContext,
-	intent: ActionIntent,
+	given: ActionIntent,
 	options: { alwaysAsk?: AlwaysAsk; reason?: string; read?: boolean } = {},
 ): Promise<GateResult> {
+	const intent = asStored(given);
 	const { database, accountId, botId } = context;
 	const { rules, mode, bot, words, timeZone, version } = await database.account(accountId, async (sql) => {
 		const settings = await new SettingsStore(sql, accountId, botId).read();
@@ -199,9 +207,10 @@ export type Explained =
 
 export async function explainAction(
 	context: Pick<GateContext, "database" | "accountId" | "botId" | "outside" | "runGrant">,
-	intent: ActionIntent,
+	given: ActionIntent,
 	options: { alwaysAsk?: AlwaysAsk; read?: boolean } = {},
 ): Promise<Explained> {
+	const intent = asStored(given);
 	const { database, accountId, botId } = context;
 	const { rules, mode } = await database.account(accountId, async (sql) => {
 		const settings = await new SettingsStore(sql, accountId, botId).read();
@@ -383,13 +392,23 @@ export async function deliverAction(
 	const before = await context.database.account(context.accountId, (sql) => getAction(sql, actionId));
 	if (!before) return "failed";
 	const adapter = context.adapterFor(before.intent.tool);
-	if (!adapter) return before.state;
+	if (!adapter) {
+		if (before.state !== "pending") await context.settled?.(actionId);
+		return before.state;
+	}
 	let told = false;
-	const state = await dispatch(context.database, context.accountId, actionId, adapter, async (sql, ended) => {
-		if (ended.state === "unknown" && options.answersCall) return;
-		if (ended.state === "failed" && !ended.approvalId && adapter.answersCall) return;
-		told = (await context.tell?.(sql, ended)) ?? false;
-	});
+	const tellsDone = adapter.tellsDone || (adapter.answersCall && before.approvalId !== undefined);
+	const state = await dispatch(
+		context.database,
+		context.accountId,
+		actionId,
+		adapter,
+		async (sql, ended, afterCutOff) => {
+			if (ended.state === "unknown" && options.answersCall) return;
+			if (ended.state === "failed" && !ended.approvalId && adapter.answersCall && !afterCutOff) return;
+			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
+		},
+	);
 	if (told) context.told?.();
 	if (state === "pending" || state === "failed" || (state === "unknown" && adapter.kind === "neither")) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;

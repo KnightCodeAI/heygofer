@@ -43,6 +43,7 @@ export {
 	latestReports,
 	endedOn,
 	nextRunBefore,
+	overWithSchedule,
 	HANDOVER,
 	HANDOVER_AT,
 	HANDOVER_MS,
@@ -56,6 +57,7 @@ export {
 	type RoutineRun,
 	RoutineStore,
 	setRoutineClock,
+	STOPPED_BY_HAND,
 } from "./store.ts";
 export { FEED_DAYS, feedAccount, type FeedState, feedState, mintFeed, routineFeed, stopFeed } from "./feed.ts";
 export { type ItemDecision, itemsSeen, ITEMS_KEPT_MS, type RoutineItem, settleRunItems, stageItems } from "./items.ts";

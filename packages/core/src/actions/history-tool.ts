@@ -27,11 +27,12 @@ export async function recentActions(sql: Sql, botId: string, since: number, limi
 		created_at: string;
 		intent: { title?: string };
 		state: string;
+		sending_until: string | null;
 		error: string | null;
 		approval_state: string | null;
 		allowed_by: string | null;
 	}>(
-		`SELECT actions.created_at, actions.intent, actions.state, actions.error, actions.allowed_by, approvals.state AS approval_state
+		`SELECT actions.created_at, actions.intent, actions.state, actions.sending_until, actions.error, actions.allowed_by, approvals.state AS approval_state
 		   FROM actions LEFT JOIN approvals ON approvals.action_id = actions.id
 		  WHERE actions.bot_id = $1 AND actions.created_at >= $2
 		  ORDER BY actions.created_at DESC LIMIT $3`,
@@ -49,7 +50,7 @@ export async function recentActions(sql: Sql, botId: string, since: number, limi
 							? "done"
 							: row.state === "failed"
 								? "failed"
-								: row.state === "unknown"
+								: row.state === "unknown" && Number(row.sending_until) <= Date.now()
 									? "unknown"
 									: "sending";
 		return {

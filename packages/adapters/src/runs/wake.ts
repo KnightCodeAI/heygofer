@@ -36,7 +36,7 @@ export type BotInput =
 			handover?: string;
 			typed?: true;
 	  }
-	| { kind: "stop"; requestId: string; queued?: QueuedWords[] }
+	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -131,11 +131,12 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
+	refused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
-	beforeRetry?(bot: RunningBot, input: Extract<BotInput, { kind: "retry" }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
+	callingOff?(sql: Sql, bot: RunningBot, input: Extract<BotInput, { kind: "stop" | "clear" }>): Promise<void>;
 	stopped?(bot: RunningBot): Promise<void>;
 	taken?(bot: RunningBot): Promise<void>;
 }
@@ -170,13 +171,15 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	for (const { row, input } of [...after, ...waiting]) {
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
-			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0));
+			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0), hooks);
 			await root.abort(context);
 			await hooks?.stopped?.(bot);
 			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
-		else if (input.kind === "clear") await root.reset(undefined, context);
-		else if (input.kind === "retry") await retryRun(pool, bot, input, hooks);
+		else if (input.kind === "clear") {
+			await inAccount(pool, bot.accountId, async (db) => hooks?.callingOff?.(db as Sql, bot, input));
+			await root.reset(undefined, context);
+		} else if (input.kind === "retry") await retryRun(pool, bot, input, hooks);
 		else if (input.kind === "note")
 			await root.submit(
 				{
@@ -212,6 +215,7 @@ async function noteQueued(
 	rootId: ConversationId,
 	stop: Extract<BotInput, { kind: "stop" }>,
 	held: readonly QueuedWords[],
+	hooks?: InputHooks,
 ): Promise<QueuedWords[]> {
 	const items = (await bot.harness.snapshot(InboxDoc, rootId, context))?.items ?? [];
 	const waiting = items.flatMap((item) => {
@@ -227,6 +231,7 @@ async function noteQueued(
 		await assertLeaseHeld(db, bot.lease);
 		const noted: BotInput = { ...stop, queued };
 		await db.query("UPDATE bot_inputs SET input = $1 WHERE id = $2", [JSON.stringify(noted), stop.requestId]);
+		await hooks?.callingOff?.(db as Sql, bot, stop);
 	});
 	return queued;
 }
@@ -280,8 +285,8 @@ async function retryRun(
 	input: Extract<BotInput, { kind: "retry" }>,
 	hooks?: InputHooks,
 ): Promise<void> {
+	if (await hooks?.refused?.(bot, input)) return;
 	const root = await bot.harness.root(context);
-	await hooks?.beforeRetry?.(bot, input);
 	const submission = await root
 		.submit({ type: "continue", requestId: input.requestId }, context)
 		.catch((error: unknown) => {
@@ -294,7 +299,7 @@ async function retryRun(
 
 async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {
 	await inAccount(pool, accountId, async (db) => {
-		await db.query("DELETE FROM run_inputs WHERE request_id = $1", [requestId]);
+		await db.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [requestId, botId]);
 		await addHostEntry(db as Sql, accountId, botId, {
 			kind: "event",
 			id: `dropped-${requestId}`,
@@ -315,6 +320,7 @@ async function submitInput(
 	const root = await bot.harness.root(context);
 	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
 	if (busy && input.whenBusy === "idle") return false;
+	if (await hooks?.refused?.(bot, input)) return true;
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(

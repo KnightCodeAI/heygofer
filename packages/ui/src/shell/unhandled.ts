@@ -11,8 +11,8 @@ const MESSAGE_WAITS =
 	"What you sent may not have arrived. Copy it before you sign in, and send it again if the chat does not have it.";
 const IN_BOX =
 	"Signing in empties your message boxes, in every chat. Copy the text first, and attach files again after.";
-const lostText = ({ lost, neverSent }: { lost: readonly ("stop" | "retry")[]; neverSent: boolean }) =>
-	`Your ${lost.map((type) => (type === "stop" ? "Stop" : "Retry")).join(" and ")} ${neverSent ? "did not go" : "may not have gone"} through`;
+const lostText = ({ lost, unsure }: { lost: readonly ("stop" | "retry")[]; unsure: boolean }) =>
+	`Your ${lost.map((type) => (type === "stop" ? "Stop" : "Retry")).join(" and ")} ${unsure ? "may not have gone" : "did not go"} through`;
 
 export function useUnhandledRefusals(): void {
 	const store = useStore();

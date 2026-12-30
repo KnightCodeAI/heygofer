@@ -52,7 +52,7 @@ export class ThreadSocket {
 	private attempts = 0;
 	private closed = false;
 	private ended = false;
-	private readonly lost = new Map<Once, "waiting" | "sent">();
+	private readonly lost = new Map<Once, "surely" | "maybe">();
 	private lostUnsaid = false;
 	private sentOnce: { type: Once; at: number }[] = [];
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,11 +106,11 @@ export class ThreadSocket {
 		return this.ended;
 	}
 
-	get unsent(): { message: boolean; lost: Once[]; neverSent: boolean } {
+	get unsent(): { message: boolean; lost: Once[]; unsure: boolean } {
 		return {
 			message: this.unacked.size > 0,
 			lost: [...this.lost.keys()],
-			neverSent: ![...this.lost.values()].includes("sent"),
+			unsure: [...this.lost.values()].includes("maybe"),
 		};
 	}
 
@@ -241,7 +241,7 @@ export class ThreadSocket {
 		socket.addEventListener("message", (event) => socket === this.socket && this.receive(String(event.data)));
 		socket.addEventListener("close", ({ code }) => {
 			if (socket === this.socket && code === SIGN_IN_ENDED)
-				for (const { type, at } of this.sentOnce) if (performance.now() - at < ACK_MS) this.lose(type);
+				for (const { type, at } of this.sentOnce) if (performance.now() - at < ACK_MS) this.lose(type, "maybe");
 			this.reconnect(socket);
 		});
 		socket.addEventListener("open", () => void start());
@@ -260,13 +260,13 @@ export class ThreadSocket {
 		this.ended = true;
 		const dropped = this.queue.splice(0);
 		this.queue.push(...dropped.filter(isAcked));
-		for (const { type } of dropped) if (isOnce(type) && !this.lost.has(type)) this.lost.set(type, "waiting");
+		for (const { type } of dropped) if (isOnce(type)) this.lose(type, "surely");
 		this.lostUnsaid = false;
 		for (const listener of this.signedOutListeners) listener();
 	}
 
-	private lose(type: Once): void {
-		this.lost.set(type, "sent");
+	private lose(type: Once, how: "surely" | "maybe"): void {
+		if (!this.lost.has(type)) this.lost.set(type, how);
 		this.lostUnsaid = true;
 	}
 
@@ -308,7 +308,7 @@ export class ThreadSocket {
 			this.unacked.delete(frame.requestId);
 			waiting?.refuse(refusal(waiting.frame.type, frame.code));
 		} else if (frame.type === "error" && (frame.code === "dropped_stop" || frame.code === "dropped_retry")) {
-			this.lose(frame.code === "dropped_stop" ? "stop" : "retry");
+			this.lose(frame.code === "dropped_stop" ? "stop" : "retry", "surely");
 		} else if (frame.type === "error") {
 			for (const listener of this.errorListeners) listener(frame.code);
 		} else if (frame.type === "view" || frame.type === "ops") this.applyThread(frame);
