@@ -13,7 +13,7 @@ import {
 } from "@knightcode/durable";
 import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
-import { addHostEntry, HANDOVER_EVENT, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
+import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
@@ -57,6 +57,13 @@ export type RoutineStart = { routineId: string; run: RoutineRunSpec; ownerReques
 export const RECALL_TEXT_MAX = 2000;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
+
+export const noteInput = (note: string, requestId: string): BotInput => ({
+	requestId,
+	content: hostNote(note),
+	whenBusy: "followUp",
+	afterCard: true,
+});
 
 export async function wakeRun(
 	pool: pg.Pool,
