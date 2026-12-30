@@ -16,6 +16,8 @@ import {
 	decide,
 	deliverAction,
 	digestOf,
+	explainAction,
+	gate,
 	type GateContext,
 	getApproval,
 	inherit,
@@ -135,6 +137,26 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			new PageStore(sql, ACCOUNT).create(BOT, "Prices", [{ id: "one", type: "text", text: `${cut}\0` }], BOT),
 		);
 		expect(JSON.stringify(page.blocks)).toContain("Paid \ufffd");
+	});
+
+	it("checks the rules against the text that is sent, and tells the owner of a card whose title held a zero character", async () => {
+		const sent: string[] = [];
+		const told: string[] = [];
+		const actions = { ...context(slowMail(sent)), waiting: async (title: string) => void told.push(title) };
+		const mail = (to: string): ActionIntent => ({ ...sendEmail(to), title: `Email ${to}`, target: to });
+		await withSql((sql) =>
+			updateApprovalSettings(sql, ACCOUNT, {
+				mode: "never",
+				block: [{ id: "r-site", kind: "site", value: "corp.com" }],
+				ask: [{ id: "r-ceo", kind: "tool", value: "email.send", target: "ceo@team.example" }],
+			}),
+		);
+		expect(await gate(actions, mail("rival@co\0rp.com"))).toMatchObject({ decision: "refuse" });
+		expect(await explainAction(actions, mail("rival@co\0rp.com"))).toMatchObject({ outcome: "refused" });
+		expect(await gate(actions, mail("ceo\0@team.example"))).toMatchObject({ decision: "ask" });
+		expect(told).toEqual(["Email ceo@team.example"]);
+		expect(sent).toEqual([]);
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask", block: [], ask: [] }));
 	});
 
 	it("refuses a card made before the owner changed the bot's approval settings or permissions", async () => {

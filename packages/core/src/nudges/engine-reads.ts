@@ -1,4 +1,4 @@
-import { jsonbText } from "@heygofer/protocol";
+import { jsonbText, storedText } from "@heygofer/protocol";
 import { latestOwnerWords } from "../bots/bots.ts";
 import { redactSecrets } from "../memory/redact.ts";
 import {
@@ -482,7 +482,14 @@ export function engineReads(deps: EngineDeps) {
 				status=CASE WHEN nudge_sources.revision=EXCLUDED.revision THEN nudge_sources.status ELSE 'pending' END,
 				policy=CASE WHEN nudge_sources.revision=EXCLUDED.revision THEN nudge_sources.policy ELSE NULL END,
 				scan_started=CASE WHEN nudge_sources.revision=EXCLUDED.revision THEN nudge_sources.scan_started ELSE NULL END`,
-				[accountId, botId, sourceId, descriptor.label, descriptor.revision, summary?.slice(0, EVENT_LENGTH) ?? null],
+				[
+					accountId,
+					botId,
+					sourceId,
+					descriptor.label,
+					descriptor.revision,
+					summary === undefined ? null : storedText(summary.slice(0, EVENT_LENGTH)),
+				],
 			),
 		);
 		return true;

@@ -1,4 +1,4 @@
-import { jsonbText, type Approval, type ApprovalWhy } from "@heygofer/protocol";
+import { type Approval, type ApprovalWhy, asStored, jsonbText } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import type { ActionIntent } from "../actions/actions.ts";
 
@@ -16,10 +16,7 @@ function canonical(value: unknown): string {
 }
 
 export async function digestOf(action: ActionIntent): Promise<string> {
-	const bytes = await crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(canonical(JSON.parse(jsonbText(action)))),
-	);
+	const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(asStored(action))));
 	return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 

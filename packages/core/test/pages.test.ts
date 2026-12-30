@@ -8,6 +8,9 @@ it("rejects a block carrying HTML or script", () => {
 	expect(() => validateBlocks([{ type: "text", id: "t1", text: '<img src=x onerror="alert(1)">' }])).toThrow(
 		/HTML or script/,
 	);
+	expect(() => validateBlocks([{ type: "text", id: "t1", text: "Hi <scr\0ipt>alert(1)</script>" }])).toThrow(
+		PageRefused,
+	);
 	expect(validateBlocks([{ type: "html", id: "h1", html: "<b>x</b><script>page.data</script>" }])).toHaveLength(1);
 	expect(() =>
 		validateBlocks([{ type: "html", id: "h1", html: "<b>x</b>", data: { note: "<script>x</script>" } }]),

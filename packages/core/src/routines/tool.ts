@@ -1,6 +1,6 @@
 import {
 	isReminder,
-	jsonbText,
+	asStored,
 	type Routine,
 	type RoutineChain,
 	type RoutineWatch,
@@ -219,7 +219,7 @@ export function myRoutinesTool(context: RoutineToolContext): ToolRegistration {
 			watch_part: opt(str({ description: "One part of the page to watch: #id, .class or a tag" })),
 		}),
 		execute: async (given, api) => {
-			const args = JSON.parse(jsonbText(given)) as typeof given;
+			const args = asStored(given);
 			if (args.action === "seen" || args.action === "mark") {
 				const run = await context.routineRun?.(String(api.conversationId));
 				if (!run) return say(`${args.action} is only for a routine run, and none is running here.`, true);

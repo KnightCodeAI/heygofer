@@ -5,6 +5,7 @@ import {
 	type PageSummary,
 	parse,
 	ProtocolError,
+	asStored,
 	jsonbText,
 } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
@@ -39,7 +40,8 @@ function scan(value: unknown, path: string): void {
 
 const BLOCKS_MAX = 500;
 
-export function validateBlocks(blocks: unknown): PageBlock[] {
+export function validateBlocks(given: unknown): PageBlock[] {
+	const blocks = asStored(given);
 	let parsed: PageBlock[];
 	try {
 		parsed = parse(PageSchema.properties.blocks, blocks) as PageBlock[];

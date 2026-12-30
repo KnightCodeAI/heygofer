@@ -49,8 +49,19 @@ export const storedText = (text: string): string =>
 		.replaceAll("\0", "")
 		.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (found) => (found.length === 2 ? found : "\ufffd"));
 
+const UNSTORABLE = /[\0\uD800-\uDFFF]/;
+
 export const jsonbText = (value: unknown): string =>
-	JSON.stringify(value, (_key, part: unknown) => (typeof part === "string" ? storedText(part) : part));
+	JSON.stringify(value, (_key, part: unknown) => {
+		if (typeof part === "string") return storedText(part);
+		if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+		return Object.keys(part).some((key) => UNSTORABLE.test(key))
+			? Object.fromEntries(Object.entries(part).map(([key, held]) => [storedText(key), held]))
+			: part;
+	});
+
+export const asStored = <Value>(value: Value): Value =>
+	value === undefined ? value : (JSON.parse(jsonbText(value)) as Value);
 
 export function previewLine(text: string, max = 200): string {
 	const line = answerCardsAsText(bubbles(text).join("\n"))
