@@ -39,13 +39,20 @@ export interface IntegrationProvider {
 		userId: string,
 		key: string | Record<string, string>,
 	): Promise<{ connectionId: string }>;
-	connectionStatus(connectionId: string): Promise<string>;
+	connectionStatus(connectionId: string, signal?: AbortSignal): Promise<string>;
 	deleteConnection(connectionId: string): Promise<boolean>;
-	tools(toolkit: string): Promise<IntegrationTool[]>;
-	tool(slug: string): Promise<IntegrationTool>;
+	tools(toolkit: string, signal?: AbortSignal): Promise<IntegrationTool[]>;
+	tool(slug: string, signal?: AbortSignal): Promise<IntegrationTool>;
 	execute(
 		tool: string,
-		input: { connectionId: string; userId: string; args: Record<string, unknown>; version?: string; read?: boolean },
+		input: {
+			connectionId: string;
+			userId: string;
+			args: Record<string, unknown>;
+			version?: string;
+			read?: boolean;
+			signal?: AbortSignal;
+		},
 	): Promise<unknown>;
 	upload?(input: {
 		toolkit: string;

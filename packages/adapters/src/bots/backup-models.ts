@@ -142,24 +142,30 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 				...(retry ? { retry: true } : {}),
 			});
 		});
-	if (!next) {
-		const refused = typeof failure.detail === "string" && REFUSED.test(failure.detail);
-		await say(
-			`${failedName} ${why}${detail}. ${state.backups.length === 0 ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : "The backup models were tried too."}`,
-			!refused,
-		);
+	const giveUp = async (text: string) => {
+		await say(text, !(typeof failure.detail === "string" && REFUSED.test(failure.detail)));
 		await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
 		await backToOwn(true);
 		await cardsChanged(config.pool, botId);
+	};
+	if (!next) {
+		await giveUp(
+			`${failedName} ${why}${detail}. ${state.backups.length === 0 ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : "The backup models were tried too."}`,
+		);
 		return false;
 	}
 	const requestId = `backup:${botId}:${String(failure.taskId)}`;
 	const routine = await failedRoutine(database, bot, failure.inputs);
-	await database.account(accountId, async (sql) => {
-		await keepLimits(sql, accountId, botId, requestId, limits);
-		if (routine)
-			await setMeta(sql, accountId, botId, ROUTINE_INPUT, JSON.stringify({ ...routine, carriedOn: requestId }));
-	});
+	try {
+		await database.account(accountId, async (sql) => {
+			await keepLimits(sql, accountId, botId, requestId, limits);
+			if (routine)
+				await setMeta(sql, accountId, botId, ROUTINE_INPUT, JSON.stringify({ ...routine, carriedOn: requestId }));
+		});
+	} catch (error) {
+		await giveUp(`${failedName} ${why}${detail}.`);
+		throw error;
+	}
 	await say(`${failedName} ${why}. Carrying on with ${nameOf(next)}.`);
 	await setBotMeta("backup_tried", JSON.stringify([...tried, key(next)]));
 	await root.configure(

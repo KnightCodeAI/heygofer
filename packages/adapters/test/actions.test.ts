@@ -2,6 +2,7 @@ import {
 	type ActionIntent,
 	getAction,
 	isApproved,
+	recentActions,
 	recordAction,
 	type ActionRecord,
 	type DeliveryResult,
@@ -16,6 +17,7 @@ import {
 	decide,
 	deliverAction,
 	digestOf,
+	explainAction,
 	gate,
 	type GateContext,
 	getApproval,
@@ -29,6 +31,7 @@ import {
 	updateApprovalSettings,
 } from "@heygofer/core/approvals";
 import { noteBotSaid, noteOwnerRequest, noteRoutineRequest, ownerWords, SettingsStore } from "@heygofer/core/bots";
+import { PageStore } from "@heygofer/core/pages";
 import type { Grant, Rule } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { scopedDatabase } from "@heygofer/db";
@@ -114,6 +117,52 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		]);
 		expect(results.sort()).toEqual(["ok", "used"]);
 		expect(sent.filter((to) => to === "a@b.c")).toHaveLength(1);
+	});
+
+	it("keeps a card, a bot's settings and a page whose text was cut inside an emoji or holds a zero character", async () => {
+		const cut = "Paid \u{1f389}".slice(0, 6);
+		const sent: string[] = [];
+		const approval = await createTestApproval(sendEmail(`${cut}\0@b.c`));
+		expect(await answerApproval(context(slowMail(sent)), approval.id, "allow")).toBe("ok");
+		expect(sent).toEqual(["Paid \ufffd@b.c"]);
+
+		const settings = await withSql(async (sql) => {
+			const store = new SettingsStore(sql, ACCOUNT, BOT);
+			const before = await store.read();
+			await store.write({ ...before, instructions: cut });
+			await store.write({ ...before, instructions: `${cut}\0` });
+			return store.undo();
+		});
+		expect(settings?.instructions).toBe("Paid \ufffd");
+
+		const page = await withSql((sql) =>
+			new PageStore(sql, ACCOUNT).create(BOT, "Pri\0ces", [{ id: "one", type: "text", text: `${cut}\0` }], BOT),
+		);
+		expect(JSON.stringify(page.blocks)).toContain("Paid \ufffd");
+		expect(page.title).toBe("Prices");
+	});
+
+	it("checks the rules against the text that is sent, and tells the owner of a card whose title held a zero character", async () => {
+		const sent: string[] = [];
+		const told: string[] = [];
+		const actions = { ...context(slowMail(sent)), waiting: async (title: string) => void told.push(title) };
+		const mail = (to: string): ActionIntent => ({ ...sendEmail(to), title: `Email ${to}`, target: to });
+		await withSql((sql) =>
+			updateApprovalSettings(sql, ACCOUNT, {
+				mode: "never",
+				block: [{ id: "r-site", kind: "site", value: "corp.com" }],
+				ask: [{ id: "r-ceo", kind: "tool", value: "email.send", target: "ceo@team.example" }],
+			}),
+		);
+		try {
+			expect(await gate(actions, mail("rival@co\0rp.com"))).toMatchObject({ decision: "refuse" });
+			expect(await explainAction(actions, mail("rival@co\0rp.com"))).toMatchObject({ outcome: "refused" });
+			expect(await gate(actions, mail("ceo\0@team.example"))).toMatchObject({ decision: "ask" });
+			expect(told).toEqual(["Email ceo@team.example"]);
+			expect(sent).toEqual([]);
+		} finally {
+			await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask", block: [], ask: [] }));
+		}
 	});
 
 	it("gives the routine as the reason on a card only when a routine that only tells is known to be in the work", async () => {
@@ -444,6 +493,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			...context(adapter),
 			tell: async (_sql, { state, error }) => told.push(error ? `${state}: ${error}` : state) > 0,
 		};
+		const history = async () => (await withSql((sql) => recentActions(sql, BOT, 0, 1)))[0]!.outcome;
 		const heldUntil = async (id: string) =>
 			Number(
 				(
@@ -465,11 +515,13 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 					await vi.waitFor(async () => expect(await heldUntil(id)).toBeGreaterThan(Date.now() + 2 * 60_000));
 					expect(await deliverAction(withNote, id)).toBe("pending");
 				}
+				expect(await history()).toBe("sending");
 				for (let more = 0; more < 7; more++) {
 					vi.advanceTimersByTime(60_000);
 					await new Promise((resolve) => setTimeout(resolve, 50));
 				}
 				expect([await deliverAction(withNote, id), told]).toEqual(["unknown", ["unknown"]]);
+				expect(await history()).toBe("unknown");
 				answers.at(-1)!(late);
 				const ended = await sending;
 				expect(await deliverAction(withNote, id)).toBe(ended);
@@ -602,6 +654,49 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect(await notesOf("test.true", true)).toEqual(["purchase-confirmed"]);
 		expect(await notesOf("test.false", true)).toEqual(["action-done"]);
 		expect(await notesOf("test.false", false)).toEqual([]);
+	});
+
+	it("tells what came of a write it called cut off, unless its adapter tells that itself", async () => {
+		const late = async (
+			tells: Pick<WriteAdapter, "answersCall" | "tellsDone"> = {},
+			options: { inCall?: true; approved?: true; answer?: DeliveryResult } = {},
+		) => {
+			const sending = Promise.withResolvers<DeliveryResult>();
+			const send = vi.fn(() => sending.promise);
+			const adapter: WriteAdapter = { id: "test.late", kind: "neither", send, ...tells };
+			const deliver = gateContext(
+				{
+					database: first,
+					jobs: { add: async () => undefined, remove: async () => undefined },
+					adapters: new Map([["test.late", adapter]]),
+					wakeBot: () => undefined,
+				} as unknown as BotActionsConfig,
+				ACCOUNT,
+				BOT,
+			);
+			const { id } = await withSql((sql) =>
+				recordAction(sql, ACCOUNT, BOT, { tool: "test.late", title: "Post it", target: "x", args: {} }),
+			);
+			if (options.approved)
+				await withSql((sql) => sql.query("UPDATE actions SET approval_id = 'ap-late' WHERE id = $1", [id]));
+			const ended = deliverAction(deliver, id, options.inCall ? { answersCall: true } : {});
+			await vi.waitFor(() => expect(send).toHaveBeenCalled());
+			await withSql((sql) => sql.query("UPDATE actions SET sending_until = 1 WHERE id = $1", [id]));
+			expect(await deliverAction(deliver, id)).toBe("unknown");
+			sending.resolve(options.answer ?? { ok: true });
+			expect(await ended).toBe(options.answer ? "failed" : "sent");
+			const { rows } = await withSql((sql) =>
+				sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE id LIKE $1", [`%:${id}`]),
+			);
+			return rows.map((row) => row.id.replace(`:${id}`, "").replace(/^.*action-/, "")).sort();
+		};
+		const refused = { ok: false, error: "no such page", retryable: false } as const;
+		expect(await late()).toEqual(["done", "unknown"]);
+		expect(await late({}, { inCall: true })).toEqual(["done", "unknown"]);
+		expect(await late({ answersCall: true }, { inCall: true })).toEqual(["done", "unknown"]);
+		expect(await late({ answersCall: true }, { inCall: true, answer: refused })).toEqual(["failed", "unknown"]);
+		expect(await late({ answersCall: true }, { approved: true })).toEqual(["unknown"]);
+		expect(await late({ tellsDone: true })).toEqual(["unknown"]);
 	});
 
 	it("queues the backup delivery before the action counts as approved, so a crash between loses nothing", async () => {

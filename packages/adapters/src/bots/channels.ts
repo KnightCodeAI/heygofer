@@ -321,7 +321,11 @@ async function answerCommand(
 	}));
 	if (command === "stop") {
 		if (!state.working) return `${state.name} is not working on anything.`;
-		await wakeRun(pool, runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID() });
+		await wakeRun(pool, runner, accountId, botId, {
+			kind: "stop",
+			requestId: crypto.randomUUID(),
+			why: `Stopped from ${CHANNEL_TITLES[link.channel] ?? link.channel}.`,
+		});
 		return `Stopped ${state.name}.`;
 	}
 	if (state.archived) return state.archived;

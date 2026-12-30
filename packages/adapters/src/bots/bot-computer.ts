@@ -421,6 +421,7 @@ export function computerUseAdapter(actions: BotActionsConfig, accountId: string,
 	return {
 		id: "computer.use",
 		kind: "neither",
+		tellsDone: true,
 		send: async (action) => {
 			await actions.database.account(accountId, (sql) =>
 				markOutside(sql, accountId, botId, COMPUTER_ALLOWED_KEY, "web"),
