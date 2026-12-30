@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CatalogCategory, CatalogEntry } from "@heygofer/protocol";
 import { DEFAULT_PERMISSIONS } from "@heygofer/core/connectors";
 import type {
@@ -22,14 +23,40 @@ export interface ComposioOptions {
 }
 
 const ANSWER_WAIT_S = 30;
+const READ_WAIT_S = 290;
 const BUSY = new Set([429, 503]);
 const BUSY_WAIT_MAX_MS = 5_000;
+const COMPOSIO = "Composio, the service that connects apps,";
 
-function busyWait(response?: Response): number {
-	const seconds = Number(response?.headers.get("retry-after"));
+const mayPass = (status: number) => status === 408 || status === 429 || status >= 500;
+const refusedWith = (status: number) =>
+	BUSY.has(status) ? `is busy (it answered ${status})` : `failed (it answered ${status})`;
+
+function busyWait(retryAfter?: string | null): number {
+	const seconds = Number(retryAfter);
 	return Number.isFinite(seconds) && seconds > 0
 		? Math.min(seconds * 1_000, BUSY_WAIT_MAX_MS)
 		: 1_000 + Math.floor(Math.random() * 1_000);
+}
+
+class PassingFailure extends Error {
+	readonly what: string;
+	readonly advice: string;
+	readonly retryAfter: string | null | undefined;
+
+	constructor(
+		what: string,
+		{
+			advice = "Try again in a minute.",
+			retryAfter,
+			cause,
+		}: { advice?: string; retryAfter?: string | null; cause?: unknown } = {},
+	) {
+		super(`${what}. ${advice}`, { cause });
+		this.what = what;
+		this.advice = advice;
+		this.retryAfter = retryAfter;
+	}
 }
 
 type Executed = { data: unknown; successful: boolean; error?: string | null; logId?: string };
@@ -39,7 +66,12 @@ const QUOTA_SPENT = /\b(?:per day|daily|monthly|per month)\b/i;
 
 const said = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value));
 
-function appBusy(body: Executed): number | undefined {
+const LEADING_STATUS =
+	/^(?:error:?\s*|HTTP\s*|status\s+)?(?:(429|503)\b|(408|5\d\d)(?=:|\s*$|\s+(?:client error|server error|internal server error|bad gateway|gateway time-?out|request time-?out)))/i;
+const NO_ANSWER =
+	/\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN)\b|socket hang up|connection (?:was )?(?:reset|refused|aborted|closed)|(?:read|request|connection|connect|operation|gateway) time(?:d )?-?out|remote end closed connection/i;
+
+function appTrouble(body: Executed): string | undefined {
 	if (body.successful) return undefined;
 	const data = (body.data && typeof body.data === "object" ? body.data : {}) as Record<string, unknown>;
 	const inner = (data.error && typeof data.error === "object" ? data.error : {}) as Record<string, unknown>;
@@ -48,12 +80,15 @@ function appBusy(body: Executed): number | undefined {
 	const status = [data.status_code, data.status, data.code, inner.code, inner.status]
 		.map(Number)
 		.find((value) => value >= 400 && value < 600);
-	if (status !== undefined && BUSY.has(status)) return status;
+	if (status !== undefined && mayPass(status)) return refusedWith(status);
 	if (status !== undefined && status !== 403) return undefined;
-	if (texts.some((text) => RATE_LIMITED.test(text))) return 429;
-	const line = texts.map((text) => /^(?:error:?\s*|HTTP\s*|status\s+)?(429|503)\b/i.exec(text)).find(Boolean);
-	return line ? Number(line[1]) : undefined;
+	if (texts.some((text) => RATE_LIMITED.test(text))) return refusedWith(429);
+	const line = texts.map((text) => LEADING_STATUS.exec(text)).find(Boolean);
+	if (line) return refusedWith(Number(line[1] ?? line[2]));
+	return status === undefined && texts.some((text) => NO_ANSWER.test(text)) ? "did not answer" : undefined;
 }
+
+type Page<T> = { items: T[]; next_cursor?: string | null };
 
 type Toolkit = {
 	slug: string;
@@ -100,31 +135,89 @@ export class ComposioClient implements IntegrationProvider {
 		this.#options = options;
 	}
 
-	#wait(ms: number): Promise<void> {
-		return this.#options.wait ? this.#options.wait(ms) : new Promise((resolve) => setTimeout(resolve, ms));
+	async #wait(ms: number, stop: AbortSignal | undefined): Promise<void> {
+		if (this.#options.wait) return this.#options.wait(ms);
+		await sleep(ms, undefined, { signal: stop }).catch((error: unknown) => {
+			if (!stop?.aborted) throw error;
+		});
 	}
 
-	async #call<T>(path: string, init: RequestInit = {}, again = (init.method ?? "GET") === "GET"): Promise<T> {
-		const send = () =>
-			(this.#options.fetch ?? fetch)(`${this.#options.baseUrl ?? "https://backend.composio.dev/api/v3"}${path}`, {
-				...init,
-				headers: { "x-api-key": this.#options.apiKey, "content-type": "application/json", ...init.headers },
-			});
-		let response = await send();
-		if (again && BUSY.has(response.status)) {
-			await response.body?.cancel();
-			await this.#wait(busyWait(response));
-			response = await send();
+	async #send<T>(path: string, init: RequestInit): Promise<T> {
+		const response = await (this.#options.fetch ?? fetch)(
+			`${this.#options.baseUrl ?? "https://backend.composio.dev/api/v3"}${path}`,
+			{ ...init, headers: { "x-api-key": this.#options.apiKey, "content-type": "application/json", ...init.headers } },
+		);
+		if (response.ok) return (await response.json()) as T;
+		await response.body?.cancel();
+		throw Object.assign(new Error(`Composio answered ${response.status}`), {
+			status: response.status,
+			retryAfter: response.headers.get("retry-after"),
+		});
+	}
+
+	async #sendRead<T>(
+		path: string,
+		init: RequestInit,
+		{ seconds, late, stop }: { seconds: number; late: AbortSignal; stop: AbortSignal | undefined },
+	): Promise<T> {
+		try {
+			return await this.#send<T>(path, { ...init, signal: stop ? AbortSignal.any([stop, late]) : late });
+		} catch (cause) {
+			const { status, retryAfter } = cause as { status?: number; retryAfter?: string | null };
+			if (status !== undefined && mayPass(status))
+				throw new PassingFailure(`${COMPOSIO} ${refusedWith(status)}`, { retryAfter, cause });
+			if (late.aborted) throw new PassingFailure(`${COMPOSIO} did not answer within ${seconds} seconds`, { cause });
+			if (cause instanceof TypeError && /^(?:fetch failed|terminated)$/.test(cause.message))
+				throw new PassingFailure(`The connection to ${COMPOSIO} failed`, { cause });
+			throw cause;
 		}
-		if (!response.ok) await response.body?.cancel();
-		if (BUSY.has(response.status))
+	}
+
+	async #onceMore<T>(read: () => Promise<T>, stop: AbortSignal | undefined): Promise<T> {
+		stop?.throwIfAborted();
+		try {
+			return await read();
+		} catch (first) {
+			if (!(first instanceof PassingFailure) || stop?.aborted) throw first;
+			await this.#wait(busyWait(first.retryAfter), stop);
+			if (stop?.aborted) throw first;
+		}
+		return read().catch((second: unknown) => {
+			if (!(second instanceof PassingFailure)) throw second;
+			throw new Error(`${second.what}; this was tried twice. ${second.advice}`, { cause: second.cause });
+		});
+	}
+
+	#lookUp<T>(path: string, stop?: AbortSignal): Promise<T> {
+		const seconds = ANSWER_WAIT_S;
+		return this.#onceMore(
+			() => this.#sendRead<T>(path, {}, { seconds, late: AbortSignal.timeout(seconds * 1_000), stop }),
+			stop,
+		);
+	}
+
+	#read(tool: string, path: string, init: RequestInit, stop: AbortSignal | undefined): Promise<Executed> {
+		const late = AbortSignal.timeout(READ_WAIT_S * 1_000);
+		return this.#onceMore(
+			async () => {
+				const answer = await this.#sendRead<Executed>(path, init, { seconds: READ_WAIT_S, late, stop });
+				const trouble = appTrouble(answer);
+				if (trouble) throw new PassingFailure(`${tool}: the app ${trouble}`, { advice: composioFailure(tool, answer) });
+				return answer;
+			},
+			stop ? AbortSignal.any([stop, late]) : late,
+		);
+	}
+
+	async #sendOnce<T>(path: string, init: RequestInit): Promise<T> {
+		return this.#send<T>(path, init).catch((cause: unknown) => {
+			const { status } = cause as { status?: number };
+			if (status === undefined || !BUSY.has(status)) throw cause;
 			throw new Error(
-				again
-					? `Composio, the service that connects apps, is busy (it answered ${response.status}); this was tried twice. Try again in a minute.`
-					: `Composio, the service that connects apps, is busy (it answered ${response.status}), so this may not have gone through. Check before trying it again.`,
+				`${COMPOSIO} ${refusedWith(status)}, so this may not have gone through. Check before trying it again.`,
+				{ cause },
 			);
-		if (!response.ok) throw new Error(`Composio answered ${response.status}`);
-		return (await response.json()) as T;
+		});
 	}
 
 	#delete(path: string): Promise<Response> {
@@ -146,7 +239,7 @@ export class ComposioClient implements IntegrationProvider {
 		const entries: CatalogEntry[] = [];
 		let cursor: string | undefined;
 		for (let page = 0; page < 20; page++) {
-			const body = await this.#call<{ items: Toolkit[]; next_cursor?: string | null }>(
+			const body = await this.#lookUp<{ items: Toolkit[]; next_cursor?: string | null }>(
 				`/toolkits?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
 			);
 			for (const toolkit of body.items) {
@@ -178,28 +271,31 @@ export class ComposioClient implements IntegrationProvider {
 		userId: string,
 		callbackUrl: string,
 	): Promise<{ connectionId: string; redirectUrl: string }> {
-		const configs = await this.#call<{
+		const configs = await this.#lookUp<{
 			items: { id: string; status: string; is_composio_managed: boolean; toolkit?: { slug: string } }[];
 		}>(`/auth_configs?toolkit_slug=${encodeURIComponent(toolkit)}`);
 		let authConfigId = configs.items.find(
 			(config) => config.toolkit?.slug === toolkit && config.status === "ENABLED" && config.is_composio_managed,
 		)?.id;
 		if (!authConfigId) {
-			const created = await this.#call<{ auth_config: { id: string } }>("/auth_configs", {
+			const created = await this.#sendOnce<{ auth_config: { id: string } }>("/auth_configs", {
 				method: "POST",
 				body: JSON.stringify({ toolkit: { slug: toolkit }, auth_config: { type: "use_composio_managed_auth" } }),
 			});
 			authConfigId = created.auth_config.id;
 		}
-		const body = await this.#call<{ connected_account_id: string; redirect_url: string }>("/connected_accounts/link", {
-			method: "POST",
-			body: JSON.stringify({ auth_config_id: authConfigId, user_id: userId, callback_url: callbackUrl }),
-		});
+		const body = await this.#sendOnce<{ connected_account_id: string; redirect_url: string }>(
+			"/connected_accounts/link",
+			{
+				method: "POST",
+				body: JSON.stringify({ auth_config_id: authConfigId, user_id: userId, callback_url: callbackUrl }),
+			},
+		);
 		return { connectionId: body.connected_account_id, redirectUrl: body.redirect_url };
 	}
 
 	async #keyFields(toolkit: string): Promise<{ name: string; fields: IntegrationKeyField[] }> {
-		const detail = await this.#call<{
+		const detail = await this.#lookUp<{
 			name: string;
 			auth_config_details?: {
 				mode: string;
@@ -239,7 +335,7 @@ export class ComposioClient implements IntegrationProvider {
 		const missing = fields.filter((field) => !given[field.name]?.trim());
 		if (missing.length) throw new Error(`${name} needs ${missing.map((field) => field.label).join(", ")} to connect.`);
 		const val = Object.fromEntries(fields.map((field) => [field.name, given[field.name]!.trim()]));
-		const configs = await this.#call<{
+		const configs = await this.#lookUp<{
 			items: {
 				id: string;
 				status: string;
@@ -256,7 +352,7 @@ export class ComposioClient implements IntegrationProvider {
 				config.auth_scheme === "API_KEY",
 		)?.id;
 		if (!authConfigId) {
-			const created = await this.#call<{ auth_config: { id: string } }>("/auth_configs", {
+			const created = await this.#sendOnce<{ auth_config: { id: string } }>("/auth_configs", {
 				method: "POST",
 				body: JSON.stringify({
 					toolkit: { slug: toolkit },
@@ -265,7 +361,7 @@ export class ComposioClient implements IntegrationProvider {
 			});
 			authConfigId = created.auth_config.id;
 		}
-		const body = await this.#call<{ id: string }>("/connected_accounts", {
+		const body = await this.#sendOnce<{ id: string }>("/connected_accounts", {
 			method: "POST",
 			body: JSON.stringify({
 				auth_config: { id: authConfigId },
@@ -275,17 +371,18 @@ export class ComposioClient implements IntegrationProvider {
 		return { connectionId: body.id };
 	}
 
-	async connectionStatus(id: string): Promise<string> {
-		const body = await this.#call<{ status: string }>(`/connected_accounts/${encodeURIComponent(id)}`);
+	async connectionStatus(id: string, signal?: AbortSignal): Promise<string> {
+		const body = await this.#lookUp<{ status: string }>(`/connected_accounts/${encodeURIComponent(id)}`, signal);
 		return body.status;
 	}
 
-	async tools(toolkit: string): Promise<ComposioTool[]> {
+	async tools(toolkit: string, signal?: AbortSignal): Promise<ComposioTool[]> {
 		const tools: ComposioTool[] = [];
 		let cursor: string | undefined;
 		for (let page = 0; page < 20; page++) {
-			const body = await this.#call<{ items: ComposioTool[]; next_cursor?: string | null }>(
+			const body = await this.#lookUp<{ items: ComposioTool[]; next_cursor?: string | null }>(
 				`/tools?toolkit_slug=${encodeURIComponent(toolkit)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+				signal,
 			);
 			tools.push(...body.items);
 			cursor = body.next_cursor ?? undefined;
@@ -294,15 +391,11 @@ export class ComposioClient implements IntegrationProvider {
 		return tools;
 	}
 
-	async #all<T>(path: string, again = true, init: RequestInit = {}): Promise<T[]> {
+	async #all<T>(path: string, ask = (page: string) => this.#lookUp<Page<T>>(page)): Promise<T[]> {
 		const items: T[] = [];
 		let cursor: string | undefined;
 		for (let page = 0; page < 20; page++) {
-			const body = await this.#call<{ items: T[]; next_cursor?: string | null }>(
-				`${path}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-				init,
-				again,
-			);
+			const body = await ask(`${path}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
 			items.push(...body.items);
 			cursor = body.next_cursor ?? undefined;
 			if (!cursor) break;
@@ -339,7 +432,9 @@ export class ComposioClient implements IntegrationProvider {
 				connected_account_id: string;
 				user_id?: string;
 				disabled_at?: string | null;
-			}>(`/trigger_instances/active?user_ids=${encodeURIComponent(userId)}`, false, { signal }),
+			}>(`/trigger_instances/active?user_ids=${encodeURIComponent(userId)}`, (page) =>
+				this.#sendOnce(page, { signal }),
+			),
 		);
 		return items
 			.filter((item) => item.user_id === userId)
@@ -352,7 +447,7 @@ export class ComposioClient implements IntegrationProvider {
 	}
 
 	async upsertTrigger(slug: string, input: { connectedAccountId: string; userId: string }): Promise<string> {
-		const body = await this.#call<{ trigger_id: string }>(`/trigger_instances/${encodeURIComponent(slug)}/upsert`, {
+		const body = await this.#sendOnce<{ trigger_id: string }>(`/trigger_instances/${encodeURIComponent(slug)}/upsert`, {
 			method: "POST",
 			body: JSON.stringify({
 				connected_account_id: input.connectedAccountId,
@@ -368,38 +463,34 @@ export class ComposioClient implements IntegrationProvider {
 		return response.ok || response.status === 404 || response.status === 410;
 	}
 
-	async tool(slug: string): Promise<ComposioTool> {
-		return this.#call<ComposioTool>(`/tools/${encodeURIComponent(slug)}`);
+	async tool(slug: string, signal?: AbortSignal): Promise<ComposioTool> {
+		return this.#lookUp<ComposioTool>(`/tools/${encodeURIComponent(slug)}`, signal);
 	}
 
 	async execute(
 		tool: string,
-		input: { connectionId: string; userId: string; args: Record<string, unknown>; version?: string; read?: boolean },
+		input: {
+			connectionId: string;
+			userId: string;
+			args: Record<string, unknown>;
+			version?: string;
+			read?: boolean;
+			signal?: AbortSignal;
+		},
 	): Promise<unknown> {
-		const run = () =>
-			this.#call<Executed>(
-				`/tools/execute/${encodeURIComponent(tool)}`,
-				{
-					method: "POST",
-					body: JSON.stringify({
-						connected_account_id: input.connectionId,
-						user_id: input.userId,
-						arguments: input.args,
-						...(input.version ? { version: input.version } : {}),
-					}),
-				},
-				input.read === true,
-			);
-		let body = await run();
-		if (input.read && appBusy(body)) {
-			await this.#wait(busyWait());
-			body = await run();
-			const status = appBusy(body);
-			if (status)
-				throw new Error(
-					`${tool}: the app is busy (it answered ${status}); this was tried twice. ${composioFailure(tool, body)}`,
-				);
-		}
+		const path = `/tools/execute/${encodeURIComponent(tool)}`;
+		const init = {
+			method: "POST",
+			body: JSON.stringify({
+				connected_account_id: input.connectionId,
+				user_id: input.userId,
+				arguments: input.args,
+				...(input.version ? { version: input.version } : {}),
+			}),
+		};
+		const body = input.read
+			? await this.#read(tool, path, init, input.signal)
+			: await this.#sendOnce<Executed>(path, init);
 		if (!body.successful) throw new Error(composioFailure(tool, body));
 		return body.data;
 	}
