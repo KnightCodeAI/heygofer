@@ -936,7 +936,9 @@ export class McpServers {
 			},
 			{ ...this.policy(), sameOrigin: true },
 		);
-		const text = (await bodyOf(response)).text || "(no content)";
+		const body = await bodyOf(response);
+		const cut = body.tooLong ? "\n…(the answer was longer than 5 MB; only its first 5 MB were read.)" : "";
+		const text = `${body.text || "(no content)"}${cut}`;
 		return { text: response.ok ? text : `HTTP ${response.status}: ${text}`, isError: !response.ok };
 	}
 

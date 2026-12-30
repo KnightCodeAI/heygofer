@@ -1,10 +1,12 @@
-import { fenceSafe } from "../web/outside-fence.ts";
+import { fenceSafe, READ_ON } from "../web/outside-fence.ts";
 import { TOOL_SEARCH_TOOL_NAME } from "@knightcode/durable/tool-search";
 import type { ToolExecutionResult, ToolHookCall } from "@knightcode/durable";
 import { OWN_GATE_REPLIES } from "../actions/action-tools.ts";
 import { ASKED_OWNER } from "../threads/model-reply.ts";
+import { endOfHead, FENCED_ROOM, startOfTail } from "../web/output-size.ts";
 
 const FENCE = "~~~";
+const SHELL = "bash";
 
 export const TRUSTED_TOOLS: ReadonlySet<string> = new Set([
 	TOOL_SEARCH_TOOL_NAME,
@@ -68,11 +70,20 @@ export function outsideClose(source: string): string {
 function passesAsIs(call: ToolHookCall, result: ToolExecutionResult): boolean {
 	if (TRUSTED_TOOLS.has(call.name)) return true;
 	if (call.parent !== undefined) return true;
-	if (result.isError === true || result.control !== undefined) return true;
+	if ((result.isError === true && call.name !== SHELL) || result.control !== undefined) return true;
 	const output = result.output ?? [];
 	if (output.length === 0) return true;
 	const [only] = output;
 	return output.length === 1 && only?.type === "text" && OWN_REPLIES.has(only.text);
+}
+
+function shortened(text: string, bytes: number, keepEnd: boolean): string {
+	const room = { ...FENCED_ROOM, bytes };
+	const cut = keepEnd ? startOfTail(text, room) : endOfHead(text, room);
+	if (cut === (keepEnd ? 0 : text.length)) return text;
+	return keepEnd
+		? `…(the first ${cut} of ${text.length} characters are left out)\n${text.slice(cut)}`
+		: `${text.slice(0, cut)}\n…(cut at character ${cut} of ${text.length}; the rest is left out)`;
 }
 
 export function fenceOutsideResult(call: ToolHookCall, result: ToolExecutionResult): ToolExecutionResult {
@@ -85,7 +96,13 @@ export function fenceOutsideResult(call: ToolHookCall, result: ToolExecutionResu
 	);
 	if (content.every((part) => part.type === "text")) {
 		const body = content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-		return { ...result, output: [{ type: "text", text: `${open}\n${body}\n${close}` }] };
+		const readOn = READ_ON.exec(body)?.[0] ?? "";
+		const told = shortened(body.slice(0, body.length - readOn.length), FENCED_ROOM.bytes, call.name === SHELL);
+		return { ...result, output: [{ type: "text", text: `${open}\n${told}\n${close}${readOn}` }] };
 	}
-	return { ...result, output: [{ type: "text", text: open }, ...content, { type: "text", text: close }] };
+	const each = Math.floor(FENCED_ROOM.bytes / content.filter((part) => part.type === "text").length);
+	const parts = content.map((part) =>
+		part.type === "text" ? { ...part, text: shortened(part.text, each, false) } : part,
+	);
+	return { ...result, output: [{ type: "text", text: open }, ...parts, { type: "text", text: close }] };
 }

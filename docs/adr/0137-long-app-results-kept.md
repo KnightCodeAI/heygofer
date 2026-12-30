@@ -13,6 +13,11 @@ and the paging token or the rows it asked about could be past the cut.
 The bot sees the first 40,000 characters and a line saying where it was cut and how to read on. The whole result (up to
 2,000,000 characters) is kept for a day in `bot_meta`, five per bot, so `read_result` works from any process.
 
+The engine passes on at most 50 KB and 2,000 lines of a tool's result, in whole lines (`outputLimits`). 40,000 Chinese or
+Hindi letters are about 120 KB, and on one line the engine dropped all of them. So a part also ends at 46,000 bytes or
+1,900 lines (`packages/core/src/web/output-size.ts`), and the line that says how to read on names the place. That line
+is ours, so it stands after the fence of ADR 0101.
+
 ## Consequences
 
 Results stay within the context budget without losing data. Silent truncation brings back the misread JSON.

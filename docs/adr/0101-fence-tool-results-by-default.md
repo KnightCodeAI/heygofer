@@ -15,9 +15,11 @@ Deny by default: a result passes as-is only for the bot's own tools in `TRUSTED_
 state or the product's words; conversation history is included because it holds the owner's words and outside parts
 were fenced on arrival, and a piece cut from a longer fenced message gets a fence of its own; `start_coding_task`
 returns only the product's words, and the run's later summary is fenced where it arrives). Everything else is wrapped with an opening and closing notice. Text that spells the fence is
-broken up so a page cannot close the block. The notice stands at both ends because output limits run after this hook
-and keep either the head or the tail. Errors, control results, exact card replies other code matches on, and nested
-calls (whose caller's result is fenced) pass unchanged.
+broken up so a page cannot close the block. The engine's output limits (50 KB, 2,000 lines) run after this hook and would
+cut one of the two notices off, so the hook shortens the text itself first, and says so: the shell's from its start, all
+others from their end. Errors, control results, exact card replies other code matches on, and nested calls (whose
+caller's result is fenced) pass unchanged. A failed shell command is fenced all the same: its result is what the command
+printed, which can be a web page.
 
 Text goes through `fenceSafe` (`packages/core/src/web/outside-fence.ts`) before it is fenced, everywhere a fence is
 written. It breaks every run of three or more tildes, also lookalike ones (`～`, `〜`, `∼` and others) and ones with

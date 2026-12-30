@@ -1,4 +1,4 @@
-import { fenceSafe } from "../web/outside-fence.ts";
+import { fenceSafe, READ_ON } from "../web/outside-fence.ts";
 import type { Context } from "@knightcode/chord/context";
 import type { Op } from "@knightcode/chord/delta";
 import { diffRevisions } from "@knightcode/chord/delta";
@@ -139,7 +139,7 @@ const isHostNote = (text: string) =>
 	/^<coding-result>[\s\S]*<\/coding-result>$/.test(text) ||
 	/^<prepared-task>[\s\S]*<\/prepared-task>$/.test(text) ||
 	/^<finish-check>[\s\S]*<\/finish-check>$/.test(text) ||
-	/^The approved tool \S+ completed\. [\s\S]*~~~\s*$/.test(text);
+	/^The approved tool \S+ completed\. [\s\S]*~~~\s*$/.test(text.replace(READ_ON, ""));
 
 export const hostNote = (text: string) => (isHostNote(text) ? text : cardAnswerNote(text));
 

@@ -59,3 +59,22 @@ it("keeps only the newest five results of a bot", async () => {
 		await shownResult(sql, "a", "b", `act${index}`, "z".repeat(RESULT_SHOWN + 1), 1_000 + index);
 	expect([...rows.keys()].sort()).toEqual(["act2", "act3", "act4", "act5", "act6"].map((id) => `long_result:${id}`));
 });
+
+it("cuts text in any script and of any line length where the engine still passes it on, and reads on without a gap", async () => {
+	for (const full of ["\u0939\u093f\u0928 ".repeat(30_000), "\u{1f600}".repeat(30_000), "1\n".repeat(9_000)]) {
+		const { sql } = metaSql();
+		const shown = await shownResult(sql, "a", "b", "act1", full);
+		const parts = [shown.text];
+		while (parts.join("").length < full.length) {
+			const at = parts.join("").length;
+			const part = await readKeptResult(sql, "b", "act1", parts.length === 1 ? undefined : at);
+			parts.push(part.text.slice(0, part.text.lastIndexOf("\n\u2026(")));
+		}
+		expect(parts.join("")).toBe(full);
+		for (const part of parts) {
+			expect(Buffer.byteLength(part)).toBeLessThanOrEqual(46_000);
+			expect(part.split("\n").length).toBeLessThanOrEqual(1_901);
+			expect(part.isWellFormed()).toBe(true);
+		}
+	}
+});

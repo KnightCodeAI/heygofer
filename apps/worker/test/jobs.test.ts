@@ -276,10 +276,13 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			expect(await told()).toEqual([`action-failed:${actionId}`]);
 			await owner.query("UPDATE actions SET state = 'unknown', sending_until = $2 WHERE id = $1", [actionId, Date.now() + 60_000]);
 			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
-			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: null, minutes: 2 }]);
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 13, minutes: 2 }]);
+			const runNow = () => owner.query("SELECT graphile_worker.reschedule_jobs(array_agg(id), run_at := now()) FROM graphile_worker._private_jobs WHERE key = $1", [jobKey]);
+			await runNow();
+			await expect.poll(async () => (await jobs())[0]?.minutes, { timeout: 15_000 }).toBe(2);
 			expect(await told()).toHaveLength(1);
 			await owner.query("UPDATE actions SET sending_until = 0 WHERE id = $1", [actionId]);
-			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
+			await runNow();
 			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
 			expect(await told()).toContain(`action-unknown:${actionId}`);
 		} finally {
