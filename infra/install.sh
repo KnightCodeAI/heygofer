@@ -63,6 +63,7 @@ else
 		curl -fsSL --connect-timeout 20 --max-time 300 --retry 3 "$raw/$file" -o "$here/$file.tmp" || { echo "Could not download $raw/$file" >&2; exit 1; }
 		mv "$here/$file.tmp" "$here/$file"
 	done
+	chmod +x "$here/install.sh" "$here/computer-firewall.sh"
 	echo "Fetched the compose files of $ref into $here."
 fi
 compose_dir="$here/compose"
@@ -74,13 +75,14 @@ docker compose version >/dev/null 2>&1 || { echo "Docker Compose v2 is not insta
 hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 base64_bytes() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
 
-set_key() {
+set_key() (
+	umask 077
 	awk -v key="$1" -v value="$2" 'BEGIN { done = 0 }
 		index($0, key "=") == 1 { print key "=" value; done = 1; next }
 		{ print }
 		END { if (!done) print key "=" value }' "$env_file" >"$env_file.tmp"
 	mv "$env_file.tmp" "$env_file"
-}
+)
 
 if [ -f "$env_file" ]; then
 	echo "Keeping $env_file (delete it to start over; the database and files keep the old secrets)."
