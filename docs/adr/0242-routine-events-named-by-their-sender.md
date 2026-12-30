@@ -16,9 +16,8 @@ always posts `{}`, or the same words in Slack a day later.
 - A scheduled firing is named by its deadline (`at-…`), and a run after another routine by the run it follows. A run
   after another once took its own next deadline as its name, and every later alarm failed on it; the `at-` keeps a
   scheduled run clear of the rows that still hold such a name.
-- A retry adds how many failures came before it, and its own time: the count starts again whenever another run of the
-  routine ends well or is stopped, so the count alone can repeat. A retry runs once because the pass that starts it
-  takes the stored retry in the same transaction.
+- A retry has the name of the run that failed first, with how many failures came before it and its own time (0252). A
+  retry runs once because the pass that starts it takes the stored retry in the same transaction.
 - An event is named by the id its sender gives it: a Slack post's channel and time, a Slack reaction's `event_id`, an
   app event's `webhook-id`, an email's `Message-ID`, a webhook's delivery header. The same id again admits nothing.
   Slack sends a post that mentions the app as two events with two ids, so `event_id` would run a routine twice.
