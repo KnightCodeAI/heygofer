@@ -38,7 +38,11 @@ without its type, or not at all.
   twice. A mail a routine took counts as heard from that moment.
 - A sender who may not start a bot is never handed over this way, also when a routine took their mail (ADR 0113).
 - A kept mail that started nothing does not hide one that may. Example: Mallory's copy arrives before Alice's own mail
-  with that Message-ID. Alice's mail then takes its place in the inbox and is heard as a new one.
+  with that Message-ID. Alice's mail then takes its place in the inbox and is heard as a new one. At the account's own
+  address the bot is picked again for it, since Mallory's words picked the first one. This is for another sender only: a
+  mail from a stranger who has become a known sender meanwhile is not heard when that same mail comes again.
+- A copy that a routine took does hide the later one, also from a known sender. A routine runs once for a Message-ID,
+  whoever sent it. Counted per sender, a mail that comes both directly and through a mailing list would run it twice.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
   server that stops waits up to 20 seconds for such messages, and for Discord's.

@@ -402,6 +402,16 @@ export async function recordMailRoute(
 	);
 }
 
+export async function moveMailRoute(
+	sql: Sql,
+	input: { messageId: string; accountId: string; botId: string; correspondent: string },
+): Promise<void> {
+	await sql.query(
+		"UPDATE mail_routes SET bot_id = $3, correspondent = $4 WHERE message_id = $1 AND account_id = $2 AND NOT sent",
+		[input.messageId, input.accountId, input.botId, input.correspondent.toLowerCase()],
+	);
+}
+
 export const MAIL_CONVERSATION_MS = 30 * 24 * 60 * 60_000;
 
 export async function mailConversationBot(

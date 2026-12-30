@@ -14,6 +14,7 @@ import {
 	mailHeaders,
 	mailConversationBot,
 	mailText,
+	moveMailRoute,
 	recordCorrespondent,
 	recordMailRoute,
 	recordReturnedMail,
@@ -187,9 +188,9 @@ export async function receiveMail(
 							.rows[0]?.bot_id,
 				)
 			: undefined;
-	const earlier = owner.botId ?? routedBefore;
+	const reached = owner.botId ?? routedBefore;
 	const kept =
-		messageId && earlier ? await database.account(accountId, (sql) => mailKept(sql, earlier, messageId)) : undefined;
+		messageId && reached ? await database.account(accountId, (sql) => mailKept(sql, reached, messageId)) : undefined;
 	const routed = !owner.botId;
 	const heardBy = (
 		botId: string,
@@ -207,11 +208,12 @@ export async function receiveMail(
 		},
 	];
 	const known = await database.account(accountId, (sql) => mayStartBot(sql, accountId, from));
-	if (kept && earlier && (kept.started || !known)) {
-		if (known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
-			await routing.toBot(...heardBy(earlier, kept), { outside: true });
+	if (kept && reached && (kept.started || !known || kept.from === from)) {
+		if (kept.started && known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
+			await routing.toBot(...heardBy(reached, kept), { outside: true });
 		return true;
 	}
+	const earlier = kept ? owner.botId : reached;
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
@@ -239,7 +241,7 @@ export async function receiveMail(
 	const bot = { accountId, botId };
 	if (routed && messageId)
 		await database.account(accountId, (sql) =>
-			recordMailRoute(sql, { messageId, accountId, botId, correspondent: from }),
+			(kept ? moveMailRoute : recordMailRoute)(sql, { messageId, accountId, botId, correspondent: from }),
 		);
 	const byRoutine = routing.mailRoutines ? (await routing.mailRoutines(bot.botId, mail)) > 0 : false;
 	if (byRoutine)

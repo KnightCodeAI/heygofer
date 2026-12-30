@@ -14,6 +14,7 @@ import {
 	type ChannelOutbound,
 	type ChannelSenders,
 } from "@heygofer/core/channels";
+import { SettingsStore } from "@heygofer/core/bots";
 import { type Fanout, openFanout, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import type { Database } from "@heygofer/ports";
@@ -205,6 +206,53 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 				sql.query("SELECT sender, text, started FROM bot_mail WHERE message_id = $1", [id]),
 			);
 			expect(rows).toEqual([{ sender: OWNER, text: "the budget", started: true }]);
+		}
+	});
+
+	it("takes a known sender's mail to the bot it would reach by itself, not to the one a stranger's copy named", async () => {
+		woken.length = 0;
+		const keptBy = async (id: string) => {
+			const { rows } = await db.account(ACCOUNT, (sql) =>
+				sql.query<{ bot_id: string; sender: string; route: string; correspondent: string }>(
+					"SELECT mail.bot_id, mail.sender, route.bot_id AS route, route.correspondent FROM bot_mail mail JOIN mail_routes route USING (message_id) WHERE message_id = $1 ORDER BY mail.received_at",
+					[id],
+				),
+			);
+			return rows;
+		};
+		const send = (from: string, body: string, id: string) =>
+			receiveMail(routing(), { from, to: "box@bots.example", raw: raw(from, "Trip", body, id) });
+		await db.account(ACCOUNT, async (sql) => {
+			const settings = new SettingsStore(sql, ACCOUNT, "other");
+			await settings.write({ ...(await settings.read()), name: "Scout" });
+		});
+		const [plain, copied] = [`<${crypto.randomUUID()}@example.com>`, `<${crypto.randomUUID()}@example.com>`];
+		await send(OWNER, "a mail of its own", plain);
+		const [own] = await keptBy(plain);
+		expect(own).toMatchObject({ sender: OWNER });
+		expect(own!.bot_id).not.toBe("other");
+		await send("mallory@else.com", "@Scout look at this", copied);
+		expect(await keptBy(copied)).toMatchObject([{ bot_id: "other", sender: "mallory@else.com", route: "other" }]);
+		for (const from of [OWNER, OWNER, "mallory@else.com"]) await send(from, "the trip", copied);
+		expect(woken).toEqual(["a mail of its own", "the trip"]);
+		expect(await keptBy(copied)).toEqual([
+			{ bot_id: "other", sender: "mallory@else.com", route: own!.bot_id, correspondent: OWNER },
+			{ bot_id: own!.bot_id, sender: OWNER, route: own!.bot_id, correspondent: OWNER },
+		]);
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [copied]));
+	});
+
+	it("does not hear a stranger's kept mail when it comes again after the owner has written to them", async () => {
+		woken.length = 0;
+		for (const to of ["box+mb@bots.example", "box@bots.example"]) {
+			const from = `new-${crypto.randomUUID()}@else.com`;
+			const mail = { from, to, raw: raw(from, "Hello", "may I ask something") };
+			await receiveMail(routing(), mail);
+			await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, from));
+			await receiveMail(routing(), mail);
+			expect(woken).toEqual([]);
+			await receiveMail(routing(), { from, to, raw: raw(from, "Hello", "another mail") });
+			expect(woken.splice(0)).toEqual(["another mail"]);
 		}
 	});
 
