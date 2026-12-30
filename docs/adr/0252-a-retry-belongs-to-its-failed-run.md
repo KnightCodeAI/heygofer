@@ -1,10 +1,10 @@
 # 0252. A retry belongs to the run that failed, not to its routine
 
 - Status: accepted
-- Code: `packages/adapters/src/bots/routines.ts` (`fireDue`, `routineOutcome`, `giveUpFailing`, `routineCalledOff`),
-  `packages/adapters/src/bots/alongside.ts` (`settle`), `packages/core/src/routines/store.ts` (`endRetry`,
-  `lastRunsFailed`), `packages/core/src/routines/fire.ts` (`mayRetry`, `routineInput`),
-  `packages/db/prisma/migrations/0074_retry_per_failed_run`
+- Code: `packages/adapters/src/bots/routines.ts` (`fireDue`, `routineOutcome`, `giveUpFailing`, `withdrawIfOff`),
+  `packages/adapters/src/bots/lane.ts` (`withdrawRun`), `packages/adapters/src/bots/alongside.ts` (`settle`),
+  `packages/core/src/routines/store.ts` (`endRetry`, `lastRunsFailed`), `packages/core/src/routines/fire.ts`
+  (`mayRetry`, `routineInput`), `packages/db/prisma/migrations/0074_retry_per_failed_run`
 
 ## Context
 

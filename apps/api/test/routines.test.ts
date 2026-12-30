@@ -1958,6 +1958,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		for (const order of orders) await post(order);
 		await ended(5);
 		expect((await runsOf(client, routine.id)).map((run) => run.status).sort()).toEqual(["failed", "failed", "failed", "stopped", "stopped"]);
+		expect((await runsOf(client, routine.id)).flatMap((run) => (run.status === "stopped" ? [run.summary] : []))).toEqual(Array(2).fill("Stopped because its routine was turned off."));
 		expect((await Promise.all(orders.map(asked))).reduce((sum, count) => sum + count, 0)).toBe(3);
 		expect([(await readRoutine(client, routine.id)).active, await retries()]).toEqual([false, []]);
 		expect((await chatNotes(accountId, bot.id)).filter((text) => text.startsWith('Routine "Orders" failed'))).toHaveLength(3);

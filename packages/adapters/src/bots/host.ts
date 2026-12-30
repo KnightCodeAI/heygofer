@@ -22,12 +22,11 @@ import {
 	rearmBot,
 	routineInputAdmitted,
 	routinesCalledOff,
-	routineCalledOff,
 	routineOutcome,
-	routinesChanged,
 	routineStarting,
 	routineWaits,
 	storeWake,
+	withdrawIfOff,
 } from "./routines.ts";
 import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
@@ -130,11 +129,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			return (choices.get(botId) ?? []).map((tool) => ({ ...tool, enabled: !off.has(tool.name) }));
 		},
 		inputHooks: {
-			calledOff: async (bot, input) => {
-				const off = await routineCalledOff(database, bot, input);
-				if (off) await routinesChanged(pool, bot.accountId, bot.botId);
-				return off;
-			},
+			withdrawIfOff: (bot, input) => withdrawIfOff(routines, bot, input),
 			waits: (bot, input) => routineWaits(database, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);

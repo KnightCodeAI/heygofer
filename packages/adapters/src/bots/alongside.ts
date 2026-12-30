@@ -11,14 +11,14 @@ import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
 import {
 	answerText,
+	endBeside,
 	keepBeside,
 	laneOf,
 	lockSettling,
-	pendingRoutine,
 	type RunningBeside,
 	runningBeside,
-	submissionsOf,
 	tellUnread,
+	withdrawRun,
 } from "./lane.ts";
 import { type GaveUp, giveUpFailing, routinesChanged } from "./routines.ts";
 
@@ -207,48 +207,29 @@ const runRowId = (requestId: string) => `alongside-${requestId}`;
 
 export async function stopAlongside(database: Database, bot: RunningBot): Promise<void> {
 	const running = await database.account(bot.accountId, (sql) => runningBeside(sql, bot.botId));
-	if (running?.conversationId === undefined) return;
-	const conversation = await bot.harness.conversation(Number(running.conversationId) as never, context);
-	await conversation?.abort(context);
+	await endBeside(bot.harness, running?.conversationId);
 }
 
 export async function stopOneRun(
 	config: Pick<AlongsideConfig, "pool" | "database">,
-	{ accountId, botId, harness }: RunningBot,
+	bot: RunningBot,
 	requestId: string,
 	why?: string,
 ): Promise<boolean> {
-	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
-	const found = await config.database.account(accountId, async (sql) => {
-		if ((await pendingRoutine(sql, botId))?.requestId === requestId) return { inChat: true };
-		const store = new RoutineStore(sql, accountId, botId);
+	const { accountId, botId, harness } = bot;
+	const running = await config.database.account(accountId, async (sql) => {
 		const beside = await runningBeside(sql, botId);
-		const conversation = beside?.requestId === requestId ? beside.conversationId : undefined;
-		if (conversation !== undefined && beside?.submissionId !== undefined) {
-			await store.noteStop(requestId, why);
-			return { conversation };
-		}
-		const { rows } = await sql.query<{ input: string }>(
-			"SELECT input FROM bot_inputs WHERE id = $1 AND bot_id = $2 FOR UPDATE",
-			[requestId, botId],
-		);
-		if (!rows[0]) return {};
-		if (placed) return { inChat: true };
-		const input = JSON.parse(rows[0].input) as BotInput;
-		const routineId =
-			input.kind === "alongside" ? input.routineId : "routine" in input ? input.routine?.routineId : undefined;
-		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
-		await store.noteStop(requestId, why);
-		await store.markEnded(requestId, true);
-		if (routineId) await store.endRetry(routineId, requestId);
-		if (beside?.requestId === requestId) await keepBeside(sql, accountId, botId, beside, "");
-		return { conversation, withdrawn: true };
+		if (beside?.requestId !== requestId || beside.submissionId === undefined) return undefined;
+		await new RoutineStore(sql, accountId, botId).noteStop(requestId, why);
+		return beside.conversationId;
 	});
-	if (found.inChat) return false;
-	if (found.conversation !== undefined)
-		await (await harness.conversation(Number(found.conversation) as never, context))?.abort(context);
-	if (found.withdrawn) await routinesChanged(config.pool, accountId, botId);
-	return true;
+	if (running !== undefined) {
+		await endBeside(harness, running);
+		return true;
+	}
+	const found = await withdrawRun(config.database, bot, requestId, why);
+	if (found === "withdrawn") await routinesChanged(config.pool, accountId, botId);
+	return found !== "started";
 }
 
 export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot, tries = 0): Promise<void> {

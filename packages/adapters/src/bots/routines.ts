@@ -59,7 +59,6 @@ import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts"
 import {
 	answerText,
 	claimBeside,
-	keepBeside,
 	laneBusy,
 	limitsAdmitted,
 	lockLane,
@@ -69,8 +68,8 @@ import {
 	ROUTINE_INPUT,
 	routineRecord,
 	runningBeside,
-	submissionsOf,
 	tellUnread,
+	withdrawRun,
 } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -691,29 +690,22 @@ export async function routineWaits(
 	return Boolean(await database.account(bot.accountId, (sql) => meta(sql, bot.botId, ROUTINE_INPUT)));
 }
 
-export async function routineCalledOff(
-	database: Database,
-	{ accountId, botId, harness }: RunningBot,
+export async function withdrawIfOff(
+	config: Pick<BotRoutinesConfig, "pool" | "database">,
+	bot: RunningBot,
 	input: Extract<BotInput, { content: unknown } | { kind: "alongside" }>,
 ): Promise<boolean> {
 	const beside = input.kind === "alongside";
 	const routineId = beside ? input.routineId : input.routine?.routineId;
 	const test = beside ? input.shown.source === "test" : input.routine?.run.test;
 	if (!routineId || test) return false;
-	if (!beside && (await submissionsOf(harness, [input.requestId])).size > 0) return false;
-	return database.account(accountId, async (sql) => {
-		const store = new RoutineStore(sql, accountId, botId);
+	const why = "Stopped because its routine was turned off.";
+	const found = await withdrawRun(config.database, bot, input.requestId, why, async (store) => {
 		const routine = await store.get(routineId);
-		if (routine && mayRetry(routine, routineNow())) return false;
-		const running = beside ? await runningBeside(sql, botId) : undefined;
-		if (running?.requestId === input.requestId) {
-			if (running.conversationId !== undefined) return false;
-			await keepBeside(sql, accountId, botId, running, "");
-		}
-		await store.markEnded(input.requestId, true);
-		await store.endRetry(routineId, input.requestId);
-		return true;
+		return !routine || !mayRetry(routine, routineNow());
 	});
+	if (found === "withdrawn") await routinesChanged(config.pool, bot.accountId, bot.botId);
+	return found === "withdrawn" || found === "over";
 }
 
 export async function routineStarting(

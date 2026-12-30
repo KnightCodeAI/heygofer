@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { meta, setMeta } from "@heygofer/core/bots";
-import type { RoutineRunHere, RoutineRunSpec } from "@heygofer/core/routines";
+import { type RoutineRunHere, type RoutineRunSpec, RoutineStore } from "@heygofer/core/routines";
 import { addHostEntry, isQuiet, UNREAD_EVENT } from "@heygofer/core/threads";
 import { publish, topics } from "@heygofer/db";
 import { type Grant, storedText } from "@heygofer/protocol";
@@ -8,6 +8,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { ConversationId, Harness, SubmissionRecord, ToolRegistration } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
+import type { BotInput } from "../runs/wake.ts";
 
 export const ALONGSIDE = "alongside_routine";
 
@@ -276,6 +277,47 @@ export type PendingRoutine = {
 
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
 	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
+
+export async function withdrawRun(
+	database: Database,
+	{ accountId, botId, harness }: RunningBot,
+	requestId: string,
+	why: string | undefined,
+	wanted: (store: RoutineStore) => Promise<boolean> = async () => true,
+): Promise<"over" | "started" | "withdrawn" | "left"> {
+	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
+	const found = await database.account(accountId, async (sql) => {
+		const store = new RoutineStore(sql, accountId, botId);
+		if (!(await wanted(store))) return "left";
+		if ((await pendingRoutine(sql, botId))?.requestId === requestId) return "started";
+		const beside = await runningBeside(sql, botId);
+		const here = beside?.requestId === requestId ? beside : undefined;
+		if (here?.submissionId !== undefined) return "started";
+		const { rows } = await sql.query<{ input: string }>(
+			"SELECT input FROM bot_inputs WHERE id = $1 AND bot_id = $2 FOR UPDATE",
+			[requestId, botId],
+		);
+		if (!rows[0]) return "over";
+		if (placed) return "started";
+		const input = JSON.parse(rows[0].input) as BotInput;
+		const routineId =
+			input.kind === "alongside" ? input.routineId : "routine" in input ? input.routine?.routineId : undefined;
+		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
+		await store.noteStop(requestId, why);
+		await store.markEnded(requestId, true);
+		if (routineId) await store.endRetry(routineId, requestId);
+		if (here) await keepBeside(sql, accountId, botId, here, "");
+		return { conversation: here?.conversationId };
+	});
+	if (typeof found === "string") return found;
+	await endBeside(harness, found.conversation);
+	return "withdrawn";
+}
+
+export async function endBeside(harness: Harness, conversation: string | undefined): Promise<void> {
+	if (conversation !== undefined)
+		await (await harness.conversation(Number(conversation) as never, BACKGROUND_CONTEXT))?.abort(BACKGROUND_CONTEXT);
+}
 
 export async function openRuns(sql: Sql, botId: string): Promise<ReadonlyMap<string, "queued" | "running">> {
 	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE bot_id = $1", [botId]);
