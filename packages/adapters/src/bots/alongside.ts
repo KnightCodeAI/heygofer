@@ -1,15 +1,15 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/routines";
-import { addHostEntry, hostEntry, isQuiet, statusOf, viewOfFrames } from "@heygofer/core/threads";
+import { addHostEntry, hostEntry, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
-import { type RoutineRunEntry, storedText } from "@heygofer/protocol";
+import type { RoutineRunEntry } from "@heygofer/protocol";
 import type { Extension, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
-import { keepBeside, lockSettling, type RunningBeside, runningBeside, tellUnread } from "./lane.ts";
+import { answerText, keepBeside, lockSettling, type RunningBeside, runningBeside, tellUnread } from "./lane.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -26,6 +26,7 @@ export interface AlongsideConfig {
 	pool: pg.Pool;
 	database: Database;
 	runner(): BotRunner;
+	told?(botId: string, text: string): Promise<void>;
 	reported?(
 		sql: Sql,
 		store: RoutineStore,
@@ -208,24 +209,11 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	clearInterval(watch);
 	let text = "";
 	if (settled?.type === "input") label ??= await firstStatus(harness, settled.conversationId);
-	if (settled?.status === "done" && settled.type === "input") {
-		const conversation = await harness.conversation(settled.conversationId as never, context).catch(() => undefined);
-		const answer = conversation
-			? (await conversation.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context))
-					.items[0]
-			: undefined;
-		const message = answer?.model?.[0] as { content?: { type: string; text?: string }[] } | undefined;
-		text = storedText(
-			(message?.content ?? [])
-				.filter((block) => block.type === "text")
-				.map((block) => block.text)
-				.join(""),
-		).trim();
-	}
+	if (settled) text = await answerText(harness, settled);
 	const ok = settled?.status === "done";
 	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
-	if (isQuiet(text)) text = "";
 	let followUp: (() => Promise<void>) | undefined;
+	let unread: string | undefined;
 	const settledHere = await config.database.account(accountId, async (sql) => {
 		await lockSettling(sql, running.requestId);
 		if ((await runningBeside(sql, botId))?.requestId !== running.requestId) return false;
@@ -239,9 +227,9 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			running.requestId,
 			ok && !(verdict && "failed" in verdict),
 		);
-		if (verdict && ("quiet" in verdict || verdict.unsaid)) text = "";
-		if (verdict && "failed" in verdict && verdict.unsaid)
-			await tellUnread(sql, accountId, botId, running, verdict.failed);
+		if (verdict && ("quiet" in verdict || verdict.unread)) text = "";
+		if (verdict && "failed" in verdict && verdict.unread)
+			unread = await tellUnread(sql, accountId, botId, running, verdict.unread);
 		if (ok) {
 			await store.markEnded(running.requestId, false, Date.now(), !text);
 			await sql.query("DELETE FROM routine_retries WHERE routine_id = $1", [running.routineId]);
@@ -276,6 +264,10 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+	if (unread)
+		await config
+			.told?.(botId, unread)
+			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, notification`, error));
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	await followUp?.().catch((error: unknown) => console.error(`bot ${botId}: routine chain`, error));
 }

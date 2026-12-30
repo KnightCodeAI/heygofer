@@ -6,7 +6,7 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { callingLane, inItsConversation, routineRunIn } from "./lane.ts";
+import { callingLane, inItsConversation, lockSettling, routineRunIn } from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -87,9 +87,14 @@ export function hostExtensions(ctx: HostContext) {
 			const harness = config.runner().held(botId)?.harness;
 			const lane = harness && (await callingLane(harness));
 			if (!harness || lane === undefined) return;
-			const run = await routineRunIn(database, accountId, botId, lane, String((await harness.root(context)).id));
-			if (run)
-				await database.account(accountId, (sql) => noteAppRead(sql, accountId, botId, run.requestId, app, failure));
+			const chat = String((await harness.root(context)).id);
+			await database.account(accountId, async (sql) => {
+				const run = await routineRunIn(sql, botId, lane, chat);
+				if (!run) return;
+				await lockSettling(sql, run.requestId);
+				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId)
+					await noteAppRead(sql, accountId, botId, run.requestId, app, failure);
+			});
 		};
 		const apps = connectors
 			? await botApps(connectors, actions, accountId, botId, (app, failure) =>
@@ -329,7 +334,7 @@ export function hostExtensions(ctx: HostContext) {
 					routineRun: async (conversationId) => {
 						const held = config.runner().held(botId);
 						const chat = held ? String((await held.harness.root(context)).id) : undefined;
-						return routineRunIn(database, accountId, botId, conversationId, chat);
+						return database.account(accountId, (sql) => routineRunIn(sql, botId, conversationId, chat));
 					},
 					...(connectors
 						? {

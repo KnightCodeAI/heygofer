@@ -128,7 +128,10 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		const take = (silent: boolean) => database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-9", silent));
 
 		await reads(["Gmail", "the sign-in\n ended"], ["Calendar"], ["Gmail", "a later reason"]);
-		expect(await take(true)).toEqual({ failed: "Gmail: the sign-in ended", unsaid: true });
+		expect(await take(true)).toEqual({
+			failed: "Could not check everything. Gmail: the sign-in ended",
+			unread: "Gmail: the sign-in ended",
+		});
 		expect(await take(true)).toBeUndefined();
 
 		await reads(
@@ -138,9 +141,12 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			["Gmail", "too late"],
 			["Drive", "\u0000"],
 		);
-		const { failed } = (await take(true)) as { failed: string };
-		expect(failed).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
-		expect(failed.length).toBeLessThanOrEqual(300);
+		const { unread } = (await take(true)) as { unread: string };
+		expect(unread).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
+		expect(unread.length).toBeLessThanOrEqual(300);
+
+		await reads(...Array.from({ length: 160 }, (_, n): [string, string] => [`App ${n}`, "y".repeat(280)]));
+		expect(((await take(true)) as { unread: string }).unread.length).toBeLessThanOrEqual(300);
 
 		await reads(["Gmail", "not found"]);
 		expect(await take(false)).toBeUndefined();

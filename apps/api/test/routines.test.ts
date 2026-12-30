@@ -1,5 +1,5 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, resumeAlongside, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
@@ -292,7 +292,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(waiting, { timeout: 20_000 }).toBe(1);
 			const held = routines.runner().held(bot.id)!;
 			const harnessCopy = new Proxy(held.harness, { get: (target, key) => { const value = Reflect.get(target, key, target) as unknown; return typeof value === "function" ? value.bind(target) : value; } });
-			await resumeAlongside({ ...routines }, { ...held, harness: harnessCopy } as never);
+			await resumeAlongside({ ...routines, told: (botId, text) => notifyOwner(routines, accountId, botId, "input", text, "routines") }, { ...held, harness: harnessCopy } as never);
 			await expect.poll(waiting, { timeout: 10_000 }).toBe(2);
 			await holder.query("SELECT pg_advisory_unlock_all()");
 			await expect.poll(waiting, { timeout: 10_000 }).toBe(0);
@@ -301,7 +301,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
 			expect(row()).toMatchObject({ status: "failed", messages: [] });
 			expect((socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []))).toEqual(['Routine "Mail check" could not check everything. Gmail: the sign-in ended.']);
-			expect((await runsOf(client, routine.id))[0]).toMatchObject({ status: "failed", summary: "Gmail: the sign-in ended." });
+			expect((await runsOf(client, routine.id))[0]).toMatchObject({ status: "failed", summary: "Could not check everything. Gmail: the sign-in ended." });
+			expect((await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows).toEqual([{ kind: "input", topic: "routines" }]);
 			socket.ws.close();
 		} finally {
 			holder.release(true);

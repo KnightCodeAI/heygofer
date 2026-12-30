@@ -6,16 +6,18 @@
 
 ## Context
 
-A routine that finds nothing answers `PASS`, and nothing is shown. The model also answers `PASS` when it could not look:
-the sign-in to Gmail has ended, the read fails, and the owner of "tell me about urgent mail" sees a quiet run every
-morning and believes there was no mail.
+A routine that finds nothing answers `PASS`, and nothing is shown. The model also answers `PASS` when it could not
+look: the sign-in to Gmail has ended, the read fails, and the owner of "tell me about urgent mail" sees a quiet run
+every morning and believes there was no mail.
 
 ## Decision
 
-Each read of an app during a run is noted per app: that one worked, or the first reason one did not. A read that worked
-outweighs those of the same app that did not, so a second try or a corrected question clears the first. When the run ends
-without words and an app has only failed reads, it is a failed run with those reasons, and the chat and a notification
-say so. `my_routines` refuses `nothing_new` in the same case, so the model reports instead.
+Each read of an app during a run is noted per app: that one worked, or the first reason one did not. A read that
+worked outweighs those of the same app that did not, so a second try or a corrected question clears the first. When
+the run's own answer is empty or `PASS` and an app has only failed reads, it is a failed run with those reasons, and
+the chat and a notification say so. The notification is one that asks for the owner, since only they can sign in
+again. A sentence written before a tool call is not an answer. `my_routines` refuses `nothing_new` in the same case,
+so the model reports instead.
 
 The notes are per app and not per run. "Look at my mail and my calendar" with a calendar that answers and a mailbox that
 does not has not been done, and one note for the run would hide that.
@@ -32,6 +34,10 @@ finds it settled.
 
 ## Consequences
 
-A read that waits for the owner's approval counts as neither. A read of a page or a file counts as neither too. Two
-connections of one app count as one: a mailbox that answers clears the other. A run whose only read of an app was a wrong
-question, such as an id that does not exist, shows as failed when it says nothing.
+The reasons are an app's own words, so they go to the owner and not to the model: the refusal names only the apps, and
+the list of past runs says only that the run could not check everything.
+
+A read that waits for the owner's approval counts as neither, and so does one the owner has blocked. A read of a page
+or a file counts as neither too. Two connections of one app count as one: a mailbox that answers clears the other. A
+run whose only read of an app was a wrong question, such as an id that does not exist, shows as failed when it says
+nothing.

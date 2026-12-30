@@ -2,7 +2,9 @@ import type { Sql } from "@heygofer/ports";
 import { storedText } from "@heygofer/protocol";
 import { meta, setMeta } from "../bots/bots.ts";
 
-export type RunVerdict = { quiet: true } | { failed: string; unsaid?: true };
+export type RunVerdict = { quiet: true } | { failed: string; unread?: string };
+
+const UNREAD_REASON = "Could not check everything.";
 
 export const FAIL_REASON_MAX = 300;
 
@@ -30,12 +32,18 @@ export async function noteAppRead(
 	);
 }
 
-export async function failedReads(sql: Sql, botId: string, requestId: string): Promise<string | undefined> {
+async function failedReads(sql: Sql, botId: string, requestId: string): Promise<[app: string, reason: string][]> {
 	const reads = JSON.parse((await meta(sql, botId, readsOf(requestId))) || "{}") as Record<string, string>;
-	const failed = Object.entries(reads).filter(([, reason]) => reason);
-	const each = Math.floor(FAIL_REASON_MAX / failed.length) - 2;
-	return failed.map(([app, reason]) => storedText(`${app}: ${reason}`.slice(0, each))).join("; ") || undefined;
+	return Object.entries(reads).filter(([, reason]) => reason);
 }
+
+export async function unreadApps(sql: Sql, botId: string, requestId: string): Promise<string | undefined> {
+	const apps = (await failedReads(sql, botId, requestId)).map(([app]) => app).join(", ");
+	return storedText(apps.slice(0, FAIL_REASON_MAX)) || undefined;
+}
+
+export const reasonForBot = (reason: string) =>
+	reason.startsWith(UNREAD_REASON) ? UNREAD_REASON : reason.slice(0, 80);
 
 export async function runVerdict(sql: Sql, botId: string, requestId: string): Promise<RunVerdict | undefined> {
 	const saved = await meta(sql, botId, keyOf(requestId));
@@ -67,12 +75,20 @@ export async function takeRunVerdict(
 	silent: boolean,
 ): Promise<RunVerdict | undefined> {
 	const verdict = await runVerdict(sql, botId, requestId);
-	const unread = await failedReads(sql, botId, requestId);
+	const failed = await failedReads(sql, botId, requestId);
 	await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key IN ($2, $3)", [
 		botId,
 		keyOf(requestId),
 		readsOf(requestId),
 	]);
 	const said = verdict ? "failed" in verdict : !silent;
-	return unread && !said ? { failed: unread, unsaid: true } : verdict;
+	if (said || failed.length === 0) return verdict;
+	const each = Math.max(20, Math.floor(FAIL_REASON_MAX / failed.length) - 2);
+	const unread = storedText(
+		failed
+			.map(([app, reason]) => storedText(`${app}: ${reason}`.slice(0, each)))
+			.join("; ")
+			.slice(0, FAIL_REASON_MAX),
+	);
+	return { failed: `${UNREAD_REASON} ${unread}`, unread };
 }

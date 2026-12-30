@@ -4,6 +4,7 @@ import type { AlongsideConfig } from "./alongside.ts";
 import { type BotComputer, botComputer } from "./bot-computer.ts";
 import { accountConnectors } from "./connectors.ts";
 import type { BotHostConfig } from "./host.ts";
+import { notifyOwner } from "./inbox.ts";
 import type { BotMemoryConfig } from "./memory.ts";
 import { type BotMessagesConfig, chainHop } from "./messages.ts";
 import type { BotNudgesConfig } from "./nudges.ts";
@@ -66,6 +67,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		pool,
 		database,
 		runner: config.runner,
+		told: (botId, text) => notifyOwner(routines, accountId, botId, "input", text, "routines"),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
 	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek };
