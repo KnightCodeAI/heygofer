@@ -1906,13 +1906,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await harness.models.script({ forBot: { Twofold: Array.from({ length: 6 }, () => refusedKey) } });
 		const failed = (count: number) => expect.poll(async () => (await runsOf(client, routine.id)).filter((run) => run.status === "failed").length, { timeout: 30_000 }).toBe(count);
 		const failures = async () => (await harness.database.query<{ failures: number }>("SELECT failures FROM routine_retries WHERE routine_id = $1 AND due_at IS NOT NULL", [routine.id])).rows.map((row) => row.failures);
-		for (const [at, count] of [[Date.UTC(2026, 0, 5, 9, 1, 30), 1], [Date.UTC(2026, 0, 5, 9, 2, 10), 2], [Date.UTC(2026, 0, 5, 9, 4), 4]] as const) {
+		for (const [at, count] of [[Date.UTC(2026, 0, 5, 9, 1, 30), 1], [Date.UTC(2026, 0, 5, 9, 2, 10), 2], [Date.UTC(2026, 0, 5, 9, 4), 3]] as const) {
 			now = at;
 			await fireDue(routines, accountId, bot.id);
 			await failed(count);
 		}
 		await expect.poll(async () => ((await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine).active, { timeout: 30_000 }).toBe(false);
 		await expect.poll(failures, { timeout: 10_000 }).toEqual([]);
+		await expect.poll(async () => (await runsOf(client, routine.id)).map((run) => run.status).sort(), { timeout: 10_000 }).toEqual(["failed", "failed", "failed", "stopped"]);
 	}, 120_000);
 
 	const chatNotes = async (accountId: string, botId: string) => (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
