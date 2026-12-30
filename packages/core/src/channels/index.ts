@@ -8,6 +8,7 @@ export {
 	type MeasureText,
 } from "./chart-svg.ts";
 export { BOT_TURNS_MAX, botTurn } from "./bot-turns.ts";
+export { contactText, placeText, pollText, type SharedPlace, stickerText } from "./described.ts";
 export {
 	approvalReply,
 	type ChannelCommand,
@@ -83,6 +84,7 @@ export {
 	routerPrompt,
 	ROUTER_MIN_CONFIDENCE,
 } from "./router.ts";
+export { hearOnce, StillHearing } from "./heard.ts";
 export {
 	channelInputText,
 	channelRequestId,

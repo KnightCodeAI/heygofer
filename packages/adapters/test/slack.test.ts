@@ -63,12 +63,14 @@ describe("Slack channel and user names", () => {
 		const now = Date.now();
 		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
 		const events = await Promise.all(
-			["acct-a", "acct-a", "acct-b"].map(async (account) => ({
+			["acct-a", "acct-a"].map(async (account) => ({
 				channel: await app.channelName(account, "T1:C7"),
 				user: await app.userName(account, "T1", "U7"),
 			})),
 		);
-		expect(events).toEqual(Array(3).fill({ channel: "deploys", user: "asha" }));
+		expect(events).toEqual(Array(2).fill({ channel: "deploys", user: "asha" }));
+		expect(await app.channelName("acct-b", "T1:C7")).toBe("deploys");
+		expect(await app.userName("acct-b", "T1", "U7")).toBe("asha");
 		expect(asked).toEqual(["/conversations.info?channel=C7", "/users.info?user=U7"]);
 		expect(await app.channelName("acct-a", "T2:C7")).toBe("deploys");
 		expect(asked).toHaveLength(3);
@@ -115,6 +117,60 @@ describe("a Slack lookup that fails", () => {
 		expect(await app.isPublic("a", "T1:C1")).toBe(false);
 		expect(limit).toHaveBeenCalledWith(5_000);
 	}, 5_000);
+
+	const answering = (answer: (path: string, token: string, signal: AbortSignal) => Promise<Response>) => {
+		vi.stubGlobal("fetch", (input: string, init: { headers: { authorization: string }; signal: AbortSignal }) =>
+			answer(new URL(input).pathname.split("/").at(-1)!, init.headers.authorization.slice(7), init.signal),
+		);
+		onTestFinished(() => void vi.unstubAllGlobals());
+		return slack({
+			sessionSecret: "s",
+			appOrigin: "https://bots.example",
+			token: async (account) => `xoxb-${account}`,
+		});
+	};
+
+	it("is asked once more when the connection drops or the answer is no answer, not when Slack says no", async () => {
+		const replies = [
+			() => Promise.reject(new TypeError("fetch failed")),
+			async () => Response.json({ ok: true, channel: { is_private: false } }),
+			async () => new Response("<h1>Bad gateway</h1>", { status: 502 }),
+			async () => Response.json({ ok: true, members: ["U1"] }),
+			async () => Response.json({ ok: false, error: "ratelimited" }, { status: 429 }),
+			async () => Response.json({ ok: true, channel: { name: "deploys" } }),
+		];
+		const app = answering(() => replies.shift()!());
+		expect(await app.isPublic("a", "T1:C1")).toBe(true);
+		expect(await app.isMember("a", "T1:C1", "U1")).toBe(true);
+		expect(await app.channelName("a", "T1:C1")).toBeUndefined();
+		expect(replies).toHaveLength(1);
+	});
+
+	it("keeps no other account waiting on it, whose own token may work", async () => {
+		const dead = Promise.withResolvers<Response>();
+		const asked: string[] = [];
+		const app = answering(async (_path, token) => {
+			asked.push(token);
+			return token === "xoxb-gone" ? dead.promise : Response.json({ ok: true, channel: { is_private: false } });
+		});
+		const gone = [app.isPublic("gone", "T1:C1"), app.isPublic("gone", "T1:C1")];
+		expect(await app.isPublic("live", "T1:C1")).toBe(true);
+		dead.resolve(Response.json({ ok: false, error: "account_inactive" }));
+		expect(await Promise.all(gone)).toEqual([false, false]);
+		expect(await app.isPublic("live", "T1:C1")).toBe(true);
+		expect(asked).toEqual(["xoxb-gone", "xoxb-live"]);
+	});
+
+	it("has one time limit for all pages of a channel's members", async () => {
+		const signals = new Set<AbortSignal>();
+		let pages = 0;
+		const app = answering(async (_path, _token, signal) => {
+			signals.add(signal);
+			return Response.json({ ok: true, members: [], response_metadata: { next_cursor: ++pages < 3 ? "more" : "" } });
+		});
+		expect(await app.isMember("a", "T1:C1", "U1")).toBe(false);
+		expect([pages, signals.size]).toEqual([3, 1]);
+	});
 
 	it("tells its caller, is not kept, and leaves no unhandled rejection", async () => {
 		const unhandled = vi.fn();

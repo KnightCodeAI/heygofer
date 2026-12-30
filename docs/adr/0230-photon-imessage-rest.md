@@ -21,6 +21,7 @@ the Stable SDK, which adds a dependency for a transport no other chat app uses.
 
 ## Consequences
 
-A shared Photon line cannot text first and has no groups. HeyGofer learns the line's sender id from the first inbound
-message, so the owner texts once before the bot can answer. If Photon changes the 2.0 API, only `photon.ts` moves. A
-reaction Photon does not deliver as a tapback turns into a few words of reply, as with other chat apps.
+A shared Photon line cannot text first. In a group everyone's words are outside text, the owner's too, because Photon
+does not say which member is the owner in a way HeyGofer can link. HeyGofer learns the line's sender id from the first
+inbound message, so the owner texts once before the bot can answer. If Photon changes the 2.0 API, only `photon.ts`
+moves. A reaction Photon does not deliver as a tapback turns into a few words of reply, as with other chat apps.

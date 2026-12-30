@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Code: `packages/adapters/src/channels/slack-fields.ts` (`slackFields`),
+  `packages/adapters/src/providers/messaging/slack/index.ts` (`kept`, `isPublic`, `isMember`),
   `packages/core/src/routines/slack-trigger.ts` (`slackMatches`)
 
 ## Context
@@ -21,7 +22,8 @@ these holds:
 - That user is in the channel (`conversations.members`).
 
 Slack names the channel's kind with a post, and that decides. With a mention or a reaction it does not, so the kind is
-looked up with the account's own token. What cannot be looked up counts as private.
+looked up: with the account's own token, unless an answer from another account of the workspace is still kept. What
+cannot be looked up counts as private.
 
 ## Consequences
 
@@ -29,14 +31,20 @@ An install without `groups:read` cannot look a private channel up, so what someo
 until the app is installed again or the channel is linked. Without `channels:read` the same goes for someone else's
 mentions and reactions in public channels. On any install it goes for someone else's mention or reaction in a group
 message, someone else's reaction on a file, and everything someone else does in a private channel with more than 20,000
-members. When Slack does not answer a lookup within five seconds, that event is missed too: every event in a private
-channel, and mentions and reactions in a public one.
+members.
+
+A lookup whose connection drops, or that gets no answer Slack would give (an error page), is asked once more at once.
+All of a lookup, each page of a channel's members included, has five seconds. After that, or when Slack refuses, for
+example because the limit is passed, all the account's routines miss that event: any event in a private channel, and
+mentions and reactions in a public one. It is not asked again for each routine, so a Slack that is down does not cost
+five seconds for each of them.
 
 Slack limits these lookups for the whole workspace, at about 50 a minute for a channel's kind. So an answer is kept and
 serves every account: it is a fact about the workspace, and every account's token is the same app's. Example: six
 accounts, and ten channels with a reaction every minute. Kept for each account that was 60 lookups a minute, and past
-the limit every account missed events; kept once it is 10. That a person is in a channel is kept for ten minutes, that
-they are not, and the channel's kind, for one. So an account whose person left a channel still hears what is written
-there for up to ten minutes. For a minute after a channel is made private, a mention or reaction there can reach other
-accounts' routines, a post that mentions the app included. For a minute after it is made public, or after the person
-joined, what others do there can be missed.
+the limit every account missed events; kept once it is 10. Only a finished answer is shared: while a lookup runs,
+another account asks for itself, because the first one's token may no longer work. That a person is in a channel is kept
+for ten minutes, that they are not, and the channel's kind, for one. So an account whose person left a channel still
+hears what is written there for up to ten minutes. For a minute after a channel is made private, a mention or reaction
+there can reach other accounts' routines, a post that mentions the app included. For a minute after it is made public,
+or after the person joined, what others do there can be missed.
