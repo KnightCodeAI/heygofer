@@ -1,6 +1,6 @@
 import type { Account, ModelOption, ModelRef } from "@heygofer/protocol";
 import { ChevronDown, Monitor, Plus, Star, UserRound } from "../../primitives/icons/index.ts";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { cx } from "../../primitives/cx.ts";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
@@ -351,7 +351,7 @@ function ModelList({
 							label={none}
 							selected={!value}
 							highlighted={highlight === 0}
-							onHover={(event) => pointerMoved(event) && setHighlight(0)}
+							onHover={() => pointerMoved() && setHighlight(0)}
 							onPick={() => pick(0)}
 						/>
 					)}
@@ -372,7 +372,7 @@ function ModelList({
 								}
 								selected={value !== null && modelKey(value) === modelKey(model)}
 								highlighted={highlight === index}
-								onHover={(event) => pointerMoved(event) && setHighlight(index)}
+								onHover={() => pointerMoved() && setHighlight(index)}
 								onPick={() => pick(index)}
 								star={
 									toggle && {
@@ -488,7 +488,7 @@ function Row({
 	provider?: { id: string; name: string; signIn: boolean };
 	selected: boolean;
 	highlighted: boolean;
-	onHover: (event: MouseEvent) => void;
+	onHover: () => void;
 	onPick: () => void;
 	star?: { on: boolean; name: string; shortcut: string; toggle: () => void };
 }) {

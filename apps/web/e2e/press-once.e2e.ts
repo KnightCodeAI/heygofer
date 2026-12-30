@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import { defaultSeed } from "@heygofer/protocol";
+import type { Locator, Page } from "@playwright/test";
 import { expect, REAL, test } from "./fixtures.ts";
 
 const sidebar = (page: Page, name: string) => page.locator(".kb-sidebar").getByRole("button", { name, exact: true });
@@ -6,6 +7,29 @@ const sidebar = (page: Page, name: string) => page.locator(".kb-sidebar").getByR
 async function choose(page: Page, name: string) {
 	await expect(page.getByRole("menuitem").first()).toBeFocused();
 	await page.getByRole("menuitem", { name }).press("Enter");
+}
+
+async function scrollsUnder(page: Page, list: Locator, chosen: Locator, rest: "row" | "gap" | "edge") {
+	await expect(list).toBeVisible();
+	const row = (await list.getByRole("option").nth(rest === "edge" ? 0 : 3).boundingBox())!;
+	const x = Math.floor(row.x + 80);
+	const y = Math.floor({ row: row.y + row.height - 8, gap: row.y + row.height + 1, edge: row.y - 3 }[rest]);
+	await page.mouse.move(x, row.y + row.height / 2);
+	await page.mouse.move(x, y);
+	const onRow = await page.evaluate(([left, top]) => document.elementFromPoint(left!, top!)!.closest("[role=option]") !== null, [x, y]);
+	expect(onRow).toBe(rest === "row");
+	const before = await list.evaluate((el) => el.scrollTop);
+	for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
+	expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(before);
+	const id = (await chosen.getAttribute("id"))!;
+	const option = list.getByRole("option").nth(3);
+	await option.evaluate((el, [clientX, clientY]) => void el.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, bubbles: true })), [x, y]);
+	await page.waitForTimeout(100);
+	await expect(chosen).toHaveAttribute("id", id);
+	const other = (await list.boundingBox())!;
+	await page.mouse.move(x, other.y + other.height / 2 + 6);
+	await page.mouse.move(x, other.y + other.height / 2);
+	await expect(chosen).not.toHaveAttribute("id", id);
 }
 
 test.describe("closing a dialog", () => {
@@ -164,26 +188,24 @@ test.describe("search", () => {
 		await expect(box).toBeFocused();
 	});
 
-	test("keeps the highlight when the list scrolls under a pointer that rests", async ({ page }) => {
-		await page.goto("/bots/reviewer");
-		await page.keyboard.press("Control+k");
-		const list = page.getByRole("listbox", { name: "Results" });
-		const at = (await list.boundingBox())!;
-		const [x, y] = [at.x + 80, at.y + at.height / 2];
-		await page.mouse.move(x, y);
-		await page.mouse.move(x + 1, y);
-		for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
-		const chosen = page.getByRole("option", { selected: true });
-		await expect(chosen).toBeInViewport({ ratio: 1 });
-		const id = (await chosen.getAttribute("id"))!;
-		await page.waitForTimeout(300);
-		await page.evaluate(
-			([clientX, clientY]) => document.elementFromPoint(clientX!, clientY!)!.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, bubbles: true })),
-			[x + 1, y],
-		);
-		await expect(chosen).toHaveAttribute("id", id);
-		await page.mouse.move(x + 1, y + 6);
-		await expect(chosen).not.toHaveAttribute("id", id);
+	for (const { place, rest } of [
+		{ place: "on a row", rest: "row" },
+		{ place: "between two rows", rest: "gap" },
+		{ place: "at the edge of the list", rest: "edge" },
+	] as const)
+		test(`keeps the highlight when the results scroll under a pointer that rests ${place}`, async ({ page }) => {
+			await page.goto("/bots/reviewer");
+			await page.keyboard.press("Control+k");
+			await scrollsUnder(page, page.getByRole("listbox", { name: "Results" }), page.getByRole("option", { selected: true }), rest);
+		});
+
+	test("keeps the highlighted model when the models scroll under a pointer that rests at the edge of the list", async ({ page }) => {
+		const seed = defaultSeed();
+		seed.models = Array.from({ length: 30 }, (_, i) => ({ provider: "fake", modelId: `m${i}`, name: `Model ${i}`, thinking: [], images: true }));
+		await page.route("**/__seed/many-models.json", (route) => route.fulfill({ json: seed }));
+		await page.goto("/bots/reviewer?pane=details&seed=many-models");
+		await page.getByRole("combobox", { name: "Model", exact: true }).click();
+		await scrollsUnder(page, page.getByRole("listbox", { name: "Models" }), page.locator(".kb-model-picker [data-highlighted]"), "edge");
 	});
 
 	test("gives the keyboard back to the message box, also after what it opened", async ({ page }) => {

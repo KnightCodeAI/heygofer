@@ -183,7 +183,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 										role="option"
 										aria-selected={i === selected}
 										tabIndex={-1}
-										onMouseMove={(event) => pointerMoved(event) && setSelected(i)}
+										onMouseMove={() => pointerMoved() && setSelected(i)}
 										onClick={() => run(row)}
 									>
 										<span className="kb-palette__lead">{row.lead}</span>

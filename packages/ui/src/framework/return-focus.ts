@@ -3,7 +3,11 @@ import { useLayoutEffect, useRef } from "react";
 const openersIn = new WeakMap<Element, HTMLElement[]>();
 let left: HTMLElement[] = [];
 
-export function useReturnFocus(open: boolean, layer: HTMLElement | undefined): (event: Event) => void {
+export function useReturnFocus(
+	open: boolean,
+	layer: HTMLElement | undefined,
+	next?: () => HTMLElement | null | undefined,
+): (event: Event) => void {
 	const openers = useRef<HTMLElement[]>([]);
 	useLayoutEffect(() => {
 		if (!open) return;
@@ -22,8 +26,8 @@ export function useReturnFocus(open: boolean, layer: HTMLElement | undefined): (
 		if ((event.currentTarget as HTMLElement | null)?.isConnected) return;
 		left = [];
 		if (document.activeElement && document.activeElement !== document.body) return;
-		for (const element of openers.current) {
-			if (!element.isConnected) continue;
+		for (const element of [next?.(), ...openers.current]) {
+			if (!element?.isConnected) continue;
 			element.focus({ preventScroll: true });
 			if (document.activeElement !== document.body) return;
 		}
