@@ -21,6 +21,7 @@ import {
 	stopFeed,
 	webhookEventOf,
 	webhookSkip,
+	STOPPED_BY_HAND,
 } from "@heygofer/core/routines";
 import { IDLE_MS } from "@heygofer/core/computers";
 import type { Sql } from "@heygofer/ports";
@@ -214,8 +215,8 @@ export const ROUTINE_HANDLERS: Handlers = {
 		});
 		if (!run) throw notFound(`run ${id}`);
 		if (run.status !== "running") return run;
-		await wakeRun(deps.pool, deps.routineRoutes.config.runner(), principal.accountId, run.botId, { kind: "stop", requestId: crypto.randomUUID() });
-		return { ...run, status: "stopped" as const, endedAt: Date.now() };
+		await wakeRun(deps.pool, deps.routineRoutes.config.runner(), principal.accountId, run.botId, { kind: "stop", requestId: crypto.randomUUID(), why: STOPPED_BY_HAND });
+		return { ...run, status: "stopped" as const, summary: STOPPED_BY_HAND, endedAt: Date.now() };
 	},
 };
 

@@ -21,6 +21,7 @@ import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObse
 import {
 	rearmBot,
 	routineInputAdmitted,
+	routinesCalledOff,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
@@ -158,6 +159,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				const extensions = opening.get(bot.botId)?.extensions ?? (await extensionsOf(bot.botId, bot.accountId));
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
+			callingOff: routinesCalledOff,
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);

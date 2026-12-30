@@ -68,6 +68,7 @@ import {
 	pendingRoutine,
 	ROUTINE_INPUT,
 	routineRecord,
+	runningBeside,
 	tellUnread,
 } from "./lane.ts";
 import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
@@ -703,6 +704,18 @@ export async function routineStarting(
 		for (const source of start.outside) await markFromOthers(sql, accountId, botId, source);
 		await noteRoutineRequest(sql, accountId, botId, start.ownerRequest);
 	});
+}
+
+export async function routinesCalledOff(
+	sql: Sql,
+	{ accountId, botId }: RunningBot,
+	input: Extract<BotInput, { kind: "stop" | "clear" }>,
+): Promise<void> {
+	const inChat = await pendingRoutine(sql, botId);
+	const beside = input.kind === "stop" ? await runningBeside(sql, botId) : undefined;
+	const why = input.kind === "stop" ? input.why : "Stopped because the chat was cleared.";
+	const store = new RoutineStore(sql, accountId, botId);
+	for (const run of [inChat, beside]) if (run) await store.noteStop(run.requestId, why);
 }
 
 const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
