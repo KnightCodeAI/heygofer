@@ -1,5 +1,5 @@
 import type { Database, IntegrationProvider, IntegrationTriggerInstance, Sql } from "@heygofer/ports";
-import { closedAt } from "../auth/accounts.ts";
+import { closedAt, isDeleted } from "../auth/accounts.ts";
 
 export interface DeletionReport {
 	bots: number;
@@ -156,11 +156,21 @@ export async function revokeIntegrations(
 			kept = error;
 		});
 	await eachOf([removeOrKeepEvents, revokeConnections], (work) => work());
-	if (kept) console.error(`account ${accountId}: its app connections are gone, but Composio keeps an event`, kept);
+	if (kept)
+		console.error(
+			`account ${accountId}: its app connections are gone, but ${events ? `Composio did not remove ${events.size} of its events` : "Composio did not list its events, so any it has are left there"}`,
+			kept,
+		);
 	return rows.length;
 }
 
+export async function staysOpen(sql: Sql, accountId: string): Promise<boolean> {
+	await sql.query("SELECT 1 FROM accounts WHERE id = $1 FOR SHARE", [accountId]);
+	return !(await isDeleted(sql, accountId));
+}
+
 export async function closeAccount(sql: Sql, accountId: string): Promise<void> {
+	await sql.query("SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE", [accountId]);
 	await sql.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, $2) ON CONFLICT DO NOTHING", [
 		accountId,
 		Date.now(),
@@ -184,6 +194,7 @@ export async function unfinishedDeletions(sql: Sql, before: number): Promise<str
 }
 
 export async function deleteAccountRows(sql: Sql, accountId: string): Promise<DeletionReport> {
+	await sql.query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
 	const { rows: bots } = await sql.query<{ id: string }>("SELECT id FROM bots WHERE account_id = $1", [accountId]);
 	const { rows: storages } = await sql.query<{ storage_key: string }>(
 		"SELECT storage_key FROM durable_storages WHERE account_id = $1",
@@ -191,6 +202,11 @@ export async function deleteAccountRows(sql: Sql, accountId: string): Promise<De
 	);
 	const { rows: emails } = await sql.query<{ email: string }>(
 		"SELECT email FROM identities WHERE account_id = $1 AND email IS NOT NULL",
+		[accountId],
+	);
+	await sql.query(
+		`UPDATE deleted_accounts SET credited_top_ups = ARRAY(SELECT key FROM credit_grants WHERE account_id = $1 AND key LIKE 'topup:%')
+		 WHERE account_id = $1 AND credited_top_ups IS NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = $1)`,
 		[accountId],
 	);
 	for (const { storage_key } of storages)
