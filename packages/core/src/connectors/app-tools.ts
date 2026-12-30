@@ -135,6 +135,12 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 	return tools;
 }
 
+export const STOPPED_UNSENT = "The run was stopped or interrupted, so this was not sent to the app.";
+
+function refuseAfterStop(signal: AbortSignal | undefined): void {
+	if (signal?.aborted) throw new Error(STOPPED_UNSENT);
+}
+
 export async function executeAppTool(
 	appId: string,
 	tool: string,
@@ -142,7 +148,10 @@ export async function executeAppTool(
 	approval: "approved" | "automatic",
 	context: AppToolContext,
 ): Promise<unknown> {
-	const resolved = await resolveTool(appId, tool, context, accountOf(args));
+	const resolved = await resolveTool(appId, tool, context, accountOf(args)).catch((error: unknown) => {
+		refuseAfterStop(context.signal);
+		throw error;
+	});
 	if (resolved.permission === "approval" && approval !== "approved")
 		throw new Error("This app tool needs the owner's approval.");
 	const schema = resolved.tool.input_parameters;
@@ -152,11 +161,12 @@ export async function executeAppTool(
 		if (!context.readFile || !provider.upload) {
 			if (await givesFiles(schema, args)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
 		} else
-			input = await uploadFiles(schema, args, context.readFile, (file) =>
-				provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes }),
-			);
+			input = await uploadFiles(schema, args, context.readFile, async (file) => {
+				refuseAfterStop(context.signal);
+				return provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes });
+			});
 	}
-	if (context.signal?.aborted) throw new Error("The run was stopped, so this was not sent to the app.");
+	refuseAfterStop(context.signal);
 	return resolved.provider
 		.execute(tool, {
 			connectionId: resolved.connectionId,
