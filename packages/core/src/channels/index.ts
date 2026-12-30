@@ -88,7 +88,7 @@ export {
 	withoutName,
 } from "./router.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
-export { noteHeard, noteSpokeInChat, ownersChat } from "./owners-chat.ts";
+export { noteAnswered, noteHeard, noteSpokeUp, ownersChat } from "./owners-chat.ts";
 export {
 	channelInputText,
 	channelRequestId,

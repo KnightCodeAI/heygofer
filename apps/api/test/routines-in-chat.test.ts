@@ -1,6 +1,6 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
 import { type BotRoutinesConfig, fireRoutine } from "@heygofer/adapters";
-import { ownersChat } from "@heygofer/core/channels";
+import { noteAnswered, noteSpokeUp, ownersChat } from "@heygofer/core/channels";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -208,5 +208,25 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await add("whatsapp", bot.id, now - day + 60_000);
 		await add("slack", other.id, now);
 		expect([await picked(), await picked(now + 60_000)]).toEqual(["whatsapp", "telegram"]);
+	}, 60_000);
+
+	it("gives a routine's bot the chat only when nobody else is talking there or owes an answer", async () => {
+		const { client, bot, accountId } = await owner("Speaker");
+		const other = (await (await client.post("/api/bots", { name: "Talker" })).json()) as { id: string };
+		const chat = `speaker:${bot.id}`;
+		const now = Date.now();
+		const link = (botId: string) => ({ channel: "telegram" as const, externalChat: chat, accountId, botId, mode: "direct" as const });
+		await harness.database.query("INSERT INTO channel_links (channel, external_chat, account_id, mode, created_at, last_bot_id, last_routed_at) VALUES ('telegram', $1, $2, 'direct', 1, $3, $4)", [chat, accountId, other.id, now - 10 * 60_000]);
+		const holder = async (note: typeof noteSpokeUp, botId: string, at = now) => {
+			await scopedDatabase(pool).account(accountId, (sql) => note(sql, link(botId), at));
+			return (await harness.database.query<{ last_bot_id: string }>("SELECT last_bot_id FROM channel_links WHERE external_chat = $1", [chat])).rows[0]!.last_bot_id;
+		};
+		await harness.database.query("INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at) VALUES ('owed', $1, $2, $3, 1)", [accountId, other.id, JSON.stringify(link(other.id))]);
+		expect(await holder(noteSpokeUp, bot.id)).toBe(other.id);
+		await harness.database.query("DELETE FROM channel_replies WHERE request_id = 'owed'");
+		expect(await holder(noteAnswered, other.id)).toBe(other.id);
+		expect(await holder(noteSpokeUp, bot.id, now + 60_000)).toBe(other.id);
+		expect(await holder(noteSpokeUp, bot.id, now + 3 * 60_000)).toBe(bot.id);
+		expect(await holder(noteAnswered, other.id, now + 4 * 60_000)).toBe(bot.id);
 	}, 60_000);
 });

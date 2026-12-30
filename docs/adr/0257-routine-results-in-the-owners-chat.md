@@ -17,8 +17,9 @@ that it waited for a yes, or that it was paused.
    it: an old link may be a chat they left.
 2. WhatsApp takes free text only within 24 hours of the person's last message. After that the next chat is used.
 3. In a chat shared by several bots, the message starts with the bot's name, and the owner's next words go to that
-   bot, unless another bot talked there in the last minutes. Otherwise a routine that ends while the owner talks to Ada
-   would get the answer meant for Ada. Ordinary answers take the chat back for their bot for the same reason.
+   bot, unless another bot talked there in the last two minutes or still owes an answer there. Otherwise a routine that
+   ends while the owner talks to Ada would get the words meant for Ada. For the same reason an ordinary answer counts as
+   talking there, but only for the bot the owner wrote to last.
 4. A routine's card in such a chat asks for "Cleo, yes", in the text and on the buttons. A plain "yes" goes to whoever
    talked last, so it could approve a card the owner was not looking at.
 5. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. A card or a notice that something

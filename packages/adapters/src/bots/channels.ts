@@ -27,8 +27,9 @@ import {
 	channelTitle,
 	failedReplyText,
 	hearOnce,
+	noteAnswered,
 	noteHeard,
-	noteSpokeInChat,
+	noteSpokeUp,
 	type InboundMessage,
 	type OutboundAudio,
 	pendingReplies,
@@ -527,7 +528,7 @@ export async function sendReply(
 				});
 	if (link.routed && link.mode === "direct" && (sent.ok || sent.posted))
 		await database
-			.account(accountId, (sql) => noteSpokeInChat(sql, link, reply.byItself === true))
+			.account(accountId, (sql) => (reply.byItself ? noteSpokeUp(sql, link) : noteAnswered(sql, link)))
 			.catch((error: unknown) => console.error(`bot ${botId}: noting who wrote in ${link.channel}`, error));
 	if (sent.ok) return false;
 	if (sent.waitMs !== undefined && sent.waitMs <= REPLY_WAIT_MAX_MS && attempt < REPLY_SENDS_MAX) {

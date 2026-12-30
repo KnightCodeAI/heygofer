@@ -19,7 +19,7 @@ import type { PostFiles } from "@heygofer/core/files";
 import {
 	type AskedChat,
 	cardAsked,
-	noteSpokeInChat,
+	noteSpokeUp,
 	ownersChat,
 	routineAsked,
 	waitingChats,
@@ -275,7 +275,7 @@ export async function noteCard(
 			return chats;
 		if (!(await routineAsked(sql, link, cards))) return chats;
 		if (!link.routed) return [...chats, link];
-		await noteSpokeInChat(sql, link, true);
+		await noteSpokeUp(sql, link);
 		return [...chats, { ...link, called: (await new SettingsStore(sql, accountId, botId).read()).name }];
 	});
 }

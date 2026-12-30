@@ -39,11 +39,20 @@ export async function ownersChat(
 	};
 }
 
-export async function noteSpokeInChat(sql: Sql, link: ChannelLink, byItself: boolean, now = Date.now()): Promise<void> {
+export async function noteAnswered(sql: Sql, link: ChannelLink, now = Date.now()): Promise<void> {
+	await sql.query(
+		"UPDATE channel_links SET last_routed_at = $1 WHERE channel = $2 AND external_chat = $3 AND account_id = $4 AND bot_id IS NULL AND last_bot_id = $5",
+		[now, link.channel, link.externalChat, link.accountId, link.botId],
+	);
+}
+
+export async function noteSpokeUp(sql: Sql, link: ChannelLink, now = Date.now()): Promise<void> {
 	await sql.query(
 		`UPDATE channel_links SET last_bot_id = $1, last_routed_at = $2
 			WHERE channel = $3 AND external_chat = $4 AND account_id = $5 AND bot_id IS NULL
-			AND (last_bot_id = $1 OR last_routed_at IS NULL OR last_routed_at < $6)`,
-		[link.botId, now, link.channel, link.externalChat, link.accountId, byItself ? now - FOLLOW_UP_MS : now + 1],
+			AND (last_bot_id = $1 OR last_routed_at IS NULL OR last_routed_at < $6)
+			AND NOT EXISTS (SELECT 1 FROM channel_replies WHERE account_id = $5 AND bot_id <> $1 AND NOT parked
+				AND link->>'channel' = $3 AND link->>'externalChat' = $4)`,
+		[link.botId, now, link.channel, link.externalChat, link.accountId, now - FOLLOW_UP_MS],
 	);
 }
