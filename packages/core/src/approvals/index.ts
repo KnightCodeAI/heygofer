@@ -7,6 +7,7 @@ export {
 	consumeApproval,
 	createApproval,
 	denyApproval,
+	expireApprovals,
 	digestOf,
 	getApproval,
 	pendingApprovalFor,
