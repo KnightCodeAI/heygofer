@@ -5,7 +5,7 @@ import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts
 import type { InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, viewExtras } from "./actions.ts";
-import { resumeAlongside, startAlongside, stopAlongside } from "./alongside.ts";
+import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
 import { returnFromComputer } from "./computer-model.ts";
@@ -26,7 +26,7 @@ import {
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
+import { placedRunInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -127,6 +127,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		},
 		inputHooks: {
 			waits: (bot, input) => routineWaits(database, bot, input),
+			refused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
@@ -147,9 +148,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				}
 				await offerFleet(actions, bot, input);
 				await recallBeforeInput(memoryConfig, bot, input);
-				await inputLimits(database, bot, input);
 			},
-			beforeRetry: (bot, input) => retryLimits(database, bot, input),
 			observe: async (bot, input) => {
 				if (!observers.has(bot.botId)) await extensionsOf(bot.botId, bot.accountId);
 				await startObserverCheck(nudges, bot, input, observers.get(bot.botId)!);
