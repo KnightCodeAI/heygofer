@@ -49,6 +49,7 @@ import { AppTile } from "../primitives/browser.tsx";
 import { greetingLine } from "../features/chat/BotIntro.tsx";
 import { IconButton } from "../primitives/IconButton.tsx";
 import { openOnlyByKeyboard } from "../framework/document.ts";
+import { NotLoaded } from "../primitives/settings-parts.tsx";
 import { useLayer } from "../framework/layer.tsx";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../primitives/Menu.tsx";
 import { usePlatform } from "../framework/platform.ts";
@@ -99,9 +100,11 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 	const store = useStore();
 	const toast = useToast();
 	const [showArchived, setShowArchived] = useState(false);
-	const { data: archived } = useResource(showArchived ? ARCHIVED_BOTS : null, (api) =>
-		api.listBots({ archived: true }),
-	);
+	const {
+		data: archived,
+		error: archivedError,
+		reload: reloadArchived,
+	} = useResource(showArchived ? ARCHIVED_BOTS : null, (api) => api.listBots({ archived: true }));
 	const layout = useSidebarLayout();
 	const phone = useIsPhone();
 	const collapsed = layout.collapsed && !phone;
@@ -286,6 +289,14 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 							),
 						)}
 						{loose.map(row)}
+						{showArchived && !collapsed && !archived && (
+							<div className="kb-sidebar__note">
+								<NotLoaded error={archivedError} onRetry={reloadArchived} what="your archived bots" />
+							</div>
+						)}
+						{showArchived && !collapsed && archived?.bots.length === 0 && (
+							<p className="kb-settings__hint kb-sidebar__note">Bots you archive show up here.</p>
+						)}
 					</div>
 				</ScrollList>
 			</RailTips>

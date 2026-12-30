@@ -3,10 +3,12 @@ import {
 	botApprovals,
 	computerChecker,
 	gate,
+	getApproval,
 	isOutside,
 	markOutside,
 	siteChecker,
 } from "@heygofer/core/approvals";
+import { cardsEnded } from "@heygofer/core/channels";
 import { END_TURN, type WriteAdapter } from "@heygofer/core/actions";
 import { botEntity, meta, SettingsStore, setMeta, TAB_RECORDING_KEY } from "@heygofer/core/bots";
 
@@ -44,7 +46,16 @@ import type { ToolRegistration } from "@knightcode/durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@knightcode/durable/tools";
 import { Connection, RemoteExecutionEnv } from "@knightcode/env";
 import type { Database, ObjectStorage } from "@heygofer/ports";
-import { type BotActionsConfig, cardsChanged, gateContext, OTHERS_KEY, postFiles, RUN_KEY } from "./actions.ts";
+import {
+	type BotActionsConfig,
+	cardsChanged,
+	gateContext,
+	noteCard,
+	OTHERS_KEY,
+	postFiles,
+	RUN_KEY,
+} from "./actions.ts";
+import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
 	type BotComputersConfig,
@@ -385,14 +396,23 @@ async function askForComputer(
 		(approval) => approval.action.tool === "computer.use",
 	);
 	const askedAt = (approval: { expiresAt: number }) => approval.expiresAt - APPROVAL_TTL_MS;
-	if (pending.some((approval) => Date.now() - askedAt(approval) < COMPUTER_REASK_MS)) return waiting;
+	const asked = pending.find((approval) => Date.now() - askedAt(approval) < COMPUTER_REASK_MS);
+	if (asked) {
+		const chats = await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
+		if (actions.channels)
+			await tellWaitingChats(actions.channels, botId, chats, asked.action.title, "approval", ["Yes", "No"]);
+		return waiting;
+	}
 	for (const stale of pending) {
-		await actions.database.account(accountId, (sql) =>
-			sql.query("UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'", [
-				Date.now(),
-				stale.id,
-			]),
-		);
+		const allowed = await actions.database.account(accountId, async (sql) => {
+			const { rowCount } = await sql.query(
+				"UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'",
+				[Date.now(), stale.id],
+			);
+			if (rowCount) await cardsEnded(sql, botId, [stale.id]);
+			return !rowCount && (await getApproval(sql, stale.id))?.state === "allowed";
+		});
+		if (allowed) return undefined;
 		await resolveInboxItem(actions, accountId, { approvalId: stale.id });
 	}
 	const result = await gate(gateContext(actions, accountId, botId), {

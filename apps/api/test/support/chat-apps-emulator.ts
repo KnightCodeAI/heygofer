@@ -47,6 +47,7 @@ export async function startChatApps() {
 	)) as CryptoKeyPair;
 	const pkcs8 = Buffer.from(await crypto.subtle.exportKey("pkcs8", account.privateKey)).toString("base64");
 	const sent: Sent[] = [];
+	const typing: Pick<Sent, "app" | "to">[] = [];
 	const webhooks: string[] = [];
 	const tokens: string[] = [];
 	let origin = "";
@@ -71,6 +72,11 @@ export async function startChatApps() {
 			sent.push({ app: "discord", to: discordPost[1]!, text: message.content ?? "", body: message });
 			return json(response, 200, { id: `dmsg-${sent.length}` });
 		}
+		const discordTyping = /^\/discord\/channels\/([^/]+)\/typing$/.exec(path);
+		if (discordTyping) {
+			typing.push({ app: "discord", to: discordTyping[1]! });
+			return void response.writeHead(204).end();
+		}
 		const media = /^\/graph\/(media-[^/]+)$/.exec(path);
 		if (media) return request.headers.authorization === "Bearer wa-token" ? json(response, 200, { url: `${origin}/graph-files/${media[1]}` }) : json(response, 401, {});
 		if (path.startsWith("/teams/v3/attachments/") || path.startsWith("/chat/v1/media/")) {
@@ -84,14 +90,23 @@ export async function startChatApps() {
 		}
 		const wa = /^\/graph\/([^/]+)\/messages$/.exec(path);
 		if (wa) {
-			const message = parsed() as { to: string; text?: { body?: string }; interactive?: { body?: { text?: string } } };
+			const message = parsed() as { to: string; text?: { body?: string }; interactive?: { body?: { text?: string } }; typing_indicator?: { type: string }; status?: string; message_id?: string };
+			if (message.typing_indicator) {
+				if (message.status !== "read" || message.typing_indicator.type !== "text") return json(response, 400, {});
+				typing.push({ app: "whatsapp", to: message.message_id ?? "" });
+				return json(response, 200, { success: true });
+			}
 			sent.push({ app: "whatsapp", to: message.to, text: message.text?.body ?? message.interactive?.body?.text ?? "", body: message });
 			return json(response, 200, { messages: [{ id: `wamid.${sent.length}` }] });
 		}
 		const teams = /^\/teams\/v3\/conversations\/([^/]+)\/activities$/.exec(path);
 		if (teams) {
 			if (!request.headers.authorization?.startsWith("Bearer token-")) return json(response, 401, {});
-			const activity = parsed() as { text?: string };
+			const activity = parsed() as { type?: string; text?: string };
+			if (activity.type === "typing") {
+				typing.push({ app: "teams", to: decodeURIComponent(teams[1]!) });
+				return json(response, 200, { id: "typing" });
+			}
 			sent.push({ app: "teams", to: decodeURIComponent(teams[1]!), text: activity.text ?? "", body: activity });
 			return json(response, 200, { id: `act-${sent.length}` });
 		}
@@ -178,6 +193,7 @@ export async function startChatApps() {
 	return {
 		url: origin,
 		sent,
+		typing,
 		webhooks,
 		sign,
 		settings: {
