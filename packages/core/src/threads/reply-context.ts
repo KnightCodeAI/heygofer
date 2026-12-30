@@ -69,9 +69,6 @@ export function splitReplyContext(text: string): {
 	};
 }
 
-export const withoutOthersReplies = (text: string) =>
-	text.replace(/^<(reply-to id="[^"]*"|quote) from="[^"]*">[\s\S]*?<\/(?:reply-to|quote)>\n?/gm, "");
-
 export type AttachedFile = {
 	id: string;
 	name: string;

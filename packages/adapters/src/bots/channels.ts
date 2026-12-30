@@ -89,9 +89,9 @@ export async function channelToBot(
 			takeMessage(pool, database, runner, link, inbound, { ...options, requestId, heard }, commands),
 		);
 	} catch (error) {
-		if (commands && inbound.acknowledged?.() && !(error instanceof StillHearing))
-			await askAgain(pool, database, commands, link);
-		throw error;
+		if (!commands || !inbound.acknowledged?.() || error instanceof StillHearing) throw error;
+		console.error(`bot ${link.botId}: a message was not heard, so it is asked for again`, error);
+		await askAgain(pool, database, commands, link);
 	}
 }
 

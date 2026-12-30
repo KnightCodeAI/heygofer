@@ -525,6 +525,31 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await expect.poll(async () => (await question()).rows[0]?.answer, { timeout: 30_000 }).toBe("Rome");
 	}, 60_000);
 
+	it("asks for a Slack message or tap again when reading it fails after Slack stopped waiting, and answers a tap that is still being read 503", async () => {
+		const { bot, accountId } = await owner("Slowslack");
+		await setLink(accountId, bot.id, "slack", "T56:U56");
+		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
+		const say = () => postSlack(front, { type: "event_callback", team_id: "T56", event: { type: "message", channel_type: "im", channel: "D56", user: "U56", text: "Book it", ts: "6.1" } });
+		const tap = () =>
+			postSlackForm(front, { type: "block_actions", user: { id: "U56", team_id: "T56" }, team: { id: "T56" }, channel: { id: "D56" }, container: { message_ts: "6.2", channel_id: "D56" }, message: { ts: "6.2", text: "Which?", blocks: [] }, actions: [{ value: "Rome" }] });
+		const events = async () => (await query("SELECT entry->>'text' AS text FROM host_entries WHERE bot_id = $1", [bot.id])).rows.map((row) => row.text);
+		const unread = "A message in Slack could not be read, so it got no answer.";
+		await query("CREATE FUNCTION slow_replies() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(2.2); RAISE EXCEPTION 'no room'; END $$");
+		await query(`CREATE TRIGGER slow_replies BEFORE INSERT ON channel_replies FOR EACH ROW WHEN (NEW.account_id = '${accountId}') EXECUTE FUNCTION slow_replies()`);
+		try {
+			expect((await say()).status).toBe(200);
+			expect(await events()).toEqual([unread]);
+			expect((await tap()).status).toBe(200);
+			expect(await events()).toEqual([unread, unread]);
+		} finally {
+			await query("DROP TRIGGER slow_replies ON channel_replies");
+			await query("DROP FUNCTION slow_replies()");
+		}
+		await query("INSERT INTO chat_messages_heard (account_id, id, hearing_until, at) VALUES ($1, 'channel:slack:T56:U56:D56:6.2', $2, $3)", [accountId, Date.now() + 60_000, Date.now()]);
+		expect((await tap()).status).toBe(503);
+		expect(await events()).toHaveLength(2);
+	}, 60_000);
+
 	it("gives an archived bot nothing from its chats, and tells the owner why in their own", async () => {
 		const { client, bot, accountId } = await owner("Retired");
 		await setLink(accountId, bot.id, "telegram", "5170");

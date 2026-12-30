@@ -1,12 +1,40 @@
 import { createServer } from "node:http";
 import { hmacHex } from "@heygofer/core/auth";
+import type { ChatAppMessage } from "@heygofer/core/channels";
 import type { Database } from "@heygofer/ports";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { holdDiscordGateway } from "../src/channels/discord-gateway.ts";
 import { discord } from "../src/providers/messaging/discord/index.ts";
 import { telegram } from "../src/providers/messaging/telegram/index.ts";
 import { whatsapp } from "../src/providers/messaging/whatsapp/index.ts";
 
 const me = { id: 7 };
+
+it("counts a Discord message as being heard until it is, so a server that stops can wait for it", async () => {
+	const reading = Promise.withResolvers<never>();
+	const hearings = new Set<Promise<unknown>>();
+	const client = { query: async () => ({ rows: [{ held: true }] }), on: () => client, release: () => undefined };
+	const listening = Promise.withResolvers<(message: ChatAppMessage) => Promise<void>>();
+	const stop = holdDiscordGateway(
+		{ connect: async () => client } as never,
+		{ listen: (deliver) => (listening.resolve(deliver), () => undefined) },
+		{ database: { system: () => reading.promise } } as never,
+		hearings,
+	);
+	const heard = (await listening.promise)({
+		channel: "discord",
+		externalChat: "dm:1",
+		externalUser: "1",
+		text: "hello",
+		group: false,
+		directChat: "dm:1",
+	});
+	stop();
+	expect(hearings.size).toBe(1);
+	reading.reject(new Error("the database went away"));
+	await expect(heard).rejects.toThrow("the database went away");
+	expect(hearings.size).toBe(0);
+});
 
 describe("what people send besides text", () => {
 	const server = createServer((_request, response) => response.writeHead(404).end());

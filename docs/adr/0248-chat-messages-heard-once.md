@@ -4,6 +4,7 @@
 - Code: `packages/core/src/channels/heard.ts` (`hearOnce`), `packages/adapters/src/bots/channels.ts` (`channelToBot`),
   `packages/core/src/channels/inbound.ts` (`receiveMail`), `apps/api/src/app.ts` (`heardOrBusy`, `/hooks/imessage`),
   `apps/api/src/server.ts` (`stop`),
+  `packages/adapters/src/channels/discord-gateway.ts` (`holdDiscordGateway`),
   `packages/adapters/src/providers/messaging/imessage/photon.ts` (`read`)
 
 ## Context
@@ -29,14 +30,19 @@ without its type, or not at all.
   the message was heard, it is answered 200 and nothing is done.
 - When reading fails, the row goes and the error is answered, so the next delivery is heard.
 - The row says "heard", the chat waits for its answer and the bot has its input, all in one transaction.
-- A mail is kept in the bot's inbox before the bot hears it. When it is delivered again, the kept mail is handed to the
-  bot once more, which does nothing if the bot heard it. A mail a routine took counts as heard from that moment.
+- A mail is kept in the bot's inbox before the bot hears it. When its sender's mail server delivers it again within five
+  days, the kept mail is handed to the bot once more, which does nothing if the bot heard it. The bot gets the text that
+  was kept, not the one that came now, and only when the sender is the same. Example: Mallory got a copy of a mail from
+  Alice and sends her own mail with Alice's Message-ID. It starts nothing and nobody answers her. Five days is how long
+  mail servers try, and shorter than the eight days the row stays, so an old mail that is sent once more is not answered
+  twice. A mail a routine took counts as heard from that moment.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
-  server that stops waits up to 20 seconds for such messages.
-- Where no further delivery comes (iMessage after those 12 seconds, Slack after its three, Discord always), a message
+  server that stops waits up to 20 seconds for such messages, and for Discord's.
+- Where no further delivery comes (iMessage after those 12 seconds, Slack after two, Discord always), a message
   whose reading failed is answered with "I could not read that message. Please send it again.", and the bot's chat in
-  the app says so too.
+  the app says so too. The delivery is then answered 200, so it does not come again beside the message the person sends
+  once more. Slack waits three seconds from when it sent the event. Two are counted from when it arrived here.
 
 We rejected answering iMessage 503 after 12 seconds: Photon delivers a message a few times only, so a slow file that
 fails late would be lost without a word.

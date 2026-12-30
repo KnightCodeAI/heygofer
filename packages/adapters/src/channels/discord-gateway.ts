@@ -9,6 +9,7 @@ export function holdDiscordGateway(
 	pool: pg.Pool,
 	discord: Pick<Discord, "listen">,
 	routing: ChatAppRouting,
+	hearings: Set<Promise<unknown>>,
 ): () => void {
 	let stopped = false;
 	let client: pg.PoolClient | undefined;
@@ -44,7 +45,13 @@ export function holdDiscordGateway(
 				letGo();
 				later(5_000);
 			});
-			stopListening = discord.listen((message) => chatAppMessages(routing, [{ ...message, acknowledged: () => true }]));
+			stopListening = discord.listen((message) => {
+				const hearing = chatAppMessages(routing, [{ ...message, acknowledged: () => true }]).finally(() =>
+					hearings.delete(hearing),
+				);
+				hearings.add(hearing);
+				return hearing;
+			});
 		} catch (error) {
 			console.error("discord: gateway lock", error instanceof Error ? error.message : error);
 			later(RETRY_MS);

@@ -20,16 +20,17 @@ export interface MailFile {
 	notKept?: string;
 }
 
-export async function mailKept(
-	sql: Sql,
-	botId: string,
-	messageId: string,
-): Promise<{ started: boolean; files: MailFile[] } | undefined> {
-	const { rows } = await sql.query<{ started: boolean; files: MailFile[] }>(
-		"SELECT started, files FROM bot_mail WHERE bot_id = $1 AND message_id = $2",
+export interface KeptMail extends StoredMail {
+	started: boolean;
+	references: string[];
+}
+
+export async function mailKept(sql: Sql, botId: string, messageId: string): Promise<KeptMail | undefined> {
+	const { rows } = await sql.query<Row & { started: boolean; refs: string }>(
+		"SELECT id, sender, subject, text, received_at, files, started, refs FROM bot_mail WHERE bot_id = $1 AND message_id = $2",
 		[botId, messageId],
 	);
-	return rows[0];
+	return rows[0] && { ...asMail(rows[0]), started: rows[0].started, references: refsOf(rows[0]) };
 }
 
 export const INBOX_DAILY_LIMIT = 500;
@@ -110,10 +111,11 @@ export async function mailThread(
 		from: row.sender,
 		subject: row.subject,
 		...(row.message_id ? { messageId: row.message_id } : {}),
-		references: row.refs.split(" ").filter(Boolean),
+		references: refsOf(row),
 	};
 }
 
+const refsOf = ({ refs }: { refs: string }) => refs.split(" ").filter(Boolean);
 type Row = { id: string; sender: string; subject: string; text: string; received_at: string; files: MailFile[] };
 const asMail = (row: Row): StoredMail => ({
 	id: row.id,

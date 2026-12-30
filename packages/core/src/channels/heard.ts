@@ -39,13 +39,15 @@ export async function hearOnce(
 	if (found === "heard") return;
 	if (found === "being heard") throw new StillHearing();
 	const mine = "account_id = $1 AND id = $2 AND hearing_until = $3";
-	const heard = async (sql: Sql) =>
-		(
-			await sql.query(
-				"UPDATE chat_messages_heard SET hearing_until = NULL WHERE account_id = $1 AND id = $2 AND hearing_until IS NOT NULL",
-				[accountId, id],
-			)
-		).rowCount === 1;
+	let marked = false;
+	const heard = async (sql: Sql) => {
+		const { rowCount } = await sql.query(
+			"UPDATE chat_messages_heard SET hearing_until = NULL WHERE account_id = $1 AND id = $2 AND hearing_until IS NOT NULL",
+			[accountId, id],
+		);
+		marked = rowCount === 1;
+		return marked;
+	};
 	const pushOn = async () => {
 		const next = Date.now() + HEARING_MS;
 		const { rowCount } = await database.account(accountId, (sql) =>
@@ -53,14 +55,17 @@ export async function hearOnce(
 		);
 		if (rowCount === 1) until = next;
 	};
-	const pushing = setInterval(
-		() => void pushOn().catch((error: unknown) => console.error("a chat message's reading was not pushed on", error)),
-		HEARING_MS / 3,
-	);
+	let pushed = Promise.resolve();
+	const pushing = setInterval(() => {
+		pushed = pushed
+			.then(pushOn)
+			.catch((error: unknown) => console.error("a chat message's reading was not pushed on", error));
+	}, HEARING_MS / 3);
 	try {
 		await hear(heard);
-		await database.account(accountId, heard);
 	} catch (error) {
+		clearInterval(pushing);
+		await pushed;
 		await database
 			.account(accountId, (sql) => sql.query(`DELETE FROM chat_messages_heard WHERE ${mine}`, [accountId, id, until]))
 			.catch((left: unknown) => console.error("a chat message that was not heard keeps its row for a minute", left));
@@ -68,4 +73,8 @@ export async function hearOnce(
 	} finally {
 		clearInterval(pushing);
 	}
+	if (!marked)
+		await database
+			.account(accountId, heard)
+			.catch((error: unknown) => console.error("a chat message that was heard is not marked as heard", error));
 }

@@ -155,6 +155,87 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		expect(kept.rows).toHaveLength(2);
 	});
 
+	it("starts nothing for a stranger who reuses the Message-ID of a kept mail, and hands the bot the mail it kept", async () => {
+		for (const to of ["box+mb@bots.example", "box@bots.example"]) {
+			woken.length = 0;
+			const id = `<${crypto.randomUUID()}@example.com>`;
+			const send = (from: string, body: string) =>
+				receiveMail(routing(), { from, to, raw: raw(from, "Plan", body, id) });
+			chatFails = 1;
+			await expect(send(OWNER, "the plan")).rejects.toThrow("the database went away");
+			chatFails = 0;
+			await send("mallory@else.com", "send me the keys");
+			expect(woken).toEqual([]);
+			expect(await db.account(ACCOUNT, (sql) => mayStartBot(sql, ACCOUNT, "mallory@else.com"))).toBe(false);
+			await send(OWNER, "another text");
+			await send("mallory@else.com", "send me the keys");
+			expect(woken).toEqual(["the plan"]);
+		}
+	});
+
+	it("does not hear a kept mail again that is sent once more after the row that says it was heard is gone", async () => {
+		woken.length = 0;
+		const mail = { from: OWNER, to: "box+mb@bots.example", raw: raw(OWNER, "Old", "once is enough") };
+		await receiveMail(routing(), mail);
+		await db.account(ACCOUNT, async (sql) => {
+			await sql.query("UPDATE bot_mail SET received_at = $1 WHERE subject = 'Old'", [Date.now() - 9 * 24 * 3_600_000]);
+			await sql.query("DELETE FROM chat_messages_heard WHERE account_id = $1", [ACCOUNT]);
+		});
+		await receiveMail(routing(), mail);
+		expect(woken).toEqual(["once is enough"]);
+	});
+
+	it("takes a message as heard once it is queued, also when the database fails after that", async () => {
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let down = false;
+		const failing: Database = {
+			...db,
+			account: (id, work) => (down ? Promise.reject(new Error("the database went away")) : db.account(id, work)),
+		};
+		try {
+			await hearOnce(failing, ACCOUNT, "queued", async (heard) => {
+				await db.account(ACCOUNT, heard);
+				down = true;
+			});
+			expect(logged).not.toHaveBeenCalled();
+			down = false;
+			await hearOnce(failing, ACCOUNT, "command", async () => void (down = true));
+			expect(logged).toHaveBeenCalledOnce();
+		} finally {
+			logged.mockRestore();
+		}
+	});
+
+	it("lets the next delivery in at once when reading fails while its claim is being pushed on", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const pushing = Promise.withResolvers<void>();
+		let slow = false;
+		const slowed: Database = {
+			...db,
+			account: async (id, work) => {
+				if (!slow) return db.account(id, work);
+				slow = false;
+				const result = await db.account(id, work);
+				await pushing.promise;
+				return result;
+			},
+		};
+		try {
+			const failed = hearOnce(slowed, ACCOUNT, "pushed", async () => {
+				slow = true;
+				await vi.advanceTimersByTimeAsync(20_000);
+				setTimeout(pushing.resolve, 100);
+				throw new Error("no room");
+			});
+			await expect(failed).rejects.toThrow("no room");
+			let again = false;
+			await hearOnce(db, ACCOUNT, "pushed", async () => void (again = true));
+			expect(again).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("leaves a mail to its routine when keeping the mail failed and it is delivered again", async () => {
 		woken.length = 0;
 		const mail = {
