@@ -220,6 +220,7 @@ export interface Hosted {
 	sideRun?: string;
 	view?: () => ConversationView;
 	stopUpdates?: () => void;
+	stopTyping?: () => void;
 	runsEnded?: number;
 	updatesFor?: string;
 	recentAcks: string[];

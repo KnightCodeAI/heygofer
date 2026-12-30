@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Play, Trash2 } from "../../primitives/icons/index.ts";
 import { formatStamp } from "../../framework/time.ts";
 import { Button } from "../../primitives/Button.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { useConversation, useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
@@ -29,7 +30,7 @@ export function replayLine(saved: SavedSteps, now = Date.now()): string {
 }
 
 export function SavedStepsDock({ bot, onClose }: { bot: Bot; onClose: () => void }) {
-	const { data } = useResource(savedStepsKey(bot.id), (api) => api.listSavedSteps({ botId: bot.id }));
+	const { data, error, reload } = useResource(savedStepsKey(bot.id), (api) => api.listSavedSteps({ botId: bot.id }));
 	const view = useConversation({ botId: bot.id });
 	const lastSaved = view?.entries.findLast(
 		(entry) => entry.kind === "event" && entry.id.startsWith("event-steps-"),
@@ -46,7 +47,9 @@ export function SavedStepsDock({ bot, onClose }: { bot: Bot; onClose: () => void
 				</button>
 			</header>
 			<div className="kb-dock__body kb-steps">
-				{data === undefined ? null : list.length === 0 ? (
+				{data === undefined ? (
+					<NotLoaded error={error} onRetry={reload} what="the saved steps" />
+				) : list.length === 0 ? (
 					<p className="kb-settings__hint">
 						When {bot.name} finishes a browser task you'll want again, it can save the steps here and replay them next
 						time without working each one out. Ask it to “save these steps”.

@@ -15,6 +15,7 @@ import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
+import { MODEL_FAILURES } from "./lane.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -252,7 +253,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 		const submission = await harness.submission(row.submission_id as never, context);
 		const record = submission ? await submission.status(context) : undefined;
 		if (record && record.status !== "done" && record.status !== "unanswered") continue;
-		const answered = !row.result_sent && record?.status === "done" && record.type === "input";
+		const answered = !row.result_sent && record?.status === "done" && record.type !== "write";
 		const root = await harness.root(context);
 		const answer = answered
 			? (await root.entries({ minEntryId: record.answer, maxEntryId: record.answer }, 1, undefined, context)).items[0]
@@ -263,18 +264,17 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			if (
-				(await config.database.account(accountId, (sql) =>
-					moveToCardRun(sql, "bot_requests", botId, row.request_id),
-				)) === "moved"
-			)
-				again = true;
-			continue;
+			const waits = await config.database.account(accountId, (sql) =>
+				moveToCardRun(sql, "bot_requests", botId, row.request_id),
+			);
+			if (waits === "moved") again = true;
+			if (waits !== "over") continue;
 		}
 		await config.database.account(accountId, (sql) =>
 			sql.query("DELETE FROM bot_requests WHERE bot_id = $1 AND request_id = $2", [botId, row.request_id]),
 		);
-		if (!answered || !text || isQuiet(text)) continue;
+		const failed = !row.result_sent && record?.status === "unanswered" && MODEL_FAILURES.has(record.reason);
+		if (!failed && (!answered || !text || isQuiet(text))) continue;
 		const fromName = await config.database.account(
 			accountId,
 			async (sql) => (await new SettingsStore(sql, accountId, botId).read()).name,
@@ -284,7 +284,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			fromBot: botId,
 			fromName,
 			toBot: row.from_bot,
-			text: storedText(text.slice(0, MESSAGE_MAX)),
+			text: failed ? `${fromName} couldn't answer: its model failed.` : storedText(text.slice(0, MESSAGE_MAX)),
 			intent: "result",
 			hop: row.hop,
 			replyTo: row.message_id,

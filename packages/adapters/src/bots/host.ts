@@ -9,6 +9,7 @@ import { type BotActionsConfig, cardsChanged, gateContext, viewExtras } from "./
 import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
+import { showTyping } from "../channels/typing.ts";
 import { returnFromComputer } from "./computer-model.ts";
 import type { BotComputersConfig } from "./computers.ts";
 import { checkFinished } from "./finish-check.ts";
@@ -28,7 +29,7 @@ import {
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { placedRunInputs } from "./lane.ts";
+import { placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { noteChecker } from "@heygofer/core/approvals";
 import {
@@ -48,6 +49,7 @@ import { stepLines } from "@heygofer/core/skills";
 import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
 import { scrub, vaultDelete } from "@heygofer/core/vault";
 import type { WebAccess } from "@heygofer/core/web";
+import { answeringChats } from "@heygofer/core/channels";
 import {
 	type Fanout,
 	appendAccountEvent,
@@ -327,6 +329,16 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		async onWake(bot, wake) {
 			const { botId, accountId } = bot;
 			const entry = hosted.get(botId);
+			if (entry && !wake.active) {
+				entry.stopTyping?.();
+				entry.stopTyping = undefined;
+			} else if (entry && config.channels)
+				entry.stopTyping ??= showTyping(async () => {
+					const turn = await turnInputs(bot.harness);
+					return turn.length === 0
+						? "starting"
+						: database.account(accountId, (sql) => answeringChats(sql, botId, turn));
+				}, config.channels.senders);
 			const ran =
 				wake.active || !entry
 					? undefined
@@ -351,7 +363,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				entry.stopUpdates = undefined;
 				entry.runsEnded = (entry.runsEnded ?? 0) + 1;
 			}
-			if (entry && wake.active && !entry.stopUpdates && entry.view)
+			if (entry && hosted.get(botId) === entry && wake.active && !entry.stopUpdates && entry.view)
 				await startQuickUpdates(entry, accountId, botId).catch((error: unknown) =>
 					console.error(`bot ${botId}: quick updates`, error),
 				);
@@ -481,6 +493,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			entry.stopUpdates?.();
 			entry.stopUpdates = undefined;
 			entry.runsEnded = (entry.runsEnded ?? 0) + 1;
+			entry.stopTyping?.();
+			entry.stopTyping = undefined;
 			entry.stopCards();
 			entry.stopTools();
 			await entry.stopWatch();

@@ -3,7 +3,7 @@ import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
-import type { ChannelLink, InboundMessage } from "./contract.ts";
+import type { AnsweringChat, ChannelLink, InboundMessage } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
 	telegram: "Telegram",
@@ -204,12 +204,27 @@ export async function moveToCardRun(
 	return row && !row.parked ? "moved" : row?.cards.length ? "waits" : "over";
 }
 
-export async function moveReplies(sql: Sql, botId: string, requestIds: string[], submissionId: string): Promise<void> {
-	if (requestIds.length === 0) return;
-	await sql.query(
-		"UPDATE channel_replies SET submission_id = $1 WHERE bot_id = $2 AND request_id IN (SELECT jsonb_array_elements_text($3::jsonb))",
-		[submissionId, botId, JSON.stringify(requestIds)],
+export async function runsWaitedOn(sql: Sql, botId: string): Promise<string[]> {
+	const { rows } = await sql.query<{ run: string }>(
+		WAITING_TABLES.flatMap((table) =>
+			["submission_id", "card_run"].map(
+				(run) => `SELECT ${run} AS run FROM ${table} WHERE bot_id = $1 AND ${run} IS NOT NULL AND NOT parked`,
+			),
+		).join(" UNION "),
+		[botId],
 	);
+	return rows.map((row) => row.run);
+}
+
+export async function waitOnRunInstead(sql: Sql, botId: string, failed: string[], submissionId: string): Promise<void> {
+	if (failed.length === 0) return;
+	for (const table of WAITING_TABLES)
+		for (const run of ["submission_id", "card_run"])
+			await sql.query(`UPDATE ${table} SET ${run} = $1 WHERE bot_id = $2 AND ${run} = ANY(${inList("$3")})`, [
+				submissionId,
+				botId,
+				JSON.stringify(failed),
+			]);
 }
 
 export const failedReplyText = (name: string) => `${name} couldn't answer just now. Try again in a moment.`;
@@ -277,6 +292,17 @@ export async function waitingChats(sql: Sql, botId: string, turn: readonly strin
 	const links = new Map<string, ChannelLink>();
 	for (const { link } of rows) links.set(`${link.channel}:${link.externalChat}`, link);
 	return [...links.values()];
+}
+
+export async function answeringChats(sql: Sql, botId: string, turn: readonly string[]): Promise<AnsweringChat[]> {
+	const { rows } = await sql.query<{ link: ChannelLink; reply_to: string | null }>(
+		`SELECT link, reply_to FROM channel_replies r WHERE bot_id = $1 AND ${inTurn("$2")} AND NOT parked AND link ->> 'mode' <> 'listen' AND ${LINKED} ORDER BY created_at`,
+		[botId, JSON.stringify(turn)],
+	);
+	const chats = new Map<string, AnsweringChat>();
+	for (const { link, reply_to } of rows)
+		chats.set(`${link.channel}:${link.externalChat}`, { link, ...(reply_to ? { messageId: reply_to } : {}) });
+	return [...chats.values()];
 }
 
 export function waitingNotice(

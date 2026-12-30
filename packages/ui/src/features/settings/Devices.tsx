@@ -4,14 +4,20 @@ import { formatAge, formatDay } from "../../framework/time.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 export function SignedInDevices() {
 	const store = useStore();
 	const toast = useToast();
-	const { data } = useResource("devices", (api) => api.listDevices({}));
+	const { data, error, reload } = useResource("devices", (api) => api.listDevices({}));
 	const devices = data?.devices ?? [];
 	const others = devices.filter((device) => !device.current);
+	if (!data && error)
+		return (
+			<SettingsSection title="Where you're signed in">
+				<NotLoaded error={error} onRetry={reload} what="your signed-in devices" />
+			</SettingsSection>
+		);
 	if (devices.length === 0) return null;
 	const signOut = (id: string, name: string) =>
 		void store.api

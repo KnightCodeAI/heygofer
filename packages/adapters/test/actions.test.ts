@@ -610,7 +610,6 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 	});
 
 	it("tells the bot once that an action is done: the action's own note, or else the plain one, and only when its card has someone waiting", async () => {
-		const goOn = (id: string) => noteInput("Take the last step now.", `purchase-confirmed:${id}`);
 		const adapters = new Map<string, WriteAdapter>(
 			[true, false].map((tells) => [
 				`test.${tells}`,
@@ -618,7 +617,10 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 					id: `test.${tells}`,
 					kind: "neither",
 					send: async ({ id }) => {
-						if (tells) await withSql((sql) => queueInput(sql, ACCOUNT, BOT, goOn(id)));
+						if (tells)
+							await withSql((sql) =>
+								queueInput(sql, ACCOUNT, BOT, noteInput("Take the last step now.", `purchase-confirmed:${id}`)),
+							);
 						return { ok: true, confirmed: true };
 					},
 				},
