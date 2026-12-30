@@ -295,9 +295,9 @@ export function conversationHandlers(ctx: FakeContext) {
 		bringBackNote: ({ botId, name }) => {
 			const note = (state.notes[botId] ?? []).find((n) => n.name === name);
 			if (!note) throw new FakeHttpError(404, "not_found", `no note ${name}`);
+			if (note.letGo?.reason === "ended") delete note.endsOn;
 			delete note.letGo;
-			delete note.endsOn;
-			delete note.pending;
+			note.updatedAt = now();
 			return { ok: true };
 		},
 		shareNotes: ({ botId, names }) => {
