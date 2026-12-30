@@ -54,6 +54,7 @@ export async function startComposio(): Promise<{ url: string; close(): Promise<v
 	const owners = new Map<string, string>();
 	const keys = new Map<string, Record<string, string>>();
 	let failDeletes = 0;
+	let failExecutes = { count: 0, retryAfter: 1 };
 	const instances = new Map<string, { trigger_name: string; connected_account_id: string; user_id: string }>();
 	let triggers = 0;
 	const failTriggers = new Map<string, number>();
@@ -139,6 +140,10 @@ export async function startComposio(): Promise<{ url: string; close(): Promise<v
 			failDeletes = (JSON.parse(await read(request)) as { count: number }).count;
 			return json(200, { ok: true });
 		}
+		if (request.method === "POST" && url.pathname === "/api/v3/__fail_executes") {
+			failExecutes = JSON.parse(await read(request)) as typeof failExecutes;
+			return json(200, { ok: true });
+		}
 		if (request.method === "GET" && url.pathname === "/api/v3/triggers_types") {
 			const second = url.searchParams.get("cursor") === "page-2";
 			return json(200, second ? { items: TRIGGER_TYPES.slice(2), next_cursor: null } : { items: TRIGGER_TYPES.slice(0, 2), next_cursor: "page-2" });
@@ -196,6 +201,10 @@ export async function startComposio(): Promise<{ url: string; close(): Promise<v
 			const definition = TOOLS.find((candidate) => candidate.slug === tool[1]);
 			if (definition && body.version !== definition.version) return json(200, { data: null, successful: false, error: "tool version is required" });
 			executed.push({ tool: decodeURIComponent(tool[1]!), connected_account_id: body.connected_account_id, arguments: body.arguments });
+			if (failExecutes.count > 0) {
+				failExecutes.count--;
+				return response.writeHead(502, { "retry-after": String(failExecutes.retryAfter) }).end("Bad Gateway");
+			}
 			const received = { messageId: "m-204", threadId: "t-204", sender: "ana@client.example", to: "owner@acme.com", subject: "Invoice INV-204", messageTimestamp: "2026-11-20T09:00:00Z", messageText: "Hi, invoice INV-204 for EUR 1,400 is now 14 days overdue. Could you confirm when it will be paid?", labelIds: receivedLabels };
 			if (tool[1] === "GMAIL_FETCH_MESSAGE_BY_THREAD_ID")
 				return json(200, { data: { messages: body.arguments.thread_id === "t-204" ? [received] : [] }, successful: true, error: null });

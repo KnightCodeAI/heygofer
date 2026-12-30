@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import type { CatalogEntry } from "@heygofer/protocol";
 import type { Database, IntegrationProvider, Sql } from "@heygofer/ports";
 import type { ConnectorsConfig } from "./account.ts";
@@ -48,6 +49,6 @@ export async function readGlobal<T>(sql: Sql, key: string): Promise<T | undefine
 async function writeGlobal<T>(sql: Sql, key: string, value: T): Promise<void> {
 	await sql.query(
 		"INSERT INTO global_docs (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-		[key, JSON.stringify(value)],
+		[key, jsonbText(value)],
 	);
 }

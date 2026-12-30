@@ -1,5 +1,12 @@
 import type { Models } from "@knightcode/ai";
-import type { Approval, ApprovalSettings, ApprovalWhy, Grant, ModelRef } from "@heygofer/protocol";
+import {
+	type Approval,
+	type ApprovalSettings,
+	type ApprovalWhy,
+	asStored,
+	type Grant,
+	type ModelRef,
+} from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import {
 	type ActionIntent,
@@ -83,9 +90,10 @@ export type AlwaysAsk = boolean | "app";
 
 export async function gate(
 	context: GateContext,
-	intent: ActionIntent,
+	given: ActionIntent,
 	options: { alwaysAsk?: AlwaysAsk; reason?: string; read?: boolean } = {},
 ): Promise<GateResult> {
+	const intent = asStored(given);
 	const { database, accountId, botId } = context;
 	const { rules, mode, bot, words, timeZone, version } = await database.account(accountId, async (sql) => {
 		const settings = await new SettingsStore(sql, accountId, botId).read();
@@ -199,9 +207,10 @@ export type Explained =
 
 export async function explainAction(
 	context: Pick<GateContext, "database" | "accountId" | "botId" | "outside" | "runGrant">,
-	intent: ActionIntent,
+	given: ActionIntent,
 	options: { alwaysAsk?: AlwaysAsk; read?: boolean } = {},
 ): Promise<Explained> {
+	const intent = asStored(given);
 	const { database, accountId, botId } = context;
 	const { rules, mode } = await database.account(accountId, async (sql) => {
 		const settings = await new SettingsStore(sql, accountId, botId).read();

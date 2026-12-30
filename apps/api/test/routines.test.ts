@@ -1129,6 +1129,53 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sent).toEqual([]);
 	}, 60_000);
 
+	it("says that the model failed and offers Retry when a backup model's run cannot keep its limits, and starts nothing", async () => {
+		const { client, bot, accountId, routine, why } = await tellingRoutine("Unrelayed");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const other = (await (await client.post("/api/bots", { name: "Holder of ids" })).json()) as { id: string };
+		await harness.database.query("INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) SELECT 'backup:' || $3 || ':' || n, $1, $2, '1', NULL, 0 FROM generate_series(1, 5000) n", [accountId, other.id, bot.id]);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const events = async () => (await harness.database.query<{ text: string; retry?: boolean }>("SELECT entry->>'text' AS text, (entry->>'retry')::boolean AS retry FROM host_entries WHERE bot_id = $1 AND entry->>'kind' = 'event'", [bot.id])).rows;
+		try {
+			await harness.models.script({ forBot: { Unrelayed: [refusedKey, routineMail, "Asked."] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(events, { timeout: 30_000 }).toContainEqual({ text: expect.stringMatching(/did not answer \(.*\)\.$/), retry: true });
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL", [routine.id])).rowCount, { timeout: 15_000 }).toBe(1);
+			expect([...(await why()), ...sent]).toEqual([]);
+		} finally {
+			logged.mockRestore();
+		}
+	}, 60_000);
+
+	it("refuses only the run whose limits cannot be kept, tells the owner, and takes what was stored after it", async () => {
+		const { client, bot, accountId, routine, why } = await tellingRoutine("Clashing");
+		const other = (await (await client.post("/api/bots", { name: "Holder of a run" })).json()) as { id: string };
+		await harness.database.query(`
+			CREATE FUNCTION take_id() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				INSERT INTO run_inputs (request_id, account_id, bot_id, at) VALUES (NEW.id, NEW.account_id, '${other.id}', 0);
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER take_id AFTER INSERT ON bot_inputs FOR EACH ROW WHEN (NEW.bot_id = '${bot.id}' AND NEW.id LIKE 'routine:%') EXECUTE FUNCTION take_id();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const socket = await uiSocket(front, await socketTicket(client));
+		try {
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			await harness.models.script({ forBot: { Clashing: ["Here I am.", routineMail] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(() => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "event" ? [entry.text] : [])), { timeout: 15_000 }).toContain("A routine did not run, because its limits could not be kept.");
+			socket.send({ type: "submit", botId: bot.id, text: "Are you there?", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.role === "assistant" && entry.text === "Here I am."), { timeout: 15_000 }).toBe(true);
+			expect([...(await why()), ...sent]).toEqual([]);
+			expect((await harness.database.query("SELECT failed, fail_reason FROM routine_runs WHERE routine_id = $1 AND account_id = $2", [routine.id, accountId])).rows).toEqual([{ failed: true, fail_reason: "its limits could not be kept" }]);
+			expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		} finally {
+			logged.mockRestore();
+			socket.ws.close();
+			await harness.database.query("DROP TRIGGER take_id ON bot_inputs; DROP FUNCTION take_id");
+		}
+	}, 60_000);
+
 	it("still asks for a tell-only routine that the owner tries again, and not for their own message tried again, in Never ask", async () => {
 		const { client, bot, routine, why } = await tellingRoutine("Retried");
 		const socket = await uiSocket(front, await socketTicket(client));

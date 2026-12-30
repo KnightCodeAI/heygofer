@@ -15,9 +15,10 @@ preferences and your sign-ins.
   archive. Import data in the same place brings an export's bots and skills
   into this account; chats, files and pages stay in the export file.
 - Delete account deletes your bots, their computer and everything they made.
-  It also signs out of your apps. A service that does not answer then may still
-  list HeyGofer as allowed; remove it in that service's settings. Deleting
-  cannot be undone.
+  It also signs out of your apps: HeyGofer asks each service to end its access.
+  Not every service can do that, so one may still list HeyGofer as allowed, and
+  a token or key you pasted keeps working. Remove both in that service's
+  settings. Deleting cannot be undone.
 `,
 	api: `# API and agents
 
@@ -103,6 +104,13 @@ desktop apps.
   ID and API key there first, then text the number Photon gives you. With a Mac
   of your own, use BlueBubbles instead: give its address and password, and turn
   on its Private API so a bot can react with a tapback.
+- Send a bot photos, videos, files, voice notes, places, contacts and polls as you
+  would a person (files up to 20 MB, ten in a message; Discord and iMessage
+  through Photon do not pass on places and contacts). A message you forward from
+  Telegram, WhatsApp, Discord or Slack is read as someone else's words: the bot
+  looks at it but takes no orders from it, so say what you want done with it. On
+  Telegram, your own messages stay yours when you forward them, and so does one
+  you forward with the sender's name hidden.
 - In your direct chat with a bot, reply yes or no to answer the approval it is
   waiting on; /status, /stop, /pause, /resume, /usage and /memory answer at
   once. Rooms never answer cards.

@@ -131,8 +131,8 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
+	refused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
-	beforeRetry?(bot: RunningBot, input: Extract<BotInput, { kind: "retry" }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
@@ -280,8 +280,8 @@ async function retryRun(
 	input: Extract<BotInput, { kind: "retry" }>,
 	hooks?: InputHooks,
 ): Promise<void> {
+	if (await hooks?.refused?.(bot, input)) return;
 	const root = await bot.harness.root(context);
-	await hooks?.beforeRetry?.(bot, input);
 	const submission = await root
 		.submit({ type: "continue", requestId: input.requestId }, context)
 		.catch((error: unknown) => {
@@ -294,7 +294,7 @@ async function retryRun(
 
 async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {
 	await inAccount(pool, accountId, async (db) => {
-		await db.query("DELETE FROM run_inputs WHERE request_id = $1", [requestId]);
+		await db.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [requestId, botId]);
 		await addHostEntry(db as Sql, accountId, botId, {
 			kind: "event",
 			id: `dropped-${requestId}`,
@@ -315,6 +315,7 @@ async function submitInput(
 	const root = await bot.harness.root(context);
 	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
 	if (busy && input.whenBusy === "idle") return false;
+	if (await hooks?.refused?.(bot, input)) return true;
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(

@@ -52,6 +52,9 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"b1",
 			"b2",
 			"dreamer",
+			"tidier",
+			"racer",
+			"adder",
 			"reviewer",
 			"ender",
 			"forgetter",
@@ -207,6 +210,138 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		});
 		expect((await inBot("dreamer", (notes) => notes.get("trip")))?.body).toBe(
 			`Flying out on ${new Date(now - 9 * DAY).toISOString().slice(0, 10)}`,
+		);
+	});
+
+	it("tidies nothing that changed while the model thought, and overwrites no other note", async () => {
+		const now = Date.now();
+		const bodies = async () =>
+			Object.fromEntries((await inBot("tidier", (notes) => notes.active(now))).map((note) => [note.name, note.body]));
+		for (const [name, body] of Object.entries({
+			gate: "Flight leaves from gate 4",
+			"gate-2": "The gate is 4",
+			gym: "Gym on Mondays",
+			"gym-2": "Goes to the gym on Mondays",
+			tea: "Likes green tea",
+			"tea-2": "Green tea, please",
+			drinks: "Allergic to milk",
+			car: "Drives a Polo",
+			shop: "Pays by card",
+			"shop-2": "Card at checkout",
+		}))
+			await writeNote(
+				"tidier",
+				{ name, description: name, body, ...(name.startsWith("shop") ? { site: "shop.example" } : {}) },
+				now - 5 * DAY,
+			);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "tidier"));
+		const ran = await dream(
+			{
+				database: db,
+				accountId: ACCOUNT,
+				botId: "tidier",
+				helper: async () => {
+					await writeNote("tidier", { name: "gate", description: "gate", body: "Flight leaves from gate 9" }, now);
+					await writeNote("tidier", { name: "car", description: "car", body: "Drives a Golf" }, now);
+					await inBot("tidier", (notes) => notes.delete("gym-2"));
+					return JSON.stringify({
+						merge: [
+							{ name: "gate", description: "gate", body: "Gate 4", from: ["gate", "gate-2"] },
+							{ name: "gym", description: "gym", body: "Gym on Mondays, every week", from: ["gym", "gym-2"] },
+							{ name: " drinks ", description: "drinks", body: "Green tea", from: ["tea", "tea-2"] },
+							{ name: "tea", description: 3, body: ["Green tea"], from: "tea" },
+							{ name: "paying", description: "paying", body: "Pays by card", from: ["shop", "shop-2"] },
+						],
+						delete: ["car", "paying", "drinks"],
+					});
+				},
+			},
+			{ minHours: 1, minRuns: 1, now },
+		);
+		expect(ran).toEqual({ ran: true, deleted: [], merged: ["paying"] });
+		expect(await bodies()).toEqual({
+			gate: "Flight leaves from gate 9",
+			"gate-2": "The gate is 4",
+			gym: "Gym on Mondays",
+			tea: "Likes green tea",
+			"tea-2": "Green tea, please",
+			drinks: "Allergic to milk",
+			car: "Drives a Golf",
+			paying: "Pays by card",
+		});
+		expect((await inBot("tidier", (notes) => notes.get("paying")))?.site).toBe("shop.example");
+	});
+
+	it("treats a note the owner brings back as the newest word, with its dates kept", async () => {
+		const now = Date.now();
+		await writeNote("tidier", { name: "flat", description: "flat", body: "Moves in tomorrow" }, now - 20 * DAY);
+		await inBot("tidier", (notes) => notes.letGo("flat", "contradicted", now - DAY));
+		const back = await inBot("tidier", (notes) => notes.bringBack("flat", now));
+		expect(back).toMatchObject({
+			body: `Moves in on ${new Date(now - 19 * DAY).toISOString().slice(0, 10)}`,
+			updatedAt: now,
+		});
+		expect(back?.letGo).toBeUndefined();
+		expect(await inBot("tidier", (notes) => notes.bringBack("flat", now + 1))).toEqual(back);
+		expect(await inBot("tidier", (notes) => notes.bringBack("nothing"))).toBeUndefined();
+		await writeNote("tidier", { name: "stay", description: "stay", body: "In Lisbon", endsOn: "2099-01-10" }, now);
+		await inBot("tidier", (notes) => notes.letGo("stay", "forgotten", now));
+		expect((await inBot("tidier", (notes) => notes.bringBack("stay", now)))?.endsOn).toBe("2099-01-10");
+		await writeNote("tidier", { name: "payee", description: "payee", body: "Send invoices to X", outside: true }, now);
+		await inBot("tidier", (notes) => notes.letGo("payee", "forgotten", now));
+		expect(await inBot("tidier", (notes) => notes.bringBack("payee", now))).toMatchObject({ pending: true });
+	});
+
+	it("deletes nothing when a note was added while the model was thinking, and keeps the one site a merge knows", async () => {
+		const now = Date.now();
+		for (const [name, site] of [["office"], ["move"], ["shop", "shop.example"], ["checkout"]] as const)
+			await writeNote(
+				"adder",
+				{ name, description: name, body: `About ${name}`, ...(site ? { site } : {}) },
+				now - DAY,
+			);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "adder"));
+		const ran = await dream(
+			{
+				database: db,
+				accountId: ACCOUNT,
+				botId: "adder",
+				helper: async () => {
+					await writeNote("adder", { name: "stays", description: "stays", body: "The move fell through" }, now);
+					return JSON.stringify({
+						delete: ["office"],
+						merge: [{ name: "tip", description: "tip", body: "Under the cart", from: ["checkout", "shop"] }],
+					});
+				},
+			},
+			{ minHours: 1, minRuns: 1, now },
+		);
+		expect(ran).toEqual({ ran: true, deleted: [], merged: ["tip"] });
+		expect((await inBot("adder", (notes) => notes.get("tip")))?.site).toBe("shop.example");
+	});
+
+	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {
+		const now = Date.now();
+		const correct = async (name: string, body: string, meanwhile: () => Promise<unknown>) => {
+			let other: Promise<unknown> | undefined;
+			await inBot("racer", async (notes) => {
+				await notes.write({ name, description: name, body }, now);
+				other = meanwhile();
+				await new Promise((resolve) => setTimeout(resolve, 300));
+			});
+			await other;
+			expect((await inBot("racer", (notes) => notes.get(name)))?.body).toBe(body);
+		};
+		await writeNote("racer", { name: "gate", description: "gate", body: "Gate 4" }, now - DAY);
+		await inBot("racer", (notes) => notes.letGo("gate", "forgotten", now - DAY));
+		await correct("gate", "Gate 9", () => inBot("racer", (notes) => notes.bringBack("gate", now)));
+		await writeNote("racer", { name: "flight", description: "flight", body: "Flying out tomorrow" }, now - DAY);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "racer"));
+		await correct("flight", "Flight moved to Friday", () =>
+			dream(
+				{ database: db, accountId: ACCOUNT, botId: "racer", helper: async () => "{}" },
+				{ minHours: 1, minRuns: 1, now },
+			),
 		);
 	});
 

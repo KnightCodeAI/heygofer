@@ -523,7 +523,11 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 				ACCOUNT,
 			]);
 			await db.query(
-				"INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('retried', $1, 'Bot', '', 0)",
+				"INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('retried', $1, 'Bot', '', 0), ('beside-retried', $1, 'Bot', '', 0)",
+				[ACCOUNT],
+			);
+			await db.query(
+				"INSERT INTO run_inputs (request_id, account_id, bot_id, at) VALUES ('retry:failed-1', $1, 'beside-retried', 0)",
 				[ACCOUNT],
 			);
 		});
@@ -536,6 +540,8 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await expect
 			.poll(() => inAccount(pool, ACCOUNT, (db) => hostEntry(db as Sql, "retried", "dropped-retry:failed-1")))
 			.toMatchObject({ text: expect.stringContaining("did not run") });
+		const kept = await inAccount(pool, ACCOUNT, (db) => db.query("SELECT bot_id FROM run_inputs"));
+		expect(kept.rows).toEqual([{ bot_id: "beside-retried" }]);
 	}, 30_000);
 
 	it("recovers a bot whose stored input was not taken for a minute, and not a paused one or one after ten", async () => {
