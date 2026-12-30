@@ -98,6 +98,51 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 			'{"token":null,"secret":true,"password":"","tokens":"5"}',
 		],
 		[
+			String.raw`{"out":"user: bob\npassword:\nsecret: n/a\nX-Api-Key: K3SECRETVALUE\nhost: x"}`,
+			String.raw`{"out":"user: bob\npassword:\nsecret: [redacted]\nX-Api-Key: [redacted] x"}`,
+		],
+		[
+			String.raw`{"file":"api_key: k1\nsecret: s2\nspring.datasource.password: S3CRETVALUE\nserver.port: 8080"}`,
+			String.raw`{"file":"api_key: [redacted]\nsecret: [redacted]\nspring.datasource.password: [redacted] 8080"}`,
+		],
+		[
+			String.raw`{"u":"https://x.test/?key=abc\npassword: \nX-Api-Key: K3SECRET"}`,
+			String.raw`{"u":"https://x.test/?key=[redacted]\npassword: \nX-Api-Key: [redacted]"}`,
+		],
+		[String.raw`{"t":"secret=\npwd: Pwd= K3SECRET"}`, String.raw`{"t":"secret=\npwd: Pwd= [redacted]"}`],
+		[
+			'{"a":"password: x","b":"token: y,api-key: K3SECRET"}',
+			'{"a":"password: [redacted]","b":"token: [redacted]api-key: [redacted]"}',
+		],
+		["password:\n  token: abc123\nhost: x", "password:\n  token: [redacted]\nhost: x"],
+		["password:\nX-Api-Key: abc123\nhost: x", "password:\nX-Api-Key: [redacted]\nhost: x"],
+		[String.raw`{"r":"\u0026sig=Token: hunter2xyz"}`, String.raw`{"r":"\u0026sig=Token: [redacted]"}`],
+		[String.raw`api_key=\"one;secret=\"two next`, "api_key=[redacted]secret=[redacted] next"],
+		['token: x&secret="a}Password:"b next', "token: [redacted]secret=[redacted]Password:[redacted] next"],
+		[
+			`{"msg":"KeyError: 'token': 'expired","user":"alice"}`,
+			`{"msg":"KeyError: 'token': '[redacted]'","user":"alice"}`,
+		],
+		[
+			`{'msg': 'got {"token": "abc12345...', 'ts': '2026-12-30'}`,
+			`{'msg': 'got {"token": "[redacted]"', 'ts': '2026-12-30'}`,
+		],
+		[`{"msg":"password: 'cut off","by":"it's me"}`, `{"msg":"password: [redacted]","by":"it's me"}`],
+		[
+			String.raw`{"msg":"sent {'password': 'it\\'s \"x\" y'}","n":1}`,
+			`{"msg":"sent {'password': '[redacted]'}","n":1}`,
+		],
+		[`{'password': "it's", 'n': 1}`, `{'password': "[redacted]", 'n': 1}`],
+		['["Password:",12345678]', '["Password:","[redacted]"]'],
+		[
+			String.raw`{"cmd":"curl \"https://x.test/?token=abc\"\npassword: \"p1\"","exit":0}`,
+			String.raw`{"cmd":"curl \"https://x.test/?token=[redacted]\npassword: [redacted]","exit":0}`,
+		],
+		[
+			String.raw`{"text":"Type \"password: hunter2\"","user":"me"}`,
+			String.raw`{"text":"Type \"password: [redacted]","user":"me"}`,
+		],
+		[
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255mAKIAABCDEFGHIJKLMNOP",
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255m[redacted]",
 		],
@@ -187,14 +232,14 @@ it("cuts secrets from 250,000 characters made to be slow in under ten seconds", 
 			expect(performance.now() - start, once + unit).toBeLessThan(10_000);
 		}
 	}
-	const deeper = Array.from({ length: 500 }, (_, depth) => {
+	const deeper = Array.from({ length: 1_414 }, (_, depth) => {
 		const quote = `${"\\".repeat(depth)}${depth % 2 ? '"' : "'"}`;
 		return `token${quote}:${quote}`;
 	}).join("");
-	for (const text of [`password=${"\\".repeat(250_000)}`, `?key=${"\\".repeat(250_000)}"`, `${deeper}\\`]) {
+	for (const text of [`password=${"\\".repeat(2_000_000)}`, `?key=${"\\".repeat(2_000_000)}"`, `${deeper}\\`]) {
 		const start = performance.now();
 		redactSecrets(text);
-		expect(performance.now() - start, text.slice(0, 20)).toBeLessThan(10_000);
+		expect(performance.now() - start, text.slice(0, 20)).toBeLessThan(2_500);
 	}
 });
 

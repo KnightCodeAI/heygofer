@@ -140,18 +140,26 @@ start right after any of them. Not known are other notations, such as `\033[31m`
 without the `[`, such as `ESC 7`, `ESC M` or `ESC ( B`, and the one-byte U+009B.
 
 For the same reason a value ran on to the next space, over the end of its line, and could take the next label with it:
-in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before an escaped line break with a
-label right after it, and at the quote that closes the string it stands in, followed by a comma, a colon, a closing
-bracket or the end. Which quote closes is counted from the start of the line, at any depth of quoting, so a quote in a
-password outside a string does not end it. Otherwise a value still runs to the next space. Only a text in quotes that
-holds a bare quote and then a comma, such as `say "password: a",b"`, keeps what follows the quote. A value in a link's
-query runs over every backslash, up to `&`, a space, a quote or `<` `>`, and the next parameter is found after `&amp;`
-and `\u0026` too.
+in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, so each
+label removes its own value, and one that starts with a label is empty: the `password:` line above `token: abc` in YAML.
+After a line break, written or escaped, the start of a longer name stays too, as in `X-Api-Key:`. A value also ends at
+the quote that closes the string it stands in, followed by a comma, a colon, a closing bracket or the end. Which quote
+closes is counted from the start of the line, at any depth of quoting, so a quote in a password outside a string does
+not end it. Otherwise a value runs to the next space. A value in quotes ends at its closing quote, unless a label stands
+right before that quote, which then opens the label's own value.
+
+What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`, and
+`"password: a","DB_PASSWORD:b"` keeps `b`, since `_` joins a word and `DB_PASSWORD` is no label. The one exception is a
+label that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A
+value in a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except
+one before a quote and an escaped line break with a label on its line. The next parameter is found after `&amp;` and
+`\u0026` too.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
-quoting. A value without its closing quote ends with its line. A number becomes `"[redacted]"`; `null`, `true`, an empty
-text, a list and an object stay as they are, and so does a key that only contains a label, such as `my_password`, and
-the key `PWD`, which is a folder in a list of environment variables.
+quoting, and `'password': "it's"` counts too. A value without its closing quote ends with the string around it, else
+with its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are,
+and so does a key that only contains a label, such as `my_password`, and the key `PWD`, which is a folder in a list of
+environment variables.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
