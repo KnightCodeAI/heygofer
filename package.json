@@ -22,7 +22,7 @@
     "sync:help": "node --experimental-strip-types scripts/sync-help-docs.ts",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx}\"",
-    "test": "bun run --sequential --filter './apps/*' --filter './packages/*' --if-present --no-exit-on-error test",
+    "test": "bun run --sequential --filter './apps/*' --filter './packages/*' --filter './infra' --if-present --no-exit-on-error test",
     "test:engine": "bun run --sequential --filter './vendor/knightcode/packages/*' --if-present --no-exit-on-error test",
     "hydrate:model-data": "bun run --filter '@knightcode/ai' hydrate-model-data",
     "generate:db": "bun run --filter '@heygofer/db' generate",
