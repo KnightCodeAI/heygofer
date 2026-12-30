@@ -38,6 +38,7 @@ A run and its record are stored in one transaction, so a crash leaves both or ne
 sender that gives no id and sends again runs the routine twice, also after a time-out that hid a stored run; so does a
 mail without a `Message-ID` whose keeping failed after its routines ran.
 
-A name that repeats fails the whole pass of the bot's alarm, so its other routines, its resume after a crash and its
-next alarm wait too. The alarm's job is tried again for as long as it fails, up to six hours apart, and does not give
-up: it may fail 32,767 times, the most the queue can store. The alarm of a deleted account ends at once.
+A name that repeats fails the whole pass of the bot's alarm. So its other routines wait, and so do the check for a run
+that is stuck, the wake that ends a sleep or a wait for the model, and the next alarm. A bot that crashed does not wait:
+the recovery scan wakes it. The alarm's job is tried again for as long as it fails, up to six hours apart, and does not
+give up: it may fail 32,767 times, the most the queue can store. The alarm of a closed account ends at once (0249).

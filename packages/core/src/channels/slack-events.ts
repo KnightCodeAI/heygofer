@@ -49,6 +49,13 @@ function slackContent(
 	};
 }
 
+export const SLACK_POSTS: ReadonlySet<string> = new Set([
+	"bot_message",
+	"file_share",
+	"me_message",
+	"thread_broadcast",
+]);
+
 const WINDOW_SECONDS = 5 * 60;
 
 type SlackEventBody = {
@@ -91,7 +98,7 @@ export function slackDirectMessages(raw: string, download?: SlackDownload): Inbo
 	const event = body.event;
 	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message" || event.channel_type !== "im")
 		return [];
-	if (event.bot_id || (event.subtype && event.subtype !== "file_share") || !event.user) return [];
+	if (event.bot_id || (event.subtype && !SLACK_POSTS.has(event.subtype)) || !event.user) return [];
 	const { files, shared } = slackContent(event, body.team_id, download);
 	if (!event.text && !files.length && !shared?.length) return [];
 	return [
@@ -112,7 +119,7 @@ export function slackChannelMessages(raw: string, download?: SlackDownload): Inb
 	const event = body.event;
 	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message") return [];
 	if (event.channel_type !== "channel" && event.channel_type !== "group") return [];
-	if ((event.subtype && event.subtype !== "bot_message" && event.subtype !== "file_share") || !event.channel) return [];
+	if ((event.subtype && !SLACK_POSTS.has(event.subtype)) || !event.channel) return [];
 	const { files, shared } = slackContent(event, body.team_id, download);
 	if (!event.text && !files.length && !shared?.length) return [];
 	const said = event.text ?? "";

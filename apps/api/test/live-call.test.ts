@@ -3,7 +3,8 @@ import { testServerUrl } from "@heygofer/db/testing";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type WebSocket, WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
+import { desktopOnline } from "@heygofer/adapters";
 import { signOutDevices } from "@heygofer/core/auth";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
@@ -109,7 +110,7 @@ describe.skipIf(!testServerUrl)("live calls", () => {
 		expect(await (await client.post("/api/live-call/end", { callId: "call_unknown" })).json()).toEqual({ ended: false });
 	}, 120_000);
 
-	it("hangs up the call and closes the chat of a device the owner signs out, and leaves another account's open", async () => {
+	it("hangs up the call and closes the chat and the desktop link of a device the owner signs out, and leaves another account's open", async () => {
 		const { base, composition } = await harness.start({ sessionRecheckMs: 100, transcribeUrl: `http://127.0.0.1:${(live.address() as AddressInfo).port}` });
 		const { client, accountId, bot } = await accountWithBot(base, "Signedout");
 		const other = await accountWithBot(base, "Stayer");
@@ -120,14 +121,19 @@ describe.skipIf(!testServerUrl)("live calls", () => {
 		const codes: Record<string, number> = {};
 		for (const [name, device] of Object.entries({ client, other: other.client }))
 			(await uiSocket(base, await socketTicket(device))).ws.on("close", (code) => (codes[name] = code));
+		const desktop = new WebSocket(`${base.replace(/^http/, "ws")}/api/desktop/${accountId}/link`);
+		desktop.on("close", (code) => (codes.desktop = code));
+		await new Promise((resolve) => desktop.once("open", resolve));
+		desktop.send(JSON.stringify({ kind: "auth", ticket: await socketTicket(client) }));
+		await expect.poll(() => desktopOnline(composition.database.pool, accountId), { timeout: 10_000 }).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		expect(codes).toEqual({});
 		expect(sidebands[before]!.got).toEqual([]);
 
 		await scopedDatabase(composition.database.pool).account(accountId, (sql) => signOutDevices(sql, undefined));
-		await expect.poll(() => codes, { timeout: 10_000 }).toEqual({ client: 4401 });
+		await expect.poll(() => codes, { timeout: 10_000 }).toEqual({ client: 4401, desktop: 4401 });
 		await expect.poll(() => sidebands[before]!.got.map((event) => event.type), { timeout: 10_000 }).toContain("session.close");
 		await new Promise((resolve) => setTimeout(resolve, 500));
-		expect(codes).toEqual({ client: 4401 });
+		expect(codes).toEqual({ client: 4401, desktop: 4401 });
 	}, 120_000);
 });

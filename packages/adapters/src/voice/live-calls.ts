@@ -55,7 +55,7 @@ interface Heard {
 
 interface StartCall {
 	accountId: string;
-	sessionId?: string;
+	sessionId: string;
 	botId: string;
 	sdp: string;
 	voice?: string;
@@ -69,7 +69,7 @@ export interface OpenedBySignIn {
 interface Call {
 	state: LiveCallState;
 	accountId: string;
-	sessionId?: string;
+	sessionId: string;
 	socket: LiveSocket | null;
 	heard: Heard[];
 	spoke: number[];
@@ -147,7 +147,7 @@ export class LiveCalls {
 		const call: Call = {
 			state: { callId: `call_${crypto.randomUUID()}`, botId: input.botId, status: "connecting" },
 			accountId: input.accountId,
-			...(input.sessionId ? { sessionId: input.sessionId } : {}),
+			sessionId: input.sessionId,
 			socket: null,
 			heard: [],
 			spoke: [],

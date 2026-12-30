@@ -143,8 +143,8 @@ export async function handleScreen(
 	}
 	if (policy.decide(frame) === "ask") {
 		const answer = await deps.ask(frame, signal);
-		if (answer === "deny") return { ok: false, error: "The owner declined letting this bot use their screen." };
 		if (signal?.aborted) return cut;
+		if (answer === "deny") return { ok: false, error: "The owner declined letting this bot use their screen." };
 		policy.allow({ ...frame, onThisComputer: answer === "allow-on-this-computer" });
 	}
 	const problem = await deps.ready(steps.length > 0);

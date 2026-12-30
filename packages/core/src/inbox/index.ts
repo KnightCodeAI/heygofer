@@ -12,6 +12,7 @@ export {
 	notificationChoices,
 	type NotifyLevel,
 	type NotifyTopic,
+	lockPushes,
 	owe,
 	owedTo,
 	previewsAllowed,
@@ -22,10 +23,10 @@ export {
 	setPreviewsAllowed,
 	type Owed,
 	settleOwed,
-	subscriptionAt,
 	subscriptions,
 	takeFromOtherAccounts,
 	takeHeld,
+	type Told,
 } from "./presence.ts";
 export {
 	encryptPayload,

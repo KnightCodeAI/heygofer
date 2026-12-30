@@ -18,7 +18,13 @@ export async function verifyStripeSignature(
 }
 
 export type BillingChange =
-	| { type: "grant"; cents: number; key: string; receipt?: { amount: number; fee: number } }
+	| {
+			type: "grant";
+			cents: number;
+			key: string;
+			receipt?: { amount: number; fee: number };
+			payment?: { intent: string; at: number };
+	  }
 	| { type: "refund"; chargeId: string; refundedTotal: number; amount: number; credited: number }
 	| { type: "plan"; status: PlanStatus; at: number; dates?: PlanDates }
 	| { type: "customer"; id: string }
@@ -66,7 +72,14 @@ export async function billingChanges(
 				const amount = Number(object.amount_total);
 				const fee = await deps.fee(intent);
 				const cents = creditsForPayment(amount, fee);
-				if (cents > 0) changes.push({ type: "grant", cents, key: `topup:${intent}`, receipt: { amount, fee } });
+				if (cents > 0)
+					changes.push({
+						type: "grant",
+						cents,
+						key: `topup:${intent}`,
+						receipt: { amount, fee },
+						payment: { intent, at },
+					});
 			}
 			return changes.length > 0 ? { accountId, changes } : undefined;
 		}

@@ -100,7 +100,7 @@ export class ComputerLink {
 		if (!account) throw new Error("Sign in to HeyGofer first.");
 		const { signal } = this.#asking;
 		const allowed = await this.#deps.confirm(ACCESS_WARNING, signal);
-		if (!allowed || signal.aborted || this.enabled) return this.enabled;
+		if (!allowed || signal.aborted || this.enabled || this.#deps.account() !== account) return this.enabled;
 		this.#deps.settings.write({ onFor: account });
 		await this.#open().catch((error: unknown) => {
 			if (!this.enabled) throw error;
@@ -110,7 +110,7 @@ export class ComputerLink {
 	}
 
 	async #open(): Promise<void> {
-		const turn = this.#turn;
+		const turn = ++this.#turn;
 		const socket = await this.#deps
 			.open(() => {
 				if (this.#socket !== socket) return;

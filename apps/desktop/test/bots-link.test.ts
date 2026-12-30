@@ -376,6 +376,34 @@ test("a tab whose code expired leaves the wait to the other tabs, and the last o
 	await ended;
 });
 
+test("the same expired link twice, or a server that fails once, does not end the wait of another tab", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const answers = [Response.json({}, { status: 401 }), Response.json({}, { status: 502 }), exchanged("one", "acc-1")];
+		const { bots, calls, link } = await signedOutApp(() => answers.shift()!);
+		const presses = [bots.signIn(), bots.signIn(), bots.signIn()];
+		const sent = [await link("expired"), await link("expired"), await link("unlucky"), await link("good")];
+		expect(sent).toEqual([false, false, false, true]);
+		expect(calls).toHaveLength(3);
+		expect(await Promise.all(presses)).toHaveLength(3);
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("pressing Sign in while a code is checked opens the browser again when that code had expired", async () => {
+	const answer = Promise.withResolvers<Response>();
+	const { bots, states, link } = await signedOutApp(() => (states.length === 1 ? answer.promise : exchanged("one", "acc-1")));
+	const first = expect(bots.signIn()).rejects.toThrow("That sign-in took too long");
+	void link("expired");
+	const second = bots.signIn();
+	answer.resolve(Response.json({}, { status: 401 }));
+	await first;
+	await expect.poll(() => states.length).toBe(2);
+	await bots.complete(`heygofer://signin?code=good&state=${states[1]}`);
+	expect(await second).toMatchObject({ signedIn: true });
+});
+
 test("a browser that does not open again ends only that press", async () => {
 	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 	try {
@@ -396,6 +424,8 @@ test("a browser that does not open again ends only that press", async () => {
 
 test.each([
 	["a server that cannot be reached", () => Promise.reject(new TypeError("fetch failed")), "could not be reached"],
+	["a server that answers with an error", () => Response.json({}, { status: 502 }), "could not be reached"],
+	["an answer that breaks off", () => new Response("{", { status: 200 }), "could not be reached"],
 	["an account being deleted", () => Response.json({ error: "closing" }, { status: 409 }), "is being deleted"],
 ])("%s is told in plain words", async (_case, answer, said) => {
 	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -471,6 +501,73 @@ test("a session ended on the server leaves as a sign-out does, and a late answer
 	await expect(bots.ticket("api")).rejects.toThrow("The HeyGofer session ended");
 	expect(bots.status().signedIn).toBe(false);
 	expect(computer.enabled).toBe(false);
+	expect(readFileSync(join(dir!, "bots-computer.json"), "utf8")).toBe("{}");
+});
+
+test("a session lost while the app runs links its own account again, and never leaves the link to another", async () => {
+	let account = "acc-1";
+	const { bots, states } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged(account, account) : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signIn = async () => {
+		const signedIn = bots.signIn();
+		await bots.complete(`heygofer://signin?code=${states.length}&state=${states.at(-1)}`);
+		await signedIn;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	};
+	const links: { account: string; open: boolean }[] = [];
+	class Socket {
+		#link = { account: "", open: true };
+		constructor(url: string) {
+			this.#link.account = url.split("/").at(-2)!;
+			links.push(this.#link);
+		}
+		addEventListener() {}
+		send() {}
+		close() {
+			this.#link.open = false;
+		}
+	}
+	vi.stubGlobal("WebSocket", Socket);
+	try {
+		await signIn();
+		const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+		await computer.enable();
+		expect(links).toEqual([{ account: "acc-1", open: true }]);
+		rmSync(join(dir!, "bots-session"));
+		account = "acc-2";
+		await signIn();
+		expect(computer.enabled).toBe(false);
+		expect(links).toEqual([{ account: "acc-1", open: false }]);
+
+		writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ onFor: "acc-2" }));
+		rmSync(join(dir!, "bots-session"));
+		await signIn();
+		expect(computer.enabled).toBe(true);
+		expect(links.at(-1)).toEqual({ account: "acc-2", open: true });
+		await computer.start();
+		expect(links).toHaveLength(2);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+test("an account that changed while the owner was asked is not the one that gets the link", async () => {
+	let account = "a1";
+	const open = vi.fn(async () => ({ close: () => {} }));
+	const write = vi.fn();
+	const link = new ComputerLink({
+		settings: { read: () => ({}), write },
+		account: () => account,
+		confirm: async () => {
+			account = "a2";
+			return true;
+		},
+		open,
+	});
+	expect(await link.enable()).toBe(false);
+	expect(write).not.toHaveBeenCalled();
+	expect(open).not.toHaveBeenCalled();
 });
 
 test("access turned off while the link opens, or while the owner is asked, stays off", async () => {

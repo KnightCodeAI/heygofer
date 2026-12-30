@@ -225,6 +225,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await linker.titles()).toHaveLength(2);
 		expect(await post({ type: "message", channel_type: "im", channel: "D1", user: "U-OUT", text: "hello", ts: "18.1" })).toBe(1);
 		expect(await outsider.titles()).toEqual(["Slack message in D1"]);
+		expect(slackAsked).not.toContain("/conversations.info D1");
 		expect(await post({ type: "message", channel_type: "channel", channel: "C7", user: "U7", text: "to all", ts: "19.1" })).toBe(3);
 		const eyes = (user: string, channel?: string) => post({ type: "reaction_added", user, reaction: "eyes", item: { channel } });
 		expect([await eyes("U7", "CHR"), await eyes("U7", "C7"), await eyes("U-OUT", "CHR"), await eyes("U-OUT", "CUNREADABLE"), await eyes("U-OUT")]).toEqual([2, 3, 3, 1, 1]);
@@ -402,6 +403,18 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		await client.patch(`/api/routines/${routine.id}`, { active: false });
 		expect(await (await postComposio(message(NEW_MAIL, account))).json()).toMatchObject({ fired: 0 });
 		expect(await runs()).toBe(1);
+	}, 60_000);
+
+	it("writes nothing down for an account that closed and whose app still sends events", async () => {
+		const { client, bot, accountId, account } = await setup("Closed");
+		const routine = await create(client, bot.id, { name: "Mail", prompt: "Read it.", triggers: [onEvent(NEW_MAIL)] });
+		const written = async () =>
+			(await harness.database.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 UNION ALL SELECT 1 FROM inbox_items WHERE account_id = $2", [routine.id, accountId])).rowCount;
+		await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, $2)", [accountId, Date.now()]);
+		expect(await (await postComposio(message(NEW_MAIL, account))).json()).toEqual({ ok: true, fired: 0 });
+		const disabled = { type: "composio.trigger.disabled", metadata: { trigger_slug: NEW_MAIL, trigger_id: "ti_1", connected_account_id: account }, data: {} };
+		expect((await postComposio(disabled)).status).toBe(200);
+		expect(await written()).toBe(0);
 	}, 60_000);
 
 	it("waits for a new sign-in when an app's sign-in expires", async () => {

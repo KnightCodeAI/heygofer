@@ -21,6 +21,7 @@ export interface BillingState {
 	renewsAt?: number;
 	cancelAtPeriodEnd?: boolean;
 	stripeCustomer?: string;
+	earlierCustomers?: string[];
 	refunded?: Record<string, number>;
 	country?: string;
 }
@@ -35,6 +36,11 @@ const AUTO_TOP_UP = "auto-top-up";
 export function billingState(sql: Sql, accountId: string): Promise<BillingState> {
 	return readDoc<BillingState>(sql, accountId, BILLING, () => ({}));
 }
+
+export const stripeCustomers = ({ stripeCustomer, earlierCustomers = [] }: BillingState): string[] => [
+	...(stripeCustomer ? [stripeCustomer] : []),
+	...earlierCustomers,
+];
 
 export async function plan(sql: Sql, accountId: string): Promise<PlanStatus> {
 	return (await billingState(sql, accountId)).plan ?? "none";
@@ -87,7 +93,10 @@ export async function applyBilling(sql: Sql, accountId: string, changes: readonl
 				accountId,
 				BILLING,
 				() => ({}),
-				(current) => ({ ...current, stripeCustomer: change.id }),
+				(current) => {
+					const earlier = stripeCustomers(current).filter((id) => id !== change.id);
+					return { ...current, stripeCustomer: change.id, ...(earlier.length ? { earlierCustomers: earlier } : {}) };
+				},
 			);
 		else if (change.type === "grant") {
 			const added = await grantCredits(sql, accountId, change.cents, change.key);

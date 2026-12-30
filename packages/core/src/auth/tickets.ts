@@ -30,7 +30,7 @@ export async function verifyTicket(
 	db: Database,
 	ticket: string,
 	scope?: TicketScope,
-): Promise<(Principal & { sessionId: string }) | undefined> {
+): Promise<Principal | undefined> {
 	const [payload, signature, extra] = ticket.split(".");
 	if (!payload || !signature || extra !== undefined) return undefined;
 	if (!(await hmacVerify(secret, `ticket:${payload}`, signature))) return undefined;
@@ -44,5 +44,5 @@ export async function verifyTicket(
 	if (scope && body.scope !== scope) return undefined;
 	const { sessionId } = body.principal;
 	if (!sessionId || !(await sessionLive(db, body.principal.accountId, sessionId))) return undefined;
-	return { ...body.principal, sessionId };
+	return body.principal;
 }

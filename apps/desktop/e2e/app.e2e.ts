@@ -196,6 +196,20 @@ test("signs out of the in-memory backend and back in", async () => {
 	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 });
 
+test("says why bots cannot use this computer when the switch is refused", async () => {
+	const app = await launch({ HEYGOFER_FAKE: "1" });
+	const page = await app.firstWindow();
+	await expect(page.getByText("Reviewer", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+	await page.keyboard.press("Control+k");
+	await page.keyboard.type("Settings: Computer");
+	await page.keyboard.press("Enter");
+	const access = page.getByRole("switch", { name: "Let bots use this computer" });
+	await access.click();
+	await expect(page.getByRole("alert")).toHaveText("Sign in to HeyGofer first.");
+	await expect(access).not.toBeChecked();
+	await page.screenshot({ path: join(appDir, "test-results", "computer-refused.png") });
+});
+
 test("sends passkey steps to the browser instead of asking the window, whose origin no passkey belongs to", async () => {
 	const app = await launch({ HEYGOFER_FAKE: "1" });
 	const page = await app.firstWindow();

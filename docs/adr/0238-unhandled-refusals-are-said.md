@@ -23,6 +23,9 @@ a room rule looked saved and was gone on the next load.
 - The live connection (`packages/ui/src/client/socket.ts`) stops at a 401. It tries once more when something is sent or
   the tab is used again, so a tab goes on after a sign-in in another one. Messages and answers wait for that; a Stop or
   Retry does not, since it could reach a later run, and the notice says when a Stop did not go through.
+- When the server ends a connection because its sign-in ended, it drops the frames that still wait there. A Stop or
+  Retry among them is answered with an error first. Example: a tab goes on with the cookie of a newer sign-in, so it
+  sees no 401 and no notice, while the run it wanted stopped goes on.
 - The desktop app asks for a fresh ticket before it passes a 401 on (`apps/desktop/src/renderer/backend.ts`): a ticket
   it kept too long is refused the same way as an ended session.
 - A call the app makes by itself, not for a click, must catch its refusal; `useResource` and `usePromise` do when the

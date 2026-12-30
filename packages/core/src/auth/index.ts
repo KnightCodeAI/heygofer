@@ -2,6 +2,7 @@ export {
 	type AccountRef,
 	accountById,
 	accountForIdentity,
+	closedAt,
 	createAccount,
 	handleOf,
 	isDeleted,

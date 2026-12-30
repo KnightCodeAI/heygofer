@@ -430,7 +430,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					}
 				: {}),
 			...(composition.webRoot ? { webRoot: composition.webRoot } : {}),
-			deleteAccount: (accountId) =>
+			deleteAccount: (accountId, answerWithinMs) =>
 				deleteAccount(
 					{
 						pool,
@@ -441,6 +441,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 						computer: computers.provider,
 						stripe: composition.stripe,
 						...(composition.connectors.integration ? { integration: composition.connectors.integration } : {}),
+						...(answerWithinMs === undefined ? {} : { answerWithinMs }),
 					},
 					accountId,
 				),
@@ -450,7 +451,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const server = await new Promise<Server>((resolve) => {
 		const started = serve({ fetch: app.fetch, port: composition.port, hostname: "0.0.0.0" }, () => resolve(started as Server));
 	});
-	const stopDiscord = channels.discord ? holdDiscordGateway(pool, channels.discord, chatRouting) : undefined;
+	const stopDiscord = channels.discord ? holdDiscordGateway(pool, channels.discord, chatRouting, hearings) : undefined;
 	const hub = new SocketHub(composition.fanout);
 	const socketTicket = (ticket: string) => verifyTicket(composition.sessionSecret, database, ticket, "socket");
 	const handle = (principal: { accountId: string }, botId: string, frame: Parameters<typeof botFrame>[3]) => botFrame(work, principal, botId, frame);
@@ -539,7 +540,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			hub.close();
 			signIns.close();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
-			await Promise.race([Promise.all(hearings), new Promise((resolve) => setTimeout(resolve, HEARINGS_END_MS).unref())]);
+			await Promise.race([Promise.allSettled(hearings), new Promise((resolve) => setTimeout(resolve, HEARINGS_END_MS).unref())]);
 			await runner.drain();
 		},
 	};

@@ -11,7 +11,7 @@ export type Principal = {
 	accountId: string;
 	workspaceId: string;
 	client: "web" | "desktop" | "cli";
-	sessionId?: string;
+	sessionId: string;
 };
 
 export class AccountClosing extends Error {
@@ -100,6 +100,7 @@ export async function revokeSession(db: Database, cookieToken: string | undefine
 	const sessionId = await sha256(cookieToken);
 	await db.system("sign out", async (sql) => {
 		await sql.query("UPDATE sessions SET revoked_at = $1 WHERE id = $2", [Date.now(), sessionId]);
+		await sql.query("SELECT 1 FROM push_subscriptions WHERE session_id = $1 ORDER BY endpoint FOR UPDATE", [sessionId]);
 		await sql.query("DELETE FROM push_subscriptions WHERE session_id = $1", [sessionId]);
 	});
 }
@@ -132,9 +133,9 @@ export async function signOutDevices(sql: Sql, current: string | undefined, id?:
 		id ? [Date.now(), current ?? null, id] : [Date.now(), current ?? null],
 	);
 	await sql.query(
-		id
-			? "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1 AND (session_id IS NULL OR left(session_id, 16) = $2)"
-			: "DELETE FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1",
+		`DELETE FROM push_subscriptions WHERE endpoint IN (
+		   SELECT endpoint FROM push_subscriptions WHERE session_id IS DISTINCT FROM $1
+		   ${id ? "AND (session_id IS NULL OR left(session_id, 16) = $2)" : ""} ORDER BY endpoint FOR UPDATE)`,
 		id ? [current ?? null, id] : [current ?? null],
 	);
 	return rowCount ?? 0;
