@@ -108,6 +108,8 @@ export function absoluteDates(text: string, writtenAt: number): string {
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
+export const noteName = (name: string) => oneLine(redactSecrets(name));
+
 export function anyWord(query: string): string | undefined {
 	const words = query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
 	return words.length > 0 ? [...new Set(words)].join(" | ") : undefined;
@@ -127,7 +129,7 @@ export class NotesStore {
 	}
 
 	async write(note: NoteInput, at = Date.now()): Promise<StoredNote> {
-		const name = oneLine(redactSecrets(note.name));
+		const name = noteName(note.name);
 		if (!name) throw new Error("a note needs a name");
 		const pending = note.pending ?? note.outside ?? false;
 		const { rows } = await this.#sql.query<{ version: string }>(
@@ -217,14 +219,25 @@ export class NotesStore {
 
 	async lock(): Promise<void> {
 		await this.#sql.query("SELECT 1 FROM notes_state WHERE bot_id = $1 FOR UPDATE", [this.#botId]);
-		await this.#sql.query("SELECT 1 FROM notes WHERE bot_id = $1 FOR UPDATE", [this.#botId]);
+		await this.#sql.query("SELECT 1 FROM notes WHERE bot_id = $1 ORDER BY name FOR UPDATE", [this.#botId]);
 	}
 
 	async bringBack(name: string, now = Date.now()): Promise<StoredNote | undefined> {
+		await this.lock();
 		const note = await this.get(name);
-		if (!note || (!note.letGo && !(note.endsOn && note.endsOn < lastDayEverywhere(now)))) return note;
-		const { endsOn: _endsOn, ...kept } = note;
-		return this.write({ ...kept, body: absoluteDates(note.body, note.updatedAt), pending: false }, now);
+		if (!note) return undefined;
+		const { endsOn, ...kept } = note;
+		const ended = note.letGo?.reason === "ended" || (endsOn !== undefined && endsOn < lastDayEverywhere(now));
+		if (!note.letGo && !ended) return note;
+		return this.write(
+			{
+				...kept,
+				...(endsOn && !ended ? { endsOn } : {}),
+				body: absoluteDates(note.body, note.updatedAt),
+				pending: false,
+			},
+			now,
+		);
 	}
 
 	async past(query: string | undefined, limit: number, now = Date.now()): Promise<StoredNote[]> {

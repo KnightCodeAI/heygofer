@@ -53,6 +53,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"b2",
 			"dreamer",
 			"tidier",
+			"racer",
 			"reviewer",
 			"ender",
 			"forgetter",
@@ -246,7 +247,8 @@ describe.skipIf(!testServerUrl)("memory", () => {
 						merge: [
 							{ name: "gate", description: "gate", body: "Gate 4", from: ["gate", "gate-2"] },
 							{ name: "gym", description: "gym", body: "Gym on Mondays, every week", from: ["gym", "gym-2"] },
-							{ name: "drinks", description: "drinks", body: "Green tea", from: ["tea", "tea-2"] },
+							{ name: " drinks ", description: "drinks", body: "Green tea", from: ["tea", "tea-2"] },
+							{ name: "tea", description: 3, body: ["Green tea"], from: "tea" },
 							{ name: "paying", description: "paying", body: "Pays by card", from: ["shop", "shop-2"] },
 						],
 						delete: ["car", "paying"],
@@ -281,6 +283,34 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		expect(back?.letGo).toBeUndefined();
 		expect(await inBot("tidier", (notes) => notes.bringBack("flat", now + 1))).toEqual(back);
 		expect(await inBot("tidier", (notes) => notes.bringBack("nothing"))).toBeUndefined();
+		await writeNote("tidier", { name: "stay", description: "stay", body: "In Lisbon", endsOn: "2099-01-10" }, now);
+		await inBot("tidier", (notes) => notes.letGo("stay", "forgotten", now));
+		expect((await inBot("tidier", (notes) => notes.bringBack("stay", now)))?.endsOn).toBe("2099-01-10");
+	});
+
+	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {
+		const now = Date.now();
+		const correct = async (name: string, body: string, meanwhile: () => Promise<unknown>) => {
+			let other: Promise<unknown> | undefined;
+			await inBot("racer", async (notes) => {
+				await notes.write({ name, description: name, body }, now);
+				other = meanwhile();
+				await new Promise((resolve) => setTimeout(resolve, 300));
+			});
+			await other;
+			expect((await inBot("racer", (notes) => notes.get(name)))?.body).toBe(body);
+		};
+		await writeNote("racer", { name: "gate", description: "gate", body: "Gate 4" }, now - DAY);
+		await inBot("racer", (notes) => notes.letGo("gate", "forgotten", now - DAY));
+		await correct("gate", "Gate 9", () => inBot("racer", (notes) => notes.bringBack("gate", now)));
+		await writeNote("racer", { name: "flight", description: "flight", body: "Flying out tomorrow" }, now - DAY);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "racer"));
+		await correct("flight", "Flight moved to Friday", () =>
+			dream(
+				{ database: db, accountId: ACCOUNT, botId: "racer", helper: async () => "{}" },
+				{ minHours: 1, minRuns: 1, now },
+			),
+		);
 	});
 
 	it("hides a note after its last day, lets it go as ended, and brings it back without the date", async () => {
