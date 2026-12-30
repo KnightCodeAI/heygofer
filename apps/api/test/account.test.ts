@@ -169,12 +169,10 @@ describe.skipIf(!testServerUrl)("account", () => {
 			const closedDaysAgo = (days: number) => harness.database.query("UPDATE deleted_accounts SET deleted_at = $2 WHERE account_id = $1", [accountId, Date.now() - days * 24 * 60 * 60_000]);
 			await closedDaysAgo(2);
 			asked.length = 0;
-			await expect(finishDeletion({ ...deletion, integration: refusing }, accountId)).rejects.toThrow("did not remove the event ti_1");
+			const refusingAll = { ...refusing, deleteConnection: async (id: string) => asked.push(id) < 0 };
+			await expect(finishDeletion({ ...deletion, integration: refusingAll }, accountId)).rejects.toThrow("Composio did not revoke");
 			expect(asked.sort()).toEqual([`ca_${accountId}`, `ca_refused_${accountId}`]);
 			const unlisted = { ...refusing, triggerInstances: () => Promise.reject(new Error("Composio answered 500")) };
-			asked.length = 0;
-			await expect(finishDeletion({ ...deletion, integration: unlisted }, accountId)).rejects.toThrow("Composio answered 500");
-			expect(asked).toHaveLength(2);
 			await closedDaysAgo(0);
 			asked.length = 0;
 			await expect(finishDeletion({ ...deletion, integration: unlisted }, accountId)).rejects.toThrow("Composio answered 500");
@@ -185,6 +183,16 @@ describe.skipIf(!testServerUrl)("account", () => {
 			await finishDeletion({ ...deletion, integration }, accountId);
 			expect(events).toEqual([]);
 			expect(await exists()).toBe(0);
+
+			for (const [name, integration] of Object.entries({ refusing, unlisted })) {
+				const { accountId: stuck } = await accountWithBot(front, `Stuck ${name}`);
+				await harness.database.query("INSERT INTO integration_accounts (account_id, app_id, connected_account_id, approved) VALUES ($1, 'gmail', $2, true)", [stuck, `ca_${stuck}`]);
+				await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, $2)", [stuck, Date.now() - 2 * 24 * 60 * 60_000]);
+				asked.length = 0;
+				await finishDeletion({ ...deletion, integration: { ...integration, deleteConnection: async (id: string) => asked.push(id) > 0 } as typeof refusing }, stuck);
+				expect(asked).toEqual([`ca_${stuck}`]);
+				expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [stuck])).rows).toHaveLength(0);
+			}
 
 			const old = await accountWithBot(front, "Abandoned");
 			await harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, 1)", [old.accountId]);
