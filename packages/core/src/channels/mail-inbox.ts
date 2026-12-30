@@ -66,7 +66,7 @@ export async function keepMail(
 					mail.subject,
 					mail.text,
 					(mail.references ?? []).join(" "),
-					JSON.stringify(mail.files ?? []),
+					jsonbText(mail.files ?? []),
 					now,
 				],
 			);

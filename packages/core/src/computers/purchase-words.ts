@@ -82,8 +82,8 @@ export function purchaseScope(page: Page): string {
 	const address = addressOf(page);
 	const host = hostOfPage(page);
 	if (!address || !SHARED_CHECKOUTS.test(host)) return host;
-	const session = SESSION_PARTS.map((part) => address.searchParams.get(part)).find(Boolean) ?? "";
-	return storedText(`${host}${address.pathname}${session && `#${session}`}`);
+	const session = SESSION_PARTS.map((part) => storedText(address.searchParams.get(part) ?? "")).find(Boolean) ?? "";
+	return `${host}${address.pathname}${session && `#${session}`}`;
 }
 
 const has = (page: Page, part: RegExp) => parts(page).some((found) => part.test(found));
