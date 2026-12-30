@@ -1,4 +1,5 @@
-import { applyBilling, balance, billingChanges, billingView, computerHoursCredits, PLAN, plan, recordUsage, reserveFor, type StripeEvent, usageReport, usageSummary, usageTool } from "@heygofer/core/billing";
+import { applyBilling, balance, billingChanges, billingView, computerHoursCredits, grantCredits, PLAN, plan, recordUsage, reserveFor, type StripeEvent, usageReport, usageSummary, usageTool } from "@heygofer/core/billing";
+import { closeAccount, deleteAccountRows } from "@heygofer/core/account";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { applyStripeEvent } from "@heygofer/adapters";
@@ -135,7 +136,7 @@ describe.skipIf(!testServerUrl)("billing", () => {
 			status = 200;
 		});
 		const close = (account: string, at: number) => harness.database.query("INSERT INTO deleted_accounts (account_id, deleted_at) VALUES ($1, $2)", [account, at]);
-		const refund = (account: string, intent: string) => `POST /v1/refunds ${new URLSearchParams({ payment_intent: intent, reason: "requested_by_customer", "metadata[account]": account })}`;
+		const refund = (account: string, id: string, kind = "payment_intent") => `POST /v1/refunds ${new URLSearchParams({ [kind]: id, reason: "requested_by_customer", "metadata[account]": account })}`;
 		const happened = async (account: string, type: string, object: Record<string, unknown>, at: number, stripe: { secretKey?: string; apiUrl?: string } = settings, database = scopedDatabase(pool)) =>
 			applyStripeEvent(database, stripe, account, (await billingChanges(event(type, { metadata: { account, kind: "topup" }, ...object }, at), { fee: async () => 45, charge: noCharge }))!.changes);
 		const topUp = (intent: string) => ["checkout.session.completed", { payment_status: "paid", amount_total: 500, payment_intent: intent }] as const;
@@ -168,7 +169,7 @@ describe.skipIf(!testServerUrl)("billing", () => {
 			await expect(applyStripeEvent(scopedDatabase(pool), {}, gone, [{ type: "customer", id: "cus_late" }])).rejects.toThrow("Stripe's key is needed to remove a customer");
 		}, 60_000);
 
-		it("gets back a top-up paid before it closed that was never credited, as long as its rows can say so", async () => {
+		it("gets back a top-up paid before it closed that was never credited, unless nothing can say so", async () => {
 			const { accountId: gone } = await accountWithBot(front, "Uncredited payer");
 			await close(gone, 1_000_500);
 			await happened(gone, ...topUp("pi_missed"), 900);
@@ -176,12 +177,27 @@ describe.skipIf(!testServerUrl)("billing", () => {
 			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 			try {
 				await close("acct-without-rows", 1_000_500);
+				await scopedDatabase(pool).system("test: a left-over deletion", (sql) => deleteAccountRows(sql, "acct-without-rows"));
 				await happened("acct-without-rows", ...topUp("pi_unknown"), 900);
 				expect(asked).toHaveLength(1);
 				expect(logged).toHaveBeenCalledWith(expect.stringContaining("topup:pi_unknown was paid before it closed"));
 			} finally {
 				logged.mockRestore();
 			}
+		}, 60_000);
+
+		it("gets back a top-up that was never credited also when its deletion is finished, and not a credited one", async () => {
+			const { client, accountId: gone } = await accountWithBot(front, "Deleted payer");
+			await happened(gone, ...topUp("pi_credited"), 900);
+			const handle = `paid${crypto.randomUUID().slice(0, 8)}`;
+			expect((await client.post("/api/account/handle", { handle })).status).toBe(200);
+			expect((await client.post("/api/account/delete", { confirm: handle })).status).toBe(200);
+			expect((await harness.database.query("SELECT 1 FROM accounts WHERE id = $1", [gone])).rowCount).toBe(0);
+			await scopedDatabase(pool).system("test: a second pass", (sql) => deleteAccountRows(sql, gone));
+			await happened(gone, ...topUp("pi_credited"), 900);
+			expect(asked).toEqual([]);
+			await happened(gone, ...topUp("pi_missed"), 900);
+			expect(asked).toEqual([refund(gone, "pi_missed")]);
 		}, 60_000);
 
 		it("gets back a plan period paid after it closed, whether the invoice names its payment or Stripe is asked for it", async () => {
@@ -194,9 +210,99 @@ describe.skipIf(!testServerUrl)("billing", () => {
 			answers = { "/v1/invoice_payments": { data: [{ payment: { type: "payment_intent", payment_intent: "pi_asked" } }] } };
 			await happened(gone, ...invoice("in_new"), 2_000);
 			expect(asked).toEqual([refund(gone, "pi_named"), "GET /v1/invoice_payments?invoice=in_new&status=paid&limit=100", refund(gone, "pi_asked")]);
-			answers = { "/v1/invoice_payments": { data: [] } };
-			await expect(happened(gone, ...invoice("in_none"), 2_000)).rejects.toThrow("Stripe names no payment of invoice:in_none");
+			asked.length = 0;
+			answers = { "/v1/invoice_payments": { data: [{ payment: { type: "charge", charge: "ch_old" } }] } };
+			await happened(gone, ...invoice("in_charge"), 2_000);
+			expect(asked.slice(1)).toEqual([refund(gone, "ch_old", "charge")]);
+			answers = { "/v1/invoice_payments": { data: [{ payment: { type: "payment_record", payment_record: "pr_1" } }] } };
+			const hoursAgo = (hours: number) => Math.floor(Date.now() / 1_000) - hours * 3_600;
+			await expect(happened(gone, ...invoice("in_none"), hoursAgo(23))).rejects.toThrow("Stripe names no payment of invoice:in_none");
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			try {
+				await happened(gone, ...invoice("in_none"), hoursAgo(25));
+				expect(logged).toHaveBeenCalledWith(expect.stringContaining("Stripe names no payment of invoice:in_none"));
+			} finally {
+				logged.mockRestore();
+			}
+			expect(asked.filter((request) => request.startsWith("POST"))).toHaveLength(1);
+			asked.length = 0;
+			answers = { "/v1/invoice_payments": { data: [{ payment: { type: "payment_record", payment_record: "pr_1" } }, { payment: { type: "payment_intent", payment_intent: "pi_part" } }] } };
+			const partly = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			try {
+				await happened(gone, ...invoice("in_mixed"), 2_000);
+				expect(partly.mock.calls).toEqual([[expect.stringMatching(/pr_1.*invoice:in_mixed.*Look in Stripe/)]]);
+			} finally {
+				partly.mockRestore();
+			}
+			expect(asked.slice(1)).toEqual([refund(gone, "pi_part")]);
 			expect(await credits(gone)).toBe(0);
+		}, 60_000);
+
+		const heldOpen = () => {
+			const database = scopedDatabase(pool);
+			const written = Promise.withResolvers<void>();
+			const commit = Promise.withResolvers<void>();
+			const held: ReturnType<typeof scopedDatabase> = {
+				...database,
+				system: (label, work) => database.system(label, work),
+				account: (id, work) =>
+					database.account(id, async (sql) => {
+						const result = await work(sql);
+						written.resolve();
+						await commit.promise;
+						return result;
+					}),
+			};
+			return { held, written: written.promise, commit: commit.resolve };
+		};
+		const forAMoment = (work: Promise<unknown>) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, 500))]);
+
+		it("lists a top-up whose credit is still being written when its rows are deleted", async () => {
+			const { accountId: gone } = await accountWithBot(front, "Overlapping payer");
+			await happened(gone, ...topUp("pi_old"), 900);
+			await close(gone, 1_000_500);
+			const { held, written, commit } = heldOpen();
+			const credit = held.account(gone, (sql) => grantCredits(sql, gone, 413, "topup:pi_new"));
+			await written;
+			const deletion = scopedDatabase(pool).system("test: rows", (sql) => deleteAccountRows(sql, gone));
+			await forAMoment(deletion);
+			commit();
+			await Promise.all([credit, deletion]);
+			const { rows } = await harness.database.query("SELECT credited_top_ups FROM deleted_accounts WHERE account_id = $1", [gone]);
+			expect((rows[0] as { credited_top_ups: string[] }).credited_top_ups.sort()).toEqual(["topup:pi_new", "topup:pi_old"]);
+			await happened(gone, ...topUp("pi_new"), 900);
+			expect(asked).toEqual([]);
+		}, 60_000);
+
+		it("is credited or refunded, never both, when the event comes twice while the account closes", async () => {
+			const { accountId: gone } = await accountWithBot(front, "Twice told");
+			const { held, written, commit } = heldOpen();
+			const first = happened(gone, ...topUp("pi_twice"), 900, settings, held);
+			await written;
+			const closing = scopedDatabase(pool).system("test: close", (sql) => closeAccount(sql, gone));
+			await forAMoment(closing);
+			const second = happened(gone, ...topUp("pi_twice"), 900);
+			await forAMoment(second);
+			commit();
+			await Promise.all([first, closing, second]);
+			expect(await credits(gone)).toBe(413);
+			expect(asked).toEqual([]);
+		}, 60_000);
+
+		it("gets no credit once it is closed, also when the event was read before", async () => {
+			const { accountId: gone } = await accountWithBot(front, "Closed first");
+			const database = scopedDatabase(pool);
+			const closedJustBefore: typeof database = {
+				...database,
+				system: (label, work) => database.system(label, work),
+				account: async (id, work) => {
+					await close(gone, 1_000_500);
+					return database.account(id, work);
+				},
+			};
+			await happened(gone, ...topUp("pi_after"), 900, settings, closedJustBefore);
+			expect(await credits(gone)).toBe(0);
+			expect(asked).toEqual([refund(gone, "pi_after")]);
 		}, 60_000);
 
 		it("gets back what is written down while it closes, and its customer goes", async () => {

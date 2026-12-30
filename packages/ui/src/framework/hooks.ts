@@ -1,5 +1,6 @@
 import {
 	type Dispatch,
+	type FocusEvent,
 	useCallback,
 	type RefObject,
 	type SetStateAction,
@@ -40,6 +41,29 @@ export function useEventListener<E extends Event = Event>(
 		element.addEventListener(type, listener, { capture, passive, once });
 		return () => element.removeEventListener(type, listener, { capture });
 	}, [target, type, capture, passive, once, latest]);
+}
+
+export function useLeave<E extends HTMLElement>(
+	onLeave: (gone: boolean) => void,
+): { onFocus: (event: FocusEvent<E>) => void; onBlur: () => void } {
+	const latest = useLatest(onLeave);
+	const focused = useRef<E>(null);
+	useLayoutEffect(
+		() => () => {
+			const element = focused.current;
+			queueMicrotask(() => element && !element.isConnected && latest.current(true));
+		},
+		[latest],
+	);
+	return {
+		onFocus: (event) => {
+			focused.current = event.currentTarget;
+		},
+		onBlur: () => {
+			focused.current = null;
+			onLeave(false);
+		},
+	};
 }
 
 export function usePointerMoved(): (event: { clientX: number; clientY: number }) => boolean {
