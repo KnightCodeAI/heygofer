@@ -119,6 +119,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		choices,
 		progressAt,
 		startQuickUpdates,
+		inOwnersChat,
 		slowSaid,
 		aliveAt,
 		computers,
@@ -412,6 +413,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const channels = config.channels;
 			let goingOn = false;
 			let routine: Awaited<ReturnType<typeof routineOutcome>>;
+			const delivered = new Set<string>();
 			const next = (delivering.get(botId) ?? Promise.resolve())
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
@@ -422,7 +424,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				})
 				.then(async (continued) => {
 					if (channels)
-						await deliverReplies(database, channels, config.jobs, bot)
+						await deliverReplies(database, channels, config.jobs, bot, delivered)
 							.then((undelivered) => (undelivered ? cardsChanged(pool, botId) : undefined))
 							.catch((error: unknown) => console.error(`bot ${botId}: chat replies`, error));
 					return continued;
@@ -453,6 +455,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						await appendAccountEvent(pool, accountId, { kind: "page", pageId: page.id, version: page.version });
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
+				.then(() => (routine?.inChat ? inOwnersChat?.(bot, routine.inChat, delivered) : undefined))
+				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error))
 				.then(() => {
 					const said = routine ? routine.report : reply;
 					return said && !bySomeBot && !goingOn

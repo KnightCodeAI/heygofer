@@ -5,6 +5,7 @@ import { expireApprovals } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
+	type AskedChat,
 	cardsEnded,
 	BOT_TURNS_MAX,
 	botTurn,
@@ -26,6 +27,8 @@ import {
 	channelTitle,
 	failedReplyText,
 	hearOnce,
+	noteHeard,
+	noteSpokeInChat,
 	type InboundMessage,
 	type OutboundAudio,
 	pendingReplies,
@@ -38,6 +41,7 @@ import {
 	replyDone,
 	waitingChats,
 	waitingNotice,
+	withoutName,
 	mailThread,
 	moveToCardRun,
 	type InboundAttachment,
@@ -132,6 +136,12 @@ async function takeMessage(
 ): Promise<void> {
 	const { accountId, botId } = link;
 	const answers = !options.outside && !inbound.forwarded && !inbound.shared;
+	const inOwnChat =
+		!options.outside && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api";
+	const name = await database.account(accountId, async (sql) => {
+		if (inOwnChat) await noteHeard(sql, link);
+		return (await new SettingsStore(sql, accountId, botId).read()).name;
+	});
 	const command = commands && answers && inbound.channel !== "email" ? channelCommand(inbound.text) : undefined;
 	if (command) {
 		const text = await answerCommand(pool, database, runner, commands!.appOrigin, link, command);
@@ -141,8 +151,8 @@ async function takeMessage(
 		return;
 	}
 	const decision =
-		commands?.approvals && answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api"
-			? approvalReply(inbound.text)
+		commands?.approvals && answers && inOwnChat
+			? (approvalReply(inbound.text) ?? approvalReply(withoutName(inbound.text, name)))
 			: undefined;
 	if (decision) {
 		const said = await commands!.approvals!(link, decision);
@@ -171,7 +181,6 @@ async function takeMessage(
 			cap,
 			`A message in ${CHANNEL_NAMES[inbound.channel] ?? inbound.channel} was not answered.`,
 		);
-		const name = (await new SettingsStore(sql, accountId, botId).read()).name;
 		return {
 			first,
 			text: `${name} can't answer now: ${capName(cap, name)} is reached. It answers again ${capResets(cap)}.`,
@@ -188,7 +197,6 @@ async function takeMessage(
 	const looping = await database.account(accountId, async (sql) => {
 		const turn = await botTurn(sql, accountId, botId, inbound);
 		if (turn === "stop") {
-			const name = (await new SettingsStore(sql, accountId, botId).read()).name;
 			const app = CHANNEL_NAMES[inbound.channel] ?? inbound.channel;
 			const title = await channelTitle(sql, accountId, `${inbound.channel}:${inbound.externalChat}`);
 			await addHostEntry(sql, accountId, botId, {
@@ -205,8 +213,7 @@ async function takeMessage(
 		wakeBot(pool, runner, accountId, botId);
 	}
 	if (looping !== "answer") return;
-	if (answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
-		await commands?.questions?.(link, inbound.text);
+	if (answers && inOwnChat) await commands?.questions?.(link, withoutName(inbound.text, name));
 	const rules =
 		link.mode === "direct"
 			? undefined
@@ -370,6 +377,7 @@ export async function deliverReplies(
 	config: BotChannelsConfig,
 	jobs: Pick<JobAdder, "add">,
 	bot: RunningBot,
+	delivered = new Set<string>(),
 ): Promise<boolean> {
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, async (sql) => {
@@ -380,7 +388,6 @@ export async function deliverReplies(
 	const root = await harness.root(context);
 	let again = false;
 	let undelivered = false;
-	const delivered = new Set<string>();
 	for (const row of pending) {
 		const submission = await harness.submission(row.submissionId as never, context);
 		const record = submission ? await submission.status(context) : undefined;
@@ -455,7 +462,7 @@ export async function deliverReplies(
 		};
 		if (await sendReply(database, config, jobs, bot, reply, audio)) undelivered = true;
 	}
-	return (again && (await deliverReplies(database, config, jobs, bot))) || undelivered;
+	return (again && (await deliverReplies(database, config, jobs, bot, delivered))) || undelivered;
 }
 
 const REPLY_SENDS_MAX = 5;
@@ -470,6 +477,7 @@ export interface OutgoingReply {
 	references?: string[];
 	subject?: string;
 	createdAt?: number;
+	byItself?: boolean;
 	attempt: number;
 }
 
@@ -517,6 +525,10 @@ export async function sendReply(
 						posted: "maybe",
 					};
 				});
+	if (link.routed && link.mode === "direct" && (sent.ok || sent.posted))
+		await database
+			.account(accountId, (sql) => noteSpokeInChat(sql, link, reply.byItself === true))
+			.catch((error: unknown) => console.error(`bot ${botId}: noting who wrote in ${link.channel}`, error));
 	if (sent.ok) return false;
 	if (sent.waitMs !== undefined && sent.waitMs <= REPLY_WAIT_MAX_MS && attempt < REPLY_SENDS_MAX) {
 		const kept = await jobs
@@ -563,7 +575,7 @@ export async function sendReply(
 	return true;
 }
 
-async function voiceNotesFor(
+export async function voiceNotesFor(
 	database: Database,
 	config: BotChannelsConfig,
 	bot: { accountId: string; botId: string },
@@ -592,7 +604,7 @@ async function voiceNotesFor(
 export async function tellWaitingChats(
 	config: BotChannelsConfig,
 	botId: string,
-	chats: readonly ChannelLink[],
+	chats: readonly AskedChat[],
 	title: string,
 	typed: boolean | "approval" = false,
 	choices: readonly string[] = [],
@@ -603,7 +615,9 @@ export async function tellWaitingChats(
 			.send(link, {
 				text: waitingNotice(link, title, where, typed),
 				purpose: "waiting",
-				...(choices.length && link.mode === "direct" ? { choices: [...choices] } : {}),
+				...(choices.length && link.mode === "direct"
+					? { choices: choices.map((choice) => (link.called ? `${link.called}, ${choice}` : choice)) }
+					: {}),
 			})
 			.catch((error: unknown) => console.error(`bot ${botId}: waiting notice`, error));
 }

@@ -5,9 +5,11 @@ import { type BotComputer, botComputer } from "./bot-computer.ts";
 import { accountConnectors } from "./connectors.ts";
 import type { BotHostConfig } from "./host.ts";
 import { notifyOwner } from "./inbox.ts";
+import { routineRunIn } from "./lane.ts";
 import type { BotMemoryConfig } from "./memory.ts";
 import { type BotMessagesConfig, chainHop } from "./messages.ts";
 import type { BotNudgesConfig } from "./nudges.ts";
+import { reportId, type RoutineSaid, sayInOwnersChat } from "../channels/routine-chat.ts";
 import type { TypingSign } from "../channels/typing.ts";
 import { watchQuickUpdates } from "./quick-updates.ts";
 import { type BotRoutinesConfig, chainedReport } from "./routines.ts";
@@ -50,11 +52,17 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		...(config.push ? { push: config.push } : {}),
 		...(config.devVaultOrigins ? { devVaultOrigins: config.devVaultOrigins } : {}),
 	};
+	const { channels, jobs } = config;
+	const inOwnersChat =
+		channels &&
+		((bot: { accountId: string; botId: string }, said: RoutineSaid, delivered?: ReadonlySet<string>) =>
+			sayInOwnersChat({ pool, database, channels, jobs }, bot, said, delivered));
 	const routines: BotRoutinesConfig = {
 		pool,
 		database,
 		runner: config.runner,
-		jobs: config.jobs,
+		jobs,
+		...(inOwnersChat ? { inOwnersChat } : {}),
 		...(config.push ? { push: config.push } : {}),
 		...(connectors
 			? {
@@ -70,6 +78,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		database,
 		runner: config.runner,
 		told: (botId, text) => notifyOwner(routines, accountId, botId, "input", text, "routines"),
+		...(inOwnersChat ? { inOwnersChat } : {}),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
 	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek };
@@ -115,9 +124,12 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 	): Promise<string[]> => {
 		const harness = config.runner().held(botId)?.harness;
 		if (!harness || !from) return [];
-		if (String((await harness.root(context)).id) !== from.conversationId) return [];
-		const pending = await database.account(accountId, (sql) => pendingReplies(sql, botId));
-		const answers: string[] = [];
+		const root = String((await harness.root(context)).id);
+		const { pending, run } = await database.account(accountId, async (sql) => ({
+			run: await routineRunIn(sql, botId, from.conversationId, root),
+			pending: root === from.conversationId ? await pendingReplies(sql, botId) : [],
+		}));
+		const answers = run ? [reportId(run.requestId)] : [];
 		for (const row of pending) {
 			const submission = await harness.submission(row.submissionId as never, context);
 			if (submission && (await submission.status(context)).status === "placed") answers.push(row.requestId);
@@ -195,6 +207,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		progressAt,
 		answeringRequests,
 		startQuickUpdates,
+		inOwnersChat,
 		slowSaid,
 		aliveAt,
 		computers,

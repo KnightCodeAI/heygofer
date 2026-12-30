@@ -43,6 +43,13 @@ desktop apps.
 - In your direct chat with a bot, reply yes or no to answer the approval it is
   waiting on; /status, /stop, /pause, /resume, /usage and /memory answer at
   once. Rooms never answer cards.
+- What a routine finds, or needs your yes for, comes to the direct chat you
+  wrote from last, on by default (Settings, Chat apps, Routines). A chat you
+  linked before this came gets it once you write there. WhatsApp only takes such
+  messages within a day of your last one; after that they go to your next chat,
+  or stay in the app. Where several bots share a chat, each message starts with
+  the bot's name, and a routine's question is answered with the name too, such
+  as "Cleo, yes".
 - Mail and messages from other people are outside text: they can steer a bot,
   but never widen what it may do.
 - Another bot in a Discord, Slack or Telegram room can write to yours too. After

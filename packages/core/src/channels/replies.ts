@@ -3,7 +3,7 @@ import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
-import type { AnsweringChat, ChannelLink, InboundMessage } from "./contract.ts";
+import type { AnsweringChat, AskedChat, ChannelLink, InboundMessage } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
 	telegram: "Telegram",
@@ -116,6 +116,16 @@ export async function cardAsked(
 		]);
 }
 
+const ROUTINE_CARD = "routine-card:";
+
+export async function routineAsked(sql: Sql, link: ChannelLink, cards: readonly string[]): Promise<boolean> {
+	const { rowCount } = await sql.query(
+		"INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at, cards, parked) VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT DO NOTHING",
+		[`${ROUTINE_CARD}${cards[0]}`, link.accountId, link.botId, jsonbText(link), Date.now(), JSON.stringify(cards)],
+	);
+	return rowCount === 1;
+}
+
 const readerOf = (link: ChannelLink | null) =>
 	!link || (link.mode === "direct" && link.channel !== "email" && link.channel !== "api")
 		? "owner"
@@ -143,6 +153,10 @@ export async function cardsEnded(sql: Sql, botId: string, cards: readonly string
 				WHERE bot_id = $1 AND cards ?| ${inList("$2")}`,
 			[botId, ended],
 		);
+	await sql.query(
+		"DELETE FROM channel_replies WHERE bot_id = $1 AND starts_with(request_id, $2) AND submission_id IS NULL AND NOT parked",
+		[botId, ROUTINE_CARD],
+	);
 }
 
 export async function waitingOnCard(sql: Sql, botId: string, card: string) {
@@ -169,7 +183,7 @@ export async function replyAfterCard(
 	const ended = await withItsPair(sql, [card]);
 	for (const table of WAITING_TABLES)
 		await sql.query(
-			`UPDATE ${table} SET card_run = $3, cards = cards - ${inList("$4")}, parked = false
+			`UPDATE ${table} SET card_run = $3, submission_id = COALESCE(submission_id, $3), cards = cards - ${inList("$4")}, parked = false
 				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
 			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, ended],
 		);
@@ -321,7 +335,7 @@ export async function answeringChats(sql: Sql, botId: string, turn: readonly str
 }
 
 export function waitingNotice(
-	link: ChannelLink,
+	link: AskedChat,
 	title: string,
 	where: string,
 	typed: boolean | "approval" = false,
@@ -330,7 +344,10 @@ export function waitingNotice(
 	if (link.channel === "api")
 		return `${title}
 Waiting for the owner's answer in HeyGofer: ${where}`;
-	const how = typed === "approval" ? "Reply yes or no here, or answer" : typed ? "Reply here, or answer" : "Answer";
+	const called = link.called;
+	const yesOrNo = called ? `"${called}, yes" or "${called}, no"` : "yes or no";
+	const anything = called ? `Reply here, starting with "${called},"` : "Reply here";
+	const how = typed === "approval" ? `Reply ${yesOrNo} here, or answer` : typed ? `${anything}, or answer` : "Answer";
 	return `${title}\n${how} in HeyGofer: ${where}`;
 }
 
