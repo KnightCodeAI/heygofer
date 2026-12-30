@@ -17,8 +17,9 @@ mark when any source had it, so merging never makes a borrowed fact look like th
 
 The model can think for a minute, and the owner can correct a note meanwhile. So its plan is carried out only for notes
 that are still as it read them: a merge with a source that changed, was let go or was deleted is dropped, and so is one
-that would take the name of a note it does not merge. When any note changed meanwhile, nothing is deleted as contradicted: the
-model does not say which note contradicts, and that one may be gone. The next day's pass sees the notes as they are then.
+that would take the name of a note it does not merge. When any note changed or was added meanwhile, nothing is deleted
+as contradicted: the model does not say which note contradicts, and that one may be gone. The next day's pass sees the
+notes as they are then.
 
 The pass and bringing a note back both lock the bot's notes before they read them, so a save at the same moment waits
 and then wins.

@@ -54,6 +54,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"dreamer",
 			"tidier",
 			"racer",
+			"adder",
 			"reviewer",
 			"ender",
 			"forgetter",
@@ -251,7 +252,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 							{ name: "tea", description: 3, body: ["Green tea"], from: "tea" },
 							{ name: "paying", description: "paying", body: "Pays by card", from: ["shop", "shop-2"] },
 						],
-						delete: ["car", "paying"],
+						delete: ["car", "paying", "drinks"],
 					});
 				},
 			},
@@ -286,6 +287,37 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		await writeNote("tidier", { name: "stay", description: "stay", body: "In Lisbon", endsOn: "2099-01-10" }, now);
 		await inBot("tidier", (notes) => notes.letGo("stay", "forgotten", now));
 		expect((await inBot("tidier", (notes) => notes.bringBack("stay", now)))?.endsOn).toBe("2099-01-10");
+		await writeNote("tidier", { name: "payee", description: "payee", body: "Send invoices to X", outside: true }, now);
+		await inBot("tidier", (notes) => notes.letGo("payee", "forgotten", now));
+		expect(await inBot("tidier", (notes) => notes.bringBack("payee", now))).toMatchObject({ pending: true });
+	});
+
+	it("deletes nothing when a note was added while the model was thinking, and keeps the one site a merge knows", async () => {
+		const now = Date.now();
+		for (const [name, site] of [["office"], ["move"], ["shop", "shop.example"], ["checkout"]] as const)
+			await writeNote(
+				"adder",
+				{ name, description: name, body: `About ${name}`, ...(site ? { site } : {}) },
+				now - DAY,
+			);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "adder"));
+		const ran = await dream(
+			{
+				database: db,
+				accountId: ACCOUNT,
+				botId: "adder",
+				helper: async () => {
+					await writeNote("adder", { name: "stays", description: "stays", body: "The move fell through" }, now);
+					return JSON.stringify({
+						delete: ["office"],
+						merge: [{ name: "tip", description: "tip", body: "Under the cart", from: ["checkout", "shop"] }],
+					});
+				},
+			},
+			{ minHours: 1, minRuns: 1, now },
+		);
+		expect(ran).toEqual({ ran: true, deleted: [], merged: ["tip"] });
+		expect((await inBot("adder", (notes) => notes.get("tip")))?.site).toBe("shop.example");
 	});
 
 	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {

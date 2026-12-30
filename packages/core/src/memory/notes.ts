@@ -234,7 +234,6 @@ export class NotesStore {
 				...kept,
 				...(endsOn && !ended ? { endsOn } : {}),
 				body: absoluteDates(note.body, note.updatedAt),
-				pending: false,
 			},
 			now,
 		);

@@ -90,7 +90,7 @@ export async function dream(
 				return note && note.version === read.get(name) && !note.letGo && !note.pending ? note : undefined;
 			};
 			const current = new Map((await store.active(now)).map((note) => [note.name, note.version]));
-			const unchanged = notes.every((note) => current.get(note.name) === note.version);
+			const unchanged = current.size === read.size && notes.every((note) => current.get(note.name) === note.version);
 			for (const merge of plan.merge) {
 				const from = [...new Set(merge.from)].filter((name) => read.has(name));
 				if (from.length === 0) continue;
@@ -112,6 +112,7 @@ export async function dream(
 		});
 	}
 	await inBot(async (store, sql) => {
+		await store.lock();
 		await store.purgeLetGo(now);
 		await sql.query("UPDATE memory_dream_state SET last_at = $1, runs = 0 WHERE bot_id = $2", [now, bot.botId]);
 	});
@@ -130,10 +131,10 @@ export function mergedKeeps(
 				.at(-1)
 		: undefined;
 	const type = sources.every((note) => note.type === sources[0]!.type) ? sources[0]!.type : newestFirst[0]!.type;
-	const site = sources[0]!.site;
+	const sites = new Set(sources.flatMap((note) => note.site ?? []));
 	return {
 		type,
-		...(site && sources.every((note) => note.site === site) ? { site } : {}),
+		...(sites.size === 1 ? { site: [...sites][0] } : {}),
 		...(sources.every((note) => note.evergreen) ? { evergreen: true } : {}),
 		...(ends ? { endsOn: ends } : {}),
 		...(quote ? { quote } : {}),
