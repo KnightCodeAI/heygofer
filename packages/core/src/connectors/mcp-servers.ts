@@ -452,7 +452,7 @@ export class McpServers {
 		const config = await this.config(id);
 		const taken = await this.#takeSecret(id, () => (clientSecret ? { clientSecret } : {}));
 		await this.#patch(id, { clientId: clientId || undefined });
-		const ended = this.#endSignIn(taken?.oauth, config, taken?.clientSecret);
+		const ended = this.#endTaken(id, taken, config);
 		if (clientId === config?.clientId) await ended;
 	}
 

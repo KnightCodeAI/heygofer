@@ -222,6 +222,19 @@ it("names the service in the log when Disconnect fails after the tokens were sen
 	warned.mockRestore();
 });
 
+it("names the service in the log when another client is set and the old sign-in is not ended", async () => {
+	const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	const app = world("another-client");
+	app.revocation = 503;
+	await app.servers.setClient("mine", { id: "client-2" });
+	await vi.waitFor(() =>
+		expect(warned.mock.calls.map(([text]) => String(text))).toEqual([
+			expect.stringContaining("app mine (mcp.example) may still list HeyGofer"),
+		]),
+	);
+	warned.mockRestore();
+});
+
 it("leaves the tokens a renewal stored meanwhile alone when a reconnect fails", async () => {
 	const app = world("renewed-meanwhile");
 	app.beforeRead = (read) => {

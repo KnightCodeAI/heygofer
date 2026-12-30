@@ -25,7 +25,8 @@ no address, does not answer in 8 seconds, or answers with anything but success m
 the reply carries `stillAllowed` and the screen says where to end it. An OAuth error counts whatever the status, except
 that the token is not valid any more. It is not retried: that would keep tokens the owner asked to be rid of. It is
 also logged, with the service's host: when a later step of Disconnect fails, the reply does not carry it, and a second
-Disconnect finds no sign-in to end.
+Disconnect finds no sign-in to end. Setting another client id for a server ends its sign-in too, and that is only in the
+log.
 
 Deleting the account ends every stored sign-in the same way, all services at once. The tokens are sent before anything
 else is written, so a later step that fails neither stops that nor hides its answer. A service that may still list
