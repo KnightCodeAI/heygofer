@@ -39,16 +39,50 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		[String.raw`{"a":"password: hun\"ter\\n2\u0026z next"}`, `{"a":"password: [redacted] next"}`],
 		[String.raw`{"cmd":"password=\"hun ter\" -u"}`, `{"cmd":"password=[redacted] -u"}`],
 		['password=a"b\\cd e', "password=[redacted] e"],
-		["C:\\Npassword=abc", "C:\\Npassword=abc"],
+		["x\\Bsecret: abc", "x\\Bsecret: [redacted]"],
 		[String.raw`"x?key=abc\npassword: one two"`, String.raw`"x?key=[redacted]\npassword: [redacted] two"`],
 		[
 			String.raw`{"url":"https:\/\/x.test\/a?sig=ab\/cdEF\u002Bgh\u003d\u0026q=1"}`,
-			String.raw`{"url":"https:\/\/x.test\/a?sig=[redacted]\u0026q=1"}`,
+			String.raw`{"url":"https:\/\/x.test\/a?sig=[redacted]"}`,
+		],
+		[String.raw`{"html":"<a href=\u0022/a?key=ab\u0022>c"}`, String.raw`{"html":"<a href=\u0022/a?key=[redacted]>c"}`],
+		[String.raw`{"url":"https://x.test/a?sig=abc\u0026key=SECRET123"}`, `{"url":"https://x.test/a?sig=[redacted]"}`],
+		[String.raw`{"url":"/a?q=1\u0026key=SECRET123"}`, String.raw`{"url":"/a?q=1\u0026key=[redacted]"}`],
+		["/a?sig=abc&amp;key=SECRET123", "/a?sig=[redacted]&amp;key=[redacted]"],
+		[
+			String.raw`{"body":"{\"url\":\"https:\\\/\\\/x.test\\\/a?sig=ab\\\/cdEF\\u002Bgh\"}"}`,
+			String.raw`{"body":"{\"url\":\"https:\\\/\\\/x.test\\\/a?sig=[redacted]\"}"}`,
 		],
 		[
-			String.raw`{"html":"<a href=\u0022/a?key=ab\u0022>c"}`,
-			String.raw`{"html":"<a href=\u0022/a?key=[redacted]\u0022>c"}`,
+			String.raw`curl https://x.test/v1?key=AIzaSyA\_bcdefghijklmnopqrstuvwxyz0123 -s`,
+			"curl https://x.test/v1?key=[redacted] -s",
 		],
+		[String.raw`{"u":"https://x.test/?sig=ab\u00e9cdef"}`, `{"u":"https://x.test/?sig=[redacted]"}`],
+		[
+			String.raw`{"command":"mysql -u root --password=\"Xy\\\"9z!\" -e x"}`,
+			`{"command":"mysql -u root --password=[redacted] -e x"}`,
+		],
+		[
+			String.raw`{"password":"abc\\","user":"me","note":"hello world"}`,
+			`{"password":"[redacted]","user":"me","note":"hello world"}`,
+		],
+		[
+			String.raw`{"secret":"x\\"} and then ordinary text.` + "\nline two",
+			`{"secret":"[redacted]"} and then ordinary text.\nline two`,
+		],
+		['{"secret":"cut off here\nline two', '{"secret":"[redacted]"\nline two'],
+		[String.raw`{"a":"password: ab\\","b":1}`, `{"a":"password: [redacted]","b":1}`],
+		[String.raw`{"a":"password: ab\"","b":1}`, `{"a":"password: [redacted]","b":1}`],
+		[
+			String.raw`{"body":"{\"a\":\"password: one\",\"b\":\"two\"}"}`,
+			String.raw`{"body":"{\"a\":\"password: [redacted]\",\"b\":\"two\"}"}`,
+		],
+		['password: a",b c', "password: [redacted] c"],
+		[String.raw`token: a\npassword='b'c d`, String.raw`token: [redacted]\npassword=[redacted] d`],
+		['password: ab"token":cd', "password: [redacted]"],
+		['{"msg":"Enter password:","next":"click OK"}', '{"msg":"Enter password:","next":"click OK"}'],
+		['{"PWD":"/home/me/project"}', '{"PWD":"/home/me/project"}'],
+		[String.raw`{"log":"sent \"token\":5"}`, String.raw`{"log":"sent \"token\":\"[redacted]\""}`],
 		["\x1b[31mhttps://me:hunter2@proxy.test", "\x1b[31mhttps://me:[redacted]@proxy.test"],
 		["\\u001b[0mpostgres://u:pw@db/x", "\\u001b[0mpostgres://u:[redacted]@db/x"],
 		['{"password":"hunter2xyz"}', '{"password":"[redacted]"}'],
@@ -104,6 +138,9 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		expect(redactSecrets(written)).toBe(kept);
 		expect(redactSecrets(kept)).toBe(kept);
 	}
+	expect(redactSecrets(String.raw`{"cmd":"password=\"hun ter\"\nnext line"}`)).toBe(
+		String.raw`{"cmd":"password=[redacted]\nnext line"}`,
+	);
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
 		"Authorization: [redacted] [redacted]",
 	);
@@ -138,6 +175,10 @@ it("cuts secrets from 250,000 characters made to be slow in under ten seconds", 
 		"password:",
 		'"password":"',
 		"password=\\",
+		'password="',
+		'password=\\"',
+		'"token":\\"',
+		"?key=\\",
 	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
@@ -145,6 +186,15 @@ it("cuts secrets from 250,000 characters made to be slow in under ten seconds", 
 			redactSecrets(once + text);
 			expect(performance.now() - start, once + unit).toBeLessThan(10_000);
 		}
+	}
+	const deeper = Array.from({ length: 500 }, (_, depth) => {
+		const quote = `${"\\".repeat(depth)}${depth % 2 ? '"' : "'"}`;
+		return `token${quote}:${quote}`;
+	}).join("");
+	for (const text of [`password=${"\\".repeat(250_000)}`, `?key=${"\\".repeat(250_000)}"`, `${deeper}\\`]) {
+		const start = performance.now();
+		redactSecrets(text);
+		expect(performance.now() - start, text.slice(0, 20)).toBeLessThan(10_000);
 	}
 });
 
