@@ -84,7 +84,8 @@ export async function dream(
 			await bot.helper(
 				"You tidy a bot's notes. Merge notes that say the same thing, and delete notes a newer note contradicts. Keep " +
 					"everything else. A note that is only for one website says nothing about another website, so neither merge nor " +
-					"delete it because of a note for another one. For each note to delete, name the newer note that contradicts it. " +
+					"delete it because of a note for another one. For each note to delete, name the newer note that contradicts it: the notes " +
+					"are listed newest first. " +
 					'Reply with JSON: {"delete": [{"name", "newer"}], "merge": [{"name", "description", "body", "from": [names]}]}.',
 				notes
 					.map(
@@ -121,7 +122,7 @@ export async function dream(
 			for (const { name, newer } of plan.delete) {
 				const [old, by] = [shown.get(name), shown.get(newer)];
 				if (!unchanged || !old || !by || by.updatedAt <= old.updatedAt || !(await asRead(name))) continue;
-				if (old.site && by.site && old.site !== by.site) continue;
+				if (by.site && old.site !== by.site) continue;
 				await store.letGo(name, "contradicted", now);
 				deleted.push(name);
 			}

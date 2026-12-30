@@ -341,6 +341,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			["lab", passkey, "lab.example", 4],
 			["lab-old", passkey, "lab.example", 6],
 			["passkeys", passkey, undefined, 3],
+			["pays", "Pays by card", undefined, 7],
 			["other", "Likes tea", undefined, 2],
 		] as const)
 			await writeNote("sites", { name, description: name, body, ...(site ? { site } : {}) }, now - age * DAY);
@@ -358,6 +359,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 						delete: [
 							{ name: "hub", newer: "lab" },
 							{ name: "other", newer: "passkeys" },
+							{ name: "pays", newer: "lab" },
 							{ name: "passkeys", newer: "other" },
 						],
 					});
@@ -371,10 +373,12 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"## passkeys: passkeys",
 			"## lab, only for lab.example: lab",
 			"## hub, only for hub.example: hub",
+			"## pays: pays",
 		]);
 		const shown = (site: string) =>
 			inBot("sites", async (notes) => (await notes.forSite(site)).map((note) => note.name));
 		expect([await shown("hub.example"), await shown("lab.example")]).toEqual([["hub"], ["lab"]]);
+		expect((await inBot("sites", (notes) => notes.get("pays")))?.letGo).toBeUndefined();
 	});
 
 	it("closes the review of a waiting note once it ends, is let go or is replaced, without a tidy-up, and opens it again when it is brought back", async () => {
@@ -393,6 +397,10 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		await inBot("reviewed", (notes) => notes.letGo("seat", "forgotten", now));
 		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM notes WHERE bot_id = 'reviewed' AND name = 'gone'"));
 		expect(await reviews()).toEqual(["note:reviewed:market"]);
+		const { rows: open } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT 1 FROM inbox_items WHERE entry_id = 'note:reviewed:fair' AND NOT done"),
+		);
+		expect(open).toHaveLength(1);
 		for (const name of ["fair", "seat"])
 			expect(await inBot("reviewed", (notes) => notes.bringBack(name, now))).toMatchObject({ pending: true });
 		expect((await reviews()).sort()).toEqual(["note:reviewed:fair", "note:reviewed:market", "note:reviewed:seat"]);

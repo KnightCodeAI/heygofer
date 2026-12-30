@@ -84,7 +84,8 @@ export function provenSender(raw: string, envelope: string): string | undefined 
 		dmarc.length === 1 &&
 		beforeSpf.includes(dmarc[0]!) &&
 		dmarc[0]!.of.get("header.from") === domain &&
-		(dmarc[0]!.result === "pass" || (dmarc[0]!.result === "none" && signed));
+		(dmarc[0]!.result === "pass" ||
+			(dmarc[0]!.result === "none" && signed && beforeSpf.indexOf(dmarc[0]!) > beforeSpf.indexOf(signature!)));
 	const spf = checks.filter((check) => check.method === "spf" && check.of.has("smtp.mailfrom"));
 	const byAddress =
 		spf.length === 1 && spf[0]!.result === "pass" && spf[0]!.of.get("smtp.mailfrom") === from && envelope === from;

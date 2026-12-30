@@ -224,10 +224,12 @@ export async function receiveMail(
 	const talked = earlier
 		? undefined
 		: await database.account(accountId, async (sql) => {
-				const id = await mailConversationBot(sql, accountId, from, [...inReplyTo, ...references]);
+				const id = await mailConversationBot(sql, accountId, from, [...inReplyTo, ...references], {
+					settledOnly: known,
+				});
 				return id ? { id, archived: await isArchived(sql, accountId, id) } : undefined;
 			});
-	const botId =
+	const picked =
 		earlier ??
 		(talked && !talked.archived
 			? talked.id
@@ -240,12 +242,14 @@ export async function receiveMail(
 					})
 				)?.botId) ??
 		talked?.id;
-	if (!botId) return false;
+	if (!picked) return false;
+	const botId =
+		routed && messageId
+			? await database.account(accountId, (sql) =>
+					recordMailRoute(sql, { messageId, accountId, botId: picked, correspondent: from, settled: known }),
+				)
+			: picked;
 	const bot = { accountId, botId };
-	if (routed && messageId)
-		await database.account(accountId, (sql) =>
-			recordMailRoute(sql, { messageId, accountId, botId, correspondent: from, settled: known }),
-		);
 	const byRoutine = routing.mailRoutines ? (await routing.mailRoutines(bot.botId, mail)) > 0 : false;
 	if (byRoutine)
 		await hearOnce(

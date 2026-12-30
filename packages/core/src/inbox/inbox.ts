@@ -103,20 +103,21 @@ export class Inbox {
 			"UPDATE inbox_items SET done = true WHERE kind = 'approval' AND NOT done AND created_at < $1",
 			[now - APPROVAL_TTL_MS],
 		);
-		await this.#sql.query(
-			`UPDATE inbox_items item SET done = true, read = true WHERE NOT done AND entry_id LIKE 'note:%' AND NOT EXISTS (
-			   SELECT 1 FROM notes WHERE item.entry_id = 'note:' || notes.bot_id || ':' || notes.name AND notes.bot_id = item.bot_id
-			   AND pending AND archived_at IS NULL AND (ends_on IS NULL OR ends_on >= $1))`,
-			[lastDayEverywhere(now)],
-		);
 	}
 
 	async list(options: { includeDone?: boolean } = {}): Promise<InboxItem[]> {
-		await this.#closeExpired();
-		const { rows } = await this.#sql.query<ItemRow>(
-			`SELECT * FROM inbox_items ${options.includeDone ? "" : "WHERE NOT done"} ORDER BY pinned DESC, created_at DESC`,
+		const now = Date.now();
+		await this.#closeExpired(now);
+		const { rows } = await this.#sql.query<ItemRow & { settled: boolean }>(
+			`SELECT item.*, entry_id LIKE 'note:%' AND NOT EXISTS (
+			   SELECT 1 FROM notes WHERE item.entry_id = 'note:' || notes.bot_id || ':' || notes.name AND notes.bot_id = item.bot_id
+			   AND pending AND archived_at IS NULL AND (ends_on IS NULL OR ends_on >= $1)) AS settled
+			 FROM inbox_items item ${options.includeDone ? "" : "WHERE NOT done"} ORDER BY pinned DESC, created_at DESC`,
+			[lastDayEverywhere(now)],
 		);
-		return rows.map(toItem);
+		return rows
+			.map((row) => toItem(row.settled ? { ...row, done: true, read: true } : row))
+			.filter((item) => options.includeDone || !item.done);
 	}
 
 	async get(id: string): Promise<InboxItem | undefined> {
