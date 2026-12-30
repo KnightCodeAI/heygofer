@@ -185,6 +185,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0127. A view screen's input is dropped, not refused by closing](0127-view-only-screens-drop-input.md)
 - [0128. After compaction, the next browser result is the whole page](0128-whole-page-after-compaction.md)
 - [0129. Workspace saves are sealed per computer and the manifest is written last](0129-workspace-archives-per-computer-manifest-last.md)
+- [0246. A computer whose save fails stays awake for up to a day before its work is given up](0246-unsaved-computer-stays-awake-for-a-day.md)
 - [0256. A computer whose files were not put back is never saved, woken or called running](0256-no-save-from-an-unfilled-computer.md)
 
 ### core/connectors

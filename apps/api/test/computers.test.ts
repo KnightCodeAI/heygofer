@@ -20,11 +20,14 @@ import {
 	setComputerControl,
 	openComputerTransport,
 	releaseHold,
+	saveComputer,
+	startMaintenance,
 	wakeRun,
 } from "@heygofer/adapters";
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
 import { balance, grantCredits, setSpendingLimit, unitCost } from "@heygofer/core/billing";
 import { botUserFor, type BrowserRequest, chromeProfileDir, forgetSignIn, noteSignIn, SHARED_DIR, signedInSites } from "@heygofer/core/computers";
+import { hostEntries } from "@heygofer/core/threads";
 import { authenticatorCode, authenticatorKey, vaultPut } from "@heygofer/core/vault";
 import { accountEventsSince, latestAccountEvent, scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -32,7 +35,7 @@ import type { Approval, Entry, InboxItem } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import type { Transport } from "@knightcode/env";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import type { Reply } from "./support/fake-model-server.ts";
 
@@ -326,6 +329,161 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 20_000 }).toBe("assistant: still here");
 		socket.ws.close();
 	}, 60_000);
+
+	describe("when the save before a sleep fails", () => {
+		const HOUR = 60 * MINUTE;
+		const REPORT = `${SHARED_DIR}/report.md`;
+		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes. If no save works within 24 hours of its last use, it goes to sleep and the work since its last save is lost.";
+		const LOST = "The computer went to sleep without a save. The work since its last save is lost.";
+		const working = async (name: string, cents = 1_000) => {
+			const made = await account(name, cents);
+			const hold = await acquire(made.accountId, "b1");
+			fakeOf(made.accountId).files.set(REPORT, { owner: "bot", mode: 0o644, data: "a day of work" });
+			const told = async () =>
+				(await inAccount(made.accountId, (sql) => hostEntries(sql, made.bot.id))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+			return { computer: made.accountId, fake: fakeOf(made.accountId), hold, told };
+		};
+		let restore: (() => void)[] = [];
+		const breakStorage = () => {
+			const put = vi.spyOn(config.storage, "put").mockRejectedValue(new Error("storage takes no writes"));
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			restore = [() => put.mockRestore(), () => logged.mockRestore()];
+		};
+		const mendStorage = () => {
+			for (const undo of restore.splice(0)) undo();
+		};
+		afterEach(mendStorage);
+		const later = async (computer: string, ms: number) => {
+			now += ms;
+			await alarm(computer);
+		};
+		const report = async (computer: string) => {
+			await acquire(computer, "b1");
+			return fakeOf(computer).files.get(REPORT)?.data;
+		};
+
+		it("stays awake with the work, tries again, and sleeps once a save works", async () => {
+			const { computer, fake, hold, told } = await working("Unsaved");
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(true);
+			await alarm(computer);
+			expect(jobs.get(`computer-alarm:${computer}`)?.getTime()).toBeGreaterThan(now);
+			await later(computer, 10 * MINUTE);
+			expect(await told()).toEqual([TRYING]);
+			mendStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([TRYING, "The computer is saved again."]);
+			expect(await report(computer)).toBe("a day of work");
+		});
+
+		it("does not touch the browsers while storage takes no writes, and leaves nothing of a save that broke off", async () => {
+			const { computer, fake, hold } = await working("Probed");
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			fake.calls.length = 0;
+			await later(computer, 10 * MINUTE);
+			expect(fake.calls).not.toContain(`export:${computer}`);
+			mendStorage();
+			vi.spyOn(fake, "exportWorkspace").mockImplementationOnce(async function* () {
+				yield new Uint8Array(200_000);
+				throw new Error("the export broke off");
+			});
+			await expect(saveComputer(config, computer, "test")).rejects.toThrow("broke off");
+			const left = [];
+			for await (const key of config.storage.list(`computers/${computer}/`)) left.push(key);
+			expect(left).toEqual([]);
+		});
+
+		it("gives up a day after its last use, settles its time and says that the work is lost", async () => {
+			const { computer, fake, hold, told } = await working("Givenup");
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			for (let hour = 0; hour < 23; hour++) await later(computer, HOUR);
+			expect(fake.running).toBe(true);
+			await later(computer, HOUR);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([TRYING, LOST]);
+			expect((await credits(computer)).reserved).toBe(0);
+			expect(jobs.has(`computer-alarm:${computer}`)).toBe(false);
+		});
+
+		it("does not try for a machine that is gone, nor at the spending limit", async () => {
+			const gone = await working("Gone");
+			await releaseHold(config, gone.computer, gone.hold);
+			gone.fake.running = false;
+			const poor = await working("Poor", unitCost("computer"));
+			breakStorage();
+			await later(gone.computer, 10 * MINUTE);
+			expect(await computerStatus(config, gone.computer)).toMatchObject({ state: "stopped" });
+			await alarm(poor.computer);
+			expect(await computerStatus(config, poor.computer)).toMatchObject({ state: "stopped", stoppedReason: "spending_limit" });
+			expect([await gone.told(), await poor.told()]).toEqual([[LOST], [LOST]]);
+		});
+
+		it("lets a hold run out in time while it waits to save again", async () => {
+			const { computer, hold } = await working("Waiter");
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			const run = await acquireComputer(config, computer, "b1", "run", 3 * MINUTE);
+			expect(run).toHaveProperty("holdId");
+			expect(jobs.get(`computer-alarm:${computer}`)!.getTime()).toBeLessThanOrEqual(now + 3 * MINUTE);
+			await later(computer, 3 * MINUTE);
+			expect((await computerStatus(config, computer)).holds).toBe(0);
+		});
+
+		it("past its two hours with only a viewer, tries every ten minutes for a day", async () => {
+			const { computer, fake, hold } = await working("Watched", 100_000);
+			await releaseHold(config, computer, hold);
+			const viewer = await acquireComputer(config, computer, "b1", "viewer");
+			if (!("holdId" in viewer)) throw new Error("refused");
+			const has = vi.spyOn(config.storage, "has");
+			breakStorage();
+			now += 2 * HOUR;
+			await heartbeatHold(config, computer, viewer.holdId);
+			await alarm(computer);
+			await heartbeatHold(config, computer, viewer.holdId);
+			await later(computer, 5 * MINUTE);
+			expect(has).toHaveBeenCalledTimes(1);
+			has.mockRestore();
+			now += 24 * HOUR;
+			await heartbeatHold(config, computer, viewer.holdId);
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+		});
+
+		it("a Stop keeps the computer on with its holds and its time, and the next save stops it", async () => {
+			const { computer, fake, hold, told } = await working("Unstopped");
+			const { reserved } = await credits(computer);
+			breakStorage();
+			await startMaintenance(config, computer, "stop");
+			await expect(alarm(computer)).rejects.toThrow("storage takes no writes");
+			expect(fake.running).toBe(true);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "running", holds: 1 });
+			expect((await credits(computer)).reserved).toBe(reserved);
+			expect(await told()).toEqual([TRYING]);
+			mendStorage();
+			await releaseHold(config, computer, hold);
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+			expect(await report(computer)).toBe("a day of work");
+		});
+
+		it("a Stop pauses a computer that keeps its memory although its save fails", async () => {
+			const { computer, fake, told } = await working("Pausable");
+			Object.assign(fake, { keepsMemory: true, stop: async () => void (fake.running = false) });
+			breakStorage();
+			await startMaintenance(config, computer, "stop");
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", stoppedReason: "stopped" });
+			expect(await told()).toEqual([]);
+			expect(fake.files.has(REPORT)).toBe(true);
+		});
+	});
 
 	it("keeps one bot's shell out of another bot's Chrome profile", async () => {
 		const { accountId: computer } = await account("Users", 100);

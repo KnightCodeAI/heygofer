@@ -19,7 +19,9 @@ import {
 	holdsOf,
 	IDLE_MS,
 	MAX_AWAKE_MS,
+	lastBotOf,
 	nextDue,
+	noteUnsaved,
 	originMatches,
 	parseComputerName,
 	renewHold,
@@ -27,6 +29,8 @@ import {
 	type MaintenanceKind,
 	type RestorePlan,
 	runMaintenance,
+	SAVE_AGAIN_MS,
+	saveAgainAt,
 	SaveCoordinator,
 	saveWorkspace,
 	setComputerMeta,
@@ -35,6 +39,7 @@ import {
 	signInNote,
 	type SignIn,
 	type SleepReason,
+	UNSAVED_MS,
 	openWorkspace,
 } from "@heygofer/core/computers";
 import { isDeleted } from "@heygofer/core/auth";
@@ -49,6 +54,7 @@ import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import { loginSite } from "../providers/public-suffix/tldts/index.ts";
 import { homeFetch, type LocalModelsConfig } from "../desktop/local-models.ts";
+import { addChatEvent, notifyOwner, type PushKeys } from "./inbox.ts";
 
 export interface BotComputersConfig {
 	pool: pg.Pool;
@@ -61,6 +67,7 @@ export interface BotComputersConfig {
 	idleMs?: number;
 	now?: () => number;
 	home?: LocalModelsConfig;
+	push?: PushKeys;
 }
 
 export const computerClock = (config: Pick<BotComputersConfig, "now">) => config.now?.() ?? Date.now();
@@ -167,7 +174,8 @@ export async function computerAlarm(config: BotComputersConfig, computer: string
 				holds.length === 0 && now - Number((await computerMeta(sql, computer, "last_active")) ?? now) >= idleMs;
 			const since = Number((await computerMeta(sql, computer, "awake_since")) ?? now);
 			const overtime = now - since >= MAX_AWAKE_MS && holds.every((hold) => hold.kind === "viewer");
-			if (idle || overtime) return idle ? ("idle" as const) : ("uptime" as const);
+			if ((idle || overtime) && (await saveAgainAt(sql, computer)) <= now)
+				return idle ? ("idle" as const) : ("uptime" as const);
 			const block = await computerMeta(sql, computer, "block");
 			return !block || (JSON.parse(block) as { endsAt: number }).endsAt <= now ? ("block" as const) : ("none" as const);
 		});
@@ -557,6 +565,41 @@ export async function saveComputer(config: BotComputersConfig, computer: string,
 		throw new Error("The computer's files were not put back, so it is not saved over its last save.");
 	const coordinator = coordinatorOf(config, computer);
 	await coordinator.save(await coordinator.acquire(job));
+	const { accountId } = parseComputerName(computer);
+	const wasFailing = await inAccount(config, accountId, async (sql) => {
+		const failing = (await saveAgainAt(sql, computer)) > 0;
+		if (failing) await setComputerMeta(sql, accountId, computer, "save_again_at", undefined);
+		return failing;
+	});
+	if (wasFailing) await tellOwner(config, computer, "The computer is saved again.");
+}
+
+const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes. If no save works within ${UNSAVED_MS / 3_600_000} hours of its last use, it goes to sleep and the work since its last save is lost.`;
+const WORK_LOST = "The computer went to sleep without a save. The work since its last save is lost.";
+
+async function staysUnsaved(config: BotComputersConfig, computer: string, reason: SleepReason): Promise<boolean> {
+	const { accountId } = parseComputerName(computer);
+	const there = await config
+		.provider(computer)
+		.reconnect(computer)
+		.catch(() => true);
+	const { stays, first } = await inAccount(config, accountId, (sql) =>
+		noteUnsaved(sql, accountId, computer, there ? reason : "provider", clock(config)),
+	);
+	if (stays && first) await tellOwner(config, computer, NOT_SAVED, "push");
+	return stays;
+}
+
+async function tellOwner(config: BotComputersConfig, computer: string, text: string, push?: "push"): Promise<void> {
+	const { accountId, botId: privateBot } = parseComputerName(computer);
+	try {
+		const botId = privateBot ?? (await inAccount(config, accountId, (sql) => lastBotOf(sql, computer)));
+		if (!botId) return;
+		await addChatEvent(config, accountId, botId, text, clock(config));
+		if (push) await notifyOwner(config, accountId, botId, "input", text, "problems");
+	} catch (error) {
+		console.error(`computer ${computer}: telling the owner`, error);
+	}
 }
 
 const inAccount = <T>(
@@ -682,6 +725,7 @@ async function fill(
 	if (generation !== undefined)
 		await provider.importWorkspace(computer, openWorkspace(config, accountId, generation, botId));
 	await setUnfilled(config, computer, false);
+	await inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, "save_again_at", undefined));
 	const script = await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "setup_script"));
 	if (script && provider.runSetup) {
 		const result = await provider.runSetup(computer, script);
@@ -710,11 +754,14 @@ async function awake(config: BotComputersConfig, computer: string): Promise<void
 async function sleepComputer(config: BotComputersConfig, computer: string, reason: SleepReason): Promise<void> {
 	const { accountId } = parseComputerName(computer);
 	const provider = config.provider(computer);
+	let lost = false;
 	if (!provider.keepsMemory)
 		try {
 			await saveComputer(config, computer, `sleep:${reason}`);
 		} catch (error) {
 			console.error(`computer ${computer}: save before sleep`, error);
+			if (await staysUnsaved(config, computer, reason)) return;
+			lost = true;
 		}
 	await provider.stop(computer);
 	await settleBlock(config, computer);
@@ -725,6 +772,7 @@ async function sleepComputer(config: BotComputersConfig, computer: string, reaso
 		await setComputerMeta(sql, accountId, computer, "awake_since", undefined);
 	});
 	await changed(config, computer);
+	if (lost) await tellOwner(config, computer, WORK_LOST, "push");
 }
 
 async function reserveBlock(config: BotComputersConfig, computer: string): Promise<boolean> {
@@ -869,6 +917,8 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 	const markSaved = () =>
 		setMeta("maintenance_job", JSON.stringify({ kind, running, saved: true } satisfies MaintenanceJob));
 	let steps = Promise.resolve();
+	let stays = false;
+	let lost = false;
 	try {
 		await setMeta("state", "maintenance");
 		await runMaintenance(kind, {
@@ -885,7 +935,12 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 					}
 				: {}),
 			save: async () => {
-				await saveComputer(config, computer, `maintenance:${kind}`);
+				await saveComputer(config, computer, `maintenance:${kind}`).catch(async (error: unknown) => {
+					stays = kind === "stop" && !provider.keepsMemory && (await staysUnsaved(config, computer, "idle"));
+					if (kind !== "stop" || stays) throw error;
+					console.error(`computer ${computer}: save before stop`, error);
+					lost = !provider.keepsMemory;
+				});
 				await markSaved();
 			},
 			provision: () => provisionUnfilled(config, computer, provider),
@@ -899,7 +954,7 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 		});
 	} finally {
 		await steps;
-		const up = kind !== "stop" && running && !(await isUnfilled(config, computer));
+		const up = stays || (kind !== "stop" && running && !(await isUnfilled(config, computer)));
 		if (kind !== "stop" && !up)
 			await provider
 				.stop(computer)
@@ -913,10 +968,11 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 				await sql.query("DELETE FROM computer_holds WHERE computer = $1", [computer]);
 				await setComputerMeta(sql, accountId, computer, "awake_since", undefined);
 			}
-			if (kind === "stop") await setComputerMeta(sql, accountId, computer, "stopped_reason", "stopped");
+			if (kind === "stop" && !up) await setComputerMeta(sql, accountId, computer, "stopped_reason", "stopped");
 		});
-		if (kind === "stop") await revokeScreens(config, computer);
-		if (up) await awake(config, computer);
+		if (kind === "stop" && !up) await revokeScreens(config, computer);
+		if (up && !stays) await awake(config, computer);
 		else await changed(config, computer);
+		if (lost) await tellOwner(config, computer, WORK_LOST, "push");
 	}
 }

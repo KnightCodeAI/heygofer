@@ -4,6 +4,8 @@ export const IDLE_MS = 10 * 60_000;
 export const BLOCK_MS = 5 * 60_000;
 export const HOLD_TTL_MS = 15 * 60_000;
 export const MAX_AWAKE_MS = 2 * 60 * 60_000;
+export const SAVE_AGAIN_MS = 10 * 60_000;
+export const UNSAVED_MS = 24 * 60 * 60_000;
 
 export type HoldKind = "run" | "control" | "viewer";
 export type ComputerState = "stopped" | "running" | "maintenance";
@@ -45,6 +47,14 @@ export async function computerState(sql: Sql, computer: string): Promise<Compute
 	return ((await computerMeta(sql, computer, "state")) as ComputerState | undefined) ?? "stopped";
 }
 
+export async function lastBotOf(sql: Sql, computer: string): Promise<string | undefined> {
+	const { rows } = await sql.query<{ id: string }>(
+		"SELECT id FROM bots ORDER BY id = $1 DESC, sort_order, created_at LIMIT 1",
+		[(await computerMeta(sql, computer, "last_bot")) ?? ""],
+	);
+	return rows[0]?.id;
+}
+
 export async function holdsOf(sql: Sql, computer: string): Promise<Hold[]> {
 	const { rows } = await sql.query<{ id: string; bot_id: string; kind: HoldKind; expires_at: string }>(
 		"SELECT id, bot_id, kind, expires_at FROM computer_holds WHERE computer = $1",
@@ -68,6 +78,7 @@ export async function addHold(
 		[id, accountId, computer, botId, kind, now + ttlMs],
 	);
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
+	await setComputerMeta(sql, accountId, computer, "last_bot", botId);
 	return id;
 }
 
@@ -97,13 +108,40 @@ export async function dropHold(
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
 }
 
+export const saveAgainAt = async (sql: Sql, computer: string): Promise<number> =>
+	Number((await computerMeta(sql, computer, "save_again_at")) ?? 0);
+
+export async function noteUnsaved(
+	sql: Sql,
+	accountId: string,
+	computer: string,
+	reason: SleepReason,
+	now: number,
+): Promise<{ stays: boolean; first: boolean }> {
+	const first = (await saveAgainAt(sql, computer)) === 0;
+	const since =
+		reason === "uptime"
+			? Number((await computerMeta(sql, computer, "awake_since")) ?? now) + MAX_AWAKE_MS
+			: Number((await computerMeta(sql, computer, "last_active")) ?? now);
+	const stays = (reason === "idle" || reason === "uptime") && now - since < UNSAVED_MS;
+	await setComputerMeta(sql, accountId, computer, "save_again_at", stays ? String(now + SAVE_AGAIN_MS) : undefined);
+	return { stays, first };
+}
+
 export async function nextDue(sql: Sql, computer: string, idleMs: number, now: number): Promise<number | undefined> {
 	if ((await computerState(sql, computer)) !== "running") return undefined;
 	const holds = await holdsOf(sql, computer);
 	const block = await computerMeta(sql, computer, "block");
 	const times = [
 		...(block ? [(JSON.parse(block) as { endsAt: number }).endsAt] : []),
-		...(holds.length === 0 ? [Number((await computerMeta(sql, computer, "last_active")) ?? now) + idleMs] : []),
+		...(holds.length === 0
+			? [
+					Math.max(
+						Number((await computerMeta(sql, computer, "last_active")) ?? now) + idleMs,
+						await saveAgainAt(sql, computer),
+					),
+				]
+			: []),
 		...holds.map((hold) => hold.expiresAt),
 	];
 	return Math.min(...times);
