@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type ChannelFilesConfig, receiveChannelFiles } from "../src/bots/channel-files.ts";
-import { SCOPES, SLACK_BRIEF_TTL_MS, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
+import {
+	SCOPES,
+	SLACK_BRIEF_TTL_MS,
+	SLACK_NAME_TTL_MS,
+	SLACK_SILENT_MS,
+	slack,
+} from "../src/providers/messaging/slack/index.ts";
 
 let server: Server | undefined;
 const addressOf = (one: Server) => `http://127.0.0.1:${(one.address() as { port: number }).port}`;
@@ -134,6 +140,8 @@ describe("a Slack lookup that fails", () => {
 		const replies = [
 			() => Promise.reject(new TypeError("fetch failed")),
 			async () => Response.json({ ok: true, channel: { is_private: false } }),
+			async () => Response.json({ ok: false, error: "internal_error" }),
+			async () => Response.json({ ok: true, user: { real_name: "Asha Rao" } }),
 			async () => new Response("<h1>Bad gateway</h1>", { status: 502 }),
 			async () => Response.json({ ok: true, members: ["U1"] }),
 			async () => Response.json({ ok: false, error: "ratelimited" }, { status: 429 }),
@@ -141,6 +149,7 @@ describe("a Slack lookup that fails", () => {
 		];
 		const app = answering(() => replies.shift()!());
 		expect(await app.isPublic("a", "T1:C1")).toBe(true);
+		expect(await app.userName("a", "T1", "U1")).toBe("Asha Rao");
 		expect(await app.isMember("a", "T1:C1", "U1")).toBe(true);
 		expect(await app.channelName("a", "T1:C1")).toBeUndefined();
 		expect(replies).toHaveLength(1);
@@ -161,15 +170,71 @@ describe("a Slack lookup that fails", () => {
 		expect(asked).toEqual(["xoxb-gone", "xoxb-live"]);
 	});
 
-	it("has one time limit for all pages of a channel's members", async () => {
-		const signals = new Set<AbortSignal>();
-		let pages = 0;
-		const app = answering(async (_path, _token, signal) => {
-			signals.add(signal);
-			return Response.json({ ok: true, members: [], response_metadata: { next_cursor: ++pages < 3 ? "more" : "" } });
+	const shortWaits = (byWait: Record<number, number>) =>
+		vi.spyOn(AbortSignal, "timeout").mockImplementation((wait) => {
+			const stop = new AbortController();
+			setTimeout(() => stop.abort(), byWait[wait]);
+			return stop.signal;
 		});
-		expect(await app.isMember("a", "T1:C1", "U1")).toBe(false);
-		expect([pages, signals.size]).toEqual([3, 1]);
+	const slowly = (signal: AbortSignal, ms = 1e9) =>
+		new Promise<void>((resolve, reject) => {
+			setTimeout(resolve, Math.min(ms, 60_000)).unref();
+			signal.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")));
+			if (signal.aborted) reject(new DOMException("timed out", "TimeoutError"));
+		});
+
+	it("gives each page of a channel's members its own time, and all of them a longer one", async () => {
+		shortWaits({ 5_000: 400, 15_000: 1_200 });
+		let pages = 0;
+		let last = 5;
+		const app = answering(async (_path, _token, signal) => {
+			await slowly(signal, 150);
+			const done = ++pages === last;
+			return Response.json({
+				ok: true,
+				members: done ? ["U1"] : [],
+				response_metadata: { next_cursor: done ? "" : "more" },
+			});
+		});
+		expect(await app.isMember("a", "T1:C1", "U1")).toBe(true);
+		expect(pages).toBe(5);
+		pages = 0;
+		last = 20;
+		expect(await app.isMember("a", "T1:C2", "U1")).toBe(false);
+		expect(pages).toBeLessThan(10);
+		pages = 0;
+		last = 1;
+		expect(await app.isMember("a", "T1:C2", "U1")).toBe(true);
+	});
+
+	it("is not asked for the next accounts for a moment when Slack did not answer in time", async () => {
+		shortWaits({ 5_000: 50, 15_000: 150 });
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+		const asked: string[] = [];
+		let dead = true;
+		const app = answering(async (_path, token, signal) => {
+			asked.push(token);
+			if (dead) await slowly(signal);
+			return Response.json({ ok: true, channel: { is_private: false }, members: ["U1"] });
+		});
+		for (const account of ["a", "b", "c"])
+			expect([await app.isPublic(account, "T1:C1"), await app.isMember(account, "T1:C1", "U1")]).toEqual([
+				false,
+				false,
+			]);
+		expect(asked).toEqual(["xoxb-a"]);
+		dead = false;
+		clock.mockReturnValue(now + SLACK_SILENT_MS);
+		expect(await app.isPublic("b", "T1:C1")).toBe(true);
+	});
+
+	it("gives a channel's name and kind from one answer", async () => {
+		const answer = vi.fn(async () => Response.json({ ok: true, channel: { name: "deploys", is_private: false } }));
+		const app = answering(answer);
+		expect([await app.isPublic("a", "T1:C1"), await app.channelName("b", "T1:C1")]).toEqual([true, "deploys"]);
+		expect([await app.channelName("a", "T1:C2"), await app.isPublic("b", "T1:C2")]).toEqual(["deploys", true]);
+		expect(answer).toHaveBeenCalledTimes(2);
 	});
 
 	it("tells its caller, is not kept, and leaves no unhandled rejection", async () => {
