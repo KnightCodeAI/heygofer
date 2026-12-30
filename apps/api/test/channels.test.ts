@@ -209,7 +209,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await hearing(Date.now() + 60_000);
 		const busy = await deliver(2);
 		expect([busy.status, busy.headers.get("retry-after")]).toEqual([503, "20"]);
-		expect(await waitingOn(accountId, bot.id)).toEqual([]);
+		expect((await query("SELECT 1 FROM channel_replies WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
 		await hearing(Date.now() - 1);
 		expect((await deliver(2)).status).toBe(200);
 		await expect.poll(said, { timeout: 20_000 }).toEqual(["A picture.", "Another one."]);
@@ -412,7 +412,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postTelegramUpdate(front, 5180, "Mail Dana");
 		await expect.poll(async () => (await telegramSent(5180)).find((m) => m.text.startsWith("Email dana@example.com")), { timeout: 20_000 }).toBeDefined();
 		await harness.database.query(
-			"INSERT INTO channel_replies (request_id, account_id, bot_id, submission_id, after_card, link, created_at) SELECT 'channel:telegram:5181:1', account_id, bot_id, submission_id, after_card, jsonb_set(link, '{externalChat}', '\"5181\"'), created_at FROM channel_replies WHERE bot_id = $1",
+			"INSERT INTO channel_replies (request_id, account_id, bot_id, submission_id, cards, link, created_at) SELECT 'channel:telegram:5181:1', account_id, bot_id, submission_id, cards, jsonb_set(link, '{externalChat}', '\"5181\"'), created_at FROM channel_replies WHERE bot_id = $1",
 			[bot.id],
 		);
 		expect((await client.delete(`/api/channels/links/${encodeURIComponent("telegram:5180")}`)).ok).toBe(true);
@@ -428,6 +428,57 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		for (const chat of [5180, 5181]) expect((await telegramSent(chat)).map((m) => m.text)).not.toContain("The secret plan is ready.");
 	}, 90_000);
 
+	it("gives two rooms that wait on the same approval an answer each, and tells each only of its own wait", async () => {
+		const { client, bot, accountId } = await owner("Twice");
+		await withoutAddress(accountId);
+		const asks = { tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } };
+		await answering("Twice", [asks, asks, "Room one: it did not go.", "Room two: it did not go."]);
+		const sent = async (room: number) => (await telegramSent(room)).map((message) => message.text);
+		for (const room of [-4191, -4192]) {
+			await setLink(accountId, bot.id, "telegram", String(room), "listen");
+			await postTelegramUpdate(front, room, "Mail Dana for us", undefined, { type: "group", from: 977 });
+			await expect.poll(() => sent(room), { timeout: 30_000 }).toEqual(["Waiting for the owner's answer in HeyGofer."]);
+		}
+		expect(await sent(-4191)).toHaveLength(1);
+		const [approval, ...more] = ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
+		expect(more).toEqual([]);
+		expect((await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).status).toBe(200);
+		await expect.poll(async () => [(await sent(-4191)).slice(1), (await sent(-4192)).slice(1)], { timeout: 30_000 }).toEqual([["Room one: it did not go."], ["Room two: it did not go."]]);
+	}, 90_000);
+
+	it("lets a chat go when its card ends without an answer to it: declined, out of time, or answered by typing", async () => {
+		const { client, bot, accountId } = await owner("Letgo");
+		await withoutAddress(accountId);
+		const query = (text: string) => harness.database.query(text, [bot.id]);
+		const rows = async () => (await query("SELECT 1 FROM channel_replies WHERE bot_id = $1")).rowCount;
+		const asks = (to: string) => ({ tool: "send_email", args: { to, subject: "Hi", body: "hello" } });
+		const works = { tool: "set_status", args: { status: "Reading your bank statement" } };
+		await answering("Letgo", [asks("a@example.com"), asks("b@example.com"), works, "Read it.", { tool: "ask_owner", args: { question: "Which city?", choices: ["Paris", "Rome"] } }, "Booked for Oslo."]);
+		const sent = async (chat: number) => (await telegramSent(chat)).map((message) => message.text);
+		for (const room of [-4193, -4194]) {
+			await setLink(accountId, bot.id, "telegram", String(room), "listen");
+			await postTelegramUpdate(front, room, "Mail them for us", undefined, { type: "group", from: 977 });
+			await expect.poll(() => sent(room), { timeout: 30_000 }).toEqual(["Waiting for the owner's answer in HeyGofer."]);
+		}
+		const { approvals } = (await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] };
+		expect((await client.post(`/api/approvals/${approvals.find((one) => one.action.title.includes("a@example.com"))!.id}`, { decision: "deny" })).status).toBe(200);
+		await query("UPDATE approvals SET expires_at = 0 WHERE bot_id = $1 AND state = 'pending'");
+		expect(await rows()).toBe(2);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "submit", botId: bot.id, text: "Read my bank statement", requestId: `r-${crypto.randomUUID()}` });
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.text === "Read it."), { timeout: 30_000 }).toBe(true);
+		await expect.poll(rows, { timeout: 30_000 }).toBe(0);
+		socket.ws.close();
+		expect([await sent(-4193), await sent(-4194)]).toEqual(Array(2).fill(["Waiting for the owner's answer in HeyGofer."]));
+		await setLink(accountId, bot.id, "telegram", "4195");
+		await postTelegramUpdate(front, 4195, "Book a trip");
+		await expect.poll(async () => (await sent(4195)).length, { timeout: 30_000 }).toBe(1);
+		await postTelegramUpdate(front, 4195, "Oslo");
+		await expect.poll(async () => (await sent(4195)).slice(1), { timeout: 30_000 }).toEqual(["Booked for Oslo."]);
+		await expect.poll(rows, { timeout: 10_000 }).toBe(0);
+	}, 120_000);
+
 	it("tells a chat another account took over neither progress nor a waiting card, whatever still waits for it", async () => {
 		const { bot, accountId } = await owner("Formerly");
 		const next = await owner("Latterly");
@@ -442,7 +493,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 			]);
 		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		await harness.database.query("UPDATE channel_replies SET submission_id = '1', reply_to = '9' WHERE bot_id = $1", [bot.id]);
-		const [chats, messages] = await scopedDatabase(pool).account(accountId, async (sql) => [await waitingChats(sql, bot.id), await chatMessages(sql, bot.id)] as const);
+		const [chats, messages] = await scopedDatabase(pool).account(accountId, async (sql) => [await waitingChats(sql, bot.id, ["1"]), await chatMessages(sql, bot.id)] as const);
 		await pool.end();
 		expect(chats.map((chat) => chat.externalChat)).toEqual(["5182"]);
 		expect(messages.map((message) => message.link.externalChat)).toEqual(["5182"]);
@@ -1134,8 +1185,6 @@ describe.skipIf(!testServerUrl)("channels", () => {
 	async function wroteTo(accountId: string, address: string): Promise<void> {
 		await harness.database.query("INSERT INTO mail_sends (account_id, recipient, day, is_new, at) VALUES ($1, $2, '2026-01-01', true, 0)", [accountId, address]);
 	}
-
-	const waitingOn = (accountId: string, botId: string) => scopedDatabase(harness.processes[0]!.composition.database.pool).account(accountId, (sql) => waitingChats(sql, botId));
 
 	async function postTelegramUpdate(
 		base: string,
