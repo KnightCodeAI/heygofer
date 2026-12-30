@@ -148,7 +148,14 @@ export async function revokeIntegrations(
 			if (!eventGone && !waitedEnough) return;
 			if (!(await provider.deleteConnection(id))) throw new Error(`Composio did not revoke ${id}`);
 		});
-	await eachOf([removeEvents, revokeConnections], (work) => work());
+	let kept: unknown;
+	const removeOrKeepEvents = () =>
+		removeEvents().catch((error: unknown) => {
+			if (!waitedEnough) throw error;
+			kept = error;
+		});
+	await eachOf([removeOrKeepEvents, revokeConnections], (work) => work());
+	if (kept) console.error(`account ${accountId}: its app connections are gone, but Composio keeps an event`, kept);
 	return rows.length;
 }
 

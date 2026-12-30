@@ -106,10 +106,15 @@ export class StripeBilling {
 	}
 
 	async cancelAtPeriodEnd(customerId: string): Promise<void> {
+		const customer = encodeURIComponent(customerId);
 		const { data } = await this.#call<{ data: { id: string; status: string }[] }>(
 			"GET",
-			`/v1/subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=100`,
-		);
+			`/v1/subscriptions?customer=${customer}&status=all&limit=100`,
+		).catch(async (error: unknown) => {
+			const { deleted } = await this.#call<{ deleted?: boolean }>("GET", `/v1/customers/${customer}`);
+			if (deleted) return { data: [] };
+			throw error;
+		});
 		for (const subscription of data)
 			if (["trialing", "active", "past_due"].includes(subscription.status))
 				await this.#call("POST", `/v1/subscriptions/${encodeURIComponent(subscription.id)}`, {
@@ -128,12 +133,24 @@ export class StripeBilling {
 		return response.ok || response.status === 404;
 	}
 
-	async refund(paymentIntentId: string): Promise<boolean> {
+	async invoicePayments(invoiceId: string): Promise<string[]> {
+		const { data } = await this.#call<{ data: { payment?: { payment_intent?: string | null } }[] }>(
+			"GET",
+			`/v1/invoice_payments?invoice=${encodeURIComponent(invoiceId)}&status=paid&limit=100`,
+		);
+		return data.flatMap(({ payment }) => (payment?.payment_intent ? [payment.payment_intent] : []));
+	}
+
+	async refund(paymentIntentId: string, accountId: string): Promise<boolean> {
 		const response = await answerWithin("Stripe", ANSWER_WAIT_S, (signal) =>
 			fetch(`${this.#base}/v1/refunds`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${this.#key}`, "idempotency-key": `refund:${paymentIntentId}` },
-				body: new URLSearchParams({ payment_intent: paymentIntentId }),
+				body: new URLSearchParams({
+					payment_intent: paymentIntentId,
+					reason: "requested_by_customer",
+					"metadata[account]": accountId,
+				}),
 				signal,
 			}),
 		);
