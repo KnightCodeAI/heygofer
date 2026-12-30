@@ -393,9 +393,16 @@ export class RoutineStore {
 		);
 	}
 
+	async noteStop(requestId: string, why = ""): Promise<void> {
+		await this.#sql.query(
+			"UPDATE routine_runs SET fail_reason = COALESCE(fail_reason, $1) WHERE request_id = $2 AND bot_id = $3 AND ended_at IS NULL",
+			[why, requestId, this.#botId],
+		);
+	}
+
 	async markEnded(requestId: string, stopped: boolean, at = Date.now(), quiet = false): Promise<void> {
 		await this.#sql.query(
-			"UPDATE routine_runs SET ended_at = $1, stopped = $2, quiet = $4 WHERE request_id = $3 AND bot_id = $5 AND ended_at IS NULL",
+			"UPDATE routine_runs SET ended_at = $1, stopped = $2, quiet = $4, fail_reason = CASE WHEN $2 OR failed THEN NULLIF(fail_reason, '') END WHERE request_id = $3 AND bot_id = $5 AND ended_at IS NULL",
 			[at, stopped, requestId, quiet, this.#botId],
 		);
 	}
@@ -444,7 +451,7 @@ export class RoutineStore {
 				: run.failed
 					? `failed${run.failReason ? ` (${reasonForBot(run.failReason)})` : ""}`
 					: run.stopped
-						? "stopped"
+						? `stopped${run.failReason ? ` (${run.failReason})` : ""}`
 						: run.quiet
 							? "quiet"
 							: "ok";
@@ -512,6 +519,7 @@ export class RoutineStore {
 	}
 }
 
+export const STOPPED_BY_HAND = "Stopped by hand.";
 export const HANDOVER_MS = 5 * 60_000;
 export const HANDOVER_AT = "routine_handover_at";
 export const HANDOVER = "routine_handover";

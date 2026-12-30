@@ -1,5 +1,5 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, wakeRun, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
@@ -399,8 +399,55 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount).toBe(0);
 		const ran = await harness.database.query<{ stopped: boolean; failed: boolean; ended: boolean }>("SELECT stopped, failed, ended_at IS NOT NULL AS ended FROM routine_runs WHERE routine_id = $1", [routine.id]);
 		expect(ran.rows).toEqual([{ stopped: true, failed: false, ended: true }]);
+		expect(((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: Run[] }).runs).toEqual([expect.objectContaining({ status: "stopped", summary: "Stopped by hand." })]);
 		socket.ws.close();
 	}, 60_000);
+
+	it("keeps with each run the reason it was stopped for, and with one that ended by itself none", async () => {
+		let now = Date.now();
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Reasons");
+		const routine = await create(client, bot.id, { name: "Digest", prompt: "Digest.", triggers: [], grant: noGrant });
+		const calls = async () =>
+			((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string }[] }).requests.filter((request) => request.bot === "Reasons").length;
+		const started = async () => {
+			now += 60_000;
+			await answering("Reasons", Array.from({ length: 40 }, () => ({ tool: "set_status", args: { status: "Reading" }, delayMs: 2_000 })));
+			const before = await calls();
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(calls, { timeout: 15_000 }).toBeGreaterThan(before);
+		};
+		const latest = async () => (await runsOf(client, routine.id)).sort((a, b) => b.startedAt - a.startedAt)[0];
+		const summary = async () => ((await latest())?.status === "running" ? undefined : (await latest())?.summary);
+		const stop = (why?: string) => wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "stop", requestId: crypto.randomUUID(), ...(why ? { why } : {}) });
+
+		await started();
+		await client.post(`/api/bots/${bot.id}/pause`, {});
+		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the bot was paused.");
+		await client.post(`/api/bots/${bot.id}/resume`, {});
+
+		await started();
+		await wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "clear", requestId: crypto.randomUUID() });
+		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the chat was cleared.");
+
+		await started();
+		const requestId = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id])).rows[0]!.request_id;
+		const noted = (why?: string) => scopedDatabase(pool).account(accountId, (sql) => new RoutineStore(sql, accountId, bot.id).noteStop(requestId, why));
+		await noted();
+		await stop("Stopped from Telegram.");
+		await expect.poll(async () => (await latest())?.status, { timeout: 15_000 }).toBe("stopped");
+		expect((await latest())?.summary).toBeUndefined();
+
+		await started();
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			const { rows } = await sql.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id]);
+			const store = new RoutineStore(sql, accountId, bot.id);
+			await store.noteStop(rows[0]!.request_id, "Stopped by hand.");
+			await store.markEnded(rows[0]!.request_id, false);
+		});
+		expect((await latest())?.summary).toBeUndefined();
+		await stop();
+	}, 90_000);
 
 	it("posts nothing but its end line when a routine beside the chat finds nothing new", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);

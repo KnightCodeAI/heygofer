@@ -617,6 +617,11 @@ export function defaultSeed(): FakeSeed {
 				endedAt: days(1),
 				late: true,
 			}),
+			run("run-6", "chief", "Daily briefing", "stopped", days(1), {
+				routineId: "rt-briefing",
+				endedAt: days(1) + 4 * 60_000,
+				summary: "Stopped from Telegram.",
+			}),
 		],
 		pages: [
 			{

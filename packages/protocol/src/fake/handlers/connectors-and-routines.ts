@@ -422,7 +422,12 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 					(to === undefined || r.startedAt <= to),
 			),
 		}),
-		stopRun: ({ id }) => Object.assign(find(state.runs, id, "run"), { status: "stopped" as const, endedAt: now() }),
+		stopRun: ({ id }) =>
+			Object.assign(find(state.runs, id, "run"), {
+				status: "stopped" as const,
+				endedAt: now(),
+				summary: "Stopped by hand.",
+			}),
 		listUsage: () => ({ rows: state.usage }),
 	} satisfies Partial<Handlers>;
 }
