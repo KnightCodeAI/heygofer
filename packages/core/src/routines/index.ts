@@ -43,6 +43,7 @@ export {
 	latestReports,
 	endedOn,
 	nextRunBefore,
+	overWithSchedule,
 	HANDOVER,
 	HANDOVER_AT,
 	HANDOVER_MS,

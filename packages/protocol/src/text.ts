@@ -49,8 +49,21 @@ export const storedText = (text: string): string =>
 		.replaceAll("\0", "")
 		.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (found) => (found.length === 2 ? found : "\ufffd"));
 
+const UNSTORABLE = /[\0\uD800-\uDFFF]/;
+
 export const jsonbText = (value: unknown): string =>
-	JSON.stringify(value, (_key, part: unknown) => (typeof part === "string" ? storedText(part) : part));
+	JSON.stringify(value, (_key, part: unknown) => {
+		if (typeof part === "string") return storedText(part);
+		if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+		const names = Object.keys(part);
+		if (!names.some((name) => UNSTORABLE.test(name))) return part;
+		if (new Set(names.map(storedText)).size < names.length)
+			throw new Error("Two fields have the same name once zero characters and broken emoji are taken out.");
+		return Object.fromEntries(Object.entries(part).map(([name, held]) => [storedText(name), held]));
+	});
+
+export const asStored = <Value>(value: Value): Value =>
+	value === undefined ? value : (JSON.parse(jsonbText(value)) as Value);
 
 export function previewLine(text: string, max = 200): string {
 	const line = answerCardsAsText(bubbles(text).join("\n"))

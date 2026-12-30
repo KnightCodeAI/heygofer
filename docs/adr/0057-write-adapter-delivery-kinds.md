@@ -18,8 +18,8 @@ Example: `bot.add_server` resent after a timeout would register a second MCP ser
 
 - `bot.use_app` and the fleet's settings changes are `idempotent`: turning an app on, or applying the same settings,
   twice is the same change.
-- `bot.add_server` and every `<app>.<tool>` write are `neither`: a second send makes a second effect,
-  and a lost response may follow a completed write, so dispatch keeps it `unknown` rather than retrying.
+- `bot.add_server` and every `<app>.<tool>` write are `neither`: a second send makes a second effect, and a lost
+  response may follow a completed write, so dispatch keeps it `unknown` rather than retrying.
 
 An app call that fails is `unknown` only when it was a write that had been sent (`OutcomeUnknown`). A failed read, and a
 call stopped before it was sent (no access, blocked, never signed in), is `failed`: nothing was done. A sign-in that
@@ -47,18 +47,23 @@ has a deadline takes: an app call with a panel, about 15.
 
 A try that is cut off, by the limit or because the database was gone for 3 minutes for that one process, can still end
 later. It is then told twice: first that it was cut off, then what came of it. The bot has heard by then that the write
-is not sent again on its own, so a late "not taken, try later" is stored as `failed`, not `pending`, and a late unknown
-outcome is not told again.
+is not sent again on its own, so a late success is told too, a late "not taken, try later" is stored as `failed`, not
+`pending`, and a late unknown outcome is not told again.
 
 The bot hears an outcome through a note that is stored in the same transaction as the outcome (`GateContext.tell`), and
 the one delivery whose write changes the row stores it. Example: the process is killed right after GitHub took the
 comment. Either both the outcome and its note are there, and the recovery scan opens the bot for the note, or neither
-is, and the next delivery finds the lease that ran out. A write that went through has a note only
-when a chat app waits for an answer. The try inside the tool call answers the call itself, so its unknown outcome has
-none. When the owner stopped the run meanwhile, that answer reaches nobody, and we leave it so: a note would start the
-bot again right after the owner stopped it. The backup job is queued before the action is marked approved, and drops an
-action that never was: queued after, a crash between the two left an approved action that nothing sent and nobody heard
-about.
+is, and the next delivery finds the lease that ran out. A write that went through has a note only when a chat app waits
+for an answer, or when the bot was told before that it was cut off, also for a try inside a tool call. An adapter that
+tells its own success (`tellsDone`, or an approved app or vault call) gets no second note. The try inside the tool call
+answers the call itself, so its unknown outcome has none. When the owner stopped the run meanwhile, that answer reaches
+nobody, and we leave it so: a note would start the bot again right after the owner stopped it. The backup job is queued
+before the action is marked approved, and drops an action that never was: queued after, a crash between the two left an
+approved action that nothing sent and nobody heard about. For the same reason the job queues its next run before it
+sends: a send that hangs in the job itself would otherwise have nobody to find its lease run out. The delivery that
+settles the action takes that run away. A delivery that throws is logged and counted in the next run, which is its
+retry; after 25 in a row the job gives up. Left to throw, the job row would stay in the queue for good, because the
+queue takes a running job's key and its tries away when its next run is queued.
 
 `github.comment` and `email.send` say `retryable: true` when nothing was taken and it may be later: GitHub or the mail
 provider could not be reached, answered 429 (GitHub also says it with a 403), or failed before the comment itself was
@@ -69,9 +74,9 @@ somebody else installed the app gets the same answer as one without it, since th
 private repository exists.
 
 Only the try inside the tool call has a call waiting for its answer. So when any other one ends `unknown`, or a process
-died during a try, the bot is told, also for an action that ran without an approval. A mail the provider did not take
-is not counted as sent: counted, each try would dilute the bounce rate that pauses an account, and the address would
-pass as one the owner has written to.
+died during a try, the bot is told, also for an action that ran without an approval. A mail the provider did not take is
+not counted as sent: counted, each try would dilute the bounce rate that pauses an account, and the address would pass
+as one the owner has written to.
 
 A provider that says at once that the address bounced returns that (`undelivered`), and does not throw. The bot hears
 it, and it counts as a bounce. The provider also refuses mail to an address on its block list (400, code 10205), which

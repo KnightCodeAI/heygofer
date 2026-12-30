@@ -12,7 +12,7 @@ import {
 	keepBeside,
 	keepLimits,
 	limitsAdmitted,
-	retryLimits,
+	notFound,
 	runGrant,
 	runningBeside,
 } from "../src/bots/lane.ts";
@@ -50,7 +50,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		const owner = new pg.Client({ connectionString: testDatabase.ownerUrl });
 		await owner.connect();
 		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [ACCOUNT]);
-		for (const id of ["lanes", "claims", "handed", "unsaid", "taken", "late", "other", "twice", "again"])
+		for (const id of ["lanes", "claims", "handed", "unsaid", "taken", "late", "other", "twice", "again", "clash"])
 			await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, $1, '', 0)", [
 				id,
 				ACCOUNT,
@@ -145,10 +145,10 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			await keepLimits(sql, ACCOUNT, "late", "retry:unrecorded", { grant: { ...grant, tellOnly: true }, at: began });
 			await sql.query("UPDATE run_inputs SET at = $1 WHERE request_id = 'retry:unrecorded'", [Date.now() - 8 * day]);
 		});
-		await retryLimits(database, { accountId: ACCOUNT, botId: "late" } as RunningBot, { requestId: "retry:unrecorded" });
-		await database.account(ACCOUNT, (sql) =>
-			keepLimits(sql, ACCOUNT, "late", "steered", { grant: null, at: Date.now() }),
-		);
+		await database.account(ACCOUNT, async (sql) => {
+			await keepLimits(sql, ACCOUNT, "late", "retry:unrecorded", notFound(Date.now()));
+			await keepLimits(sql, ACCOUNT, "late", "steered", { grant: null, at: Date.now() });
+		});
 		expect(await grantAt(CHAT, "late")).toEqual({ grant, since: began, tellOnly: true });
 	});
 
@@ -224,6 +224,36 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		} finally {
 			logged.mockRestore();
 		}
+	}, 30_000);
+
+	it("reads, moves and deletes no other bot's limits under the id of a run beside the chat", async () => {
+		const { bot, reported, config } = besideRun("clash");
+		const run = { requestId: "theirs", routineId: "r1", name: "Fares" };
+		const begun = { ...run, conversationId: String(BESIDE), startedAt: 40 };
+		await database.account(ACCOUNT, async (sql) => {
+			await keepLimits(sql, ACCOUNT, "other", "theirs", { grant, at: 40 });
+			await limitsAdmitted(sql, "other", "theirs", "7");
+			await claimBeside(sql, ACCOUNT, "clash", begun);
+		});
+		expect(await grantAt(BESIDE, "clash")).toMatchObject({ grant: { actions: [] }, tellOnly: true });
+		await database.account(ACCOUNT, (sql) => keepBeside(sql, ACCOUNT, "clash", run, ""));
+		const createConversation = async () => ({ id: BESIDE, submit: async () => ({ id: 9 }) });
+		const theirs = async () =>
+			(
+				await database.account(ACCOUNT, (sql) =>
+					sql.query("SELECT bot_id, submission_id FROM run_inputs WHERE request_id = 'theirs'"),
+				)
+			).rows;
+		await startAlongside(
+			config,
+			{ ...bot, harness: Object.assign(bot.harness, { createConversation }) } as RunningBot,
+			{ kind: "alongside", ...run, prompt: "Go", shown: {} as never },
+			[],
+		);
+		expect(await theirs()).toEqual([{ bot_id: "other", submission_id: "7" }]);
+		await expect.poll(() => reported.mock.calls.length, { timeout: 10_000 }).toBe(1);
+		expect(await placed("clash")).toBeUndefined();
+		expect(await theirs()).toEqual([{ bot_id: "other", submission_id: "7" }]);
 	}, 30_000);
 
 	it("waits longer after each time a run beside the chat could not be ended", async () => {
