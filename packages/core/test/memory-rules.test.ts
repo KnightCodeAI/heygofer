@@ -27,6 +27,11 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["a\\f4242 4242 4242 4242\\u000bghp_abcdefghijklmnopqrstuvwxyz", "a\\f[redacted]\\u000b[redacted]"],
 		["\x1b[01;31m\x1b[Ksk-ant-abcdefghijklmnopqrstu\x1b[m", "\x1b[01;31m\x1b[K[redacted]\x1b[m"],
 		["\\u001b[31m4242 4242 4242 4242", "\\u001b[31m[redacted]"],
+		["\\u53f7sk-ant-abcdefghijklmnopqrstu", "\\u53f7[redacted]"],
+		[
+			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255mAKIAABCDEFGHIJKLMNOP",
+			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255m[redacted]",
+		],
 		["card-4242424242424242", "card-[redacted]"],
 		["card_4242424242424242", "card_[redacted]"],
 		["4242 4242 4242 4242 12/27", "[redacted] 12/27"],

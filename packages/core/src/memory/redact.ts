@@ -1,7 +1,7 @@
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 const SECRET_MAX = 17_000;
 
-const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u00[0-9a-f]{2}|(?:\\x1b|\\\\u001b)\\[[0-9;]{0,16}[mK])";
+const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|(?:\\x1b|\\\\u001[bB])\\[[0-?]{0,64}[ -/]{0,4}[@-~])";
 const TOKENS = [
 	/sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/,
 	/(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/,

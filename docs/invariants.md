@@ -131,11 +131,11 @@ of an id, so `4242 4242 4242 4242Dec` is kept, because `Dec` is all hex. An unbr
 dot reads like a decimal, and a token right after another secret has no word boundary before it. Both are found once the
 secret before them is gone, so a text in which something was removed is read a second time. Of three such secrets in a
 row, the last can stay until the text is redacted again. A private key is looked for only in the first reading: in the
-second, two unrelated lines left close together could look like its two ends. In JSON and in coloured terminal output the
-letter before a secret can belong to an escape (`\n`, `\u000b`, a colour code), so a secret may start right after one.
+second, two unrelated lines left close together could look like its two ends.
 
 In a text that is JSON, a line break is the two characters `\n`, so its `n` stood right before a secret at the start of
-a line and hid it. A token or a card may now start right after `\n`, `\r` or `\t`.
+a line and hid it. The same goes for `\u53f7` and other escapes, and for the `m` that ends a terminal colour. A token or
+a card may now start right after any of them. Escapes in other notations, such as `\033[31m` written out, are not known.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
