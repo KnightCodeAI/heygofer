@@ -495,8 +495,23 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await wakeRun(pool, routines.runner(), (await harness.database.query<{ account_id: string }>("SELECT account_id FROM bots WHERE id = $1", [bot.id])).rows[0]!.account_id, bot.id, { kind: "stop", requestId: crypto.randomUUID(), run: over });
 		await expect.poll(() => said("Second done."), { timeout: 20_000 }).toBe(true);
 		expect(await only(waits.id)).toMatchObject({ status: "stopped" });
+
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+		const ended = await make("Ended");
+		await harness.models.script({ forText: { 'Routine "Ended" is running now': { text: "Ended done.", delayMs: 1_500 } } });
+		await client.post(`/api/routines/${ended.id}/test`, {});
+		const inChat = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'routine_input'", [bot.id])).rows[0]?.value ?? "";
+		await expect.poll(inChat, { timeout: 10_000 }).toContain(ended.id);
+		const unsettled = await inChat();
+		await expect.poll(inChat, { timeout: 10_000 }).toBe("");
+		await harness.database.query("UPDATE bot_meta SET value = $2 WHERE bot_id = $1 AND key = 'routine_input'", [bot.id, unsettled]);
+		await harness.database.query("UPDATE routine_runs SET ended_at = NULL WHERE routine_id = $1", [ended.id]);
+		await work("Third done.");
+		await stop((await only(ended.id)).id);
+		await expect.poll(() => said("Third done."), { timeout: 20_000 }).toBe(true);
+		await expect.poll(async () => (await only(ended.id)).status, { timeout: 10_000 }).toBe("succeeded");
 		socket.ws.close();
-	}, 90_000);
+	}, 120_000);
 
 	it("posts nothing but its end line when a routine beside the chat finds nothing new", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);

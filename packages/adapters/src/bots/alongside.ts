@@ -15,6 +15,7 @@ import {
 	laneOf,
 	lockSettling,
 	pendingRoutine,
+	routineRecord,
 	type RunningBeside,
 	runningBeside,
 	submissionsOf,
@@ -219,7 +220,8 @@ export async function stopOneRun(
 ): Promise<boolean> {
 	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
 	const found = await config.database.account(accountId, async (sql) => {
-		if ((await pendingRoutine(sql, botId))?.requestId === requestId) return { inChat: true };
+		const inChat = await pendingRoutine(sql, botId);
+		if (inChat?.requestId === requestId) return { inChat };
 		const store = new RoutineStore(sql, accountId, botId);
 		const beside = await runningBeside(sql, botId);
 		const conversation = beside?.requestId === requestId ? beside.conversationId : undefined;
@@ -232,7 +234,7 @@ export async function stopOneRun(
 			[requestId, botId],
 		);
 		if (!rows[0]) return {};
-		if (placed) return { inChat: true };
+		if (placed) return { placed };
 		const input = JSON.parse(rows[0].input) as BotInput;
 		const routineId =
 			input.kind === "alongside" ? input.routineId : "routine" in input ? input.routine?.routineId : undefined;
@@ -243,7 +245,11 @@ export async function stopOneRun(
 		if (beside?.requestId === requestId) await keepBeside(sql, accountId, botId, beside, "");
 		return { conversation, withdrawn: true };
 	});
-	if (found.inChat) return false;
+	if (found.placed) return false;
+	if (found.inChat) {
+		const status = (await routineRecord(harness, found.inChat))?.status;
+		return status === "done" || status === "unanswered";
+	}
 	if (found.conversation !== undefined)
 		await (await harness.conversation(Number(found.conversation) as never, context))?.abort(context);
 	if (found.withdrawn) await routinesChanged(config.pool, accountId, botId);
