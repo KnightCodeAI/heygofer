@@ -21,7 +21,8 @@ the routine was a one-time reminder, which turns itself off as it fires.
   last three ended runs all failed, whatever run they retry. Counted per run only, a webhook routine with ten events a
   minute and a revoked model key would fail about 60 times, with a note for each, before the first run had its third
   try. Only runs since the routine was last changed count, so a routine that is turned on again has all its tries. A run
-  that says itself that it failed (`my_routines`, action `failed`) counts as one that ended well here: the model answers.
+  that says itself that it failed (`my_routines`, action `failed`) counts as one that ended well here, because the model
+  answered.
 - A retry is named after the run that failed first, with how many failures came before it and its own time. Named by the
   schedule's next time, two failed runs retried in one pass had one name, and that fails the whole alarm (0242).
 - A retry that meets the limit of 30 runs a minute waits another minute, ten times at most. Then it is dropped and the
@@ -38,5 +39,5 @@ the routine was a one-time reminder, which turns itself off as it fires.
 ## Consequences
 
 A row from before the change has an empty request id. While it waits it is fired like any other; when its retry was
-already under way, it is taken by the run whose name says it is that retry. A failed run beside the chat is not tried again, as
-before, and a retry that runs there and fails is the last one.
+already under way, it is taken by the run whose name says it is that retry. A failed run beside the chat is not tried
+again, as before, and a retry that runs there and fails is the last one.
