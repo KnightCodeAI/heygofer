@@ -27,16 +27,20 @@ export async function createClient(): Promise<Client> {
 	if (seed.templates.length === 0) seed.templates = TEMPLATES;
 	const fake = createFakeBackend(seed, { clock: realtimeClock() });
 	const refused = new Map<string, number>();
+	const turns = new Map<string, number>();
 	for (const one of viewParam("refuse")?.split(",") ?? []) {
-		const [route, status = "403"] = one.split(":");
+		const [route, status = "403", times] = one.split(":");
 		if (route) refused.set(route, Number(status));
+		if (route && times) turns.set(route, Number(times));
 	}
 	const slow = viewParam("slow")?.split(":");
 	const answer: typeof fetch = async (input, init) => {
 		const request = new Request(input, init);
 		const route = matchRoute(request.method, new URL(request.url).pathname)?.route.name;
 		if (route === slow?.[0]) await new Promise((resolve) => setTimeout(resolve, Number(slow?.[1])));
-		if (!route || !refused.has(route)) return fake.fetch(input, init);
+		const left = route ? (turns.get(route) ?? 1) : 0;
+		if (!route || !refused.has(route) || left === 0) return fake.fetch(input, init);
+		if (turns.has(route)) turns.set(route, left - 1);
 		console.info(`refused ${route}`);
 		return Response.json({ error: "refused", message: "Refused for this test." }, { status: refused.get(route) });
 	};

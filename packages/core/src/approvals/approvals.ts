@@ -192,6 +192,17 @@ export async function consumeApproval(
 	return "ok";
 }
 
-export async function denyApproval(sql: Sql, id: string): Promise<void> {
-	await sql.query("UPDATE approvals SET state = 'denied' WHERE id = $1 AND state = 'pending'", [id]);
+export async function denyApproval(sql: Sql, id: string): Promise<boolean> {
+	const { rowCount } = await sql.query("UPDATE approvals SET state = 'denied' WHERE id = $1 AND state = 'pending'", [
+		id,
+	]);
+	return rowCount === 1;
+}
+
+export async function expireApprovals(sql: Sql, botId: string, when: "due" | "now"): Promise<string[]> {
+	const { rows } = await sql.query<{ id: string }>(
+		"UPDATE approvals SET state = 'expired' WHERE bot_id = $1 AND state = 'pending' AND ($2::bigint IS NULL OR expires_at <= $2) RETURNING id",
+		[botId, when === "due" ? Date.now() : null],
+	);
+	return rows.map((row) => row.id);
 }

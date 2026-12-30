@@ -2,6 +2,7 @@ import { type Bot, isReminder, type Routine } from "@heygofer/protocol";
 import { CalendarClock, Plus } from "../../primitives/icons/index.ts";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { navigate, setViewParam } from "../../framework/routes.ts";
 import { useResource, useStore } from "../../client/store.ts";
 import { triggerWords } from "../../framework/schedule-words.ts";
@@ -20,7 +21,7 @@ const routinePath = (botId: string, id = "new") =>
 	`/bots/${encodeURIComponent(botId)}/routines/${encodeURIComponent(id)}`;
 
 export function RoutineList({ bot }: { bot: Bot }) {
-	const { data } = useResource(`routines:${bot.id}`, (api) => api.listRoutines({ botId: bot.id }));
+	const { data, error, reload } = useResource(`routines:${bot.id}`, (api) => api.listRoutines({ botId: bot.id }));
 	const routines = data?.routines ?? [];
 	const head = (
 		<div className="kb-group__title kb-group__title--action">
@@ -35,7 +36,13 @@ export function RoutineList({ bot }: { bot: Bot }) {
 			</span>
 		</div>
 	);
-	if (data === undefined) return <section className="kb-group">{head}</section>;
+	if (data === undefined)
+		return (
+			<section className="kb-group">
+				{head}
+				<NotLoaded error={error} onRetry={reload} what="the routines" />
+			</section>
+		);
 	if (routines.length === 0)
 		return (
 			<section className="kb-group">
