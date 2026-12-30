@@ -132,7 +132,25 @@ test.describe("the message box and the chat", () => {
 		await expectBetweenBars(page, field);
 	});
 
-	test("an app panel with the keyboard in it stays in view", async ({ page }) => {
+	test("a reader who went back to the end stays there, also with a field in the chat focused", async ({ page }) => {
+		test.skip(REAL, "the fake backend streams the reply");
+		await page.goto("/bots/reviewer");
+		await message(page).fill("Carry on");
+		const field = await putInChat(page, "input");
+		await page.setViewportSize({ ...phone, height: 420 });
+		await expect(field).toBeInViewport();
+		await page.getByRole("log").evaluate((el) => (el.scrollTop = el.scrollHeight));
+		await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
+		await page.locator(".kb-composer").evaluate((form) => (form as HTMLFormElement).requestSubmit());
+		await expect(page.getByText(/the tests I added\./)).toBeInViewport();
+		await expect.poll(() => toEnd(page)).toBe(0);
+		await page.setViewportSize({ ...phone, height: 400 });
+		await expect.poll(() => toEnd(page)).toBe(0);
+		await expect(field).toBeFocused();
+		await expect(field).not.toBeInViewport();
+	});
+
+	test("an app panel with the keyboard in it stays in view when the keyboard opens", async ({ page }) => {
 		await page.goto("/bots/reviewer");
 		const panel = await putInChat(page, "iframe");
 		await page.setViewportSize({ ...phone, height: 420 });
@@ -141,7 +159,7 @@ test.describe("the message box and the chat", () => {
 		await expectBetweenBars(page, panel);
 	});
 
-	test("a long draft that is sent never covers it, and the chat follows the reply", async ({ page }) => {
+	test("a long draft that is sent leaves the reply above the box, and the chat follows it", async ({ page }) => {
 		test.skip(REAL, "the fake backend streams the reply");
 		await page.emulateMedia({ reducedMotion: "no-preference" });
 		await page.goto("/bots/reviewer");
@@ -149,18 +167,41 @@ test.describe("the message box and the chat", () => {
 		await message(page).fill(lines(12));
 		await expect.poll(() => page.locator(".kb-composer__frame").evaluate((frame) => frame.getAnimations().length)).toBe(0);
 		await expect.poll(() => toEnd(page)).toBe(0);
-		const covered = await page.evaluate(async () => {
-			document.querySelector<HTMLFormElement>(".kb-composer")!.requestSubmit();
-			let most = -Infinity;
-			const start = performance.now();
-			while (performance.now() - start < 700) {
-				await new Promise((resolve) => requestAnimationFrame(resolve));
-				const newest = [...document.querySelectorAll(".kb-transcript .kb-entry")].at(-1)!.getBoundingClientRect();
-				most = Math.max(most, newest.bottom - document.querySelector(".kb-composer__frame")!.getBoundingClientRect().top);
-			}
-			return most;
+		await page.locator(".kb-composer").evaluate((form) => (form as HTMLFormElement).requestSubmit());
+		await expect(page.getByText(/the tests I added\./)).toBeInViewport();
+		await expect
+			.poll(async () => {
+				const newest = (await page.locator(".kb-transcript .kb-entry").last().boundingBox())!;
+				return newest.y + newest.height - (await page.locator(".kb-composer__frame").boundingBox())!.y;
+			})
+			.toBeLessThanOrEqual(0);
+		await expect.poll(() => toEnd(page)).toBe(0);
+		await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
+	});
+
+	test("something tall that arrives right after a long draft was sent does not stop the chat from following", async ({ page }) => {
+		test.skip(REAL, "the fake backend streams the reply");
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		await page.goto("/bots/reviewer");
+		await expect(page.getByRole("log").getByText("I left both as review comments.")).toBeInViewport();
+		await page.evaluate(() => {
+			const now = window.setTimeout.bind(window);
+			window.setTimeout = ((run: () => void, ms?: number) => now(run, ms || 150)) as typeof window.setTimeout;
 		});
-		expect(covered).toBeLessThanOrEqual(0);
+		await message(page).fill(lines(3));
+		await expect.poll(() => page.locator(".kb-composer__frame").evaluate((frame) => frame.getAnimations().length)).toBe(0);
+		await expect.poll(() => toEnd(page)).toBe(0);
+		const spaces = await page.evaluate(async () => {
+			const inner = document.querySelector<HTMLElement>(".kb-transcript__inner")!;
+			const seen = new Set<string>();
+			document.querySelector<HTMLFormElement>(".kb-composer")!.requestSubmit();
+			for (let frame = 0; frame < 24; frame++) {
+				await new Promise((resolve) => requestAnimationFrame(resolve));
+				seen.add(getComputedStyle(inner).paddingBottom);
+			}
+			return seen.size;
+		});
+		expect(spaces).toBeLessThanOrEqual(2);
 		await expect(page.getByText(/the tests I added\./)).toBeInViewport();
 		await expect.poll(() => toEnd(page)).toBe(0);
 		await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
@@ -196,6 +237,14 @@ test.describe("the message box and the chat", () => {
 			const toolbar = (await page.locator(".kb-toolbar").first().boundingBox())!;
 			return (await page.locator(".kb-composer__frame").boundingBox())!.y - toolbar.y - toolbar.height;
 		};
+		await expect.poll(room).toBeGreaterThan(0);
+		await message(page).evaluate((field) => {
+			const clipboardData = new DataTransfer();
+			clipboardData.setData("text/plain", "long ".repeat(1_000));
+			field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+		});
+		await expect(page.getByRole("group", { name: "Long paste" })).toHaveCount(1);
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		await expect.poll(room).toBeGreaterThan(0);
 		expect(await page.evaluate(() => (window as unknown as { late: string[] }).late)).toEqual([]);
 	});

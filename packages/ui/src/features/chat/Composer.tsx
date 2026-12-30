@@ -274,58 +274,62 @@ export function Composer({
 				)}
 				<div ref={frame} className="kb-composer__frame">
 					<div ref={body} className="kb-composer__body">
-						{bigPaste && (
-							<div className="kb-composer__context" role="group" aria-label="Long paste">
-								<span className="kb-chip">
-									<FileText size={12} />
-									<span className="kb-chip__label">Pasted {bigPaste.text.length.toLocaleString()} characters</span>
-								</span>
-								<button
-									type="button"
-									className="kb-chip"
-									onClick={() => {
-										setFiles((current) => [
-											...current,
-											new File([bigPaste.text], `pasted-${current.length + 1}.txt`, { type: "text/plain" }),
-										]);
-										setBigPaste(undefined);
-										field.current?.focus();
-									}}
-								>
-									<span className="kb-chip__label">Attach as a file</span>
-								</button>
-								<button
-									type="button"
-									className="kb-chip"
-									onClick={() => {
-										const next = `${text.slice(0, bigPaste.start)}${bigPaste.text}${text.slice(bigPaste.end)}`;
-										const position = bigPaste.start + bigPaste.text.length;
-										flushSync(() => {
-											setText(next);
-											setCaret(position);
-											setBigPaste(undefined);
-										});
-										field.current?.focus();
-										field.current?.setSelectionRange(position, position);
-									}}
-								>
-									<span className="kb-chip__label">Paste as text</span>
-								</button>
-							</div>
-						)}
-						{(replyTo || quote || files.length > 0) && (
-							<div className="kb-composer__context">
-								{replyTo && <ReplyPill reply={replyTo} onCancel={() => change(() => ({ replyTo: undefined }))} />}
-								{quote && <Chip label={`“${quote}”`} onRemove={() => change(() => ({ quote: undefined }))} />}
-								{files.map((file, i) => (
-									<Chip
-										key={`${file.name}-${i}`}
-										testId="attachment"
-										icon={<FileText size={12} />}
-										label={file.name}
-										onRemove={() => setFiles((current) => current.filter((_, j) => j !== i))}
-									/>
-								))}
+						{(bigPaste || replyTo || quote || files.length > 0) && (
+							<div className="kb-composer__rows">
+								{bigPaste && (
+									<div className="kb-composer__context" role="group" aria-label="Long paste">
+										<span className="kb-chip">
+											<FileText size={12} />
+											<span className="kb-chip__label">Pasted {bigPaste.text.length.toLocaleString()} characters</span>
+										</span>
+										<button
+											type="button"
+											className="kb-chip"
+											onClick={() => {
+												setFiles((current) => [
+													...current,
+													new File([bigPaste.text], `pasted-${current.length + 1}.txt`, { type: "text/plain" }),
+												]);
+												setBigPaste(undefined);
+												field.current?.focus();
+											}}
+										>
+											<span className="kb-chip__label">Attach as a file</span>
+										</button>
+										<button
+											type="button"
+											className="kb-chip"
+											onClick={() => {
+												const next = `${text.slice(0, bigPaste.start)}${bigPaste.text}${text.slice(bigPaste.end)}`;
+												const position = bigPaste.start + bigPaste.text.length;
+												flushSync(() => {
+													setText(next);
+													setCaret(position);
+													setBigPaste(undefined);
+												});
+												field.current?.focus();
+												field.current?.setSelectionRange(position, position);
+											}}
+										>
+											<span className="kb-chip__label">Paste as text</span>
+										</button>
+									</div>
+								)}
+								{(replyTo || quote || files.length > 0) && (
+									<div className="kb-composer__context">
+										{replyTo && <ReplyPill reply={replyTo} onCancel={() => change(() => ({ replyTo: undefined }))} />}
+										{quote && <Chip label={`“${quote}”`} onRemove={() => change(() => ({ quote: undefined }))} />}
+										{files.map((file, i) => (
+											<Chip
+												key={`${file.name}-${i}`}
+												testId="attachment"
+												icon={<FileText size={12} />}
+												label={file.name}
+												onRemove={() => setFiles((current) => current.filter((_, j) => j !== i))}
+											/>
+										))}
+									</div>
+								)}
 							</div>
 						)}
 						<div className="kb-composer__pad">
