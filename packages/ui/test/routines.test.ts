@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dayState, monthCells, monthStart } from "../src/features/routines/RoutineCalendar.tsx";
 import { runDuration } from "../src/shared/routines/RunHistory.tsx";
-import { routineState } from "../src/features/routines/RoutineList.tsx";
 import { TRIGGER_KINDS } from "../src/features/routines/TriggerPicker.tsx";
 
 describe("routines", () => {
@@ -22,20 +21,6 @@ describe("routines", () => {
 		expect(runDuration({ startedAt: 0, endedAt: 250_000 })).toBe("4m 10s");
 		expect(runDuration({ startedAt: 0, endedAt: 3_720_000 })).toBe("1h 2m");
 		expect(runDuration({ startedAt: 0 }, 5_000)).toBe("5s");
-	});
-	it("says a reminder is done once it ran at its time, not after a Test before it", () => {
-		const state = (lastRunAt: number | undefined, ...times: number[]) =>
-			routineState({
-				active: false,
-				triggers: times.map((at) => ({ id: `t${at}`, kind: "schedule", at, timeZone: "UTC" })),
-				...(lastRunAt ? { lastRunAt } : {}),
-			} as never);
-		expect([state(undefined, 5_000), state(1_000, 5_000), state(5_010, 5_000), state(5_010, 5_000, 9_000)]).toEqual([
-			"Paused",
-			"Paused",
-			"Done",
-			"Paused",
-		]);
 	});
 });
 

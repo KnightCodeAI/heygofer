@@ -4,9 +4,25 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ThreadSocket } from "../src/client/socket.ts";
 import { BotsStore, StoreContext } from "../src/client/store.ts";
+import { routineState } from "../src/features/routines/RoutineList.tsx";
 import { eventParts, RoutineRunRow, RunConversationLink, runLabel } from "../src/shared/routines/RoutineRun.tsx";
 
 describe("a routine's run in the chat", () => {
+	it("says a reminder is done once it ran at its time, not after a Test before it", () => {
+		const state = (lastRunAt: number | undefined, ...times: number[]) =>
+			routineState({
+				active: false,
+				triggers: times.map((at) => ({ id: `t${at}`, kind: "schedule", at, timeZone: "UTC" })),
+				...(lastRunAt ? { lastRunAt } : {}),
+			} as never);
+		expect([state(undefined, 5_000), state(1_000, 5_000), state(5_010, 5_000), state(5_010, 5_000, 9_000)]).toEqual([
+			"Paused",
+			"Paused",
+			"Done",
+			"Paused",
+		]);
+	});
+
 	it("names what started a run in a few words for its row", () => {
 		expect(runLabel({ source: "email", title: "Received an email from ada@example.com" })).toBe("New email");
 		expect(runLabel({ source: "slack", title: "Raghav mentioned it in #deploys" })).toBe("Slack mention");

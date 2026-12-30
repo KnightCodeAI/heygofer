@@ -349,6 +349,7 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 		},
 		testRoutine: ({ id }) => {
 			const routine = find(state.routines, id, "routine");
+			routine.lastRunAt = Date.now();
 			return startRun(routine.botId, routine.name, { id: routine.id, source: "test", title: "Test run" });
 		},
 		mintWebhook: ({ id }) => {
