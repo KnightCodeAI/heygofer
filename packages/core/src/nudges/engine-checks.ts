@@ -1,3 +1,4 @@
+import { jsonbText } from "@heygofer/protocol";
 import type { EngineReads } from "./engine-reads.ts";
 import {
 	DEADLINE_LEAD,
@@ -105,8 +106,8 @@ export function engineChecks(ctx: EngineReads) {
 						[
 							input.id,
 							botId,
-							JSON.stringify([{ sourceId: cited[0]!.sourceId, id: cited[0]!.id, revision: cited[0]!.revision }]),
-							JSON.stringify(cited),
+							jsonbText([{ sourceId: cited[0]!.sourceId, id: cited[0]!.id, revision: cited[0]!.revision }]),
+							jsonbText(cited),
 						],
 					)
 				).rows[0];
@@ -125,8 +126,8 @@ export function engineChecks(ctx: EngineReads) {
 					ORDER BY (state IN ('open','offered')) DESC,updated_at DESC LIMIT 1 FOR UPDATE`,
 					[
 						botId,
-						JSON.stringify({ sourceId: primary.sourceId, id: primary.id }),
-						JSON.stringify([{ sourceId: primary.sourceId, revision: primary.revision, id: primary.id }]),
+						jsonbText({ sourceId: primary.sourceId, id: primary.id }),
+						jsonbText([{ sourceId: primary.sourceId, revision: primary.revision, id: primary.id }]),
 						key,
 					],
 				)
@@ -139,8 +140,8 @@ export function engineChecks(ctx: EngineReads) {
 						AND primary_record @> $2::jsonb AND sources @> $3::jsonb AND matter_key=$4 ORDER BY updated_at DESC LIMIT 1`,
 						[
 							botId,
-							JSON.stringify({ sourceId: primary.sourceId, id: primary.id }),
-							JSON.stringify([{ sourceId: primary.sourceId, revision: primary.revision, id: primary.id }]),
+							jsonbText({ sourceId: primary.sourceId, id: primary.id }),
+							jsonbText([{ sourceId: primary.sourceId, revision: primary.revision, id: primary.id }]),
 							key,
 						],
 					)
@@ -193,8 +194,8 @@ export function engineChecks(ctx: EngineReads) {
 					accountId,
 					botId,
 					previous?.identity ?? identity,
-					JSON.stringify(proposal),
-					JSON.stringify(cited),
+					jsonbText(proposal),
+					jsonbText(cited),
 					nextCheck?.toISOString() ?? null,
 					prefs.policy,
 				],
@@ -408,7 +409,7 @@ export function engineChecks(ctx: EngineReads) {
 					JOIN jsonb_to_recordset($2::jsonb) AS v(source_id text,id text,version text,available boolean)
 					ON r->>'sourceId'=v.source_id AND r->>'id'=v.id
 					WHERE i.bot_id=$1 AND i.state IN ('open','offered') AND (r->>'version' IS DISTINCT FROM v.version OR NOT v.available) LIMIT 1`,
-					[botId, JSON.stringify(records)],
+					[botId, jsonbText(records)],
 				),
 			);
 			if (!affected.rows.length) {

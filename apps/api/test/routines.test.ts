@@ -709,6 +709,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		const read = async (id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
 		expect(await read(reminder.id)).toMatchObject({ active: false, ended: "It was due and did not run: your plan has lapsed, so routines are off" });
+		expect((await client.patch(`/api/routines/${reminder.id}`, { active: true })).status).toBe(200);
+		expect(await read(reminder.id)).toMatchObject({ active: false, ended: "It was due and did not run: your plan has lapsed, so routines are off" });
 		expect(await read(hooked.id)).toMatchObject({ active: true });
 		const notes = (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, bot.id))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
 		expect(notes.filter((text) => text.includes("Call mum"))).toEqual([expect.stringContaining("It has no later time, so it is over")]);
@@ -948,6 +950,147 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(((await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine).nextRunAt).toBe(Date.UTC(2026, 0, 5, 16, 0));
 	}, 60_000);
 
+	const daily = { kind: "schedule" as const, cron: "0 9 * * *", timeZone: "UTC" };
+	const jan = (day: number, hour: number, minute = 0) => Date.UTC(2026, 0, day, hour, minute);
+	const chatNotes = async (accountId: string, botId: string) => (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+	const readRoutine = async (client: Browser, id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
+
+	it("keeps a run whose time has come when the routine is edited, unless its schedule changes", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Editor");
+		const made = await create(client, bot.id, { name: "Brief", prompt: "Say hi.", triggers: [daily], grant: noGrant });
+		now = jan(5, 9, 30);
+		const { name: _name, ...same } = await readRoutine(client, made.id);
+		expect((await client.patch(`/api/routines/${made.id}`, { name: "Morning brief", prompt: same.prompt, triggers: same.triggers, grant: same.grant })).status).toBe(200);
+		await client.post(`/api/routines/${made.id}/webhook`, {});
+		expect(await readRoutine(client, made.id)).toMatchObject({ name: "Morning brief", nextRunAt: jan(5, 9) });
+		await fireDue(routines, accountId, bot.id);
+		expect(await runsOf(client, made.id)).toMatchObject([{ title: "Scheduled run of Morning brief", late: true }]);
+		now = jan(6, 9, 30);
+		await client.patch(`/api/routines/${made.id}`, { triggers: [{ ...daily, cron: "0 11 * * *" }] });
+		expect((await readRoutine(client, made.id)).nextRunAt).toBe(jan(6, 11));
+	}, 60_000);
+
+	it("keeps a run whose time has come when only the end date moves, as long as it is still before that date", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Mover");
+		const made = await create(client, bot.id, { name: "Brief", prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(9, 17) } as never);
+		now = jan(6, 9, 30);
+		const moved = (await (await client.patch(`/api/routines/${made.id}`, { endsAt: jan(9, 18, 29) })).json()) as Routine;
+		expect([moved.nextRunAt, moved.active]).toEqual([jan(5, 9), true]);
+		await fireDue(routines, accountId, bot.id);
+		expect(await runsOf(client, made.id)).toHaveLength(1);
+	}, 60_000);
+
+	it("keeps a routine that also runs after another one on when its last scheduled time is refused", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Refused");
+		const first = await create(client, bot.id, { name: "Digest", prompt: "Say hi.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		const add = (body: object) => create(client, bot.id, { prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(5, 12), ...body } as never);
+		const after = await add({ name: "After", chain: { after: [first.id] } });
+		const alone = await add({ name: "Alone" });
+		await client.post(`/api/bots/${bot.id}/pause`, {});
+		now = jan(5, 9, 1);
+		await fireDue(routines, accountId, bot.id);
+		expect([(await readRoutine(client, after.id)).active, (await readRoutine(client, alone.id)).active]).toEqual([true, false]);
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("was due and did not run"))).toEqual([expect.stringContaining('Routine "Alone"')]);
+	}, 60_000);
+
+	it("refuses a save from an editor opened before the reminder ran, and never leaves a routine on that has no time left", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Stale");
+		const at = { kind: "schedule" as const, at: jan(5, 9), timeZone: "UTC" };
+		const opened = await create(client, bot.id, { name: "Call", prompt: "Say hi.", triggers: [at], grant: noGrant });
+		now = jan(5, 9);
+		await fireDue(routines, accountId, bot.id);
+		const save = (id: string, body: object) => client.patch(`/api/routines/${id}`, body);
+		expect((await save(opened.id, { name: "Call Ada", active: true, ifUpdatedAt: opened.updatedAt })).status).toBe(409);
+		expect((await (await save(opened.id, { active: true })).json()) as Routine).toMatchObject({ active: false });
+		now = jan(8, 10);
+		const brief = await create(client, bot.id, { name: "Brief", prompt: "Say hi.", triggers: [daily], grant: noGrant });
+		const over = (await (await save(brief.id, { endsAt: jan(8, 23) })).json()) as Routine;
+		expect(over).toMatchObject({ active: false, ended: "Its end date passed" });
+		expect((await (await save(brief.id, { active: true })).json()) as Routine).toMatchObject({ active: false, ended: "Its end date passed" });
+		const longer = (await (await save(brief.id, { active: true, endsAt: jan(9, 23) })).json()) as Routine;
+		expect([longer.active, longer.ended, longer.nextRunAt]).toEqual([true, undefined, jan(9, 9)]);
+	}, 60_000);
+
+	it("answers a Test with the Test's own run, also when another run was stored meanwhile", async () => {
+		const { client, bot } = await owner("Pair");
+		const routine = await create(client, bot.id, { name: "Pair", prompt: "Say hi.", triggers: [daily], grant: noGrant });
+		await harness.database.query(`
+			CREATE FUNCTION run_beside() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id) VALUES ('run_beside', NEW.account_id, NEW.bot_id, NEW.routine_id, NEW.fired_at + 1, 'Scheduled run of Pair', 'routine', 0, 'beside');
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER run_beside AFTER INSERT ON routine_runs FOR EACH ROW WHEN (NEW.routine_id = '${routine.id}' AND NEW.id <> 'run_beside') EXECUTE FUNCTION run_beside();`);
+		try {
+			expect(await (await client.post(`/api/routines/${routine.id}/test`, {})).json()).toMatchObject({ title: "Test run of Pair" });
+		} finally {
+			await harness.database.query("DROP TRIGGER run_beside ON routine_runs; DROP FUNCTION run_beside");
+		}
+	}, 60_000);
+
+	it("ends a routine at the last time of its schedule and not before: watched pages, routines after another, reminders with two times", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Lasting");
+		const endsAt = jan(6, 12);
+		const add = (body: object) => create(client, bot.id, { prompt: "Say hi.", triggers: [daily], grant: noGrant, ...body } as never);
+		const watched = await add({ name: "Kettle", endsAt, watch: { kind: "price", url: "https://shop.example/kettle" } });
+		const after = await add({ name: "After", endsAt, chain: { after: [watched.id] } });
+		const twice = await add({ name: "Twice", triggers: [5, 6].map((day) => ({ kind: "schedule", at: jan(day, 9), timeZone: "UTC" })) });
+		const reading: BotRoutinesConfig = { ...routines, readPage: async () => '<html><body><span class="price">₹999</span></body></html>' };
+		const fireAt = async (day: number) => {
+			now = jan(day, 9, 1);
+			await fireDue(reading, accountId, bot.id);
+			return Promise.all([watched, after, twice].map(async ({ id }) => (await readRoutine(client, id)).active));
+		};
+		expect(await fireAt(5)).toEqual([true, true, true]);
+		expect(await fireAt(6)).toEqual([false, true, false]);
+		expect(await readRoutine(client, watched.id)).toMatchObject({ ended: "Its end date passed" });
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("Kettle"))).toEqual(['Routine "Kettle": nothing changed on the page it watches. That was its last check, so it is over.']);
+		expect(await runsOf(client, twice.id)).toHaveLength(2);
+	}, 60_000);
+
+	it("says what a watch's last check found: nothing new, a page it could not read, or a first reading", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Watcher");
+		const watching = (name: string, endsAt: number) => create(client, bot.id, { name, prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt, watch: { kind: "price", url: "https://shop.example/kettle" } } as never);
+		await watching("Down", jan(6, 12));
+		await watching("Once", jan(5, 12));
+		await watching("Long down", jan(8, 12));
+		const page = async () => '<html><body><span class="price">₹999</span></body></html>';
+		const down = async () => Promise.reject(new Error("it answered 503"));
+		for (const [day, readPage] of [[5, page], [6, down], [7, down], [8, down]] as const) {
+			now = jan(day, 9, 1);
+			await fireDue({ ...routines, readPage }, accountId, bot.id);
+		}
+		const over = "That was its last check, so it is over.";
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.startsWith("Routine")).sort()).toEqual([
+			`Routine "Down": Couldn't check shop.example: it answered 503. ${over}`,
+			`Routine "Long down": Couldn't check shop.example: it answered 503. ${over}`,
+			`Routine "Once": it read the page it watches for the first time, with nothing to compare it to. ${over}`,
+		]);
+	}, 60_000);
+
+	it("tells a late run that it is the last one when its end date comes before the next time from now", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Latecomer");
+		const routine = await create(client, bot.id, { name: "Late", prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(7, 8) } as never);
+		now = jan(6, 10);
+		await fireDue(routines, accountId, bot.id);
+		expect((await readRoutine(client, routine.id)).active).toBe(false);
+		const asked = async () => ((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; user: string }[] }).requests.filter((request) => request.bot === "Latecomer").map((request) => request.user);
+		await expect.poll(asked, { timeout: 30_000 }).toContainEqual(expect.stringContaining("is on its last run"));
+	}, 60_000);
+
 	it("ends a schedule on its end date: the last run before it turns the routine off, and a late event starts nothing", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 30);
 		setRoutineClock(() => now);
@@ -1119,6 +1262,53 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => [...(await why()), ...sent], { timeout: 30_000 }).toEqual(["tell"]);
 		await expect.poll(limitsKept, { timeout: 15_000 }).toBe(0);
 		expect(sent).toEqual([]);
+	}, 60_000);
+
+	it("says that the model failed and offers Retry when a backup model's run cannot keep its limits, and starts nothing", async () => {
+		const { client, bot, accountId, routine, why } = await tellingRoutine("Unrelayed");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const other = (await (await client.post("/api/bots", { name: "Holder of ids" })).json()) as { id: string };
+		await harness.database.query("INSERT INTO run_inputs (request_id, account_id, bot_id, submission_id, grant_json, at) SELECT 'backup:' || $3 || ':' || n, $1, $2, '1', NULL, 0 FROM generate_series(1, 5000) n", [accountId, other.id, bot.id]);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const events = async () => (await harness.database.query<{ text: string; retry?: boolean }>("SELECT entry->>'text' AS text, (entry->>'retry')::boolean AS retry FROM host_entries WHERE bot_id = $1 AND entry->>'kind' = 'event'", [bot.id])).rows;
+		try {
+			await harness.models.script({ forBot: { Unrelayed: [refusedKey, routineMail, "Asked."] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(events, { timeout: 30_000 }).toContainEqual({ text: expect.stringMatching(/did not answer \(.*\)\.$/), retry: true });
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL", [routine.id])).rowCount, { timeout: 15_000 }).toBe(1);
+			expect([...(await why()), ...sent]).toEqual([]);
+		} finally {
+			logged.mockRestore();
+		}
+	}, 60_000);
+
+	it("refuses only the run whose limits cannot be kept, tells the owner, and takes what was stored after it", async () => {
+		const { client, bot, accountId, routine, why } = await tellingRoutine("Clashing");
+		const other = (await (await client.post("/api/bots", { name: "Holder of a run" })).json()) as { id: string };
+		await harness.database.query(`
+			CREATE FUNCTION take_id() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				INSERT INTO run_inputs (request_id, account_id, bot_id, at) VALUES (NEW.id, NEW.account_id, '${other.id}', 0);
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER take_id AFTER INSERT ON bot_inputs FOR EACH ROW WHEN (NEW.bot_id = '${bot.id}' AND NEW.id LIKE 'routine:%') EXECUTE FUNCTION take_id();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const socket = await uiSocket(front, await socketTicket(client));
+		try {
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			await harness.models.script({ forBot: { Clashing: ["Here I am.", routineMail] } });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(() => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "event" ? [entry.text] : [])), { timeout: 15_000 }).toContain("A routine did not run, because its limits could not be kept.");
+			socket.send({ type: "submit", botId: bot.id, text: "Are you there?", requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.role === "assistant" && entry.text === "Here I am."), { timeout: 15_000 }).toBe(true);
+			expect([...(await why()), ...sent]).toEqual([]);
+			expect((await harness.database.query("SELECT failed, fail_reason FROM routine_runs WHERE routine_id = $1 AND account_id = $2", [routine.id, accountId])).rows).toEqual([{ failed: true, fail_reason: "its limits could not be kept" }]);
+			expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		} finally {
+			logged.mockRestore();
+			socket.ws.close();
+			await harness.database.query("DROP TRIGGER take_id ON bot_inputs; DROP FUNCTION take_id");
+		}
 	}, 60_000);
 
 	it("still asks for a tell-only routine that the owner tries again, and not for their own message tried again, in Never ask", async () => {
@@ -1365,8 +1555,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const { client, bot, accountId } = await owner("Chained");
 		const routine = await create(client, bot.id, { name: "Brief", prompt: "Brief me.", triggers: [{ kind: "schedule", cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant });
 		const after = { firedAt: now, title: "After Digest", startedBy: "routine" as const, lateMs: 0, after: { name: "Digest", hops: 1, runId: "run_digest" } };
-		expect(await fireRoutine(routines, accountId, routine, after)).toEqual({ ran: true });
-		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toEqual({ ran: true });
+		expect(await fireRoutine(routines, accountId, routine, after)).toMatchObject({ ran: true });
+		expect(await fireRoutine(routines, accountId, routine, { ...after, after: { ...after.after, runId: "run_news" } })).toMatchObject({ ran: true });
 		const running = async () => (await runsOf(client, routine.id)).filter((run) => run.endedAt === undefined).length;
 		await expect.poll(running, { timeout: 20_000 }).toBe(0);
 		await harness.database.query("UPDATE routine_runs SET request_id = $1 WHERE request_id = $2", [
@@ -1928,8 +2118,6 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(failures, { timeout: 10_000 }).toEqual([]);
 	}, 120_000);
 
-	const chatNotes = async (accountId: string, botId: string) => (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
-	const readRoutine = async (client: { get(path: string): Promise<Response> }, id: string) => (await (await client.get(`/api/routines/${id}`)).json()) as Routine;
 
 	it("pauses a routine once its last three runs failed, whatever runs they retry, and gives it all its tries again after it is turned on", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 0);

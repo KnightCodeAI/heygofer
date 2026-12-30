@@ -191,10 +191,21 @@ function createWindow(): void {
 	void window.loadURL(DEV_URL ?? `${ORIGIN}/`);
 }
 
+async function signOut(refused: string): Promise<boolean> {
+	try {
+		await bots.signOut();
+		return true;
+	} catch (error) {
+		dialog.showErrorBox(refused, error instanceof Error ? error.message : String(error));
+		return false;
+	}
+}
+
 async function changeServer(): Promise<void> {
 	const chosen = await askForServer(window, BOTS_ORIGIN, HOSTED_ORIGIN);
 	if (!chosen || chosen === BOTS_ORIGIN) return;
-	await bots.signOut();
+	if (!(await signOut("The server was not changed"))) return window?.webContents.reload();
+	computerLink.saveOff();
 	saveServer(app.getPath("userData"), chosen);
 	app.relaunch();
 	app.exit(0);
@@ -235,7 +246,7 @@ function buildMenu(): void {
 				{ type: "separator" },
 				{
 					label: "Sign out",
-					click: () => void bots.signOut().finally(() => window?.webContents.reload()),
+					click: () => void signOut("You could not be signed out").then(() => window?.webContents.reload()),
 				},
 			],
 		},
@@ -264,6 +275,8 @@ app.whenReady().then(() => {
 app.on("activate", () => {
 	if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });
+
+app.on("before-quit", () => computerLink.saveOff());
 
 app.on("window-all-closed", () => {
 	if (process.platform !== "darwin") app.quit();

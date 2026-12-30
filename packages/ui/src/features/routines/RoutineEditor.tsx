@@ -34,6 +34,11 @@ export function dayOf(at: number): string {
 	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+export function newEnd(day: string, saved: number | undefined): number | null | undefined {
+	if (day === (saved ? dayOf(saved) : "")) return undefined;
+	return day ? endOfDay(day) : null;
+}
+
 export function endOfDay(day: string): number {
 	const [year, month, date] = day.split("-").map(Number);
 	return new Date(year!, month! - 1, date! + 1).getTime() - 1;
@@ -263,7 +268,7 @@ function Editor({
 		model: ownModel ? model : undefined,
 		tellOnly,
 		whenBusy: beside ? ("alongside" as const) : ("wait" as const),
-		endsAt: endDate ? endOfDay(endDate) : routine?.endsAt ? null : undefined,
+		endsAt: newEnd(endDate, (newer ?? routine)?.endsAt),
 		until: until.trim() || (routine?.until ? null : undefined),
 		watch: watchOn ? { ...watch, url: watch.url.trim() } : routine?.watch ? null : undefined,
 	};
