@@ -591,6 +591,23 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect((await entries(accountId, b!.id)).filter((entry) => entry.kind === "bot-message")).toHaveLength(1);
 	}, 90_000);
 
+	it("sends nothing back and forgets the request when the owner declines what the asked bot stopped at", async () => {
+		const { client, accountId, bots } = await team(["DeclineA", "DeclineB"]);
+		const [a, b] = bots;
+		await script({ forBot: { DeclineA: [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, "Hello."] } });
+		await messageBot(accountId, b!.id)({ to: "DeclineA", text: "Mail Dana, please.", intent: "request" });
+		const waiting = async () => (await harness.database.query("SELECT parked FROM bot_requests WHERE bot_id = $1", [a!.id])).rows;
+		await expect.poll(waiting, { timeout: 30_000 }).toEqual([{ parked: true }]);
+		const { approvals } = (await (await client.post("/api/approvals", { botId: a!.id })).json()) as { approvals: { id: string }[] };
+		expect((await client.post(`/api/approvals/${approvals[0]!.id}`, { decision: "deny" })).status).toBe(200);
+		expect(await waiting()).toEqual([{ parked: false }]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "submit", botId: a!.id, text: "Hi", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(waiting, { timeout: 30_000 }).toEqual([]);
+		socket.ws.close();
+		expect((await entries(accountId, b!.id)).filter((entry) => entry.kind === "bot-message")).toHaveLength(1);
+	}, 90_000);
+
 	it("sends a request's answer back when the asked bot first stopped at a card for the owner", async () => {
 		const { client, accountId, bots } = await team(["CardA", "CardB"]);
 		const [a, b] = bots;

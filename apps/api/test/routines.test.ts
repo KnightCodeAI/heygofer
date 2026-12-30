@@ -1234,7 +1234,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 			await harness.models.script({ forBot: { Clashing: ["Here I am.", routineMail] } });
 			await client.post(`/api/routines/${routine.id}/test`, {});
-			await expect.poll(() => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "event" ? [entry.text] : [])), { timeout: 15_000 }).toContain("A routine did not run, because its limits could not be kept.");
+			await expect.poll(() => socket.view(bot.id)?.entries.flatMap((entry) => (entry.kind === "event" ? [entry.text] : [])), { timeout: 15_000 }).toContain(`Routine "${routine.name}" did not run, because its limits could not be kept.`);
 			socket.send({ type: "submit", botId: bot.id, text: "Are you there?", requestId: `r-${crypto.randomUUID()}` });
 			await expect.poll(() => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.role === "assistant" && entry.text === "Here I am."), { timeout: 15_000 }).toBe(true);
 			expect([...(await why()), ...sent]).toEqual([]);

@@ -1,6 +1,6 @@
 import type { Database } from "@heygofer/ports";
 import type { ServerHealth } from "@heygofer/protocol";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, type MockInstance, vi } from "vitest";
 import { McpServers } from "../src/connectors/index.ts";
 
 const ORIGIN = "https://mcp.example";
@@ -29,16 +29,21 @@ function world(name: string) {
 		revoked: [] as string[],
 		revocation: 200,
 		deleted: false,
+		full: false,
 		store: (access: string) => {
 			const { oauth, signIn } = JSON.parse(kept.key) as { oauth: { tokens: object }; signIn: string };
 			kept.key = JSON.stringify({ oauth: { ...oauth, tokens: { ...oauth.tokens, access_token: access } }, signIn });
 		},
 		asked: 0,
+		refresh: "refresh-2",
 		beforeRead: (() => undefined) as Step,
 		beforeWrite: (() => undefined) as Step,
 		beforeTokens: (() => undefined) as Step,
 		answer: undefined as ((method: string) => Response | Promise<Response> | undefined) | undefined,
 		count,
+		signInAgain: () => {
+			kept.key = JSON.stringify({ ...(JSON.parse(kept.key) as object), signIn: "two" });
+		},
 		tokens: () => (JSON.parse(kept.key) as { oauth: { tokens?: { refresh_token: string } } }).oauth.tokens,
 		health: () => (docs["mcp-servers"] as { mine: { health?: ServerHealth } }).mine.health,
 	};
@@ -61,7 +66,7 @@ function world(name: string) {
 			await world.beforeTokens(world.renewals.length);
 			const refused = await world.answer?.("tokens");
 			if (refused) return refused;
-			return json({ access_token: accepted, token_type: "Bearer", refresh_token: "refresh-2" });
+			return json({ access_token: accepted, token_type: "Bearer", refresh_token: world.refresh });
 		}
 		if (url.pathname === "/revoke") {
 			world.revoked.push(new URLSearchParams(String(init.body)).get("token") ?? "");
@@ -109,7 +114,9 @@ function world(name: string) {
 					const next = await change({ type: "api_key", ...kept });
 					if (next) kept.key = next.key;
 				},
-				delete: async () => undefined,
+				delete: async () => {
+					if (world.full) throw new Error("no room");
+				},
 			}) as never,
 		redirectUrl: "https://app.example/api/mcp/callback",
 		allowPrivate: ["mcp.example"],
@@ -120,7 +127,17 @@ function world(name: string) {
 	return Object.assign(world, { servers, accept: (access: string) => void (accepted = access) });
 }
 
-afterEach(() => vi.useRealTimers());
+let warned: MockInstance<typeof console.warn>;
+const warnings = () => warned.mock.calls.map(([text]) => String(text));
+
+beforeEach(() => {
+	warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+	warned.mockRestore();
+	vi.useRealTimers();
+});
 
 it("uses one refresh token once when a read fails while another request holds the expired sign-in", async () => {
 	const app = world("held");
@@ -183,27 +200,77 @@ it("blames a server for its own failure, whatever another request met or the ser
 });
 
 it("ends every token it knows when a reconnect finishes after the account was deleted, also one handed out again", async () => {
-	for (const [given, ended] of [
-		["access-1", ["access-1"]],
-		["access-2", ["access-1", "access-2"]],
+	for (const [access, refresh] of [
+		["access-1", "refresh-1"],
+		["access-1", "refresh-2"],
+		["access-2", "refresh-1"],
+		["access-2", "refresh-2"],
 	] as const) {
-		const app = world(`deleted-${given}`);
-		app.deleted = true;
-		app.accept(given);
+		const app = world(`deleted-${access}-${refresh}`);
+		Object.assign(app, { deleted: true, refresh });
+		app.accept(access);
 		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This account was deleted");
-		expect(app.revoked.filter((token) => token.startsWith("access-")).sort()).toEqual(ended);
+		expect(new Set(app.revoked)).toEqual(new Set(["access-1", "refresh-1", access, refresh]));
 	}
 });
 
 it("names the service in the log when it does not end a sign-in that finished after the account was deleted", async () => {
-	const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 	const app = world("kept");
 	Object.assign(app, { deleted: true, revocation: 503 });
 	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This account was deleted");
-	expect(warned.mock.calls.map(([text]) => String(text))).toContainEqual(
-		expect.stringContaining("app mine (mcp.example) may still list HeyGofer"),
+	expect(warnings()).toContainEqual(expect.stringContaining("app mine (mcp.example) may still list HeyGofer"));
+});
+
+it("names the service in the log when Disconnect fails after the tokens were sent to a service that kept them", async () => {
+	const app = world("disconnect");
+	Object.assign(app, { full: true, revocation: 503 });
+	await expect(app.servers.signOut("mine")).rejects.toThrow("no room");
+	await vi.waitFor(() =>
+		expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]),
 	);
-	warned.mockRestore();
+});
+
+it("names the service in the log when another client is set and the old sign-in is not ended", async () => {
+	const app = world("another-client");
+	app.revocation = 503;
+	await app.servers.setClient("mine", { id: "client-2" });
+	await vi.waitFor(() =>
+		expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]),
+	);
+});
+
+it("ends new tokens when the sign-in cannot be read before they are stored", async () => {
+	const app = world("unread");
+	app.beforeRead = () => {
+		if (app.renewals.length > 0) throw lost();
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
+	expect([...app.revoked].sort()).toEqual(["access-2", "refresh-2"]);
+	expect(app.tokens()?.refresh_token).toBe("refresh-1");
+});
+
+it("leaves the stored sign-in working when new tokens that share one with it cannot be stored", async () => {
+	for (const [access, refresh] of [
+		["access-2", "refresh-1"],
+		["access-1", "refresh-2"],
+	] as const) {
+		const app = world(`shared-${access}-${refresh}`);
+		app.refresh = refresh;
+		app.accept(access);
+		app.beforeWrite = () => {
+			if (app.renewals.length > 0) throw lost();
+		};
+		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
+		expect([app.renewals.length, app.revoked]).toEqual([1, []]);
+	}
+});
+
+it("names the service in the log when it keeps a sign-in that ended while it was renewed", async () => {
+	const app = world("ended-meanwhile");
+	app.revocation = 503;
+	app.beforeTokens = () => app.signInAgain();
+	await app.servers.check("mine");
+	expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]);
 });
 
 it("leaves the tokens a renewal stored meanwhile alone when a reconnect fails", async () => {

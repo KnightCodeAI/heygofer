@@ -6,7 +6,7 @@ import { LANGUAGES, SPEEDS, setVoicePrefs, useVoicePrefs } from "../framework/vo
 import { VoiceChoice } from "../shared/VoiceChoices.tsx";
 import { Select } from "../primitives/Select.tsx";
 import { Toggle } from "../primitives/Toggle.tsx";
-import { BOTS, type BotList, useStore } from "../client/store.ts";
+import { BOTS, type BotList, useStore, useTyped } from "../client/store.ts";
 import { PaneLibrary } from "./PaneLibrary.tsx";
 import { navigate } from "../framework/routes.ts";
 
@@ -28,6 +28,7 @@ const AUTO = "auto";
 export function PaneAdvanced({ bot, page: opened }: { bot: Bot; page?: SettingsPage }) {
 	const store = useStore();
 	const [page, setPage] = useState<SettingsPage | undefined>(opened);
+	const [instructions] = useTyped(`instructions:${bot.id}`, bot.instructions);
 	const voice = useVoicePrefs(bot.id);
 	const update = async (patch: Partial<Bot>) => {
 		const next = await store.api.updateBot({ botId: bot.id, ...patch });
@@ -108,7 +109,7 @@ export function PaneAdvanced({ bot, page: opened }: { bot: Bot; page?: SettingsP
 				<Link label="Name and role" value={bot.purpose ? "Set" : "Not set"} onOpen={() => setPage("about")} />
 				<Link
 					label="Instructions"
-					value={bot.instructions.trim() ? "Set" : "None"}
+					value={instructions !== bot.instructions ? "Not saved" : bot.instructions.trim() ? "Set" : "None"}
 					onOpen={() => setPage("instructions")}
 				/>
 				<Link label="Knowledge files" onOpen={() => setPage("knowledge")} />

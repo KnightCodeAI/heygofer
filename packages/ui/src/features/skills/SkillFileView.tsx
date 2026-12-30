@@ -2,6 +2,7 @@ import type { SkillFileUpload } from "@heygofer/protocol";
 import { Download } from "../../primitives/icons/index.ts";
 import { useMemo, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
+import { DiscardChanges } from "../../primitives/Confirm.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input, Textarea } from "../../primitives/Input.tsx";
 import {
@@ -72,6 +73,8 @@ export function SkillFileView({
 		? (pathProblem(name) ?? (taken.includes(name.trim()) ? "The skill already has a file at that path." : undefined))
 		: undefined;
 	const changed = isNew ? Boolean(name.trim()) : isText && text !== original;
+	const [leaving, setLeaving] = useState(false);
+	const leave = () => (!readOnly && isText && (text ?? "") !== original ? setLeaving(true) : onClose());
 	const download = () => {
 		if (!bytes) return;
 		const link = document.createElement("a");
@@ -83,7 +86,7 @@ export function SkillFileView({
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && leave()}
 			title={isNew ? "New file" : (path.split("/").pop() ?? path)}
 			width={640}
 			footer={
@@ -94,7 +97,7 @@ export function SkillFileView({
 						</Button>
 					)}
 					<span className="kb-create__spacer" />
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" onClick={leave}>
 						{readOnly || !changed ? "Close" : "Cancel"}
 					</Button>
 					{!readOnly && (isNew || isText) && (
@@ -165,6 +168,11 @@ export function SkillFileView({
 					</p>
 				)}
 			</div>
+			{leaving && (
+				<DiscardChanges onDiscard={onClose} onClose={() => setLeaving(false)}>
+					What you wrote in this file has not been kept.
+				</DiscardChanges>
+			)}
 		</Dialog>
 	);
 }

@@ -541,7 +541,9 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await expect
 			.poll(() => inAccount(pool, ACCOUNT, (db) => hostEntry(db as Sql, "retried", "dropped-retry:failed-1")))
 			.toMatchObject({ text: expect.stringContaining("did not run") });
-		const kept = await inAccount(pool, ACCOUNT, (db) => db.query("SELECT bot_id FROM run_inputs"));
+		const kept = await inAccount(pool, ACCOUNT, (db) =>
+			db.query("SELECT bot_id FROM run_inputs WHERE request_id = 'retry:failed-1'"),
+		);
 		expect(kept.rows).toEqual([{ bot_id: "beside-retried" }]);
 	}, 30_000);
 

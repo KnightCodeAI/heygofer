@@ -1,6 +1,7 @@
 // with Web Audio; nothing is downloaded. Browsers let a page play sound only after the person has clicked or typed in
 // it, so the player is made (and woken) on the first press, not when the first reply comes in.
 import { getPrefs } from "./prefs.ts";
+import { decoded } from "./routes.ts";
 
 let context: AudioContext | undefined;
 
@@ -20,7 +21,7 @@ if (typeof window !== "undefined") {
 export function watching(botId: string): boolean {
 	if (typeof document === "undefined") return false;
 	if (document.hidden || !document.hasFocus()) return false;
-	return decodeURIComponent(location.pathname).startsWith(`/bots/${botId}`);
+	return decoded(location.pathname)?.startsWith(`/bots/${botId}`) ?? false;
 }
 
 export function playReplySound(): void {

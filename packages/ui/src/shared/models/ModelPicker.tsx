@@ -4,6 +4,7 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "rea
 import { cx } from "../../primitives/cx.ts";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { Tooltip } from "../../primitives/Tooltip.tsx";
 import { navigate } from "../../framework/routes.ts";
 import { useResource, useStore } from "../../client/store.ts";
@@ -36,22 +37,31 @@ export function useModels(): ModelOption[] {
 
 type Ref = Pick<ModelRef, "provider" | "modelId">;
 
-export function useFavoriteModels(): { favorites: Ref[]; toggle: (model: Ref) => void } {
+export function useFavoriteModels(): {
+	favorites: Ref[];
+	toggle?: (model: Ref) => void;
+	error: Error | undefined;
+	reload: () => void;
+} {
 	const store = useStore();
 	const toast = useToast();
-	const { data } = useResource("account", (api) => api.getAccount({}));
+	const { data, error, reload } = useResource("account", (api) => api.getAccount({}));
+	if (!data) return { favorites: [], error, reload };
 	return {
-		favorites: data?.favoriteModels ?? [],
+		favorites: data.favoriteModels ?? [],
+		error: undefined,
+		reload,
 		toggle: (model) => {
-			let next: Ref[] = [];
-			store.set<Account>("account", (account) => {
-				next = toggleFavorite(account?.favoriteModels ?? [], model);
-				return account && { ...account, favoriteModels: next };
-			});
-			store.api.updateAccount({ favoriteModels: next }).catch(() => {
-				store.reload("account");
-				toast({ text: "Favorites were not saved", tone: "error" });
-			});
+			const starred = (list: readonly Ref[]) => list.some((other) => modelKey(other) === modelKey(model));
+			const was = starred(data.favoriteModels ?? []);
+			const change = (list: Ref[]) => (starred(list) === was ? toggleFavorite(list, model) : list);
+			store
+				.save<Account>(
+					"account",
+					(account) => ({ ...account, favoriteModels: change(account.favoriteModels ?? []) }),
+					({ favoriteModels }) => store.api.updateAccount({ favoriteModels }),
+				)
+				.catch(() => toast({ text: "Favorites were not saved", tone: "error" }));
 		},
 	};
 }
@@ -112,12 +122,13 @@ export function ModelPicker({
 	forAllBots,
 }: ModelPickerProps) {
 	const all = useModels();
-	const loaded = useResource("models", (api) => api.listModels({})).data !== undefined;
+	const { data: listed, error, reload } = useResource("models", (api) => api.listModels({}));
 	const models = given ?? all;
 	const [open, setOpen] = useState(false);
 	const [scope, setScope] = useState<"bot" | "all">("bot");
 	const current = value ? models.find((m) => modelKey(m) === modelKey(value)) : undefined;
-	if (models.length === 0 && !none && !given && !loaded) return null;
+	if (models.length === 0 && !none && !given && !listed)
+		return <NotLoaded error={error} onRetry={reload} what="your models" />;
 	if (models.length === 0 && !none)
 		return (
 			<p className="kb-settings__hint">
@@ -221,7 +232,7 @@ function ModelList({
 	onPick: (model: ModelRef | null, close: boolean) => void;
 	onConnect: () => void;
 }) {
-	const { favorites, toggle } = useFavoriteModels();
+	const { favorites, toggle, error: favoritesError, reload: reloadFavorites } = useFavoriteModels();
 	const { data: providerList } = useResource("providers", (api) => api.listProviders({}));
 	const connectable = (providerList?.providers ?? []).filter(
 		(provider) => provider.status === "available" || provider.status === "reconnect",
@@ -279,7 +290,7 @@ function ModelList({
 		} else if (isStarKey(event)) {
 			event.preventDefault();
 			const model = rowModel(highlight);
-			if (model) toggle(model);
+			if (model) toggle?.(model);
 		} else if (event.key === "Enter") {
 			event.preventDefault();
 			pick(highlight);
@@ -362,12 +373,14 @@ function ModelList({
 								highlighted={highlight === index}
 								onHover={() => setHighlight(index)}
 								onPick={() => pick(index)}
-								star={{
-									on: starred,
-									name: `${model.name}, ${providerSpoken(name, model.signIn === true)}`,
-									shortcut,
-									toggle: () => toggle(model),
-								}}
+								star={
+									toggle && {
+										on: starred,
+										name: `${model.name}, ${providerSpoken(name, model.signIn === true)}`,
+										shortcut,
+										toggle: () => toggle(model),
+									}
+								}
 							/>
 						);
 					})}
@@ -397,7 +410,10 @@ function ModelList({
 									</button>
 								</div>
 							))}
-					{rows.length === 0 && tab !== CONNECT && (
+					{!toggle && !searching && tab === FAVORITES && (
+						<NotLoaded error={favoritesError} onRetry={reloadFavorites} what="your favorites" />
+					)}
+					{rows.length === 0 && tab !== CONNECT && (toggle || searching || tab !== FAVORITES) && (
 						<p className="kb-model-picker__empty">
 							{searching
 								? "No models found"

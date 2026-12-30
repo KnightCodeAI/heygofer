@@ -2,11 +2,12 @@ import type { Template } from "@heygofer/protocol";
 import { ArrowDownToLine, ChevronRight } from "../../primitives/icons/index.ts";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { StarBadge } from "../../primitives/avatar/StarBadge.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource } from "../../client/store.ts";
 import { TEMPLATE_AREAS } from "@heygofer/protocol/templates";
 
 export function Templates({ onPick, onImport }: { onPick: (template: Template) => void; onImport: () => void }) {
-	const { data } = useResource("templates", (api) => api.listTemplates({}));
+	const { data, error, reload } = useResource("templates", (api) => api.listTemplates({}));
 	const templates = data?.templates ?? [];
 	const areas = [...TEMPLATE_AREAS, ...new Set(templates.map((t) => t.area))].filter(
 		(area, i, all) => all.indexOf(area) === i,
@@ -23,6 +24,7 @@ export function Templates({ onPick, onImport }: { onPick: (template: Template) =
 				</span>
 				<ChevronRight size={14} className="kb-templates__chevron" aria-hidden />
 			</button>
+			<NotLoaded error={data ? undefined : error} onRetry={reload} what="the templates" />
 			{areas.map((area) => {
 				const inArea = templates.filter((t) => t.area === area);
 				if (inArea.length === 0) return null;

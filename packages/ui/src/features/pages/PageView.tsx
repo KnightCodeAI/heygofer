@@ -8,6 +8,7 @@ import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore } from "../../client/store.ts";
 import { useToast } from "../../primitives/Toast.tsx";
+import { isGone, NotLoaded } from "../../primitives/settings-parts.tsx";
 import { pageIcon, pagesHref } from "./Library.tsx";
 import { PageBlocks } from "../../shared/pages/blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "../../shared/pages/PageFrame.tsx";
@@ -20,7 +21,7 @@ export function PageView({ pageId }: { pageId: string }) {
 	const store = useStore();
 	const toast = useToast();
 	const key = `page:${pageId}`;
-	const { data: page, error } = useResource(key, (api) => api.getPage({ id: pageId }));
+	const { data: page, error, reload } = useResource(key, (api) => api.getPage({ id: pageId }));
 	const { data: bots } = useBots();
 	const [preview, setPreview] = useState<{ pageId: string; page: Page }>();
 	const version = shownVersion(preview, pageId);
@@ -28,8 +29,15 @@ export function PageView({ pageId }: { pageId: string }) {
 	const { data: versions } = useResource(`page-versions:${pageId}:${page?.version}`, (api) =>
 		api.listPageVersions({ id: pageId }),
 	);
-	if (error) return <PageMissing />;
-	if (!page) return <div className="kb-view" />;
+	if (isGone(error)) return <PageMissing />;
+	if (!page)
+		return (
+			<div className="kb-view">
+				<div className="kb-view__inner">
+					<NotLoaded error={error} onRetry={reload} />
+				</div>
+			</div>
+		);
 	const shown = version ?? page;
 	const owner = bots?.bots.find((b) => b.id === page.ownerBotId);
 	const failed = (text: string) => (cause: unknown) =>
