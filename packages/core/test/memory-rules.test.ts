@@ -41,6 +41,14 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		['password=a"b\\cd e', "password=[redacted] e"],
 		["C:\\Npassword=abc", "C:\\Npassword=abc"],
 		[String.raw`"x?key=abc\npassword: one two"`, String.raw`"x?key=[redacted]\npassword: [redacted] two"`],
+		[
+			String.raw`{"url":"https:\/\/x.test\/a?sig=ab\/cdEF\u002Bgh\u003d\u0026q=1"}`,
+			String.raw`{"url":"https:\/\/x.test\/a?sig=[redacted]\u0026q=1"}`,
+		],
+		[
+			String.raw`{"html":"<a href=\u0022/a?key=ab\u0022>c"}`,
+			String.raw`{"html":"<a href=\u0022/a?key=[redacted]\u0022>c"}`,
+		],
 		["\x1b[31mhttps://me:hunter2@proxy.test", "\x1b[31mhttps://me:[redacted]@proxy.test"],
 		["\\u001b[0mpostgres://u:pw@db/x", "\\u001b[0mpostgres://u:[redacted]@db/x"],
 		['{"password":"hunter2xyz"}', '{"password":"[redacted]"}'],

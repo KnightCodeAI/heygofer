@@ -31,7 +31,7 @@ const LABELLED_KEY = new RegExp(
 
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
 const QUERY =
-	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>\\]+/gi;
+	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)(?:[^&\s"'<>\\]|\\\/|\\u00(?!2[0267]|3[ce]|5c)[2-7][0-9a-f])+/gi;
 const URL_LOGIN = new RegExp(`(?:\\b|${ESCAPED_BREAK})([a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^\\s:/@"']+:)[^\\s@/"']+@`, "g");
 const GAP = "[ \\t\\u00a0\\u2007\\u2009\\u202f\\u3000\\u2010-\\u2014\\u2212\\uff0d.-]";
 const CARD = new RegExp(

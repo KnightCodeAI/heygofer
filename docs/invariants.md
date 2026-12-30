@@ -142,7 +142,9 @@ without the `[`, such as `ESC 7`, `ESC M` or `ESC ( B`, and the one-byte U+009B.
 For the same reason a value ran on to the next space, over the end of its line, and could take the next label with it:
 in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, and at a
 quote that closes a JSON text. Otherwise it still runs to the next space, so a backslash in a password does not end it.
-In plain text, a password that itself holds a quote and then a comma or a closing bracket keeps what follows.
+In plain text, a password that itself holds a quote and then a comma, a colon or a closing bracket keeps what follows.
+A value in a link's query ends at a backslash, except at an escaped `/`, `+` or `=` (`\/`, `\u002B`), which some JSON
+writers put inside a key.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
 quoting. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are, and so
