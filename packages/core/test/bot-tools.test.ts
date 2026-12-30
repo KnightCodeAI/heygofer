@@ -107,13 +107,14 @@ it("reads PASS as the bot staying quiet, and nothing else", () => {
 		expect([said, isQuiet(said)]).toEqual([said, false]);
 });
 
-it("reads a short thought that ends in PASS as staying quiet, and never a result that ends so", () => {
+it("reads one plain sentence that ends in PASS as staying quiet, and never a heading, a list or a code block", () => {
 	for (const quiet of [
 		"PASS",
 		"They are only chatting. PASS",
 		"Nothing for me here.\n\n**PASS**",
 		"(Dana has it.) PASS.",
 		"私宛てではありません。PASS",
+		"یہ میرے لیے نہیں ہے۔ PASS",
 	])
 		expect([quiet, endsQuiet(quiet)]).toEqual([quiet, true]);
 	for (const said of [
@@ -124,6 +125,11 @@ it("reads a short thought that ends in PASS as staying quiet, and never a result
 		"**Verdict**\n\nPASS",
 		"Ran all three.\nLogin works.\nPASS",
 		"Here it is.\n```\nlint ok.\nPASS\n```",
+		"Ran the tests.\n```\nPASS\n```",
+		"```\nPASS\n```",
+		"### Status: green.\nPASS",
+		"- All 3 suites green.\nPASS",
+		"**All 12 tests passed.**\n\nPASS",
 		`${"Every suite ran. ".repeat(20)}PASS`,
 		"You need a boarding PASS",
 		"I will not BYPASS",

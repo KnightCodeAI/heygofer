@@ -89,13 +89,16 @@ const MARKS = "[\\s`*_\"'“”‘’.!]*";
 const QUIET = new RegExp(`^${MARKS}PASS${MARKS}$`);
 const LAST_PASS = new RegExp(`PASS${MARKS}$`);
 const THOUGHT_MAX = 300;
-export const isQuiet = (text: string) => QUIET.test(text);
+const STRUCTURED = /^(?:[#>|]|[-+*] |\*\*)/;
+const WHOLE_SENTENCE = /[\p{Sentence_Terminal}…][)"'”’]?$/u;
+export const isQuiet = (text: string) => !text.includes("```") && QUIET.test(text);
 export function endsQuiet(text: string): boolean {
 	if (isQuiet(text)) return true;
 	const said = text.trim();
-	const pass = said.length > THOUGHT_MAX ? -1 : said.search(LAST_PASS);
+	if (said.length > THOUGHT_MAX || said.includes("```") || STRUCTURED.test(said)) return false;
+	const pass = said.search(LAST_PASS);
 	const thought = said.slice(0, Math.max(0, pass)).replace(/[\s`*_"'“‘]+$/, "");
-	return !thought.includes("\n") && /[.!?…。！？।][)"'”’]?$/.test(thought);
+	return !thought.includes("\n") && WHOLE_SENTENCE.test(thought);
 }
 export const KEPT_REPLY = "That was everything.";
 export const isKept = (text: string) => /^\s*That was everything[.!]?\s*$/i.test(text);

@@ -20,7 +20,7 @@ import {
 import { reachedCap } from "@heygofer/core/billing";
 import { modelHelper } from "@heygofer/core/memory";
 import { AccountState, readDoc } from "@heygofer/core/account";
-import { endsQuiet, type Reactions, splitAttachments } from "@heygofer/core/threads";
+import { isQuiet, type Reactions, splitAttachments } from "@heygofer/core/threads";
 import {
 	appendAccountEvent,
 	assertLeaseHeld,
@@ -306,7 +306,7 @@ export async function groupTurn(
 	const text = raw.toLowerCase().startsWith(`${settings.name.toLowerCase()}:`)
 		? raw.slice(settings.name.length + 1).trim()
 		: raw;
-	if (!text || endsQuiet(text) || /^pass\.?$/i.test(text)) return { pass: true };
+	if (!text || isQuiet(text) || /^pass\.?$/i.test(text)) return { pass: true };
 	const { reply: said, handoff } = splitHandoff(text);
 	return { reply: said || `Over to ${handoff}.`, ...(handoff ? { handoff } : {}) };
 }
