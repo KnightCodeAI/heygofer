@@ -133,7 +133,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 
 		await reads(
 			["Gmail", "not found"],
-			["Slack", "x".repeat(900)],
+			["Slack", `${"x".repeat(299)}\u{1f600}${"x".repeat(900)}`],
 			["Gmail"],
 			["Gmail", "too late"],
 			["Drive", "\u0000"],

@@ -8,7 +8,7 @@ export const FAIL_REASON_MAX = 300;
 
 const keyOf = (requestId: string) => `routine_verdict:${requestId}`;
 const readsOf = (requestId: string) => `routine_reads:${requestId}`;
-const reasonOf = (text: string) => storedText(text.replace(/\s+/g, " ").trim()).slice(0, FAIL_REASON_MAX);
+const reasonOf = (text: string) => storedText(text.replace(/\s+/g, " ").trim().slice(0, FAIL_REASON_MAX));
 
 export async function noteAppRead(
 	sql: Sql,
@@ -34,7 +34,7 @@ export async function failedReads(sql: Sql, botId: string, requestId: string): P
 	const reads = JSON.parse((await meta(sql, botId, readsOf(requestId))) || "{}") as Record<string, string>;
 	const failed = Object.entries(reads).filter(([, reason]) => reason);
 	const each = Math.floor(FAIL_REASON_MAX / failed.length) - 2;
-	return failed.map(([app, reason]) => `${app}: ${reason}`.slice(0, each)).join("; ") || undefined;
+	return failed.map(([app, reason]) => storedText(`${app}: ${reason}`.slice(0, each))).join("; ") || undefined;
 }
 
 export async function runVerdict(sql: Sql, botId: string, requestId: string): Promise<RunVerdict | undefined> {
