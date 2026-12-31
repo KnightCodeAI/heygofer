@@ -2,6 +2,7 @@ import { ApiError, type Bot } from "@heygofer/protocol";
 import { FileText, Plus, X } from "../../primitives/icons/index.ts";
 import { useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { useToast } from "../../primitives/Toast.tsx";
 import { uploadPicked } from "../../client/upload.ts";
@@ -20,7 +21,7 @@ const whyMissed = (error: unknown) =>
 export function KnowledgeFiles({ bot }: { bot: Bot }) {
 	const store = useStore();
 	const key = `files:${bot.id}:knowledge`;
-	const { data } = useResource(key, (api) => api.listFiles({ botId: bot.id, kind: "knowledge" }));
+	const { data, error, reload } = useResource(key, (api) => api.listFiles({ botId: bot.id, kind: "knowledge" }));
 	const toast = useToast();
 	const input = useRef<HTMLInputElement>(null);
 	const [busy, setBusy] = useState(false);
@@ -64,6 +65,7 @@ export function KnowledgeFiles({ bot }: { bot: Bot }) {
 	const files = data?.files ?? [];
 	return (
 		<div className="kb-knowledge">
+			<NotLoaded error={data ? undefined : error} onRetry={reload} what="the files" />
 			{files.length > 0 && (
 				<ul className="kb-knowledge__list" aria-label="Knowledge files">
 					{files.map((file) => (

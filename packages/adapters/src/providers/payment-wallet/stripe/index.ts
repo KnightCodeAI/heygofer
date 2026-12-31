@@ -44,6 +44,8 @@ export class TopUpTooSmall extends Error {
 	}
 }
 
+export type Refundable = { payment_intent: string } | { charge: string };
+
 export class StripeBilling {
 	readonly #key: string;
 	readonly #base: string;
@@ -57,7 +59,12 @@ export class StripeBilling {
 		this.#topUpProduct = input.topUpProduct;
 	}
 
-	async #call<T>(method: "GET" | "POST", path: string, form?: Record<string, string>): Promise<T> {
+	async #call<T>(
+		method: "GET" | "POST",
+		path: string,
+		form?: Record<string, string>,
+		signal?: AbortSignal,
+	): Promise<T> {
 		const response = await fetch(`${this.#base}${path}`, {
 			method,
 			headers: {
@@ -65,6 +72,7 @@ export class StripeBilling {
 				...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
 			},
 			...(form ? { body: new URLSearchParams(form) } : {}),
+			...(signal ? { signal } : {}),
 		});
 		if (!response.ok) throw new Error(`Stripe answered ${response.status}`);
 		return (await response.json()) as T;
@@ -133,21 +141,34 @@ export class StripeBilling {
 		return response.ok || response.status === 404;
 	}
 
-	async invoicePayments(invoiceId: string): Promise<string[]> {
-		const { data } = await this.#call<{ data: { payment?: { payment_intent?: string | null } }[] }>(
-			"GET",
-			`/v1/invoice_payments?invoice=${encodeURIComponent(invoiceId)}&status=paid&limit=100`,
+	async invoicePayments(invoiceId: string): Promise<{ paid: Refundable[]; elsewhere: string[] }> {
+		type Paid = {
+			payment?: { payment_intent?: string | null; charge?: string | null; payment_record?: string | null };
+		};
+		const { data } = await answerWithin("Stripe", ANSWER_WAIT_S, (signal) =>
+			this.#call<{ data: Paid[] }>(
+				"GET",
+				`/v1/invoice_payments?invoice=${encodeURIComponent(invoiceId)}&status=paid&limit=100`,
+				undefined,
+				signal,
+			),
 		);
-		return data.flatMap(({ payment }) => (payment?.payment_intent ? [payment.payment_intent] : []));
+		const paid: Refundable[] = [];
+		const elsewhere: string[] = [];
+		for (const { payment } of data)
+			if (payment?.payment_intent) paid.push({ payment_intent: payment.payment_intent });
+			else if (payment?.charge) paid.push({ charge: payment.charge });
+			else elsewhere.push(payment?.payment_record ?? "a payment without a name");
+		return { paid, elsewhere };
 	}
 
-	async refund(paymentIntentId: string, accountId: string): Promise<boolean> {
+	async refund(payment: Refundable, accountId: string): Promise<boolean> {
 		const response = await answerWithin("Stripe", ANSWER_WAIT_S, (signal) =>
 			fetch(`${this.#base}/v1/refunds`, {
 				method: "POST",
-				headers: { authorization: `Bearer ${this.#key}`, "idempotency-key": `refund:${paymentIntentId}` },
+				headers: { authorization: `Bearer ${this.#key}`, "idempotency-key": `refund:${Object.values(payment)[0]}` },
 				body: new URLSearchParams({
-					payment_intent: paymentIntentId,
+					...payment,
 					reason: "requested_by_customer",
 					"metadata[account]": accountId,
 				}),

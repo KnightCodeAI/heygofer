@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import { clearOutside, type OutsideSource } from "@heygofer/core/approvals";
+import type { OutsideSource } from "@heygofer/core/approvals";
 import { isPublicHost } from "@heygofer/core/web";
 import { accountAllows, reachedCap } from "@heygofer/core/billing";
 import { noteCap, noteLapsed } from "./caps.ts";
@@ -56,11 +56,11 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts";
-import { cardsChanged, markFromOthers, OTHERS_KEY, RUN_KEY } from "./actions.ts";
+import { noteWhoSpeaks } from "../channels/turn-chats.ts";
+import { cardsChanged, markFromOthers } from "./actions.ts";
 import {
 	answerText,
 	claimBeside,
-	laneBusy,
 	limitsAdmitted,
 	lockLane,
 	lockSettling,
@@ -72,7 +72,6 @@ import {
 	tellUnread,
 	withdrawRun,
 } from "./lane.ts";
-import { COMPUTER_ALLOWED_KEY } from "./bot-computer.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -344,11 +343,11 @@ async function chainAfterReport(
 		!(await isArchived(sql, accountId, to))
 	) {
 		const from = names.rows.find((row) => row.id === routine.botId)?.name ?? "another bot";
-		await markFromOthers(sql, accountId, to, "bot");
 		await queueInput(sql, accountId, to, {
 			requestId: `routine-hand:${run.id}`,
 			content: handPrompt({ routine: routine.name, bot: from, at: run.endedAt ?? Date.now(), report }),
 			whenBusy: "followUp",
+			outside: "bot",
 		});
 		handedTo = to;
 	}
@@ -717,11 +716,8 @@ export async function routineStarting(
 	const start = input.routine;
 	if (!start) return;
 	const { accountId, botId } = bot;
-	await database.account(accountId, async (sql) => {
-		if (!(await laneBusy(sql, botId))) await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
-		for (const source of start.outside) await markFromOthers(sql, accountId, botId, source);
-		await noteRoutineRequest(sql, accountId, botId, start.ownerRequest);
-	});
+	await noteWhoSpeaks(database, bot, start.outside);
+	await database.account(accountId, (sql) => noteRoutineRequest(sql, accountId, botId, start.ownerRequest));
 }
 
 export async function routinesCalledOff(

@@ -69,6 +69,24 @@ it("tries a read again after a passing failure, and takes a refusal as the answe
 	}
 });
 
+it("does not add a second row of retries when a failed read is tried again by hand", async () => {
+	vi.useFakeTimers();
+	try {
+		const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+		let calls = 0;
+		store.read("models", async () => {
+			calls++;
+			throw new ApiError(503, "down");
+		});
+		await vi.advanceTimersByTimeAsync(500);
+		store.reload("models");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(calls).toBe(5);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("reads every loaded screen again after a reconnect, except what never changes", () => {
 	let ready: (resumed: boolean) => void = () => {};
 	const socket = {

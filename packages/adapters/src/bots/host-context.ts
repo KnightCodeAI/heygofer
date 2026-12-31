@@ -101,6 +101,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 	};
 	const hosted = new Map<string, Hosted>();
 	const delivering = new Map<string, Promise<void>>();
+	const learning = new Map<string, Promise<void>>();
 	const opening = new Map<string, { extensions: Extension[]; registry: Registry }>();
 	const settingsOf = (botId: string, accountId: string) =>
 		database.account(accountId, (sql) => new SettingsStore(sql, accountId, botId).read());
@@ -186,6 +187,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		fallBackConfig,
 		hosted,
 		delivering,
+		learning,
 		opening,
 		settingsOf,
 		modelRefresh,
@@ -219,6 +221,7 @@ export interface Hosted {
 	sideRun?: string;
 	view?: () => ConversationView;
 	stopUpdates?: () => void;
+	stopTyping?: () => void;
 	runsEnded?: number;
 	updatesFor?: string;
 	recentAcks: string[];

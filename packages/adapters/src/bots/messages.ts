@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
 import { isArchived, isPaused, meta, noteActivity, SettingsStore, setMeta } from "@heygofer/core/bots";
+import { moveToCardRun } from "@heygofer/core/channels";
 import { type BotMessage, MESSAGE_MAX, type SendResult } from "@heygofer/core/groups";
 import { type FileStore, getFile, putFile } from "@heygofer/core/files";
 import { addHostEntry, botMessageInput, isQuiet } from "@heygofer/core/threads";
@@ -11,9 +12,10 @@ import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
-import { cardsChanged, markFromOthers } from "./actions.ts";
+import { cardsChanged } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
+import { MODEL_FAILURES } from "./lane.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -27,6 +29,17 @@ export interface BotMessagesConfig {
 
 export async function chainHop(database: Database, accountId: string, botId: string): Promise<number> {
 	return Number((await database.account(accountId, (sql) => meta(sql, botId, "chain_hop"))) || 0);
+}
+
+export async function noteChain(
+	database: Database,
+	{ accountId, botId }: RunningBot,
+	chain: NonNullable<Extract<BotInput, { content: unknown }>["chain"]>,
+): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		await setMeta(sql, accountId, botId, "chain_hop", String(chain.hop));
+		await setMeta(sql, accountId, botId, "chain_intent", chain.intent);
+	});
 }
 
 export async function otherBots(
@@ -145,9 +158,6 @@ export async function receiveBotMessage(
 			[accountId, message.toBot, message.id, Date.now()],
 		);
 		if (rows.length === 0) return false;
-		await setMeta(sql, accountId, message.toBot, "chain_hop", String(message.hop));
-		await setMeta(sql, accountId, message.toBot, "chain_intent", message.intent);
-		await markFromOthers(sql, accountId, message.toBot, "bot");
 		if (message.intent !== "result")
 			await sql.query(
 				"INSERT INTO bot_requests (account_id, bot_id, request_id, from_bot, message_id, hop) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
@@ -162,6 +172,8 @@ export async function receiveBotMessage(
 		recall: recallText(message.text),
 		content: `${botMessageInput(message.fromName, message.intent, message.text)}${await receiveFiles(config, accountId, message)}`,
 		whenBusy: "followUp",
+		outside: "bot",
+		chain: { hop: message.hop, intent: message.intent },
 	});
 	return true;
 }
@@ -242,7 +254,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			hop: number;
 			result_sent: boolean;
 		}>(
-			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL",
+			"SELECT request_id, submission_id, from_bot, message_id, hop, result_sent FROM bot_requests WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked",
 			[botId],
 		),
 	);
@@ -251,7 +263,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 		const submission = await harness.submission(row.submission_id as never, context);
 		const record = submission ? await submission.status(context) : undefined;
 		if (record && record.status !== "done" && record.status !== "unanswered") continue;
-		const answered = !row.result_sent && record?.status === "done" && record.type === "input";
+		const answered = !row.result_sent && record?.status === "done" && record.type !== "write";
 		const root = await harness.root(context);
 		const answer = answered
 			? (await root.entries({ minEntryId: record.answer, maxEntryId: record.answer }, 1, undefined, context)).items[0]
@@ -262,23 +274,17 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			.map((block) => block.text)
 			.join("");
 		if (answered && !text) {
-			const started = await config.database.account(accountId, (sql) => meta(sql, botId, "after_card_submission"));
-			if (started && Number(started) > Number(row.submission_id)) {
-				await config.database.account(accountId, (sql) =>
-					sql.query("UPDATE bot_requests SET submission_id = $1 WHERE bot_id = $2 AND request_id = $3", [
-						started,
-						botId,
-						row.request_id,
-					]),
-				);
-				again = true;
-			}
-			continue;
+			const waits = await config.database.account(accountId, (sql) =>
+				moveToCardRun(sql, "bot_requests", botId, row.request_id),
+			);
+			if (waits === "moved") again = true;
+			if (waits !== "over") continue;
 		}
 		await config.database.account(accountId, (sql) =>
 			sql.query("DELETE FROM bot_requests WHERE bot_id = $1 AND request_id = $2", [botId, row.request_id]),
 		);
-		if (!answered || !text || isQuiet(text)) continue;
+		const failed = !row.result_sent && record?.status === "unanswered" && MODEL_FAILURES.has(record.reason);
+		if (!failed && (!answered || !text || isQuiet(text))) continue;
 		const fromName = await config.database.account(
 			accountId,
 			async (sql) => (await new SettingsStore(sql, accountId, botId).read()).name,
@@ -288,7 +294,7 @@ export async function returnResults(config: BotMessagesConfig, bot: RunningBot):
 			fromBot: botId,
 			fromName,
 			toBot: row.from_bot,
-			text: storedText(text.slice(0, MESSAGE_MAX)),
+			text: failed ? `${fromName} couldn't answer: its model failed.` : storedText(text.slice(0, MESSAGE_MAX)),
 			intent: "result",
 			hop: row.hop,
 			replyTo: row.message_id,

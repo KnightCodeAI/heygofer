@@ -25,12 +25,14 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 	});
 
 	const models = (path: string) => `${harness.models.url.replace(/\/v1$/, "")}${path}`;
-	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown> })[]) => harness.models.script({ forBot: { [bot]: replies } });
+	const answering = (bot: string, replies: (string | { text: string; delayMs: number } | { tool: string; args: Record<string, unknown> })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const userMessages = async (bot: string) =>
 		((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; user: string }[] }).requests.filter((r) => r.bot === bot).map((r) => withoutRoomNotes(r.user));
 	const code = async (client: Browser, app: string) =>
 		((await (await client.post(`/api/channels/apps/${app}/code`, {})).json()) as { code: string }).code;
 	const sentTo = (app: string, to: string) => apps.sent.filter((one) => one.app === app && one.to === to).map((one) => one.text);
+
+	const typing = (app: string) => apps.typing.filter((one) => one.app === app).map((one) => one.to);
 
 	it("lists the apps set up here, with where each code goes", async () => {
 		const { client } = await accountWithBot(front, "Lister");
@@ -41,7 +43,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 
 	it("Discord: links a DM by code over the gateway, answers there, and in a server channel hears only mentions", async () => {
 		const { client } = await accountWithBot(front, "Disco");
-		await answering("Disco", ["hi from discord", "on it in the channel"]);
+		await answering("Disco", [{ text: "hi from discord", delayMs: 2_000 }, "on it in the channel"]);
 		await expect.poll(() => apps.gatewayConnections(), { timeout: 15_000 }).toBe(1);
 		const dmCode = await code(client, "discord");
 		apps.discordMessage({ id: "m1", channel_id: "c-dm-1", author: { id: "u-owner" }, content: dmCode });
@@ -51,6 +53,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await expect.poll(() => sentTo("discord", "c-dm-1"), { timeout: 20_000 }).toContain("hi from discord");
 		const reply = apps.sent.find((one) => one.text === "hi from discord")!;
 		expect(reply.body).toMatchObject({ message_reference: { message_id: "m2" }, allowed_mentions: { parse: [] } });
+		expect(typing("discord")).toContain("c-dm-1");
 
 		const roomCode = await code(client, "discord");
 		apps.discordMessage({ id: "g1", channel_id: "g-chan", guild_id: "guild", author: { id: "u-owner" }, content: `<@${DISCORD_BOT_ID}> ${roomCode}`, mentions: [{ id: DISCORD_BOT_ID }] });
@@ -122,7 +125,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 
 	it("WhatsApp: answers Meta's webhook check, refuses an unsigned delivery, links by code and replies", async () => {
 		const { client } = await accountWithBot(front, "Whats");
-		await answering("Whats", ["*Sure*, done."]);
+		await answering("Whats", [{ text: "*Sure*, done.", delayMs: 2_000 }]);
 		expect(await (await fetch(`${front}/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=wa-verify&hub.challenge=abc123`)).text()).toBe("abc123");
 		expect((await fetch(`${front}/hooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc123`)).status).toBe(403);
 		const deliver = async (text: string, id: string, signature?: string) => {
@@ -140,6 +143,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await expect.poll(() => userMessages("Whats"), { timeout: 20_000 }).toContain("Can you **confirm** the booking?");
 		await expect.poll(() => sentTo("whatsapp", "15551234567"), { timeout: 20_000 }).toContain("*Sure*, done.");
 		expect(apps.sent.findLast((one) => one.app === "whatsapp")?.body).toMatchObject({ messaging_product: "whatsapp", context: { message_id: "w2" } });
+		expect(typing("whatsapp")).toContain("w2");
 	}, 60_000);
 
 	it("WhatsApp: a question's choices go out as reply buttons, and a tap answers it", async () => {
@@ -187,7 +191,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 
 	it("Teams: checks the Bot Framework's signature and service address, links a personal chat, and replies in markdown", async () => {
 		const { client, bot } = await accountWithBot(front, "Teamy");
-		await answering("Teamy", ["Here is **the plan**.", "Got the files."]);
+		await answering("Teamy", [{ text: "Here is **the plan**.", delayMs: 2_000 }, "Got the files."]);
 		const serviceUrl = `${apps.url}/teams/`;
 		const activity = (text: string, id: string) => ({
 			type: "message",
@@ -215,6 +219,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await post(activity("What's next?", "t2"));
 		await expect.poll(() => sentTo("teams", "a:personal-1"), { timeout: 20_000 }).toContain("Here is **the plan**.");
 		expect(apps.sent.findLast((one) => one.app === "teams")?.body).toMatchObject({ type: "message", textFormat: "markdown", replyToId: "t2" });
+		expect(typing("teams")).toContain("a:personal-1");
 		const links = ((await (await client.get("/api/channels")).json()) as Channels).links;
 		expect(links.find((link) => link.channel === "teams")?.externalId).toBe("user:aad-owner");
 		await post({

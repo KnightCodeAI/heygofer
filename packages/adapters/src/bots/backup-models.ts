@@ -1,6 +1,6 @@
 import { readDoc, writeDoc } from "@heygofer/core/account";
 import { meta, type ModelsConfig, SettingsStore, setMeta, THINKING_CHOICES } from "@heygofer/core/bots";
-import { moveReplies, pendingReplies } from "@heygofer/core/channels";
+import { runsWaitedOn, waitOnRunInstead } from "@heygofer/core/channels";
 import { redactSecrets } from "@heygofer/core/memory";
 import { addHostEntry } from "@heygofer/core/threads";
 import { LiveDoc } from "@knightcode/durable";
@@ -9,6 +9,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT as context } from "@knightcode/chord/context";
 import type pg from "pg";
 import type { RunningBot } from "../runs/runner.ts";
+import { betweenInputs } from "../runs/wake.ts";
 import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import { cardsChanged } from "./actions.ts";
@@ -100,18 +101,30 @@ export async function returnToOwnModel(config: FallBackConfig, bot: RunningBot):
 }
 
 export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise<boolean> {
+	const run = await lastRun(config, bot);
+	return run.fresh ? betweenInputs(bot.harness, () => carryOn(config, bot)) : runEnded(config, bot, run);
+}
+
+async function runEnded(
+	{ database }: FallBackConfig,
+	{ accountId, botId }: RunningBot,
+	{ failure, state, primary, backToOwn }: Awaited<ReturnType<typeof lastRun>>,
+): Promise<false> {
+	await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
+	if (state.tried.length === 0 && primary && failure === undefined)
+		await rested(database, accountId, `${primary.provider}/${primary.modelId}`);
+	await backToOwn();
+	return false;
+}
+
+async function carryOn(config: FallBackConfig, bot: RunningBot): Promise<boolean> {
 	const { accountId, botId } = bot;
 	const { database } = config;
-	const { root, failure, fresh, state, primary, ownThinking, backToOwn } = await lastRun(config, bot);
+	const run = await lastRun(config, bot);
+	const { root, failure, fresh, state, primary, ownThinking, backToOwn } = run;
+	if (!fresh || !failure) return runEnded(config, bot, run);
 	const setBotMeta = (key: string, value: string) =>
 		database.account(accountId, (sql) => setMeta(sql, accountId, botId, key, value));
-	if (!fresh || !failure) {
-		await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
-		if (state.tried.length === 0 && primary && failure === undefined)
-			await rested(database, accountId, `${primary.provider}/${primary.modelId}`);
-		await backToOwn();
-		return false;
-	}
 	const limits = await failedRunLimits(database, bot, failure.inputs);
 	await setBotMeta("failure_seen", String(failure.taskId));
 	const models = await accountModelsWithLocal(config, accountId);
@@ -156,14 +169,18 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	}
 	const requestId = `backup:${botId}:${String(failure.taskId)}`;
 	const routine = await failedRoutine(database, bot, failure.inputs);
-	try {
-		await database.account(accountId, async (sql) => {
+	const keepRun = () =>
+		database.account(accountId, async (sql) => {
 			await keepLimits(sql, accountId, botId, requestId, limits);
 			if (routine)
 				await setMeta(sql, accountId, botId, ROUTINE_INPUT, JSON.stringify({ ...routine, carriedOn: requestId }));
 		});
+	try {
+		await keepRun().catch(keepRun);
 	} catch (error) {
-		await giveUp(`${failedName} ${why}${detail}.`);
+		await giveUp(`${failedName} ${why}${detail}.`).catch((giving: unknown) =>
+			console.error(`bot ${botId}: a failed model was not reported`, giving),
+		);
 		throw error;
 	}
 	await say(`${failedName} ${why}. Carrying on with ${nameOf(next)}.`);
@@ -176,24 +193,18 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 		context,
 	);
 	await cardsChanged(config.pool, botId);
-	const waiting = await unansweredReplies(database, bot);
+	const unanswered: string[] = [];
+	for (const run of await database.account(accountId, (sql) => runsWaitedOn(sql, botId))) {
+		const record = await (await bot.harness.submission(run as never, context))?.status(context);
+		if (record?.status === "unanswered" && MODEL_FAILURES.has(record.reason)) unanswered.push(run);
+	}
 	const resumed = await root.submit({ type: "continue", requestId }, context);
 	await database.account(accountId, async (sql) => {
 		await limitsAdmitted(sql, botId, requestId, String(resumed.id));
 		await forgetFailedRuns(sql, botId);
-		await moveReplies(sql, botId, waiting, String(resumed.id));
+		await waitOnRunInstead(sql, botId, unanswered, String(resumed.id));
 	});
 	return true;
-}
-
-async function unansweredReplies(database: Database, bot: RunningBot): Promise<string[]> {
-	const rows = await database.account(bot.accountId, (sql) => pendingReplies(sql, bot.botId));
-	const failed: string[] = [];
-	for (const row of rows) {
-		const record = await (await bot.harness.submission(row.submissionId as never, context))?.status(context);
-		if (record?.status === "unanswered" && MODEL_FAILURES.has(record.reason)) failed.push(row.requestId);
-	}
-	return failed;
 }
 
 const REFUSED = /content filter blocked this reply|does not serve this region/;

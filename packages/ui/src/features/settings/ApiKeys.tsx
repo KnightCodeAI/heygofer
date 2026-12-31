@@ -13,14 +13,14 @@ import { RadioGroup } from "../../primitives/RadioGroup.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useBots, useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 const KEYS = "api-keys";
 const TASKS = "api-tasks";
 
 export function ApiKeys() {
 	const store = useStore();
-	const { data } = useResource(KEYS, (api) => api.listApiKeys({}));
+	const { data, error, reload } = useResource(KEYS, (api) => api.listApiKeys({}));
 	const { data: bots } = useBots();
 	const [making, setMaking] = useState(false);
 	const [made, setMade] = useState<{ key: string; apiKey: ApiKey }>();
@@ -33,6 +33,7 @@ export function ApiKeys() {
 				title="API keys"
 				hint="Scripts and other agents reach your bots with a key. Approvals still come to you here, and a key never answers one, reads your vault or changes a setting."
 			>
+				<NotLoaded error={data ? undefined : error} onRetry={reload} what="your keys" />
 				<SettingsCard>
 					{keys.map((key) => (
 						<SettingsRow
@@ -47,9 +48,9 @@ export function ApiKeys() {
 						/>
 					))}
 					<SettingsRow
-						title={keys.length === 0 ? "No keys yet" : "Another key"}
+						title={!data ? "New key" : keys.length === 0 ? "No keys yet" : "Another key"}
 						hint={
-							keys.length === 0
+							data?.keys.length === 0
 								? "Make one for each script or agent, so you can revoke one without the others."
 								: undefined
 						}

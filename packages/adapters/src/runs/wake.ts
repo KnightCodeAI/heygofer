@@ -15,6 +15,7 @@ import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygo
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
+import type { BotMessage } from "@heygofer/core/groups";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
 import type pg from "pg";
@@ -28,13 +29,16 @@ export type BotInput =
 			requestId: string;
 			content: UserInput;
 			whenBusy?: "steer" | "followUp" | "idle";
-			afterCard?: boolean;
+			afterCard?: string;
+			outside?: OutsideSource | null;
 			grant?: Grant;
 			recall?: string;
 			entry?: InputEntry;
 			routine?: RoutineStart;
 			handover?: string;
 			typed?: true;
+			spoke?: { text: string; answered: string };
+			chain?: { hop: number; intent: BotMessage["intent"] };
 	  }
 	| { kind: "stop"; requestId: string; run?: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
@@ -62,12 +66,24 @@ export const recallText = (text: string): string =>
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 
-export const noteInput = (note: string, requestId: string): BotInput => ({
+export const noteInput = (
+	note: string,
+	requestId: string,
+	card = requestId.slice(requestId.indexOf(":") + 1),
+): BotInput => ({
 	requestId,
 	content: hostNote(note),
 	whenBusy: "followUp",
-	afterCard: true,
+	afterCard: card,
 });
+
+export async function cardNoteQueued(sql: Sql, botId: string, card: string): Promise<boolean> {
+	const { rows } = await sql.query(
+		"SELECT 1 FROM bot_inputs WHERE bot_id = $1 AND input::jsonb ->> 'afterCard' = $2 LIMIT 1",
+		[botId, card],
+	);
+	return rows.length > 0;
+}
 
 export async function wakeRun(
 	pool: pg.Pool,
@@ -138,8 +154,8 @@ export interface InputHooks {
 		bot: RunningBot,
 		input: Extract<BotInput, { content: unknown } | { kind: "alongside" }>,
 	): Promise<boolean>;
-	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
-	refused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
+	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>, behind: boolean): Promise<boolean>;
+	limitsRefused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
@@ -152,15 +168,14 @@ export interface InputHooks {
 
 const taking = new WeakMap<RunningBot["harness"], Promise<unknown>>();
 
-export function takeInputs(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
-	const before = taking.get(bot.harness) ?? Promise.resolve();
-	const next = before.then(
-		() => takeStored(pool, bot, hooks),
-		() => takeStored(pool, bot, hooks),
-	);
-	taking.set(bot.harness, next);
+export function betweenInputs<T>(harness: RunningBot["harness"], work: () => Promise<T>): Promise<T> {
+	const next = (taking.get(harness) ?? Promise.resolve()).then(work, work);
+	taking.set(harness, next);
 	return next;
 }
+
+export const takeInputs = (pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> =>
+	betweenInputs(bot.harness, () => takeStored(pool, bot, hooks));
 
 async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): Promise<number> {
 	const { rows } = await inAccount(pool, bot.accountId, (db) =>
@@ -177,6 +192,8 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const [before, after] = [inputs.slice(0, Math.max(tried, 0)), inputs.slice(Math.max(tried, 0))];
 	const held = before.flatMap(({ input }) => heldWords(input));
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
+	let behind = false;
+	let heldByTurn = false;
 	for (const { row, input } of [...after, ...waiting]) {
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
@@ -208,9 +225,15 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 		else if (await hooks?.withdrawIfOff?.(bot, input))
 			console.info(`bot ${bot.botId}: ${input.requestId} did not start, because its routine is off`);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
-		else if (!(await submitInput(pool, bot, input, hooks))) {
-			held.push(...heldWords(input));
-			continue;
+		else {
+			const outcome: Awaited<ReturnType<typeof submitInput>> =
+				heldByTurn && !(await turnRuns(bot)) ? "held" : await submitInput(pool, bot, input, behind, hooks);
+			if (outcome !== "taken") {
+				behind = true;
+				heldByTurn ||= outcome === "heldByTurn";
+				held.push(...heldWords(input));
+				continue;
+			}
 		}
 		taken++;
 		await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
@@ -302,7 +325,7 @@ async function retryRun(
 	input: Extract<BotInput, { kind: "retry" }>,
 	hooks?: InputHooks,
 ): Promise<void> {
-	if (await hooks?.refused?.(bot, input)) return;
+	if (await hooks?.limitsRefused?.(bot, input)) return;
 	const root = await bot.harness.root(context);
 	const submission = await root
 		.submit({ type: "continue", requestId: input.requestId }, context)
@@ -327,17 +350,23 @@ async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, 
 	await publish(pool, { topic: topics.botCards(botId) });
 }
 
+async function turnRuns({ harness }: RunningBot): Promise<boolean> {
+	const { id } = await harness.root(context);
+	return (await harness.snapshot(LiveDoc, id, context))?.run !== undefined;
+}
+
 async function submitInput(
 	pool: pg.Pool,
 	bot: RunningBot,
 	input: Extract<BotInput, { content: unknown }>,
+	behind: boolean,
 	hooks?: InputHooks,
-): Promise<boolean> {
-	if (await hooks?.waits?.(bot, input)) return false;
+): Promise<"taken" | "held" | "heldByTurn"> {
 	const root = await bot.harness.root(context);
-	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
-	if (busy && input.whenBusy === "idle") return false;
-	if (await hooks?.refused?.(bot, input)) return true;
+	const busy = await turnRuns(bot);
+	if (await hooks?.waits?.(bot, input, behind)) return busy || (await turnRuns(bot)) ? "heldByTurn" : "held";
+	if (busy && input.whenBusy === "idle") return "heldByTurn";
+	if (await hooks?.limitsRefused?.(bot, input)) return "taken";
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(
@@ -345,7 +374,7 @@ async function submitInput(
 				type: "input",
 				content: input.content,
 				requestId: input.requestId,
-				whenBusy: input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
+				whenBusy: !busy || input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
 				entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
 			},
 			context,
@@ -354,7 +383,7 @@ async function submitInput(
 			if (error instanceof ConversationBusy) return undefined;
 			throw error;
 		});
-	if (!submission) return false;
+	if (!submission) return input.whenBusy === "idle" ? "heldByTurn" : submitInput(pool, bot, input, behind, hooks);
 	await hooks?.onAdmitted?.(bot, input, String(submission.id));
 	const handover = input.handover;
 	if (busy && handover) {
@@ -368,7 +397,7 @@ async function submitInput(
 		);
 		await publish(pool, { topic: topics.botCards(bot.botId) });
 	}
-	return true;
+	return "taken";
 }
 
 export function inputHooks(pool: pg.Pool, fanout: Pick<Fanout, "subscribe">, hooks?: InputHooks) {
@@ -391,7 +420,12 @@ export function inputHooks(pool: pg.Pool, fanout: Pick<Fanout, "subscribe">, hoo
 				taking = taking
 					.then(async () => {
 						if (closed) return;
-						await takeInputs(pool, bot, hooks);
+						const kept = bot.begin?.();
+						try {
+							await takeInputs(pool, bot, hooks);
+						} finally {
+							if (kept) bot.end?.();
+						}
 						failures = 0;
 						clearTimeout(again);
 						bot.harness.resume();

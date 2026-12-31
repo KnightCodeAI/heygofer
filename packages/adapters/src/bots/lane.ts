@@ -6,7 +6,13 @@ import { publish, topics } from "@heygofer/db";
 import { type Grant, jsonbText, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import type { ConversationId, Harness, SubmissionRecord, ToolRegistration } from "@knightcode/durable";
+import {
+	type ConversationId,
+	type Harness,
+	LiveDoc,
+	type SubmissionRecord,
+	type ToolRegistration,
+} from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
 import type { BotInput } from "../runs/wake.ts";
 
@@ -44,6 +50,17 @@ export const laneOf = (harness: Harness, conversationId: string): Promise<string
 		}
 	}, BACKGROUND_CONTEXT);
 
+export async function askingTurn(harness: Harness | undefined): Promise<string[]> {
+	if (!harness) return [];
+	const { id } = await harness.root(BACKGROUND_CONTEXT);
+	return (await callingLane(harness)) === String(id) ? turnInputs(harness) : [];
+}
+
+export async function turnInputs(harness: Harness): Promise<string[]> {
+	const { id } = await harness.root(BACKGROUND_CONTEXT);
+	return ((await harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.run?.inputs ?? []).map(String);
+}
+
 export async function routineRunIn(
 	sql: Sql,
 	botId: string,
@@ -67,10 +84,6 @@ export const inItsConversation = (tool: ToolRegistration): ToolRegistration => (
 			tool.execute(args, api, context),
 		),
 });
-
-export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {
-	return (await meta(sql, botId, "status")) === "working" || Boolean(await meta(sql, botId, ALONGSIDE));
-}
 
 export async function answerText(harness: Harness, ended: SubmissionRecord): Promise<string> {
 	if (ended.status !== "done" || (ended.type !== "input" && ended.type !== "continue")) return "";
@@ -375,7 +388,7 @@ export async function placedRunInputs(
 				...(record?.status === "done" ? { answer: String(record.answer) } : {}),
 			};
 			await database.account(accountId, async (sql) => {
-				await sql.query("DELETE FROM run_inputs WHERE request_id = $1", [row.request_id]);
+				await sql.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [row.request_id, botId]);
 				if (record?.status === "unanswered" && MODEL_FAILURES.has(record.reason))
 					await setMeta(sql, accountId, botId, `${FAILED_RUN}${submissionId}`, JSON.stringify(limitsOf(row)));
 				await publish(sql, { topic: topics.runInput(row.request_id), detail: JSON.stringify(settled) });
