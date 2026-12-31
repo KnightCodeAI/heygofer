@@ -372,6 +372,8 @@ export function connectorAdapter(
 	};
 }
 
+const CHECK_WAIT_MS = 10_000;
+
 export async function appActionTarget(
 	connectors: ConnectorsConfig,
 	kek: CryptoKey,
@@ -389,12 +391,18 @@ export async function appActionTarget(
 		if (permission === "blocked") throw new Error(`${tool} is blocked in this app's permissions.`);
 		return appId;
 	}
-	return appToolTarget(appId, tool, args, {
+	const late = AbortSignal.timeout(CHECK_WAIT_MS);
+	const tooLate = new Promise<never>((_, reject) => {
+		late.addEventListener("abort", () => reject(late.reason), { once: true });
+	});
+	const check = appToolTarget(appId, tool, args, {
 		provider: connectors.integration,
 		connectors: current,
 		accountId,
 		appIds,
+		signal: late,
 	});
+	return Promise.race([tooLate, check]);
 }
 
 function readSettings(connectors: ConnectorsConfig, accountId: string, botId: string): Promise<BotSettings> {

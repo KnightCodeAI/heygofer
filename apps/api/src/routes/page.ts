@@ -90,7 +90,12 @@ export const PAGE_HANDLERS: Handlers = {
 			return { runId: run.id };
 		}
 		const { appId, tool, args = {} } = pressed.action;
-		const target = await refusing("connector", () => deps.connectorRoutes.actionTarget(principal.accountId, page.ownerBotId, { appId, tool, args }));
+		const target = await refusing(
+			"connector",
+			() => deps.connectorRoutes.actionTarget(principal.accountId, page.ownerBotId, { appId, tool, args }),
+			undefined,
+			"Composio did not answer, so nothing was sent. Try again in a minute.",
+		);
 		const result = await gate(deps.gateContext(principal, page.ownerBotId), { tool: `${appId}.${tool}`, title: pressed.label, target, args }, { alwaysAsk: true });
 		if (result.decision === "refuse") throw new HttpError(403, "blocked", "One of your Block rules covers this, so it did not run.");
 		await deps.cardsChanged(principal.accountId, page.ownerBotId);
