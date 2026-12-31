@@ -677,7 +677,6 @@ export async function revokeScreens(config: BotComputersConfig, computer: string
 type MaintenanceJob = {
 	kind: MaintenanceKind;
 	running: boolean;
-	begun?: boolean;
 	saved?: boolean;
 	giveUpSaves?: boolean;
 };
@@ -711,8 +710,8 @@ const beginJob = (config: BotComputersConfig, computer: string, stored: Maintena
 	const { accountId } = parseComputerName(computer);
 	return inAccount(config, accountId, async (sql) => {
 		const state = await computerState(sql, computer);
-		const running = stored.begun || state === "maintenance" ? stored.running : state === "running";
-		const job: MaintenanceJob = { ...stored, running, begun: true };
+		const running = state === "maintenance" ? stored.running : state === "running";
+		const job: MaintenanceJob = { ...stored, running };
 		await setComputerMeta(sql, accountId, computer, "maintenance_job", JSON.stringify(job));
 		await setComputerMeta(sql, accountId, computer, "state", "maintenance");
 		return job;

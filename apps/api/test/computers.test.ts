@@ -335,9 +335,9 @@ describe.skipIf(!testServerUrl)("computers", () => {
 	describe("when the save before a sleep fails", () => {
 		const HOUR = 60 * MINUTE;
 		const REPORT = `${SHARED_DIR}/report.md`;
-		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes. If no save works within 24 hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.";
+		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes while nobody uses it. If no save works within 24 hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST = "The computer stopped without a save. The work since its last save is lost.";
-		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again within 10 minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
+		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again as soon as nobody uses it, at the earliest in 10 minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST_EARLIER = "Earlier the computer stopped without a save, and you could not be told then. The work between that stop and the save before it is lost.";
 		const working = async (name: string, cents = 1_000) => {
 			const made = await account(name, cents);
@@ -728,7 +728,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 
 		it.each([
 			["state", "maintenance"],
-			["maintenance_job", "%begun%"],
+			["maintenance_job", '%"running":true%'],
 		])("saves it also when the process dies as the first try stores what it found, at the %s", async (key, value) => {
 			const { computer, fake, told } = await stopPressedWhileItStarts(`Halfstored${key}`);
 			await refuseMeta(key, value);
@@ -742,6 +742,39 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect(fake.running).toBe(false);
 			expect(await told()).toEqual([]);
 			expect(await report(computer)).toBe("written after the start");
+		});
+
+		it("a Stop tried again saves what a bot wrote that got its turn after the first try", async () => {
+			const { computer, fake, hold, told } = await working("Waitedturn");
+			await releaseHold(config, computer, hold);
+			quietly();
+			const stop = fake.stop.bind(fake);
+			let pressed!: Promise<unknown>;
+			let waiting!: Promise<string>;
+			vi.spyOn(fake, "stop").mockImplementationOnce(async (id) => {
+				pressed = alarm(computer).catch((error: unknown) => error);
+				const reads = vi.spyOn(config.database, "account");
+				waiting = acquire(computer, "b1");
+				await reads.mock.results[0]!.value;
+				reads.mockRestore();
+				await startMaintenance(config, computer, "stop");
+				await stop(id);
+			});
+			await refuseMeta("stopped_reason", "stopped");
+			try {
+				await later(computer, 10 * MINUTE);
+				expect(String(await pressed)).toContain("the process died");
+				await waiting;
+			} finally {
+				await harness.database.query("DROP TRIGGER refuse_meta ON computer_meta");
+			}
+			mendStorage();
+			expect(fake.running).toBe(true);
+			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "written in between" });
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([]);
+			expect(await report(computer)).toBe("written in between");
 		});
 
 		it("does not count a failure from before a save that an older release made", async () => {
