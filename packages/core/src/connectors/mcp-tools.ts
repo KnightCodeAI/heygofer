@@ -42,7 +42,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 			taken.add(name);
 			const write = { tool: `${server.appId}.${tool.name}`, what: `${server.name}, ${tool.name}` };
 			const done = (failure?: string) =>
-				tool.read ? deps.readDone?.(server.name, failure) : deps.writeDone?.(write, failure);
+				tool.read || tool.unmarked ? deps.readDone?.(server.name, failure) : deps.writeDone?.(write, failure);
 			tools.push(
 				defineTool({
 					name,
@@ -78,7 +78,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
 							await done((tool.read ? readFailure : writeFailure)(result.state, response?.text));
-							return response ? resultOutput(response) : { ...gateResult(result), isError: true };
+							return response ? resultOutput(response) : gateResult(result);
 						} catch (error) {
 							const said = toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error);
 							await done(said);

@@ -368,7 +368,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		await lockSettling(sql, running.requestId);
 		if ((await runningBeside(sql, botId))?.requestId !== running.requestId) return false;
 		const store = new RoutineStore(sql, accountId, botId);
-		const verdict = await takeRunVerdict(sql, botId, running.requestId, ok && !text);
+		const verdict = await takeRunVerdict(sql, botId, running.requestId, ok && !text, stopped);
 		await settleRunItems(
 			sql,
 			accountId,

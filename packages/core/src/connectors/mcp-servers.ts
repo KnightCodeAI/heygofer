@@ -44,6 +44,7 @@ export interface ServerTool {
 	description: string;
 	read: boolean;
 	destructive?: boolean;
+	unmarked?: boolean;
 	inputSchema: unknown;
 	app?: ToolApp;
 	op?: OpenApiOperation;
@@ -143,14 +144,14 @@ const toTools = (
 ): ServerTool[] =>
 	tools.slice(0, TOOLS_MAX).map((tool) => {
 		const app = mcpAppOf(tool);
+		const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
+		const destructive = readOnlyHint !== true && (destructiveHint === true || destroysByName(tool.name));
 		return {
 			name: tool.name,
 			description: (tool.description ?? "").slice(0, 1000),
-			read: tool.annotations?.readOnlyHint === true,
-			...(tool.annotations?.readOnlyHint !== true &&
-			(tool.annotations?.destructiveHint === true || destroysByName(tool.name))
-				? { destructive: true }
-				: {}),
+			read: readOnlyHint === true,
+			...(destructive ? { destructive } : {}),
+			...(typeof readOnlyHint !== "boolean" && !destructive ? { unmarked: true } : {}),
 			inputSchema: cleanSchema(tool.inputSchema ?? { type: "object", properties: {} }),
 			...(app ? { app } : {}),
 		};
