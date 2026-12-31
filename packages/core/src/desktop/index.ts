@@ -1,6 +1,7 @@
 export {
 	type DesktopFrame,
 	type ExecResult,
+	LOCAL_BUSY,
 	LOCAL_OFFLINE,
 	OFFLINE,
 	type ScreenAction,

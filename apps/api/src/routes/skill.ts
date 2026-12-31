@@ -1,16 +1,18 @@
 import type { Principal } from "@heygofer/core/auth";
 import { BotError, ownedBot } from "@heygofer/core/bots";
+import { HelperAway } from "@heygofer/core/memory";
 import { fetchGitHubSkills, importFromGitHub, NoSkills, previewDrafts, SkillError, SkillLibrary, Teaching, textOf, toBase64 } from "@heygofer/core/skills";
 import { screensRecheck, stopTeaching } from "@heygofer/adapters";
 import type { Sql } from "@heygofer/ports";
 import { computerFor } from "./computer.ts";
 import type { Handlers, RouteDependencies } from "./index.ts";
-import { HttpError } from "./index.ts";
+import { HttpError, localModelsConfig } from "./index.ts";
 
 const notFound = (what: string) => new HttpError(404, "not_found", `no ${what}`);
 
 function asHttp(error: unknown): unknown {
 	if (error instanceof SkillError) return error.message.startsWith("no such") ? notFound(error.message.slice(3)) : new HttpError(400, "refused", error.message);
+	if (error instanceof HelperAway) return new HttpError(400, "refused", error.message);
 	if (error instanceof BotError) return new HttpError(error.status, error.code, error.message);
 	return error;
 }
@@ -111,7 +113,7 @@ export const SKILL_HANDLERS: Handlers = {
 	},
 	stopTeaching: async (deps, principal, { botId, sessionId }) => {
 		await inLibrary(deps, principal, (_skills, sql) => ownedBot(sql, botId));
-		const draft = await stopTeaching(deps, principal.accountId, botId, sessionId).catch((error: unknown) => {
+		const draft = await stopTeaching(localModelsConfig(deps), principal.accountId, botId, sessionId).catch((error: unknown) => {
 			throw asHttp(error);
 		});
 		await screensRecheck(deps.computerRoutes.config, await computerFor(deps, principal, botId));

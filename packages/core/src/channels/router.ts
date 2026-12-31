@@ -18,6 +18,7 @@ export type RouteJudge = (
 	system: string,
 	user: string,
 	botId: string,
+	signal: AbortSignal,
 ) => Promise<string>;
 
 export interface RouteCandidate {
@@ -212,11 +213,15 @@ export async function pickBot(
 	);
 	let answer: string;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new AbortController();
 	try {
 		answer = await Promise.race([
-			judge(input.accountId, model, system, user, main.id),
+			judge(input.accountId, model, system, user, main.id, late.signal),
 			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new Error("timed out")), ROUTER_TIMEOUT_MS);
+				timer = setTimeout(() => {
+					reject(new Error("timed out"));
+					late.abort();
+				}, ROUTER_TIMEOUT_MS);
 			}),
 		]);
 	} catch (error) {

@@ -58,12 +58,12 @@ export function desktopLink(
 		close(4401, "session ended");
 		return false;
 	};
-	const answer = (request: DesktopRequest): AsyncIterable<string> =>
+	const answer = (request: DesktopRequest, signal: AbortSignal): AsyncIterable<string> =>
 		request.kind === "exec"
 			? execOnDesktop(request)
 			: request.kind === "screen"
 				? screenOnDesktop(request)
-				: tunnelThroughDesktop(request);
+				: tunnelThroughDesktop(request, signal);
 	const gone = () => {
 		if (!open) throw new Error(OFFLINE);
 	};
@@ -119,9 +119,13 @@ export function desktopLink(
 		yield JSON.stringify(result);
 	}
 
-	async function* tunnelThroughDesktop(request: Extract<DesktopRequest, { kind: "tunnel" }>): AsyncIterable<string> {
+	async function* tunnelThroughDesktop(
+		request: Extract<DesktopRequest, { kind: "tunnel" }>,
+		signal: AbortSignal,
+	): AsyncIterable<string> {
 		gone();
 		if (!(await stillSignedIn())) throw new Error(OFFLINE);
+		signal.throwIfAborted();
 		if (request.tls && !linked?.tls) throw new Error("update the desktop app to load https pages through it");
 		const [host, port] = splitTarget(request.target);
 		const id = crypto.randomUUID();
@@ -138,6 +142,11 @@ export function desktopLink(
 				wake?.();
 			},
 		});
+		const stop = () => {
+			state.done ??= (signal.reason as Error).message;
+			wake?.();
+		};
+		signal.addEventListener("abort", stop, { once: true });
 		socket.send(
 			JSON.stringify({
 				kind: "proxy-open",
@@ -161,6 +170,7 @@ export function desktopLink(
 				await new Promise<void>((resolve) => (wake = resolve));
 			}
 		} finally {
+			signal.removeEventListener("abort", stop);
 			if (tunnels.delete(id)) socket.send(JSON.stringify({ kind: "proxy-close", id } satisfies DesktopFrame));
 		}
 	}

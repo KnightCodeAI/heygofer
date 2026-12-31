@@ -89,12 +89,14 @@ export interface ApiServerOptions {
 export async function startApi(composition: ApiComposition, options: ApiServerOptions = {}): Promise<ApiServer> {
 	const pool = composition.database.pool;
 	const database = scopedDatabase(pool);
+	const desktop = createDesktopRelay(pool, composition.fanout);
+	const modelAccess = { database, models: composition.models, kek: composition.kek, relay: desktop };
 	const tellBot = (accountId: string, botId: string, note: string, requestId: string, carries?: OutsideSource) =>
 		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId, { carries }));
 	const wake = (accountId: string, botId: string) => wakeBot(pool, runner, accountId, botId);
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
-	const judge: RouteJudge = (accountId, model, system, user, botId) =>
-		modelHelper(countedModels({ database, models: composition.models, kek: composition.kek }, accountId, botId, { helper: true, routineId: null }), model)(system, user);
+	const judge: RouteJudge = (accountId, model, system, user, botId, signal) =>
+		countedModels(modelAccess, accountId, botId, { helper: true, routineId: null }).then((models) => modelHelper(models, model)(system, user, signal));
 	const hearings = new Set<Promise<unknown>>();
 	const chatRouting: ChatAppRouting = {
 		database,
@@ -126,7 +128,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		retryAppTriggers: (accountId: string) =>
 			composition.jobs.add("app-triggers", { accountId }, { jobKey: jobKeys.appTriggers(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
 		onConnected: (accountId: string, appId: string) => {
-			if (appId === "gmail") void learnStyleFromGmail(connectors, { database, models: composition.models, kek: composition.kek }, accountId);
+			if (appId === "gmail") void learnStyleFromGmail(connectors, modelAccess, accountId);
 			void database
 				.account(accountId, (sql) => accountBotIds(sql))
 				.then((ids) => Promise.all(ids.map((botId) => toolsChanged(pool, botId))))
@@ -134,7 +136,6 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		},
 	};
 	const connectors: ConnectorsConfig = { ...connectorConfig, database, storage: composition.storage };
-	const desktop = createDesktopRelay(pool, composition.fanout);
 	const computers: BotComputersConfig = {
 		pool,
 		database,
@@ -152,7 +153,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		origin: composition.appOrigin,
 		fanout: composition.fanout,
 	});
-	const nudges: BotNudgesConfig = { pool, database, models: composition.models, kek: composition.kek, jobs: composition.jobs, runner: () => runner, connectors, ...push, ...(options.observations ? { observations: options.observations } : {}) };
+	const nudges: BotNudgesConfig = { pool, ...modelAccess, jobs: composition.jobs, runner: () => runner, connectors, ...push, ...(options.observations ? { observations: options.observations } : {}) };
 	const actions: BotActionsConfig = {
 		pool,
 		database,
@@ -233,7 +234,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		...(options.idleMs !== undefined ? { idleMs: options.idleMs } : {}),
 		...(options.leaseTtlMs !== undefined ? { leaseTtlMs: options.leaseTtlMs } : {}),
 	});
-	const groupsConfig = { pool, database, models: composition.models, kek: composition.kek };
+	const groupsConfig = { pool, ...modelAccess };
 	const work: BotWork = {
 		pool,
 		database,

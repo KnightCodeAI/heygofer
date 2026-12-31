@@ -9,6 +9,7 @@ import { cardsChanged, gateContext, postFiles } from "./actions.ts";
 import { OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 import {
 	callingLane,
+	callingRunStopped,
 	inItsConversation,
 	lockSettling,
 	routineRunIn,
@@ -138,7 +139,7 @@ export function hostExtensions(ctx: HostContext) {
 			outside,
 			prepare: async (draft) => {
 				const helper = await helperOf(memoryConfig, accountId, botId);
-				return helper ? prepareSkill(helper, draft) : draft;
+				return helper ? prepareSkill(helper, draft, callingRunStopped()) : draft;
 			},
 			...(settings.computerAccess && config.computers
 				? { computer: { allowed: computerAllowed(actions, accountId, botId) } }
@@ -152,7 +153,7 @@ export function hostExtensions(ctx: HostContext) {
 			presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 			changed: () => cardsChanged(pool, botId),
 		});
-		const cloudModels = countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
+		const cloudModels = await countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
 		const images = await availableImageModels(cloudModels);
 		let ownTools: readonly ToolRegistration[] = [];
 		const laneSession = async (session: string) => {

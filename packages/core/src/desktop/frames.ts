@@ -4,6 +4,8 @@ export const OFFLINE =
 export const LOCAL_OFFLINE =
 	"Your computer is not reachable: open the HeyGofer desktop app on the computer that runs this model, signed in to this account.";
 
+export const LOCAL_BUSY = "the model is busy with a bot's turn";
+
 export type ScreenAction =
 	| { kind: "click"; x: number; y: number; button?: "left" | "right"; double?: boolean }
 	| { kind: "type"; text: string }

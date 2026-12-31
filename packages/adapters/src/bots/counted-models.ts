@@ -1,18 +1,22 @@
-import { accountModels, meta, type ModelsConfig } from "@heygofer/core/bots";
+import { meta, type ModelsConfig } from "@heygofer/core/bots";
 import { planCovered, recordUsage, usageByModel } from "@heygofer/core/billing";
 import { accountCredentials } from "@heygofer/core/vault";
 import type { Database } from "@heygofer/ports";
 import type { MutableModels } from "@knightcode/ai";
+import { accountModelsWithLocal } from "../desktop/local-models.ts";
+import type { DesktopRelay } from "../desktop/relay.ts";
 
 export interface CountedConfig {
 	database: Database;
 	models: ModelsConfig;
 	kek: CryptoKey;
+	relay?: DesktopRelay;
 }
 
 export interface CallKind {
 	helper?: boolean;
 	routineId?: string | null;
+	background?: boolean;
 }
 
 export async function countUsage(
@@ -81,17 +85,11 @@ export function counted<T extends MutableModels>(
 	});
 }
 
-export function countedModels(
+export async function countedModels(
 	config: CountedConfig,
 	accountId: string,
 	botId: string,
 	kind: CallKind = { helper: true },
-): MutableModels {
-	return counted(
-		accountModels(config.models, accountCredentials(config.database, config.kek, accountId)),
-		config,
-		accountId,
-		botId,
-		kind,
-	);
+): Promise<MutableModels> {
+	return counted(await accountModelsWithLocal(config, accountId, kind.background), config, accountId, botId, kind);
 }

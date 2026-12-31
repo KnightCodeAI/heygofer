@@ -1,0 +1,176 @@
+import type { WriteAdapter } from "@heygofer/core/actions";
+import { NotesStore } from "@heygofer/core/memory";
+import { hostEntries } from "@heygofer/core/threads";
+import { scopedDatabase } from "@heygofer/db";
+import { testServerUrl } from "@heygofer/db/testing";
+import type { Group, LocalModels } from "@heygofer/protocol";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
+import { linkOwnComputer, useOwnModel } from "./support/own-model.ts";
+
+const NOTES = "You keep a bot's long-term notes";
+const REVIEW = "You are the skill reviewer for";
+const PREPARE = "You are the skill preparer";
+
+describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the owner's computer", () => {
+	let harness: ApiHarness;
+	let front = "";
+	let pool: pg.Pool;
+	let sent = 0;
+
+	beforeAll(async () => {
+		harness = await openApiHarness();
+		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async () => (sent++, { ok: true }) };
+		front = (await harness.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) })).base;
+		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
+	}, 180_000);
+
+	afterAll(async () => {
+		await pool?.end();
+		await harness?.close();
+	});
+
+	const open = async (name: string) => {
+		const made = await accountWithBot(front, name);
+		const botId = made.bot.id;
+		await useOwnModel(made.client, harness.models.url, [botId]);
+		const computer = await linkOwnComputer(front, made.client, made.accountId);
+		const socket = await uiSocket(front, await socketTicket(made.client));
+		socket.send({ type: "subscribe", botId });
+		await expect.poll(() => socket.view(botId), { timeout: 10_000 }).toBeDefined();
+		const note = (key: string) => scopedDatabase(pool).account(made.accountId, (sql) => new NotesStore(sql, made.accountId, botId).get(key));
+		const say = async (text: string, answer: string) => {
+			socket.send({ type: "submit", botId, text, requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.messages(botId), { timeout: 30_000 }).toContain(`assistant: ${answer}`);
+		};
+		const asked = (what: string) => computer.asked.filter(({ request }) => request.includes(what));
+		return { ...made, botId, computer, socket, note, say, asked };
+	};
+	const learns = (text: string, name: string, body: string) => harness.models.script({ memoryFor: { [text]: JSON.stringify([{ name, description: name, body, type: "preference" }]) } });
+
+	it("saves notes and checks the end of a run on the owner's computer, at no cost, and recalls notes without asking it", async () => {
+		const { accountId, botId, computer, socket, note, say, asked } = await open("Homer");
+		await harness.models.script({ reset: true, forBot: { Homer: ["Noted, Zed it is."] } });
+		await learns("I write all my code in Zed.", "editor", "Uses Zed");
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			const notes = new NotesStore(sql, accountId, botId);
+			for (let i = 0; i < 8; i++) await notes.write({ name: `code-${i}`, description: `code habit ${i}`, body: `Writes code, habit ${i}.` });
+		});
+		await say("I write all my code in Zed.", "Noted, Zed it is.");
+		expect(asked("Pick the notes")).toEqual([]);
+		expect(asked("<recalled-notes>").length).toBeGreaterThan(0);
+		await expect.poll(() => note("editor"), { timeout: 30_000 }).toMatchObject({ body: "Uses Zed", type: "preference" });
+		expect(asked("You check whether an assistant finished")).toHaveLength(1);
+		expect(asked(NOTES)).toHaveLength(1);
+		const { rows } = await harness.database.query<{ cost: string }>("SELECT cost FROM usage WHERE bot_id = $1 AND helper AND input > 0", [botId]);
+		expect(rows.length).toBeGreaterThanOrEqual(2);
+		expect(rows.every((row) => Number(row.cost) === 0)).toBe(true);
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
+
+	it("lets the owner's next message go first: notes under way stop on the computer, and are taken after the next run", async () => {
+		const { botId, computer, socket, note, say, asked } = await open("Yielder");
+		const failed = vi.spyOn(console, "error");
+		await harness.models.script({ reset: true, forBot: { Yielder: ["Zed it is.", "Four."] } });
+		computer.holds(NOTES);
+		await say("I write all my code in Zed.", "Zed it is.");
+		await expect.poll(() => asked(NOTES).map(({ held }) => held), { timeout: 30_000 }).toEqual([true]);
+		await learns("I write all my code in Zed.", "editor", "Uses Zed");
+		computer.holds(undefined);
+		await say("What is two plus two?", "Four.");
+		expect(asked(NOTES)[0]).toMatchObject({ held: true, closed: true });
+		await expect.poll(() => note("editor"), { timeout: 30_000 }).toMatchObject({ body: "Uses Zed" });
+		expect(failed.mock.calls.filter(([said]) => String(said).startsWith(`bot ${botId}`))).toEqual([]);
+		failed.mockRestore();
+		socket.ws.close();
+		computer.close();
+	}, 120_000);
+
+	it("keeps the steps of a skill review that had to stop, for the review after the next run", async () => {
+		const { accountId, botId, computer, socket, say, asked } = await open("Stepper");
+		const step = (name: string) => ({ tool: "set_status", args: { status: name } });
+		const proposal = { proposal: { action: "create", name: "Editor setup", description: "Use when setting up an editor", content: "1. Install Zed.", why: "Asked twice." } };
+		await harness.models.script({ reset: true, forBot: { Stepper: [...Array.from({ length: 10 }, (_, i) => step(`first ${i + 1}`)), "Set up.", step("second 1"), "Done."], "the skill reviewer for Stepper": [JSON.stringify(proposal)] } });
+		computer.holds(REVIEW);
+		await say("Set up Zed, my editor.", "Set up.");
+		await expect.poll(() => asked(REVIEW).map(({ held }) => held), { timeout: 30_000 }).toEqual([true]);
+		computer.holds(undefined);
+		await say("One more thing to do please", "Done.");
+		expect(asked(REVIEW)[0]).toMatchObject({ held: true, closed: true });
+		const drafts = async () => (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) => (entry.kind === "card" && entry.card.type === "skill-draft" ? [entry.card.draft.name] : []));
+		await expect.poll(drafts, { timeout: 30_000 }).toEqual(["Editor setup"]);
+		const review = asked(REVIEW).at(-1)!.request;
+		for (const name of ["first 1", "first 10", "second 1"]) expect(review).toContain(name);
+		socket.ws.close();
+		computer.close();
+	}, 120_000);
+
+	it("skips a helper in one line when the computer goes offline, and does the work after the next run", async () => {
+		const { client, accountId, botId, computer, socket, note, say, asked } = await open("Sleeper");
+		const failed = vi.spyOn(console, "error");
+		const warned = vi.spyOn(console, "warn");
+		await harness.models.script({ reset: true, forBot: { Sleeper: ["Tea it is.", "Hello again."] } });
+		await learns("I only drink green tea.", "drink", "Drinks green tea");
+		computer.holds(NOTES);
+		await say("I only drink green tea.", "Tea it is.");
+		await expect.poll(() => asked(NOTES).length, { timeout: 30_000 }).toBe(1);
+		computer.close();
+		const skipped = () => warned.mock.calls.filter(([said]) => String(said).startsWith(`bot ${botId}: notes skipped: `));
+		await expect.poll(() => skipped().length, { timeout: 30_000 }).toBe(1);
+		expect(skipped()[0]).toHaveLength(1);
+		expect(await note("drink")).toBeUndefined();
+		await expect.poll(async () => ((await (await client.get("/api/settings/local-models")).json()) as LocalModels).desktopOnline, { timeout: 30_000 }).toBe(false);
+
+		const back = await linkOwnComputer(front, client, accountId);
+		await say("I am back at my desk now", "Hello again.");
+		await expect.poll(() => note("drink"), { timeout: 30_000 }).toMatchObject({ body: "Drinks green tea" });
+		expect(failed.mock.calls.filter(([said]) => String(said).startsWith(`bot ${botId}`))).toEqual([]);
+		failed.mockRestore();
+		warned.mockRestore();
+		socket.ws.close();
+		back.close();
+	}, 150_000);
+
+	it("asks the owner in Auto mode and never lets a model on the owner's computer review an action", async () => {
+		const { client, botId, computer, socket, asked } = await open("Asker");
+		expect((await client.patch(`/api/bots/${botId}`, { approvals: "auto" })).status).toBe(200);
+		await harness.models.script({ reset: true, forBot: { Asker: [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello Dana" } }] }, forText: { "<owner_request>": '{"decision":"pass"}' } });
+		socket.send({ type: "submit", botId, text: "Mail Dana hello", requestId: "r-ask" });
+		await expect
+			.poll(() => sent || socket.view(botId)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "approval"), { timeout: 30_000 })
+			.toMatchObject({ card: { approval: { state: "pending", action: { tool: "email.send" } } } });
+		expect(sent).toBe(0);
+		expect(asked("You decide whether an AI bot may take one action")).toEqual([]);
+		expect(asked("Mail Dana hello").length).toBeGreaterThan(0);
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
+
+	it("stops on the computer what a tool asked of the model when the owner presses Stop", async () => {
+		const { botId, computer, socket, asked } = await open("Saver");
+		const saved = { name: "Parcel returns", description: "When returning a parcel", content: "1. Open the order." };
+		await harness.models.script({ reset: true, forBot: { Saver: [{ tool: "tool_search", args: { query: "save_skill" } }, { tool: "save_skill", args: saved }] } });
+		computer.holds(PREPARE);
+		socket.send({ type: "submit", botId, text: "Keep how to return a parcel", requestId: "r-save" });
+		await expect.poll(() => asked(PREPARE).map(({ held, closed }) => ({ held, closed })), { timeout: 30_000 }).toEqual([{ held: true, closed: false }]);
+		socket.send({ type: "stop", botId });
+		await expect.poll(() => asked(PREPARE)[0]!.closed, { timeout: 15_000 }).toBe(true);
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
+
+	it("answers in a group chat", async () => {
+		const { client, botId, computer, socket } = await open("Grouper");
+		const other = (await (await client.post("/api/bots", { name: "Second" })).json()) as { id: string };
+		const group = (await (await client.post("/api/groups", { name: "Home", memberIds: [botId, other.id], leadId: botId })).json()) as Group;
+		await harness.models.script({ reset: true, forBot: { Grouper: ["Here from home."] } });
+		socket.send({ type: "subscribe", groupId: group.id });
+		await expect.poll(() => socket.groupView(group.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", groupId: group.id, text: "@Grouper are you there?", requestId: "r-group" });
+		await expect.poll(() => (socket.groupView(group.id)?.entries ?? []).flatMap((entry) => ("text" in entry ? [entry.text] : [])), { timeout: 30_000 }).toContain("Here from home.");
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
+});
