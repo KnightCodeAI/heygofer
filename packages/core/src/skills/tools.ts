@@ -310,7 +310,7 @@ export function skillTools(context: AbilitiesContext): {
 				if (!content || !description) return text("A new skill needs a one-line description and its steps.", true);
 				const fields = { name, description: description.slice(0, 300), content: content.slice(0, 20_000) };
 				const files = args.files ?? [];
-				const written = [fields.description, fields.content, ...files.map((file) => file.content)];
+				const written = [args.name, description, content, ...files.flatMap((file) => [file.path, file.content])];
 				if (written.some(holdsSecret))
 					return text(
 						"Not saved: a skill cannot hold a password, key, code, card number or a link with a login in it. Use the vault, and name the credential in the steps instead.",
