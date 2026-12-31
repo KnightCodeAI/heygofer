@@ -148,18 +148,22 @@ closes is counted from the start of the line, at any depth of quoting, so a quot
 not end it. Otherwise a value runs to the next space. A value in quotes ends at its closing quote, unless a label stands
 right before that quote, which then opens the label's own value.
 
-What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`, and
-`"password: a","DB_PASSWORD:b"` keeps `b`, since `_` joins a word and `DB_PASSWORD` is no label. The one exception is a
-label that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A
-value in a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except
-one before a quote and an escaped line break with a label on its line. The next parameter is found after `&amp;` and
-`\u0026` too.
+A longer name joined with `_` is a label when its last part is one, or is `key`: `DB_PASSWORD=`, `GITHUB_TOKEN:`,
+`STRIPE_KEY=`, `Smtp__Password=`. Before, `_` hid the label and the value stayed. What comes last decides, so
+`token_count: 5` and `AWS_ACCESS_KEY_ID=` are kept. So are names that say the value is no secret: a `key` or `token`
+after a word such as `primary`, `sort`, `cache`, `public`, `next` or `page` (`primary_key: id`, `next_page_token:`), and
+`is_secret: true`. The words are listed in `redact-labelled.ts`; a harmless name that is not among them, such as
+`matter_key`, loses its value. Names joined by capitals, such as `dbPassword`, are not known.
+
+What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`. The one exception is a label
+that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A value in
+a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except one before
+a quote and an escaped line break with a label on its line. The next parameter is found after `&amp;` and `\u0026` too.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
 quoting, and `'password': "it's"` counts too. A value without its closing quote ends with the string around it, else
 with its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are,
-and so does a key that only contains a label, such as `my_password`, and the key `PWD`, which is a folder in a list of
-environment variables.
+and so does the key `PWD`, which is a folder in a list of environment variables.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -277,9 +281,10 @@ The order is fixed patterns, query values, URL passwords, card numbers (Luhn), t
 match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
 which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them,
 every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token, a label or a link with a login must
-start on a word boundary or right after an escape, and a card after an escape or anything but a letter or digit; text
-may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with a secret in it, such as
-the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and `{"password": "<yours>"}`.
+start on a word boundary or right after an escape, a label also after a `_`, and a card after an escape or anything but
+a letter or digit; text may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with
+a secret in it, such as the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and `{"password":
+"<yours>"}`.
 
 ### P14. Expired or malformed signed tokens are refused
 

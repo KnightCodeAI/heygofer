@@ -202,6 +202,42 @@ const result = (i: number): Message => ({
 });
 const size = (message: Message) => JSON.stringify(message.content).length;
 
+it("takes a longer name whose last part is a password, secret, token or key for a label", () => {
+	for (const [text, redacted] of [
+		["DB_PASSWORD=hunter2 PORT=1", "DB_PASSWORD=[redacted] PORT=1"],
+		["export AWS_SECRET_ACCESS_KEY=ab/cd", "export AWS_SECRET_ACCESS_KEY=[redacted]"],
+		["STRIPE_KEY: 'a b' c", "STRIPE_KEY: [redacted] c"],
+		["Smtp__Password=x this._token = y z", "Smtp__Password=[redacted] this._token = [redacted] z"],
+		["primary_api_key: abc", "primary_api_key: [redacted]"],
+		["backend_token: abc", "backend_token: [redacted]"],
+		['{"db_password":"a b","user_token":12,"n":1}', '{"db_password":"[redacted]","user_token":"[redacted]","n":1}'],
+		[
+			String.raw`{"out":"password: one\nDB_PASSWORD: two three"}`,
+			String.raw`{"out":"password: [redacted]\nDB_PASSWORD: [redacted] three"}`,
+		],
+		["https://x.test/?access_token=ab&page=2", "https://x.test/?access_token=[redacted]&page=2"],
+		['"password: a","DB_PASSWORD:b"', '"password: [redacted]","DB_PASSWORD:[redacted]"'],
+	]) {
+		expect(redactSecrets(text!)).toBe(redacted);
+		expect(redactSecrets(redacted!)).toBe(redacted);
+	}
+	for (const kept of [
+		"primary_key: id",
+		"primary_key=True",
+		"token_count: 5",
+		"max_tokens: 5",
+		"next_page_token: abc",
+		"SUPABASE_PUBLIC_KEY=abc",
+		"AWS_ACCESS_KEY_ID=abc",
+		"DB_PASSWORD_FILE=/run/secrets/db",
+		"is_secret: true",
+		"key: a, monkey: b, _key: c",
+		'{"sort_key":"name","feature_flag_key":"new-home"}',
+		String.raw`{"schema":"id: int\nprimary_key: id\n\tcache_key: users"}`,
+	])
+		expect(redactSecrets(kept)).toBe(kept);
+});
+
 it("keeps the lines between the two ends of a private key too far apart to be one", () => {
 	const lines = Array.from({ length: 9 }, (_, line) => `line ${line} sk-ant-${"x".repeat(2_000)}`);
 	const log = ["-----BEGIN PRIVATE KEY-----", ...lines, "-----END PRIVATE KEY-----"].join("\n");

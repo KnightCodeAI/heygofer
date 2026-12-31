@@ -1,15 +1,26 @@
 export const REDACTED = "[redacted]";
 
 export const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|(?:\\x1b|\\\\u001[bB])\\[[0-?]{0,64}[ -/]{0,4}[@-~])";
-const KEY_LABEL = "(?:password|passwd|passcode|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)";
-const LABEL = `(?:${KEY_LABEL}|pwd)\\s*[:=]`;
-const PREFIXED_LABEL = `(?:[\\w.-]{0,64}[.-])?${LABEL}`;
-export const BREAK_AND_LABEL = `\\\\+(?:(?:[bfnrt]|u[0-9a-f]{4})${LABEL}|(?:[nr]|u000[ad])${PREFIXED_LABEL})`;
-export const LABEL_START = `(?:\\b|${ESCAPED_BREAK})${LABEL}`;
+const PLAIN_KEYS =
+	"primary|foreign|public|publishable|unique|composite|natural|surrogate|candidate|partition|sort|range|hash|row|column|item|map|dict|json|cache|lookup|group|order|index|object|storage|file|idempotency|dedupe|routing|registry|translation|message|locale|config|settings?|feature|query|state|lock|event|job|issue|project|parent|route|theme|status|flag|max";
+const PLAIN_TOKENS =
+	"next|prev|previous|page|pagination|continuation|cursor|sync|start|end|first|last|max|per|bos|eos|sep|cls|pad|unk|mask|stop|special";
+const COMPOUND = "passwd|passcode|api[_ -]?key|access[_ -]?key|client[_ -]?secret";
+const NOT_AFTER = (words: string) => `(?<!(?:(?<![a-z0-9])|${ESCAPED_BREAK})(?:${words})_)`;
+const FLAGS = "has|is|needs|requires?";
+const LAST_PART = [
+	`(?<=_)(?:${NOT_AFTER(FLAGS)}(?:password|secret|${COMPOUND})`,
+	`${NOT_AFTER(`${FLAGS}|${PLAIN_TOKENS}`)}(?<!(?:[?&]|&amp;|\\\\u0026)access_)token`,
+	`(?<=[a-z0-9]_{1,2})${NOT_AFTER(PLAIN_KEYS)}key)`,
+].join("|");
+const KEY_LABEL = `(?:password|secret|token|${COMPOUND})`;
+const PREFIXED_LABEL = `(?:(?:[\\w.-]{0,64}[.-])?(?:${KEY_LABEL}|pwd)|[\\w.-]{0,64}${LAST_PART})\\s*[:=]`;
+export const BREAK_AND_LABEL = `\\\\+(?:(?:[bfnrt]|u[0-9a-f]{4})(?:${KEY_LABEL}|pwd)\\s*[:=]|(?:[nr]|u000[ad])${PREFIXED_LABEL})`;
+export const LABEL_START = `(?:(?:\\b|${ESCAPED_BREAK})(?:${KEY_LABEL}|pwd)|${LAST_PART})\\s*[:=]`;
 
 const LABELLED = new RegExp(`${LABEL_START}\\s*`, "gi");
 const LABEL_AFTER = new RegExp(LABEL_START, "gi");
-const LABELLED_KEY = new RegExp(`(?:\\b|${ESCAPED_BREAK})${KEY_LABEL}(\\\\*)(["'])\\s*:\\s*`, "gi");
+const LABELLED_KEY = new RegExp(`(?:(?:\\b|${ESCAPED_BREAK})${KEY_LABEL}|${LAST_PART})(\\\\*)(["'])\\s*:\\s*`, "gi");
 const NEXT_LABEL = new RegExp(BREAK_AND_LABEL, "iy");
 const LINE_LABEL = new RegExp(PREFIXED_LABEL, "iy");
 const AFTER_STRING = /\s*(?:[,:\]}]|$)/y;
