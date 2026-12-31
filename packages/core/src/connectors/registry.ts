@@ -1,3 +1,5 @@
+import { type FetchPolicy, guardedFetch } from "../web/guarded-fetch.ts";
+
 export interface RegistryServer {
 	name: string;
 	title: string;
@@ -42,4 +44,17 @@ export function registryServers(answer: unknown): RegistryServer[] {
 		if (out.length >= RESULTS_MAX) break;
 	}
 	return out;
+}
+
+export async function searchRegistry(query: string, policy: FetchPolicy): Promise<RegistryServer[]> {
+	const words = query.trim();
+	if (words.length < REGISTRY_QUERY.min || words.length > REGISTRY_QUERY.max)
+		throw new Error(`Search with ${REGISTRY_QUERY.min} to ${REGISTRY_QUERY.max} characters.`);
+	const response = await guardedFetch(
+		registrySearchUrl(words),
+		{ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
+		policy,
+	);
+	if (!response.ok) throw new Error(`The MCP registry answered ${response.status}.`);
+	return registryServers(await response.json());
 }

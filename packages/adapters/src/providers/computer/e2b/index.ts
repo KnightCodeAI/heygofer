@@ -55,7 +55,11 @@ export class E2BComputerProvider extends BridgedComputerProvider {
 	}
 
 	async #api(path: string, init: RequestInit = {}): Promise<Response> {
-		if (!this.#options.apiKey) throw new Error("The computer is not configured (E2B_API_KEY is not set).");
+		if (!this.#options.apiKey)
+			throw new Error(
+				"The computer is not configured. The server's owner sets E2B_API_KEY, or runs the installer with " +
+					'--docker-computers (COMPUTER_PROVIDER=docker): infra/README.md, "Computers".',
+			);
 		const headers = new Headers(init.headers);
 		headers.set("x-api-key", this.#options.apiKey);
 		if (init.body) headers.set("content-type", "application/json");
