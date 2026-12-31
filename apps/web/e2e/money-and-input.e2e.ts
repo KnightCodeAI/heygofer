@@ -133,6 +133,32 @@ test.describe("what was typed", () => {
 		await expect(page.getByRole("button", { name: "Report of the week, rename" })).toBeVisible();
 	});
 
+	test("Back does not put an old title over a newer one after Escape in the title", async ({ page }) => {
+		await page.goto("/bots/chief/library?page=weekly");
+		const rename = page.getByRole("button", { name: /, rename$/ });
+		await rename.click();
+		await page.keyboard.press("Escape");
+		await expect(rename).toBeVisible();
+		await page.evaluate(() => {
+			const answer = Response.json.bind(Response);
+			Response.json = (body, init) => {
+				if ((body as { id?: string } | null)?.id !== "weekly") return answer(body, init);
+				Response.json = answer;
+				return answer(Object.assign(body as object, { title: "Renamed by the bot" }), init);
+			};
+		});
+		await page.getByRole("button", { name: "More actions for Weekly report" }).focus();
+		await page.keyboard.press("Enter");
+		await page.getByRole("menuitem", { name: /^(Pin|Unpin)/ }).press("Enter");
+		await expect(rename).toHaveText(/Renamed by the bot/);
+		await go(page, "/bots/chief");
+		await expect(rename).toHaveCount(0);
+		await go(page, "/bots/chief?page=weekly");
+		await expect(rename).toHaveText(/Renamed by the bot/);
+		await rename.click();
+		await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Renamed by the bot");
+	});
+
 	for (const [form, path, field] of [
 		["a new vault item", "/settings/vault", "Name"],
 		["a new server", "/connectors", "Server address"],

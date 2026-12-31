@@ -59,7 +59,9 @@ function PageTitle({ page }: { page: Page }) {
 		store.set(`page:${page.id}`, () => next);
 		store.reload("pages");
 	};
-	const leave = useLeave<HTMLInputElement>(() => void save());
+	const leave = useLeave<HTMLInputElement>(() => {
+		if (editing) void save();
+	});
 	if (editing)
 		return (
 			<span className="kb-page-stage__title">
@@ -91,7 +93,10 @@ function PageTitle({ page }: { page: Page }) {
 			type="button"
 			className="kb-page-stage__title"
 			aria-label={`${page.title}, rename`}
-			onClick={() => setEditing(true)}
+			onClick={() => {
+				setValue(page.title);
+				setEditing(true);
+			}}
 		>
 			<span aria-hidden="true">{page.icon ?? "📄"}</span>
 			<span className="kb-page-stage__title-text">{page.title}</span>
