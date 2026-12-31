@@ -55,7 +55,7 @@ import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "
 import { jobKeys } from "@heygofer/ports";
 import { framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createApp } from "./app.ts";
-import { answerOpenQuestions, holdDiscordGateway } from "@heygofer/adapters";
+import { holdDiscordGateway, questionsAnswered } from "@heygofer/adapters";
 import { type ChatAppRouting, type RouteJudge, setChannelTitle, spendSlackCode } from "@heygofer/core/channels";
 import { modelHelper } from "@heygofer/core/memory";
 import { botFrame, botModelChanged, type BotWork, channelFiles } from "./bot-frames.ts";
@@ -104,7 +104,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 				senders: channels.senders,
 				appOrigin: composition.appOrigin,
 				approvals: (link, decision) => answerFromChat(link.accountId, link.botId, decision),
-				questions: (link, text) => answerOpenQuestions(work.cards, link.accountId, link.botId, text),
+				questions: (link, answered) => questionsAnswered(work.cards, link.accountId, link.botId, answered),
 				files: channelFiles(work, composition.transcribeUrl),
 			}),
 		notice: (channel, externalChat, text) => channels.chatNotice(channel, externalChat, text),
@@ -374,7 +374,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 							senders: channels.senders,
 							appOrigin: composition.appOrigin,
 							approvals: (link, decision) => answerFromChat(link.accountId, link.botId, decision),
-				questions: (link, text) => answerOpenQuestions(work.cards, link.accountId, link.botId, text),
+				questions: (link, answered) => questionsAnswered(work.cards, link.accountId, link.botId, answered),
 							files: channelFiles(work, composition.transcribeUrl),
 						}),
 					telegramNotice: async (chatId, text) => {

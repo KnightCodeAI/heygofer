@@ -8,6 +8,7 @@ import { AssistantEntry, type Harness, LiveDoc } from "@knightcode/durable";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { noteCard, ownerSpoke } from "../src/bots/actions.ts";
+import { claimBeside, lockLane } from "../src/bots/lane.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../src/channels/turn-chats.ts";
 import {
 	COMPUTER_ALLOWED_KEY,
@@ -201,6 +202,34 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 		await says({ requestId: "card:card-both", afterCard: "card-both" });
 		await database.account(ACCOUNT, (sql) => markFromOthers(sql, ACCOUNT, BOT, "email"));
 		await says({ requestId: "card:card-both:7", afterCard: "card-both" });
+		expect(await marked()).toEqual([true, true]);
+	});
+
+	it("gives the turn that the owner's words start the marks of every question they answered", async () => {
+		await says({ outside: null });
+		await asks("question-clean");
+		await says({ outside: "channel" });
+		await asks("question-marked");
+		await says({ outside: null });
+		await says({ outside: null, answers: ["question-clean"] });
+		expect(await marked()).toEqual([false, false]);
+		await says({ outside: null, answers: ["question-clean", "question-marked"] });
+		expect(await marked()).toEqual([true, true]);
+	});
+
+	it("keeps the marks of a routine that starts beside the chat while the owner's turn begins", async () => {
+		await says({ outside: "channel" });
+		let saying: Promise<unknown> | undefined;
+		await database.account(ACCOUNT, async (sql) => {
+			await lockLane(sql, BOT);
+			expect(
+				await claimBeside(sql, ACCOUNT, BOT, { requestId: "routine:1", routineId: "r-1", name: "Hook watch" }),
+			).toBe(true);
+			await markFromOthers(sql, ACCOUNT, BOT, "web");
+			saying = says({ outside: null });
+			await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, 500))]);
+		});
+		await saying;
 		expect(await marked()).toEqual([true, true]);
 	});
 
