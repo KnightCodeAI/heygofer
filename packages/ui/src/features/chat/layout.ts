@@ -1,4 +1,5 @@
 import type { Entry, RoutineRunEntry } from "@heygofer/protocol";
+import { dateFormat } from "../../framework/time.ts";
 
 export type Place = "single" | "first" | "middle" | "last";
 
@@ -10,32 +11,37 @@ export type Row =
 
 export const STAMP_GAP_MS = 30 * 60_000;
 
+const answersOf = new WeakMap<RoutineRunEntry, Entry[]>();
+
+function runAnswers(run: RoutineRunEntry): Entry[] {
+	const known = answersOf.get(run);
+	if (known) return known;
+	const answers = run.messages.map((message): Entry => ({
+		kind: "message",
+		id: message.streaming || run.id.startsWith("alongside-") ? `${run.id}:${message.id}` : message.id,
+		role: "assistant",
+		text: message.text,
+		createdAt: message.createdAt || run.createdAt,
+		...(message.streaming ? { streaming: true } : {}),
+	}));
+	answersOf.set(run, answers);
+	return answers;
+}
+
 export function withRunAnswers(entries: readonly Entry[]): Entry[] {
 	return entries.flatMap((entry): Entry[] =>
-		entry.kind !== "routine-run" || entry.status === "quiet"
-			? [entry]
-			: [
-					entry,
-					...entry.messages.map((message): Entry => ({
-						kind: "message",
-						id: message.streaming || entry.id.startsWith("alongside-") ? `${entry.id}:${message.id}` : message.id,
-						role: "assistant",
-						text: message.text,
-						createdAt: message.createdAt || entry.createdAt,
-						...(message.streaming ? { streaming: true } : {}),
-					})),
-				],
+		entry.kind !== "routine-run" || entry.status === "quiet" ? [entry] : [entry, ...runAnswers(entry)],
 	);
 }
 
 export function layoutEntries(all: readonly Entry[], timeZone?: string): Row[] {
 	const entries = withRunAnswers(all);
-	const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+	const dayOf = dateFormat("date", timeZone);
 	const rows: Row[] = [];
 	const stampBefore = (index: number) =>
 		index === 0 ||
-		dayOf.format(entries[index]!.createdAt) !== dayOf.format(entries[index - 1]!.createdAt) ||
-		entries[index]!.createdAt - entries[index - 1]!.createdAt > STAMP_GAP_MS;
+		entries[index]!.createdAt - entries[index - 1]!.createdAt > STAMP_GAP_MS ||
+		dayOf.format(entries[index]!.createdAt) !== dayOf.format(entries[index - 1]!.createdAt);
 	for (const [index, entry] of entries.entries()) {
 		if (stampBefore(index)) rows.push({ kind: "day", key: `day-${entry.id}`, at: entry.createdAt });
 		const last = rows.at(-1);

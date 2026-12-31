@@ -1824,7 +1824,7 @@
 	animation: kb-exchange-out 300ms var(--kb-ease-out) both;
 	pointer-events: none;
 }
-.kb-chat:has(.kb-exchange-sheet) .kb-toolbar {
+.kb-toolbar:has(~ .kb-exchange-sheet) {
 	z-index: 4;
 }
 @keyframes kb-exchange-in {
@@ -1897,10 +1897,10 @@
 	min-width: 0;
 	overflow: hidden;
 }
-.kb-chat:has(.kb-exchange-sheet[data-closing]) .kb-exchange-head {
+.kb-toolbar:has(~ .kb-exchange-sheet[data-closing]) .kb-exchange-head {
 	pointer-events: none;
 }
-.kb-chat:has(.kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
+.kb-toolbar:has(~ .kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
 	animation-name: kb-exchange-tail-out;
 }
 @keyframes kb-exchange-tail-in {
@@ -1935,7 +1935,7 @@
 		animation-timing-function: ease-out;
 		animation-name: kb-fade-in;
 	}
-	.kb-chat:has(.kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
+	.kb-toolbar:has(~ .kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
 		animation-name: kb-fade-out;
 	}
 }

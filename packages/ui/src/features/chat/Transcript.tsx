@@ -1,13 +1,13 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import type { Bot, ConversationView } from "@heygofer/protocol";
+import type { Bot, ConversationView, Entry } from "@heygofer/protocol";
 import { useMemo, useRef } from "react";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
 import { BotIntro } from "./BotIntro.tsx";
 import { layoutEntries } from "./layout.ts";
-import { formatStamp } from "../../framework/time.ts";
-import { type ChatActions, Message } from "./Message.tsx";
+import { formatStamp, zoneOffset } from "../../framework/time.ts";
+import { type ChatActions, Message, type MessageFacts } from "./Message.tsx";
 import { SelectionQuote } from "./SelectionQuote.tsx";
-import { useLayoutMeasure, useResizeObserver } from "../../framework/hooks.ts";
+import { useLayoutMeasure, useResizeObserver, useSteady } from "../../framework/hooks.ts";
 
 export interface TranscriptProps {
 	view: ConversationView | undefined;
@@ -15,6 +15,7 @@ export interface TranscriptProps {
 	botId?: string;
 	botName?: string;
 	actions: ChatActions;
+	facts?: MessageFacts;
 	focus?: string | null;
 	tail?: ReactNode;
 	scrollerRef?: RefObject<HTMLDivElement | null>;
@@ -71,7 +72,8 @@ export function Transcript({
 	bots,
 	botId,
 	botName,
-	actions,
+	actions: given,
+	facts,
 	focus,
 	tail,
 	scrollerRef,
@@ -79,6 +81,8 @@ export function Transcript({
 	intro,
 	composerBody,
 }: TranscriptProps) {
+	const steady = useSteady(given);
+	const actions = useMemo(() => ({ ...steady, prepared: given.prepared }), [steady, given.prepared]);
 	const ownScroller = useRef<HTMLDivElement>(null);
 	const scroller = scrollerRef ?? ownScroller;
 	const seen = useRef<Standing>({ pinned: true, top: 0, height: 0, viewEnd: 0 });
@@ -128,6 +132,7 @@ export function Transcript({
 		if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight))
 			follow(el as HTMLElement, `${FIELDS}, iframe`);
 	});
+	const offset = zoneOffset();
 	return (
 		<div
 			ref={scroller}
@@ -178,6 +183,8 @@ export function Transcript({
 								updatedBelow={updatedBelow.has(row.entry.id)}
 								run={row.run}
 								runs={row.runs}
+								zoneOffset={offset}
+								{...factsOf(row.entry, facts)}
 							/>
 						</ErrorBoundary>
 					),
@@ -187,6 +194,17 @@ export function Transcript({
 			<SelectionQuote scroller={scroller} onQuote={actions.quote} />
 		</div>
 	);
+}
+
+function factsOf(entry: Entry, facts: MessageFacts | undefined) {
+	const answered =
+		entry.kind === "message" && entry.role !== "user" && !entry.streaming ? facts?.runAnswered?.(entry.id) : undefined;
+	const run = entry.kind === "routine-run" ? entry : answered;
+	return {
+		answered,
+		pinned: entry.kind === "message" ? facts?.pinned?.(entry.id) : undefined,
+		replies: run ? facts?.routineReplies?.(run.id) : undefined,
+	};
 }
 
 function EmptyThread({
