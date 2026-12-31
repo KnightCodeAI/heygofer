@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Message } from "@knightcode/ai";
 import type { ConversationId } from "@knightcode/durable";
-import { oldMessageShortener, redactSecrets } from "../src/memory/index.ts";
+import { holdsSecret, oldMessageShortener, REDACTED, redactSecrets } from "../src/memory/index.ts";
 
 it("redacts keys, URL credentials and card numbers, and leaves timestamps alone", () => {
 	expect(redactSecrets("proxy https://me:hunter2@proxy.test:8080")).toBe("proxy https://me:[redacted]@proxy.test:8080");
@@ -236,6 +236,56 @@ it("takes a longer name whose last part is a password, secret, token or key for 
 		String.raw`{"schema":"id: int\nprimary_key: id\n\tcache_key: users"}`,
 	])
 		expect(redactSecrets(kept)).toBe(kept);
+});
+
+it("lets a skill name a value to fill in, but no value that could be real", () => {
+	const inEachPlace = (value: string) => [
+		`API_KEY=${value}`,
+		`export DB_PASSWORD="${value}"`,
+		`{"api_key": "${value}", "n": 1}`,
+		`Run \`TOOL_TOKEN=${value}\`, then go on.`,
+	];
+	for (const value of [
+		"your-key",
+		"YOUR_GOOGLE_API_KEY",
+		"your-openai-api-key-here",
+		"<token>",
+		"<GOOGLE_API_KEY>",
+		"<your token>",
+		"$" + "{API_KEY}",
+		"$API_KEY",
+		"...",
+		"…",
+		"xxxx-xxxx",
+		"changeme",
+		"example",
+	])
+		for (const text of inEachPlace(value)) {
+			expect(holdsSecret(text), text).toBe(false);
+			expect(redactSecrets(text), text).toContain(REDACTED);
+		}
+	for (const value of [
+		"your-x7Gk29QpLm4v",
+		"your-hunter-key",
+		"your-key-x7Gk29QpLm4v",
+		"x7Gk29QpLm4v-your-key",
+		"<k9Fz2mQ7x4>",
+		"<token>x7Gk29QpLm4v",
+		"$" + "{API_KEY:-hunter2}",
+		"$" + "{API_KEY}hunter2",
+		"$hunter",
+		"$K9FZ2MQ7X4",
+		"...hunter2",
+		"xxxhunter2",
+		"changeme1",
+		"example123",
+	])
+		for (const text of inEachPlace(value)) expect(holdsSecret(text), text).toBe(true);
+	expect(holdsSecret("https://x.test/?key=$API_KEY&q=1 postgres://me:<password>@db.test/x")).toBe(false);
+	expect(holdsSecret("https://x.test/?key=x7Gk29QpLm4v&q=1")).toBe(true);
+	expect(holdsSecret("postgres://me:hunter2@db.test/x")).toBe(true);
+	expect(holdsSecret("password: your-key token: hunter2")).toBe(true);
+	expect(holdsSecret("API_KEY=your-key AKIAABCDEFGHIJKLMNOP")).toBe(true);
 });
 
 it("keeps the lines between the two ends of a private key too far apart to be one", () => {

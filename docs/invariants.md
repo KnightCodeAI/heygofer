@@ -165,6 +165,11 @@ quoting, and `'password': "it's"` counts too. A value without its closing quote 
 with its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are,
 and so does the key `PWD`, which is a folder in a list of environment variables.
 
+A skill may name the value to fill in, so only the check that refuses a skill (`holdsSecret`) passes a value that is one
+of a few forms as a whole: `your-api-key`, `<token>`, `${API_KEY}`, `$API_KEY`, `...`, `xxxx`, `changeme` and `example`.
+The words after `your-` come from a fixed list in `placeholder.ts`, so `your-x7Gk29QpLm4v` still counts as a secret.
+Stored text loses such a value like any other.
+
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
 `dayOr` was true when both day fields differed from `*`, so `0 0 */2 * 1` meant every second day or Monday. Vixie cron,

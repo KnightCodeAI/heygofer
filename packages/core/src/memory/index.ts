@@ -30,7 +30,7 @@ export {
 	renderRecalled,
 	selectRecall,
 } from "./recall.ts";
-export { REDACTED, redactedStart, redactSecrets } from "./redact.ts";
+export { holdsSecret, REDACTED, redactedStart, redactSecrets } from "./redact.ts";
 export { type Embedder, type NoteHit, openAiCompatibleEmbedder, searchNotes } from "./search.ts";
 export { looksPrivate, type SharedNotes, shareNotes } from "./shared.ts";
 export { type MemoryToolContext, memoryTools, type NoteCheck } from "./tools.ts";

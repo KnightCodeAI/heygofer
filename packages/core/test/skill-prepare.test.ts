@@ -22,6 +22,18 @@ it("keeps the procedure as the preparer rewrote it, given the draft as data", as
 	expect(JSON.parse(seen[1]!)).toEqual(draft);
 });
 
+it("keeps a skill that names the key to fill in, and refuses one with a value that could be real", async () => {
+	const steps = (value: string) => `Run \`export WEATHER_API_KEY="${value}"\`.`;
+	const prepare = (value: string) =>
+		prepareSkill(
+			async () => JSON.stringify({ skill: { description: "Use when checking the weather", content: steps(value) } }),
+			draft,
+		);
+	for (const value of ["your-api-key", "<your key>", "$WEATHER_API_KEY"])
+		expect((await prepare(value))?.content).toBe(steps(value));
+	for (const value of ["your-x7Gk29QpLm4v", "hunter2"]) await expect(prepare(value)).rejects.toThrow(/secret/);
+});
+
 it("says when nothing reusable remains, and refuses an answer that is not a skill or holds a secret", async () => {
 	expect(await prepareSkill(async () => '{"skill": null}', draft)).toBeNull();
 	await expect(prepareSkill(async () => "I removed the names.", draft)).rejects.toThrow(/could not be prepared/);

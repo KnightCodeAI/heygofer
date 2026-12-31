@@ -137,7 +137,9 @@ function labelledEnd(text: string, start: number, open: number | undefined, valu
 	return labelBefore(text, start + 1, close) ?? close + 1;
 }
 
-function withoutKeyValues(text: string): string {
+export type KeepsValue = (text: string, start: number, end: number) => boolean;
+
+function withoutKeyValues(text: string, keeps: KeepsValue): string {
 	let kept = "";
 	let from = 0;
 	let counted = 0;
@@ -159,6 +161,10 @@ function withoutKeyValues(text: string): string {
 			if (value > first) end = closed ? value + quote.length : value;
 		} else end += matchAt(NUMBER, text, start)?.[0].length ?? 0;
 		if (end === start) continue;
+		if (keeps(text, start, end)) {
+			LABELLED_KEY.lastIndex = end;
+			continue;
+		}
 		const shown = quote || `${slashes}${keyQuote}`;
 		kept += `${text.slice(from, start)}${shown}${REDACTED}${shown}`;
 		from = LABELLED_KEY.lastIndex = end;
@@ -166,7 +172,7 @@ function withoutKeyValues(text: string): string {
 	return kept + text.slice(from);
 }
 
-function withoutUnquotedKeyValues(text: string): string {
+function withoutUnquotedKeyValues(text: string, keeps: KeepsValue): string {
 	let kept = "";
 	let from = 0;
 	let counted = 0;
@@ -181,10 +187,11 @@ function withoutUnquotedKeyValues(text: string): string {
 		const word = end === start && open.length ? matchAt(WORD_AFTER_STRING, text, start) : null;
 		kept += text.slice(from, start);
 		if (word) kept += `${word[1]}${word[2]}${word[1]}${REDACTED}${word[1]}`;
-		else if (end > start) kept += REDACTED;
+		else if (end > start) kept += keeps(text, start, end) ? text.slice(start, end) : REDACTED;
 		from = LABELLED.lastIndex = word ? WORD_AFTER_STRING.lastIndex : end;
 	}
 	return kept + text.slice(from);
 }
 
-export const withoutLabelled = (text: string): string => withoutUnquotedKeyValues(withoutKeyValues(text));
+export const withoutLabelled = (text: string, keeps: KeepsValue): string =>
+	withoutUnquotedKeyValues(withoutKeyValues(text, keeps), keeps);
