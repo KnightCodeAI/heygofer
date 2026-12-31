@@ -175,9 +175,12 @@ quotes would otherwise take seconds to read. The strings that hold a value are a
 before or after they open.
 
 A skill may name the value to fill in, so only the check that refuses a skill (`holdsSecret`) passes a value that is one
-of a few forms as a whole: `your-api-key`, `<token>`, `${API_KEY}`, `$API_KEY`, `...`, `xxxx`, `changeme` and `example`.
-The words after `your-` come from a fixed list in `placeholder.ts`, so `your-x7Gk29QpLm4v` still counts as a secret.
-Stored text loses such a value like any other.
+of a few forms as a whole: `your-api-key`, `<your token>`, `${API_KEY}`, `$API_KEY`, `...` and `xxxx`. What stands in
+`<…>` or after a `$` ends with a word such as key, token or password, and the words after `your-` come from a fixed list
+in `placeholder.ts`, so `<hunter2>`, `$UMMER22` and `your-x7Gk29QpLm4v` still count as secrets. So does `changeme`: it is
+a real password in places. After the value the line, the string or the pair must end, so `password: your password is
+hunter2` is refused; only after `=` may another word follow, as in `API_KEY=your-key python run.py`. Stored text loses
+such a value like any other.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 

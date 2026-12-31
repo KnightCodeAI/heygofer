@@ -347,8 +347,6 @@ it("lets a skill name a value to fill in, but no value that could be real", () =
 		"...",
 		"…",
 		"xxxx-xxxx",
-		"changeme",
-		"example",
 	])
 		for (const text of inEachPlace(value)) {
 			expect(holdsSecret(text), text).toBe(false);
@@ -367,8 +365,14 @@ it("lets a skill name a value to fill in, but no value that could be real", () =
 		"$K9FZ2MQ7X4",
 		"...hunter2",
 		"xxxhunter2",
-		"changeme1",
-		"example123",
+		"changeme",
+		"example",
+		"<hunter2>",
+		"<swordfish>",
+		"<abcd efgh ijkl mnop>",
+		"<secret|hunter2>",
+		"$" + "{hunter}",
+		"$UMMER22",
 	])
 		for (const text of inEachPlace(value)) expect(holdsSecret(text), text).toBe(true);
 	expect(holdsSecret("https://x.test/?key=$API_KEY&q=1 postgres://me:<password>@db.test/x")).toBe(false);
@@ -376,6 +380,23 @@ it("lets a skill name a value to fill in, but no value that could be real", () =
 	expect(holdsSecret("postgres://me:hunter2@db.test/x")).toBe(true);
 	expect(holdsSecret("password: your-key token: hunter2")).toBe(true);
 	expect(holdsSecret("API_KEY=your-key AKIAABCDEFGHIJKLMNOP")).toBe(true);
+	for (const text of [
+		"password: your password is hunter2",
+		"password=your password is hunter2",
+		"password: your-password (currently hunter2)",
+		"token: <token> x7Gk29QpLm4v",
+		"password: 'your-password' + 'hunter2'",
+		'password: "xxxx"hunter2',
+	])
+		expect(holdsSecret(text), text).toBe(true);
+	for (const text of [
+		"password: <your password>.\nnext: x",
+		"API_KEY=your-key python run.py",
+		'curl -H "X-Api-Key: your-api-key" https://x.test',
+		'client = Client(api_key="your-key", model="x")',
+		'auth: { "auth_token": "<credential>" } # see above',
+	])
+		expect(holdsSecret(text), text).toBe(false);
 });
 
 it("keeps the lines between the two ends of a private key too far apart to be one", () => {
