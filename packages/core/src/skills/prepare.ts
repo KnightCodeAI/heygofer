@@ -1,4 +1,4 @@
-import { redactSecrets } from "../memory/redact.ts";
+import { holdsSecret } from "../memory/redact.ts";
 
 export type Helper = (system: string, user: string) => Promise<string>;
 
@@ -25,7 +25,6 @@ export async function prepareSkill(
 		typeof parsed.skill?.description === "string" ? parsed.skill.description.replace(/\s+/g, " ").trim() : "";
 	const content = typeof parsed.skill?.content === "string" ? parsed.skill.content.trim() : "";
 	if (!description || !content) throw new Error("the skill could not be prepared");
-	if (redactSecrets(description) !== description || redactSecrets(content) !== content)
-		throw new Error("the prepared skill still held a secret");
+	if (holdsSecret(description) || holdsSecret(content)) throw new Error("the prepared skill still held a secret");
 	return { description: description.slice(0, 300), content: content.slice(0, 20_000) };
 }
