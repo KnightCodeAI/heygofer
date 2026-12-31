@@ -1,8 +1,10 @@
 import type { ConversationView, Entry, Group } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { AccountState, type GroupFlags } from "../account/state.ts";
-import { splitAttachments } from "../threads/reply-context.ts";
+import { splitAttachments, splitReplyContext, withReplyContext } from "../threads/reply-context.ts";
 import { GROUP_EVENT } from "./turns.ts";
+
+const ownText = (text: string) => splitReplyContext(splitAttachments(text).text).text;
 
 type Row = {
 	id: string;
@@ -30,7 +32,7 @@ const toGroup = (row: Row, flags: GroupFlags = {}): Group => ({
 	unread: flags.unread ?? 0,
 	needsYou: flags.needsYou ?? false,
 	createdAt: Number(row.created_at),
-	...(row.preview && splitAttachments(row.preview).text ? { preview: splitAttachments(row.preview).text } : {}),
+	...(row.preview && ownText(row.preview) ? { preview: ownText(row.preview) } : {}),
 });
 
 export async function listGroups(sql: Sql, accountId: string): Promise<Group[]> {
@@ -83,6 +85,27 @@ export async function deleteGroup(sql: Sql, groupId: string): Promise<void> {
 	await sql.query("DELETE FROM bot_groups WHERE id = $1", [groupId]);
 }
 
+export async function groupMessage(
+	sql: Sql,
+	groupId: string,
+	written: { text: string; replyTo?: string; quote?: string },
+): Promise<string> {
+	const { text, replyTo, quote } = written;
+	const { rows } = replyTo
+		? await sql.query<{ author: string; text: string }>(
+				"SELECT author, text FROM group_messages WHERE group_id = $1 AND group_id || '-' || seq = $2",
+				[groupId, replyTo],
+			)
+		: { rows: [] };
+	const [replied] = rows;
+	return withReplyContext(text, {
+		...(replyTo && replied
+			? { replyTo, replyText: replied.author === "user" ? ownText(replied.text) : replied.text }
+			: {}),
+		...(quote === undefined ? {} : { quote }),
+	});
+}
+
 export async function groupEntries(
 	sql: Sql,
 	groupId: string,
@@ -103,7 +126,9 @@ export async function groupEntries(
 		...messages.rows.map((row): Entry => {
 			const id = `${groupId}-${row.seq}`;
 			if (row.author === GROUP_EVENT) return { kind: "event", id, text: row.text, createdAt: Number(row.at) };
-			const { text, files } = row.author === "user" ? splitAttachments(row.text) : { text: row.text };
+			const written = row.author === "user" ? splitAttachments(row.text) : { text: row.text };
+			const { text, replyTo, quote } =
+				row.author === "user" ? splitReplyContext(written.text) : { ...written, replyTo: undefined, quote: undefined };
 			return {
 				kind: "message",
 				id,
@@ -111,7 +136,9 @@ export async function groupEntries(
 				...(row.author === "user" ? {} : { botId: row.author }),
 				...(row.request_id ? { sentAs: row.request_id } : {}),
 				text,
-				...(files?.length ? { attachments: files } : {}),
+				...(replyTo ? { replyTo } : {}),
+				...(quote === undefined ? {} : { quote }),
+				...(written.files?.length ? { attachments: written.files } : {}),
 				createdAt: Number(row.at),
 				...(reactions[id]?.length ? { reactions: reactions[id] } : {}),
 			};

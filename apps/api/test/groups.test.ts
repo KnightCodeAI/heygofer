@@ -367,6 +367,31 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		socket.ws.close();
 	}, 90_000);
 
+	it("tells the bots what the owner replies to and quotes in a group, and shows it on the message", async () => {
+		const { client, bots } = await team(["Wren", "Yara"]);
+		const [wren, yara] = bots;
+		const group = await groupOf(client, "Trip", [wren!.id, yara!.id]);
+		await script({ forBot: { Wren: ["Either the @Yara plan by train, or by car."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", groupId: group.id });
+		await expect.poll(() => socket.groupView(group.id), { timeout: 10_000 }).toBeDefined();
+		const messages = () => (socket.groupView(group.id)?.entries ?? []).filter((entry) => entry.kind === "message");
+		socket.send({ type: "submit", groupId: group.id, text: "@Wren how do we go?", requestId: "r-group-ask" });
+		await expect.poll(() => messages().length, { timeout: 30_000 }).toBe(2);
+		await script({ forBot: { Wren: ["By train then."] } });
+		const answer = messages()[1]!;
+		socket.send({ type: "submit", groupId: group.id, text: "this one", requestId: "r-group-reply", replyTo: answer.id, quote: "by train" });
+		await expect.poll(() => messages().length, { timeout: 30_000 }).toBe(4);
+		expect(messages()[2]).toMatchObject({ role: "user", text: "this one", replyTo: answer.id, quote: "by train" });
+		expect(messages()[3]).toMatchObject({ botId: wren!.id, text: "By train then." });
+		const requests = ((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests;
+		const heard = requests.filter((request) => request.bot === "Wren").at(-1)!;
+		expect(`${heard.user}${heard.recent}`).toMatch(/<reply-to id="[^"]+">Either the @Yara plan by train, or by car\.<\/reply-to>\n<quote>by train<\/quote>\n\nthis one/);
+		expect(requests.some((request) => request.bot === "Yara")).toBe(false);
+		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups[0]?.preview).toBe("By train then.");
+		socket.ws.close();
+	}, 90_000);
+
 	it("with Auto answer, a message naming no one goes to the member the router picks, and to the lead when it picks none", async () => {
 		const { client, bots } = await team(["Quill", "Rover"]);
 		const [quill, rover] = bots;

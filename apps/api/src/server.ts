@@ -43,7 +43,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
 import { answerClientApproval, botApprovals } from "@heygofer/core/approvals";
 import { COMPUTER_DENIED_NOTE, viewOfFrames } from "@heygofer/core/threads";
-import { groupOf } from "@heygofer/core/groups";
+import { groupMessage, groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
 import { liveSessions, sessionLive, sha256, verifyTicket } from "@heygofer/core/auth";
@@ -506,7 +506,9 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					const group = await database.account(principal.accountId, (sql) => groupOf(sql, principal.accountId, groupId));
 					return group && groupView(groupsConfig, principal.accountId, groupId, undefined, Number.MAX_SAFE_INTEGER);
 				},
-				submit: async (principal, groupId, text, requestId, attachments) => {
+				submit: async (principal, groupId, frame) => {
+					const { requestId, attachments } = frame;
+					const text = await database.account(principal.accountId, (sql) => groupMessage(sql, groupId, frame));
 					const posted = attachments?.length
 						? await withAttachedFiles(files, principal.accountId, text, attachments, false)
 						: text;

@@ -20,7 +20,7 @@ import {
 import { reachedCap } from "@heygofer/core/billing";
 import { modelHelper } from "@heygofer/core/memory";
 import { AccountState, readDoc } from "@heygofer/core/account";
-import { isQuiet, type Reactions, splitAttachments } from "@heygofer/core/threads";
+import { isQuiet, type Reactions, typedPart } from "@heygofer/core/threads";
 import {
 	appendAccountEvent,
 	assertLeaseHeld,
@@ -162,7 +162,7 @@ async function takeTurns(
 			if (!present) return;
 			await groupChanged(config, accountId, groupId);
 			const { group, names, members } = present;
-			const { text } = splitAttachments(asked.text);
+			const text = typedPart(asked.text);
 			let called = addressees(text, members, group.leadId);
 			if (called.length === 0)
 				await say("Nobody here can answer now: each bot is paused, archived or at its usage cap.");
@@ -248,7 +248,7 @@ async function pickAnswerer(
 				"SELECT author, text FROM group_messages WHERE group_id = $1 AND author <> $2 AND seq < $3 ORDER BY seq DESC LIMIT $4",
 				[groupId, GROUP_EVENT, asked.seq, ROUTE_CONTEXT],
 			);
-			const history = rows.reverse().map((row) => ({ ...row, text: splitAttachments(row.text).text }));
+			const history = rows.reverse().map((row) => ({ ...row, text: typedPart(row.text) }));
 			return { route, model: judge ?? (await botModel(sql, leadId)), history };
 		});
 		if (!model) return undefined;
