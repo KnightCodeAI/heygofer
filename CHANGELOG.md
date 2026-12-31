@@ -45,8 +45,12 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ### Fixed
 
-- `heygofer/install.sh` runs by its own name. The script that 0.1.1 left there answers "Permission denied": run it as
-  `sh heygofer/install.sh` this once.
+- `heygofer/install.sh` runs by its own name. The script that 0.1.1 left there answers "Permission denied", and with `sh`
+  in front it still upgrades the old way. From the folder that holds `heygofer`, upgrade this once with the new script,
+  which keeps your `.env`:
+  `curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh`
+- The first install finishes on systems where `sh` is bash, such as Fedora, RHEL and Amazon Linux. Before, the script
+  stopped after it made the Web Push keys, without an error, and the server was not started.
 
 ## [0.1.1] - 2026-12-18
 

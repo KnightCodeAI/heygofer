@@ -138,7 +138,7 @@ if [ "$build" = true ]; then
 elif [ "$docker_computers" = true ]; then
 	docker pull "$computer_image"
 fi
-in_image() { $compose run --rm --no-deps -T api "$@"; }
+in_image() { $compose run --rm --no-deps -T api "$@" </dev/null; }
 if [ -z "$(value_of VAPID_PUBLIC_KEY)" ] || [ -z "$(value_of VAPID_PRIVATE_KEY)" ]; then
 	keys=$(in_image node -e "const c=require('crypto'),j=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'}),b=(x)=>Buffer.from(x,'base64url');console.log(Buffer.concat([Buffer.from([4]),b(j.x),b(j.y)]).toString('base64url'),j.d)")
 	set_key VAPID_PUBLIC_KEY "${keys%% *}"

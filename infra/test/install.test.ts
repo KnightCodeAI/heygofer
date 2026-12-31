@@ -7,6 +7,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const infra = fileURLToPath(new URL("..", import.meta.url));
 
+const DOCKER = `#!/bin/sh
+echo "$*" >>"$(dirname "$0")/calls"
+case " $* " in *" run "*) cat >/dev/null ;; esac
+echo public-key private-key
+`;
+
 describe.skipIf(process.platform === "win32")("the installer without a clone", () => {
 	let dir: string;
 	let settings: string;
@@ -25,7 +31,7 @@ describe.skipIf(process.platform === "win32")("the installer without a clone", (
 		dir = mkdtempSync(join(tmpdir(), "heygofer-install-"));
 		settings = join(dir, "heygofer", "compose", ".env");
 		mkdirSync(join(dir, "bin"));
-		writeFileSync(join(dir, "bin", "docker"), "#!/bin/sh\necho public-key private-key\n", { mode: 0o755 });
+		writeFileSync(join(dir, "bin", "docker"), DOCKER, { mode: 0o755 });
 	});
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -38,6 +44,13 @@ describe.skipIf(process.platform === "win32")("the installer without a clone", (
 			`then run ${join(dir, "heygofer")}/install.sh again to start.`,
 		);
 		expect(readFileSync(settings, "utf8")).toBe(kept);
+	}, 30_000);
+
+	it("starts the server also when the shell reads the script from the pipe line by line, as bash does", () => {
+		const script = readFileSync(join(infra, "install.sh"));
+		const args = ["-s", "--", "--origin", "https://bots.example.com", "--owner", "me@example.com"];
+		expect(run("bash", args, script)).toContain("HeyGofer is starting on 127.0.0.1:8080.");
+		expect(readFileSync(join(dir, "bin", "calls"), "utf8")).toMatch(/ up -d$/m);
 	}, 30_000);
 
 	it("keeps the secrets readable by their owner only when a later run adds to them", () => {
