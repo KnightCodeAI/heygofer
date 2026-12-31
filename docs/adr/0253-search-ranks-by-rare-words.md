@@ -55,7 +55,8 @@ matched any word of two letters or more, whole words only.
 - One account runs at most two of the three. A free place goes to the waiting account with the fewest searches running,
   and between equal ones to the one served longest ago. So a bot with many long searches does not hold up the others.
 - From five words on, the positions in the stored word lists are dropped once for the search (`strip`), so that they are
-  not unpacked again for each word. For fewer words that costs more than it saves.
+  not unpacked again for each word. For fewer words that costs more than it saves. Postgres reads a word such as
+  "H₂O" or "5e3b91c" as two that stand side by side, which needs the positions, so with one of those they stay.
 - A page's cursor names the newest message of the first page, so later pages keep its order.
 
 As before (ADR 0155): every read checks that the reference is this bot's own message, because an id from the model is

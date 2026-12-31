@@ -176,7 +176,7 @@ export class HistoryIndex {
 				   FROM jsonb_to_recordset($2::jsonb) AS given(word text, query text, wholes text[])
 				 ),
 				 messages AS MATERIALIZED (
-				   SELECT entry, CASE WHEN $9 THEN strip(search) ELSE search END AS search, CASE WHEN $3 THEN replace(lower(replace(text, 'İ', 'I')), 'ς', 'σ') END AS lowered
+				   SELECT entry, CASE WHEN $9 AND NOT EXISTS (SELECT FROM terms WHERE query::text LIKE '%<%') THEN strip(search) ELSE search END AS search, CASE WHEN $3 THEN replace(lower(replace(text, 'İ', 'I')), 'ς', 'σ') END AS lowered
 				   FROM history_search WHERE bot_id = $1 AND entry <= $4
 				 ),
 				 found AS MATERIALIZED (

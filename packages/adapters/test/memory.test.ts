@@ -723,6 +723,8 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "Η πλατεία είναι ανοιχτή.", at: 21_000 },
 			{ role: "user", text: "The file is plan_b-final now.", at: 22_000 },
 			{ role: "user", text: "The final name is planXb-final, not plan b.", at: 23_000 },
+			{ role: "user", text: "The H\u2082O sensor is in the cellar.", at: 24_000 },
+			{ role: "user", text: "Deployed 5e3b91c to staging.", at: 25_000 },
 		]);
 		for (const [query, first] of [
 			["F-35 order", "Two F-35s were ordered."],
@@ -737,6 +739,8 @@ ${TEXTING_NOTE}`,
 			["ΠΛΑΤΕΊΑ", "Η πλατεία είναι ανοιχτή."],
 			["ΑΝΟΙΧΤΉ", "Η πλατεία είναι ανοιχτή."],
 			["plan_b-final", "The file is plan_b-final now."],
+			["H\u2082O zebra quartz violin walnut", "The H\u2082O sensor is in the cellar."],
+			["5e3b91c zebra quartz violin walnut", "Deployed 5e3b91c to staging."],
 		])
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]?.excerpt).toBe(
 				first,
