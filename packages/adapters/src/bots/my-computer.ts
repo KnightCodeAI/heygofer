@@ -1,5 +1,6 @@
 import { redactedStart } from "@heygofer/core/memory";
 import type { ExecResult } from "@heygofer/core/desktop";
+import { ownWords } from "@heygofer/core/web";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { obj, str } from "@knightcode/schema";
 
@@ -16,12 +17,13 @@ export function myComputerTool(exec: (session: string, command: string) => Promi
 		parameters: obj({ command: str() }),
 		execute: async (args) => {
 			const result = await exec(session, args.command);
-			const output = result.ok ? redactedStart(result.output, OUTPUT_MAX, OUTPUT_READ) : "";
-			const cut = result.ok && result.output.length > OUTPUT_MAX ? "\n(Part of a long output is not shown.)" : "";
-			const text = result.ok ? `exit ${result.exitCode}\n${output}${cut}` : result.error;
+			if (!result.ok && result.own) return ownWords(result.error);
+			if (!result.ok) return { output: [{ type: "text" as const, text: result.error }], isError: true };
+			const output = redactedStart(result.output, OUTPUT_MAX, OUTPUT_READ);
+			const cut = result.output.length > OUTPUT_MAX ? "\n(Part of a long output is not shown.)" : "";
 			return {
-				output: [{ type: "text" as const, text }],
-				...(result.ok && result.exitCode === 0 ? {} : { isError: true }),
+				output: [{ type: "text" as const, text: `exit ${result.exitCode}\n${output}${cut}` }],
+				...(result.exitCode === 0 ? {} : { isError: true }),
 			};
 		},
 	}) as ToolRegistration;

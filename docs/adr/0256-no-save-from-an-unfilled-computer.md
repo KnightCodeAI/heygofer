@@ -4,7 +4,8 @@
 - Code: `packages/adapters/src/bots/computers.ts` (`provisionUnfilled`, `isUnfilled`, `fill`, `start`, `awake`,
   `putAway`, `runJob`, `saveComputer`), `packages/core/src/computers/maintenance.ts` (`steps.provision`),
   `packages/core/src/computers/workspace.ts` (`UnreadableSave`), `packages/core/src/computers/save-coordinator.ts`
-  (`giveUpUnreadable`), migration `0078_running_computer_is_filled`
+  (`giveUpUnreadable`), `packages/core/src/computers/computer-state.ts` (`noteUnfilled`, `noteRunning`, `noteFilled`),
+  migration `0078_running_computer_is_filled`
 
 ## Context
 
@@ -28,7 +29,8 @@ import breaks off, or the process dies. What was left then looked like the owner
   running. A paused empty machine would be destroyed by the next start anyway.
 - The mark is a name made for one attempt, and only that attempt takes it off. When a process lost its lease and another
   one starts the same computer, the first cannot clear the mark of the second, and does not call the computer running
-  while a mark is there.
+  while a mark is there. Setting a mark and calling the computer running wait for each other (`noteUnfilled`,
+  `noteRunning`): the trigger below removes every mark, so one set between the check and the write would be lost.
 - The database takes the mark off when the computer's state becomes `running` (a trigger). A release from before this
   mark fills and uses a computer without knowing of it. After a rollback, the mark would still be there when this
   release comes back, and the next start would destroy days of good work. The id of the machine cannot tell: such a
@@ -38,6 +40,10 @@ import breaks off, or the process dies. What was left then looked like the owner
   Reset of such a computer reads the saves from the newest on, gives up those that can't be read, and restores the first
   that can, or starts empty. When storage does not answer meanwhile, it stops and gives nothing up. No other start or
   job goes back to an older save or starts empty by itself.
+- Such a Reset gives saves up only when the owner pressed it in a dialog that said so (`giveUpSaves`), and only when
+  storage holds something of this computer. A changed bucket, address or prefix answers "not found" for everything, and
+  every save would be given up for a mistake that can be put right.
+- While the last save is known to be unreadable, a start reads that save first and makes no machine for it.
 
 The mark is set after the old machine was destroyed, not before: when destroying fails, the old machine still has its
 files.

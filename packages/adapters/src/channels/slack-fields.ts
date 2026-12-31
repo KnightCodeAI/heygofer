@@ -1,12 +1,13 @@
 import { linkFor, slackInstaller } from "@heygofer/core/channels";
 import type { TriggerEvent } from "@heygofer/core/routines";
 import type { Database } from "@heygofer/ports";
-import type { Slack } from "../providers/messaging/slack/index.ts";
+import type { Slack, SlackLearned } from "../providers/messaging/slack/index.ts";
 
 export async function slackFields(
 	{ database, slack }: { database: Database; slack: Pick<Slack, "channelName" | "userName" | "isPublic" | "isMember"> },
 	{ routeKey: team, fields }: Pick<TriggerEvent, "routeKey" | "fields">,
 	accountId: string,
+	learned: SlackLearned,
 ): Promise<Record<string, string | undefined>> {
 	const { channel, channelType, user } = fields;
 	const chat = channel ? `${team}:${channel}` : undefined;
@@ -20,12 +21,12 @@ export async function slackFields(
 		(owner !== undefined && owner === user && !fields.fromBot) ||
 		(!direct &&
 			!!chat &&
-			((channelType ? channelType === "channel" : await slack.isPublic(accountId, chat)) ||
-				(!!owner && (await slack.isMember(accountId, chat, owner)))));
+			((channelType ? channelType === "channel" : await slack.isPublic(accountId, chat, learned)) ||
+				(!!owner && (await slack.isMember(accountId, chat, owner, learned)))));
 	if (!heard) return { hidden: "1" };
 	return {
 		owner,
-		channelName: chat && !direct ? await slack.channelName(accountId, chat) : undefined,
-		userName: user && !fields.fromBot ? await slack.userName(accountId, team, user) : undefined,
+		channelName: chat && !direct ? await slack.channelName(accountId, chat, learned) : undefined,
+		userName: user && !fields.fromBot ? await slack.userName(accountId, team, user, learned) : undefined,
 	};
 }

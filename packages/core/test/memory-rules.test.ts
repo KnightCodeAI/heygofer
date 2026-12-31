@@ -31,6 +31,118 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["Login\\npassword: hunter2xyz", "Login\\npassword: [redacted]"],
 		["\\tapi_key=abcdef123456", "\\tapi_key=[redacted]"],
 		[
+			String.raw`{"c":"a\npassword: one\nsecret: two three"}`,
+			String.raw`{"c":"a\npassword: [redacted]\nsecret: [redacted] three"}`,
+		],
+		[String.raw`{"a":"x\npassword: hunter2","b":1}`, String.raw`{"a":"x\npassword: [redacted]","b":1}`],
+		[String.raw`["\npassword=abc","token: xyz"]`, String.raw`["\npassword=[redacted]","token: [redacted]"]`],
+		[String.raw`{"a":"password: hun\"ter\\n2\u0026z next"}`, `{"a":"password: [redacted] next"}`],
+		[String.raw`{"cmd":"password=\"hun ter\" -u"}`, `{"cmd":"password=[redacted] -u"}`],
+		['password=a"b\\cd e', "password=[redacted] e"],
+		["x\\Bsecret: abc", "x\\Bsecret: [redacted]"],
+		[String.raw`"x?key=abc\npassword: one two"`, String.raw`"x?key=[redacted]\npassword: [redacted] two"`],
+		[
+			String.raw`{"url":"https:\/\/x.test\/a?sig=ab\/cdEF\u002Bgh\u003d\u0026q=1"}`,
+			String.raw`{"url":"https:\/\/x.test\/a?sig=[redacted]"}`,
+		],
+		[String.raw`{"html":"<a href=\u0022/a?key=ab\u0022>c"}`, String.raw`{"html":"<a href=\u0022/a?key=[redacted]>c"}`],
+		[String.raw`{"url":"https://x.test/a?sig=abc\u0026key=SECRET123"}`, `{"url":"https://x.test/a?sig=[redacted]"}`],
+		[String.raw`{"url":"/a?q=1\u0026key=SECRET123"}`, String.raw`{"url":"/a?q=1\u0026key=[redacted]"}`],
+		["/a?sig=abc&amp;key=SECRET123", "/a?sig=[redacted]&amp;key=[redacted]"],
+		[
+			String.raw`{"body":"{\"url\":\"https:\\\/\\\/x.test\\\/a?sig=ab\\\/cdEF\\u002Bgh\"}"}`,
+			String.raw`{"body":"{\"url\":\"https:\\\/\\\/x.test\\\/a?sig=[redacted]\"}"}`,
+		],
+		[
+			String.raw`curl https://x.test/v1?key=AIzaSyA\_bcdefghijklmnopqrstuvwxyz0123 -s`,
+			"curl https://x.test/v1?key=[redacted] -s",
+		],
+		[String.raw`{"u":"https://x.test/?sig=ab\u00e9cdef"}`, `{"u":"https://x.test/?sig=[redacted]"}`],
+		[
+			String.raw`{"command":"mysql -u root --password=\"Xy\\\"9z!\" -e x"}`,
+			`{"command":"mysql -u root --password=[redacted] -e x"}`,
+		],
+		[
+			String.raw`{"password":"abc\\","user":"me","note":"hello world"}`,
+			`{"password":"[redacted]","user":"me","note":"hello world"}`,
+		],
+		[
+			String.raw`{"secret":"x\\"} and then ordinary text.` + "\nline two",
+			`{"secret":"[redacted]"} and then ordinary text.\nline two`,
+		],
+		['{"secret":"cut off here\nline two', '{"secret":"[redacted]"\nline two'],
+		[String.raw`{"a":"password: ab\\","b":1}`, `{"a":"password: [redacted]","b":1}`],
+		[String.raw`{"a":"password: ab\"","b":1}`, `{"a":"password: [redacted]","b":1}`],
+		[
+			String.raw`{"body":"{\"a\":\"password: one\",\"b\":\"two\"}"}`,
+			String.raw`{"body":"{\"a\":\"password: [redacted]\",\"b\":\"two\"}"}`,
+		],
+		['password: a",b c', "password: [redacted] c"],
+		[String.raw`token: a\npassword='b'c d`, String.raw`token: [redacted]\npassword=[redacted] d`],
+		['password: ab"token":cd', "password: [redacted]"],
+		['{"msg":"Enter password:","next":"click OK"}', '{"msg":"Enter password:","next":"click OK"}'],
+		['{"PWD":"/home/me/project"}', '{"PWD":"/home/me/project"}'],
+		[String.raw`{"log":"sent \"token\":5"}`, String.raw`{"log":"sent \"token\":\"[redacted]\""}`],
+		["\x1b[31mhttps://me:hunter2@proxy.test", "\x1b[31mhttps://me:[redacted]@proxy.test"],
+		["\\u001b[0mpostgres://u:pw@db/x", "\\u001b[0mpostgres://u:[redacted]@db/x"],
+		['{"password":"hunter2xyz"}', '{"password":"[redacted]"}'],
+		[String.raw`{"Password": "hun\"ter 2", "user":"me"}`, '{"Password": "[redacted]", "user":"me"}'],
+		[
+			String.raw`{"body":"{\"api_key\":\"ab\\\"c d\",\"x\":1}"}`,
+			String.raw`{"body":"{\"api_key\":\"[redacted]\",\"x\":1}"}`,
+		],
+		["{'token': 'a b', 'n': 1}", "{'token': '[redacted]', 'n': 1}"],
+		['{"password":12345,"n":1}', '{"password":"[redacted]","n":1}'],
+		[
+			'{"token":null,"secret":true,"password":"","tokens":"5"}',
+			'{"token":null,"secret":true,"password":"","tokens":"5"}',
+		],
+		[
+			String.raw`{"out":"user: bob\npassword:\nsecret: n/a\nX-Api-Key: K3SECRETVALUE\nhost: x"}`,
+			String.raw`{"out":"user: bob\npassword:\nsecret: [redacted]\nX-Api-Key: [redacted] x"}`,
+		],
+		[
+			String.raw`{"file":"api_key: k1\nsecret: s2\nspring.datasource.password: S3CRETVALUE\nserver.port: 8080"}`,
+			String.raw`{"file":"api_key: [redacted]\nsecret: [redacted]\nspring.datasource.password: [redacted] 8080"}`,
+		],
+		[
+			String.raw`{"u":"https://x.test/?key=abc\npassword: \nX-Api-Key: K3SECRET"}`,
+			String.raw`{"u":"https://x.test/?key=[redacted]\npassword: \nX-Api-Key: [redacted]"}`,
+		],
+		[String.raw`{"t":"secret=\npwd: Pwd= K3SECRET"}`, String.raw`{"t":"secret=\npwd: Pwd= [redacted]"}`],
+		[
+			'{"a":"password: x","b":"token: y,api-key: K3SECRET"}',
+			'{"a":"password: [redacted]","b":"token: [redacted]api-key: [redacted]"}',
+		],
+		["password:\n  token: abc123\nhost: x", "password:\n  token: [redacted]\nhost: x"],
+		["password:\nX-Api-Key: abc123\nhost: x", "password:\nX-Api-Key: [redacted]\nhost: x"],
+		[String.raw`{"r":"\u0026sig=Token: hunter2xyz"}`, String.raw`{"r":"\u0026sig=Token: [redacted]"}`],
+		[String.raw`api_key=\"one;secret=\"two next`, "api_key=[redacted]secret=[redacted] next"],
+		['token: x&secret="a}Password:"b next', "token: [redacted]secret=[redacted]Password:[redacted] next"],
+		[
+			`{"msg":"KeyError: 'token': 'expired","user":"alice"}`,
+			`{"msg":"KeyError: 'token': '[redacted]'","user":"alice"}`,
+		],
+		[
+			`{'msg': 'got {"token": "abc12345...', 'ts': '2026-12-30'}`,
+			`{'msg': 'got {"token": "[redacted]"', 'ts': '2026-12-30'}`,
+		],
+		[`{"msg":"password: 'cut off","by":"it's me"}`, `{"msg":"password: [redacted]","by":"it's me"}`],
+		[
+			String.raw`{"msg":"sent {'password': 'it\\'s \"x\" y'}","n":1}`,
+			`{"msg":"sent {'password': '[redacted]'}","n":1}`,
+		],
+		[`{'password': "it's", 'n': 1}`, `{'password': "[redacted]", 'n': 1}`],
+		['["Password:",12345678]', '["Password:","[redacted]"]'],
+		[
+			String.raw`{"cmd":"curl \"https://x.test/?token=abc\"\npassword: \"p1\"","exit":0}`,
+			String.raw`{"cmd":"curl \"https://x.test/?token=[redacted]\npassword: [redacted]","exit":0}`,
+		],
+		[
+			String.raw`{"text":"Type \"password: hunter2\"","user":"me"}`,
+			String.raw`{"text":"Type \"password: [redacted]","user":"me"}`,
+		],
+		[
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255mAKIAABCDEFGHIJKLMNOP",
 			"\x1b[?25h\x1b[38;2;255;0;0;48;2;0;0;255m[redacted]",
 		],
@@ -67,11 +179,106 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 		["AKIAABCDEFGHIJKLMNOPsk-ant-abcdefghijklmnopqrstu", "[redacted][redacted]"],
 		["4242424242424242.4242424242424242", "[redacted].[redacted]"],
 		["4242 4242 4242 4242Dec 2027", "4242 4242 4242 4242Dec 2027"],
-	] as const)
+	] as const) {
 		expect(redactSecrets(written)).toBe(kept);
+		expect(redactSecrets(kept)).toBe(kept);
+	}
+	expect(redactSecrets(String.raw`{"cmd":"password=\"hun ter\"\nnext line"}`)).toBe(
+		String.raw`{"cmd":"password=[redacted]\nnext line"}`,
+	);
 	expect(redactSecrets("Authorization: Bearer abcdefghijklmnop1234 ghp_abcdefghijklmnopqrstuvwxyz0123")).toBe(
 		"Authorization: [redacted] [redacted]",
 	);
+});
+
+it("ends a secret with the string it stands in, and keeps the text around it", () => {
+	for (const [written, kept] of [
+		[
+			String.raw`{"stdout":"d = {'token': 'abc12...\nexport API_KEY='K3SECRETVALUE'\nok","exit":0}`,
+			String.raw`{"stdout":"d = {'token': '[redacted]'\nexport API_KEY=[redacted]\nok","exit":0}`,
+		],
+		[
+			String.raw`{"msg":"retrying with {'token': 'abc12345... then api_key='K3SECRETVALUE'","n":1}`,
+			String.raw`{"msg":"retrying with {'token': '[redacted]' then api_key=[redacted]","n":1}`,
+		],
+		[
+			String.raw`Cookie: token="abc";secret="def";theme=dark;lang=en`,
+			String.raw`Cookie: token=[redacted];secret=[redacted];theme=dark;lang=en`,
+		],
+		[
+			String.raw`token='abc',password='def',user=alice,role=admin`,
+			String.raw`token=[redacted],password=[redacted],user=alice,role=admin`,
+		],
+		[
+			String.raw`{"env":"API_KEY='secret1'\nCLIENT_SECRET='secret2'\nAPP_HOST=prod.example.com\nPORT=5432"}`,
+			String.raw`{"env":"API_KEY=[redacted]\nCLIENT_SECRET=[redacted]\nAPP_HOST=prod.example.com\nPORT=5432"}`,
+		],
+		[
+			String.raw`{'msg': 'got {"token": "abc12345...', 'ts': '2026-12-30', 'note': "it's fine"}`,
+			String.raw`{'msg': 'got {"token": "[redacted]"', 'ts': '2026-12-30', 'note': "it's fine"}`,
+		],
+		[
+			String.raw`[{'msg': 'got {"token": "abc12345...'}, {'secret': "it's K3SECRET"}]`,
+			String.raw`[{'msg': 'got {"token": "[redacted]"'}, {'secret': "[redacted]"}]`,
+		],
+		[
+			String.raw`level=error msg="KeyError: 'token': 'expired" user=alice note="don't retry"`,
+			String.raw`level=error msg="KeyError: 'token': '[redacted]'" user=alice note="don't retry"`,
+		],
+		[
+			String.raw`<div data-err="KeyError: 'token': 'expired" class="alert">Please retry</div>`,
+			String.raw`<div data-err="KeyError: 'token': '[redacted]'" class="alert">Please retry</div>`,
+		],
+		[
+			String.raw`curl -d '{"token": "abc123...' https://api.example.com/v1`,
+			String.raw`curl -d '{"token": "[redacted]"' https://api.example.com/v1`,
+		],
+		[
+			String.raw`msg="KeyError: 'password':" user=alice level=error`,
+			String.raw`msg="KeyError: 'password':" user=alice level=error`,
+		],
+		[
+			String.raw`{"data":"X-Api-Key: ab\"sec1\nSecret: sec2\\","keep":"yes"}`,
+			String.raw`{"data":"X-Api-Key: [redacted]\nSecret: [redacted]","keep":"yes"}`,
+		],
+		[
+			String.raw`{"msg":"got {\"token\": \"C:\\","user":"alice"}`,
+			String.raw`{"msg":"got {\"token\": \"[redacted]\"","user":"alice"}`,
+		],
+		[
+			String.raw`{"msg":"size 5\" {'token': 'abc\\","user":"alice"}`,
+			String.raw`{"msg":"size 5\" {'token': '[redacted]'","user":"alice"}`,
+		],
+		[String.raw`secret="Enter password:" title="Login"`, String.raw`secret=[redacted] title="Login"`],
+		[String.raw`"password:",token: K3SECRET,"ok"`, String.raw`"password:",token: [redacted]`],
+		[String.raw`"password:",it's_K3SECRET,"ok"`, String.raw`"password:","[redacted]","ok"`],
+		[
+			String.raw`{'title': '5" screen', 'token': "it's K3SECRET", 'user': 'alice'}`,
+			String.raw`{'title': '5" screen', 'token': "[redacted]", 'user': 'alice'}`,
+		],
+		[
+			String.raw`msg="got {'password': 'it\'s K3SECRET'}" user=alice`,
+			String.raw`msg="got {'password': '[redacted]'}" user=alice`,
+		],
+		[
+			String.raw`{'out': '{"body":"{\\"token\\":\\"one two\\",\\"n\\":1}"}', 'by': 'me'}`,
+			String.raw`{'out': '{"body":"{\\"token\\":\\"[redacted]\\",\\"n\\":1}"}', 'by': 'me'}`,
+		],
+		[
+			String.raw`{'out': 'login password=\'one two\' done', 'by': 'me'}`,
+			String.raw`{'out': 'login password=[redacted] done', 'by': 'me'}`,
+		],
+		[
+			String.raw`["> token: abc\n{\"secret\":\"one two\",\"user\":\"alice\"} ok"]`,
+			String.raw`["> token: [redacted],\"user\":\"alice\"} ok"]`,
+		],
+		[
+			String.raw`https://x.test/v1?key=abc-pwd=&page=2&sort=asc`,
+			String.raw`https://x.test/v1?key=[redacted]&page=2&sort=asc`,
+		],
+		[`The user's "secret": 10 ways to save`, `The user's "secret": 10 ways to save`],
+	] as const)
+		expect(redactSecrets(written)).toBe(kept);
 });
 
 const MINUTE = 60_000;
@@ -91,14 +298,47 @@ it("keeps the lines between the two ends of a private key too far apart to be on
 	expect(redactSecrets(log)).toBe(log.replace(/sk-ant-x+/g, "[redacted]"));
 });
 
-it("cuts secrets from 250,000 characters made to be slow in under ten seconds", () => {
-	for (const unit of ["a-", "eyJ-", "-----BEGIN PRIVATE KEY-----", "4242 ", "4242-", "1.", "12345678 "]) {
+it("cuts secrets from 250,000 characters made to be slow in under five seconds", () => {
+	for (const unit of [
+		"a-",
+		"eyJ-",
+		"-----BEGIN PRIVATE KEY-----",
+		"4242 ",
+		"4242-",
+		"1.",
+		"12345678 ",
+		"password:",
+		'"password":"',
+		"password=\\",
+		'password="',
+		'password=\\"',
+		'"token":\\"',
+		"'token': 'x...",
+		"password='b'c;",
+		"?key=\\",
+		"\\'token':",
+		'pwd:"\\"\\\'',
+	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
 			const start = performance.now();
 			redactSecrets(once + text);
-			expect(performance.now() - start, once + unit).toBeLessThan(10_000);
+			expect(performance.now() - start, once + unit).toBeLessThan(5_000);
 		}
+	}
+	const deeper = Array.from({ length: 1_414 }, (_, depth) => {
+		const quote = `${"\\".repeat(depth)}${depth % 2 ? '"' : "'"}`;
+		return `token${quote}:${quote}`;
+	}).join("");
+	for (const text of [
+		`password=${"\\".repeat(2_000_000)}`,
+		`?key=${"\\".repeat(2_000_000)}"`,
+		`{"token":"${"\\".repeat(2_000_000)}`,
+		`${deeper}\\`,
+	]) {
+		const start = performance.now();
+		redactSecrets(text);
+		expect(performance.now() - start, text.slice(0, 20)).toBeLessThan(2_500);
 	}
 });
 

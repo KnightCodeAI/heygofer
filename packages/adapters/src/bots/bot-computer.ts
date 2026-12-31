@@ -39,6 +39,7 @@ import { botOutput, SHARE_FILE_MAX, shareFileTool } from "@heygofer/core/files";
 import { loadQuickJSWasm } from "@knightcode/codemode";
 import { InlineCodemodeSandbox } from "@knightcode/codemode/portable";
 import { addHostEntry, ASKED_OWNER, COMPUTER_ALLOWED_NOTE } from "@heygofer/core/threads";
+import { ownWords } from "@heygofer/core/web";
 import { AUTHENTICATOR_FIELD, classifyLoginFailure, vaultEnvironment } from "@heygofer/core/vault";
 import { appendAccountEvent } from "@heygofer/db";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
@@ -59,13 +60,11 @@ import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
 	type BotComputersConfig,
-	computerBrowser,
-	computerDesktop,
-	computerFillLogin,
 	heartbeatHold,
 	openComputerTransport,
 	releaseHold,
 } from "./computers.ts";
+import { computerBrowser, computerDesktop, computerFillLogin } from "../computers/screen-actions.ts";
 import { resolveInboxItem } from "./inbox.ts";
 
 export const COMPUTER_ALLOWED_KEY = "current-run:computer";
@@ -450,7 +449,7 @@ export function checkedComputerTool(
 		...tool,
 		execute: (async (...args: unknown[]) => {
 			const refused = await check(tool.name, (args[0] ?? {}) as Record<string, unknown>, page?.());
-			if (refused) return { output: [{ type: "text", text: refused }], isError: true };
+			if (refused) return ownWords(refused);
 			return execute(...args);
 		}) as ToolRegistration["execute"],
 	} as ToolRegistration;
@@ -466,8 +465,7 @@ export function guardComputerTool(
 		execute: (async (...args: unknown[]) => {
 			const instead = await allowed();
 			if (instead === undefined) return execute(...args);
-			const output = [{ type: "text", text: instead.text }];
-			return instead.asked ? { output, control: END_TURN } : { output, isError: true };
+			return instead.asked ? { ...ownWords(instead.text, false), control: END_TURN } : ownWords(instead.text);
 		}) as ToolRegistration["execute"],
 	} as ToolRegistration;
 }

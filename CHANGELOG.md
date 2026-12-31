@@ -25,6 +25,19 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 - "Let bots use this computer" in the desktop app belongs to the account that turned it on. After the update it is off
   until you turn it on again.
 
+- Stop `api` and `worker` before you upgrade, and start both on this release: a bot's chats now each get an answer of
+  their own, and an older process does not know which waiting messages came from somebody else, so it could act on a
+  stranger's as if it were yours.
+  - Installed with `install.sh`: the new script stops them itself, but the one that 0.1.1 left on your server does not.
+    Upgrade this once with the new one, from the folder that holds `heygofer`; it keeps your `.env`:
+    `curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh`
+  - In a panel, stop both services. On Railway, remove both services' running deployments, and deploy when they have
+    stopped. On Kubernetes, scale both to 0 and wait until the old pods are gone before you apply; `infra/README.md` has
+    the commands.
+  - To go back to an older release, stop both, run
+    `DELETE FROM bot_inputs WHERE input LIKE '%"outside":"%'` as the database's owner, and start both on the older one.
+    This drops the messages from other people that no bot has read yet.
+
 ### Security
 
 - Signing a device out, or deleting the account, also ends what that sign-in has open, within about 30 seconds: chats,

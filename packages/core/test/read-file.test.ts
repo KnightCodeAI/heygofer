@@ -22,8 +22,21 @@ it("gives the lines holding a word with their line numbers, or says none does", 
 });
 
 it("pages from an offset and says where to read on", () => {
-	const first = readPart(file, { offset: 0 });
-	expect(first).toContain(`read on from offset ${READ_FILE_SHOWN}`);
+	const line = { ...file, bytes: new TextEncoder().encode("x".repeat(READ_FILE_SHOWN * 2)) };
+	expect(readPart(line, { offset: 0 })).toContain(`read on from offset ${READ_FILE_SHOWN}`);
+	const script = { ...file, bytes: new TextEncoder().encode("\u0939\u093f\u0928 ".repeat(30_000)) };
+	for (const long of [file, script]) {
+		const text = new TextDecoder().decode(long.bytes);
+		let read = "";
+		for (let next: string | undefined = "0"; next;) {
+			const part = readPart(long, { offset: Number(next) });
+			expect(Buffer.byteLength(part)).toBeLessThan(47_000);
+			expect(part.split("\n").length).toBeLessThan(1_950);
+			next = /read on from offset (\d+)\)$/.exec(part)?.[1];
+			read += next ? part.slice(0, part.lastIndexOf("\n\u2026(")) : part;
+		}
+		expect(read).toBe(text);
+	}
 	expect(readPart(file, { offset: 10_000_000 })).toContain("past its end");
 });
 

@@ -64,6 +64,11 @@ export function useInputModality(): void {
 	}, []);
 }
 
+export function openOnlyByKeyboard(event: { currentTarget: Element; preventDefault: () => void }): void {
+	const input = document.documentElement.dataset.kbInput;
+	if (input ? input !== "keyboard" : !event.currentTarget.matches(":focus-visible")) event.preventDefault();
+}
+
 export function useThemeOnPage(owned: boolean): void {
 	useEffect(() => {
 		if (owned) applyThemePreference();

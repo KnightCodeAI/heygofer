@@ -61,9 +61,10 @@ nobody, and we leave it so: a note would start the bot again right after the own
 before the action is marked approved, and drops an action that never was: queued after, a crash between the two left an
 approved action that nothing sent and nobody heard about. For the same reason the job queues its next run before it
 sends: a send that hangs in the job itself would otherwise have nobody to find its lease run out. The delivery that
-settles the action takes that run away. A delivery that throws is logged and counted in the next run, which is its
-retry; after 25 in a row the job gives up. Left to throw, the job row would stay in the queue for good, because the
-queue takes a running job's key and its tries away when its next run is queued.
+settles the action takes that run away. That run always comes after 2 minutes, whatever failed before, so the owner
+hears of a send that died soon. A delivery that throws is logged and counted in the next run, which is its retry; ADR
+0088 says how long that waits and when the job gives up. Left to throw, the job row would stay in the queue for good,
+because the queue takes a running job's key and its tries away when its next run is queued.
 
 `github.comment` and `email.send` say `retryable: true` when nothing was taken and it may be later: GitHub or the mail
 provider could not be reached, answered 429 (GitHub also says it with a 403), or failed before the comment itself was

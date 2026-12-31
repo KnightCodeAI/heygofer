@@ -2,46 +2,48 @@ import {
 	addHold,
 	BLOCK_MS,
 	botUserFor,
-	type BrowserRequest,
-	browserStepLabel,
-	controlIn,
-	desktopStepLabel,
-	type BrowserResult,
 	type ComputerProvider,
 	type ComputerState,
 	computerMeta,
 	computerState,
-	type DesktopRequest,
-	type DesktopResult,
 	dropHold,
 	type HoldKind,
 	holdsComputer,
 	holdsOf,
 	IDLE_MS,
 	MAX_AWAKE_MS,
+	lastBotOf,
 	nextDue,
-	originMatches,
+	NOT_RESET,
+	NOT_SAVED,
+	noteFilled,
+	noteRunning,
+	noteUnfilled,
+	lossToTell,
+	noteLossTold,
+	noteSaved,
+	noteUnsavable,
+	noteUnsaved,
 	parseComputerName,
 	renewHold,
 	type Lease,
 	type MaintenanceKind,
 	type RestorePlan,
 	runMaintenance,
+	SAVE_UNREADABLE,
+	saveAgainAt,
 	SaveCoordinator,
 	saveWorkspace,
 	setComputerMeta,
-	forgetSignIn,
-	noteSignIn,
-	signInNote,
-	type SignIn,
 	type SleepReason,
-	openWorkspace,
+	WORK_LOST,
+	checkWorkspace,
+	storesWorkspace,
 	restoreWorkspace,
 	UnreadableSave,
 } from "@heygofer/core/computers";
 import { isDeleted } from "@heygofer/core/auth";
 import { billingView, reserveFor, settle } from "@heygofer/core/billing";
-import { authenticatorCode, authenticatorKey, loginField, vaultList, vaultReveal } from "@heygofer/core/vault";
 import { recordingSessions } from "@heygofer/core/skills";
 import type { ComputerState as ClientComputerState } from "@heygofer/protocol";
 import { appendAccountEvent, LeaseHeldError, publish, withLease } from "@heygofer/db";
@@ -49,8 +51,8 @@ import { type Database, jobKeys, type ObjectStorage, type Sql } from "@heygofer/
 import { Connection, RemoteExecutionEnv, type Transport, type TransportEvents } from "@knightcode/env";
 import type pg from "pg";
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
-import { loginSite } from "../providers/public-suffix/tldts/index.ts";
-import { homeFetch, type LocalModelsConfig } from "../desktop/local-models.ts";
+import { type LocalModelsConfig } from "../desktop/local-models.ts";
+import { addChatEvent, notifyOwner, type PushKeys } from "./inbox.ts";
 
 export interface BotComputersConfig {
 	pool: pg.Pool;
@@ -63,6 +65,7 @@ export interface BotComputersConfig {
 	idleMs?: number;
 	now?: () => number;
 	home?: LocalModelsConfig;
+	push?: PushKeys;
 }
 
 export const computerClock = (config: Pick<BotComputersConfig, "now">) => config.now?.() ?? Date.now();
@@ -169,7 +172,8 @@ export async function computerAlarm(config: BotComputersConfig, computer: string
 				holds.length === 0 && now - Number((await computerMeta(sql, computer, "last_active")) ?? now) >= idleMs;
 			const since = Number((await computerMeta(sql, computer, "awake_since")) ?? now);
 			const overtime = now - since >= MAX_AWAKE_MS && holds.every((hold) => hold.kind === "viewer");
-			if (idle || overtime) return idle ? ("idle" as const) : ("uptime" as const);
+			if ((idle || overtime) && (await saveAgainAt(sql, computer)) <= now)
+				return idle ? ("idle" as const) : ("uptime" as const);
 			const block = await computerMeta(sql, computer, "block");
 			return !block || (JSON.parse(block) as { endsAt: number }).endsAt <= now ? ("block" as const) : ("none" as const);
 		});
@@ -231,214 +235,6 @@ export async function onComputer<T>(
 	} finally {
 		connection.close();
 	}
-}
-
-export async function computerLook(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-): Promise<BrowserResult | undefined> {
-	const provider = config.provider(computer);
-	if (!provider.browser || !(await holds(config, computer, botId))) return undefined;
-	const { pointer: _pointer, ...result } = await provider.browser(computer, await botUserFor(botId), {
-		action: "snapshot",
-	});
-	return result.error ? undefined : result;
-}
-
-export async function computerBrowser(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-	request: BrowserRequest,
-): Promise<BrowserResult> {
-	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId))) return { error: "The computer is not running for this bot." };
-	if (!provider.browser) return { error: "This computer has no browser." };
-	if (request.action === "fill") return { error: "Fill logins with fillLogin." };
-	if (!READS_ONLY.has(request.action)) {
-		const busy = await screenBusy(config, computer, botId);
-		if (busy) return { error: busy };
-	}
-	if (request.action === "snapshot" && request.element !== undefined) {
-		const { pointer: _pointer, ...read } = await provider.browser(computer, await botUserFor(botId), request);
-		const { url, title, error, dialog, frames, also, element, snapshot, tabNote } = read;
-		const found = element ?? controlIn(snapshot ?? "", request.element);
-		return {
-			...(url ? { url } : {}),
-			...(title ? { title } : {}),
-			...(dialog ? { dialog } : {}),
-			...(error ? { error, ...(snapshot ? { snapshot } : {}) } : {}),
-			...(tabNote ? { tabNote } : {}),
-			...(frames ? { frames } : {}),
-			...(also ? { also } : {}),
-			...(found ? { element: { ref: request.element, ...found } } : {}),
-		};
-	}
-	const routed =
-		request.action === "navigate" && config.home
-			? await homeFetch(config.home, parseComputerName(computer).accountId, request.url)
-			: undefined;
-	if (routed && !routed.ok) return { error: routed.error };
-	stepped(config, computer, botId, browserStepLabel(request));
-	const { pointer, typedPassword, ...result } = await provider.browser(
-		computer,
-		await botUserFor(botId),
-		request,
-		routed,
-	);
-	if (pointer && request.action === "act")
-		await pointed(config, computer, botId, pointer.x, pointer.y, request.do.endsWith("click"));
-	if (typedPassword && result.url) {
-		const { accountId } = parseComputerName(computer);
-		await inAccount(config, accountId, (sql) => noteSignIn(sql, accountId, botId, result.url!, "typed")).catch(
-			(error: unknown) => console.error(`bot ${botId}: sign-in note`, error),
-		);
-	}
-	return withSignInNote(config, computer, botId, result);
-}
-
-const signInSaid = new Map<string, { key: string; at: number }>();
-const SIGN_IN_AGAIN_MS = 10 * 60_000;
-
-async function withSignInNote(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-	result: BrowserResult,
-): Promise<BrowserResult> {
-	const { signIn, ...rest } = result;
-	if (!signIn || !result.url) return rest;
-	let origin: string;
-	try {
-		origin = new URL(result.url).origin;
-	} catch {
-		return rest;
-	}
-	const key = `${origin} ${signIn}`;
-	const said = signInSaid.get(`${computer} ${botId}`);
-	const now = Date.now();
-	if (said?.key === key && now - said.at < SIGN_IN_AGAIN_MS) return rest;
-	signInSaid.set(`${computer} ${botId}`, { key, at: now });
-	const items = await inAccount(config, parseComputerName(computer).accountId, (sql) => vaultList(sql)).catch(
-		(error: unknown) => {
-			console.error(`bot ${botId}: vault for a sign-in`, error);
-			return [];
-		},
-	);
-	return { ...rest, signInNote: signInNote(loginSite, signIn, result.url, items) };
-}
-
-const READS_ONLY: ReadonlySet<BrowserRequest["action"]> = new Set([
-	"snapshot",
-	"location",
-	"tabs",
-	"downloads",
-	"point",
-	"screenshot",
-]);
-
-export async function computerFillLogin(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-	input: { ref: string; itemId: string; field: string },
-): Promise<BrowserResult> {
-	const { accountId } = parseComputerName(computer);
-	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId))) return { error: "The computer is not running for this bot." };
-	if (!provider.browser) return { error: "This computer has no browser." };
-	const botUser = await botUserFor(botId);
-	const item = (await inAccount(config, accountId, (sql) => vaultList(sql))).find(
-		(candidate) => candidate.id === input.itemId && candidate.kind === "login",
-	);
-	if (!item) return { error: "No login with that id in the vault." };
-	const busy = await screenBusy(config, computer, botId);
-	if (busy) return { error: busy };
-	const page = await provider.browser(computer, botUser, { action: "location" });
-	if (!page.url || !originMatches(loginSite, page.url, item.origin, item.alsoOrigins ?? [])) {
-		const here = (() => {
-			try {
-				return new URL(page.url ?? "").origin;
-			} catch {
-				return undefined;
-			}
-		})();
-		return {
-			error: `This page is not ${item.origin ?? "the login's site"}; the login was not filled.${
-				here?.startsWith("https:")
-					? ` If ${item.origin} signs in through ${here} (single sign-on), ask the owner to allow it with allow_login_site (login "${item.name}", site ${here}); never fill it anywhere else.`
-					: ""
-			}`,
-		};
-	}
-	const revealed = await inAccount(config, accountId, (sql) =>
-		vaultReveal(sql, config.kek, accountId, input.itemId, "fill"),
-	);
-	const value = loginField(revealed, input.field);
-	if (value === undefined)
-		return { error: `The login has no field "${input.field}". Its fields: ${(item.fields ?? []).join(", ")}.` };
-	const key = authenticatorKey(value, input.field);
-	const secret = key ? await authenticatorCode(key) : value;
-	const result = await provider.browser(computer, botUser, { action: "fill", ref: input.ref, secret });
-	if (result.error) return result;
-	if (/pass/i.test(input.field))
-		await inAccount(config, accountId, (sql) => noteSignIn(sql, accountId, botId, page.url!, "login")).catch(
-			(error: unknown) => console.error(`bot ${botId}: sign-in note`, error),
-		);
-	return {
-		...result,
-		snapshot: key
-			? `Filled the current one-time code from the ${input.field} of the vault item "${item.name}".`
-			: `Filled the ${input.field} from the vault item "${item.name}".`,
-	};
-}
-
-export async function computerSignOut(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-	site: string,
-): Promise<SignIn[] | { error: string }> {
-	const { accountId } = parseComputerName(computer);
-	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId)))
-		return { error: "Open the bot's screen first: its computer has to be running to sign it out." };
-	if (!provider.browser) return { error: "This computer has no browser." };
-	const done = await provider.browser(computer, await botUserFor(botId), { action: "signOut", site });
-	if (done.error) return { error: done.error };
-	return inAccount(config, accountId, (sql) => forgetSignIn(sql, accountId, botId, site));
-}
-
-export async function computerDesktop(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-	request: DesktopRequest,
-): Promise<DesktopResult> {
-	const { accountId } = parseComputerName(computer);
-	const provider = config.provider(computer);
-	if (!(await holds(config, computer, botId))) return { error: "The computer is not running for this bot." };
-	if (!provider.desktop) return { error: "This computer has no desktop." };
-	if (request.action !== "screenshot") {
-		const busy = await screenBusy(config, computer, botId);
-		if (busy) return { error: busy };
-	}
-	stepped(config, computer, botId, desktopStepLabel(request));
-	const result = await provider.desktop(computer, await botUserFor(botId), request);
-	const at = "x" in request ? request : request.action === "drag" ? request.points.at(-1) : undefined;
-	if (at && !result.error)
-		await pointed(config, computer, botId, at.x, at.y, request.action === "click" || request.action === "double_click");
-	if (!result.image || (request.action === "screenshot" && request.always)) return result;
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(result.image.data));
-	const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-	const key = `screenshot:${botId}`;
-	const unchanged = await inAccount(config, accountId, async (sql) => {
-		if ((await computerMeta(sql, computer, key)) === hash) return true;
-		await setComputerMeta(sql, accountId, computer, key, hash);
-		return false;
-	});
-	return unchanged ? { unchanged: true } : result;
 }
 
 export async function computerStatus(
@@ -560,9 +356,50 @@ export async function saveComputer(config: BotComputersConfig, computer: string,
 		throw new Error("The computer's files were not put back, so it is not saved over its last save.");
 	const coordinator = coordinatorOf(config, computer);
 	await coordinator.save(await coordinator.acquire(job));
+	const { accountId } = parseComputerName(computer);
+	const { failed } = await inAccount(config, accountId, (sql) => noteSaved(sql, accountId, computer));
+	if (failed) await tellOwner(config, computer, "The computer is saved again.");
 }
 
-const inAccount = <T>(
+async function staysUnsaved(config: BotComputersConfig, computer: string, reason: SleepReason): Promise<boolean> {
+	const { accountId } = parseComputerName(computer);
+	if (await isUnfilled(config, computer)) {
+		await inAccount(config, accountId, (sql) => noteUnsavable(sql, accountId, computer, clock(config)));
+		return false;
+	}
+	const there = await config
+		.provider(computer)
+		.reconnect(computer)
+		.catch(() => true);
+	const { stays, begins, first } = await inAccount(config, accountId, (sql) =>
+		noteUnsaved(sql, accountId, computer, there ? reason : "provider", clock(config)),
+	);
+	if (stays && begins) await tellOwner(config, computer, NOT_SAVED, first ? "push" : undefined);
+	return stays;
+}
+
+async function tellLoss(config: BotComputersConfig, computer: string): Promise<void> {
+	const { accountId } = parseComputerName(computer);
+	const now = clock(config);
+	const loss = await inAccount(config, accountId, (sql) => lossToTell(sql, computer, now));
+	if (!loss) return;
+	await tellOwner(config, computer, WORK_LOST, loss.push ? "push" : undefined);
+	await inAccount(config, accountId, (sql) => noteLossTold(sql, accountId, computer, loss.push ? now : undefined));
+}
+
+async function tellOwner(config: BotComputersConfig, computer: string, text: string, push?: "push"): Promise<void> {
+	const { accountId, botId: privateBot } = parseComputerName(computer);
+	try {
+		const botId = privateBot ?? (await inAccount(config, accountId, (sql) => lastBotOf(sql, accountId, computer)));
+		if (!botId) return;
+		await addChatEvent(config, accountId, botId, text, clock(config));
+		if (push) await notifyOwner(config, accountId, botId, "input", text, "problems");
+	} catch (error) {
+		console.error(`computer ${computer}: telling the owner`, error);
+	}
+}
+
+export const inAccount = <T>(
 	config: Pick<BotComputersConfig, "database">,
 	accountId: string,
 	work: (sql: Sql) => Promise<T>,
@@ -578,7 +415,7 @@ const isUnfilled = async (config: BotComputersConfig, computer: string) =>
 const putAway = async (config: BotComputersConfig, computer: string, provider: ComputerProvider) =>
 	(await isUnfilled(config, computer).catch(() => false)) ? provider.destroy(computer) : provider.stop(computer);
 
-const holds = (config: BotComputersConfig, computer: string, botId: string) =>
+export const holds = (config: BotComputersConfig, computer: string, botId: string) =>
 	inAccount(config, parseComputerName(computer).accountId, (sql) => holdsComputer(sql, computer, botId));
 
 const chains = new Map<string, Promise<unknown>>();
@@ -621,6 +458,7 @@ async function ensureRunning(config: BotComputersConfig, computer: string): Prom
 			await setComputerMeta(sql, accountId, computer, "state", "stopped");
 		});
 	}
+	await tellLoss(config, computer);
 	if (await accountClosed(config, accountId))
 		throw new Error("This account is being deleted, so its computer stays off.");
 	if (!(await reserveBlock(config, computer))) {
@@ -646,6 +484,9 @@ async function ensureRunning(config: BotComputersConfig, computer: string): Prom
 	}
 }
 
+const generationOf = (plan: RestorePlan) =>
+	plan.kind === "snapshot" ? plan.handle.generation : plan.kind === "archive" ? plan.generation : undefined;
+
 async function start(config: BotComputersConfig, computer: string, provider: ComputerProvider): Promise<void> {
 	if (await isUnfilled(config, computer)) {
 		await provider.destroy(computer);
@@ -660,6 +501,13 @@ async function start(config: BotComputersConfig, computer: string, provider: Com
 			return awake(config, computer);
 		} catch {}
 	}
+	const { accountId, botId } = parseComputerName(computer);
+	const known = await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "save_unreadable"));
+	const generation = generationOf(plan);
+	if (known && generation !== undefined)
+		await checkWorkspace(config, accountId, generation, botId).catch((error: unknown) => {
+			throw error instanceof UnreadableSave ? new Error(SAVE_UNREADABLE, { cause: error }) : error;
+		});
 	const attempt = await provisionUnfilled(config, computer, provider);
 	await fill(config, computer, provider, plan, attempt);
 	await awake(config, computer);
@@ -668,13 +516,10 @@ async function start(config: BotComputersConfig, computer: string, provider: Com
 async function provisionUnfilled(config: BotComputersConfig, computer: string, provider: ComputerProvider) {
 	const { accountId } = parseComputerName(computer);
 	const attempt = crypto.randomUUID();
-	await inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, "unfilled", attempt));
+	await inAccount(config, accountId, (sql) => noteUnfilled(sql, accountId, computer, attempt));
 	await provider.provision(computer);
 	return attempt;
 }
-
-const SAVE_UNREADABLE =
-	"The computer's last save can't be read, so it can't start. The owner can choose Reset computer in the Computer tab: it goes back to an older save that can be read, or starts empty when there is none.";
 
 async function fill(
 	config: BotComputersConfig,
@@ -684,8 +529,7 @@ async function fill(
 	attempt: string,
 ): Promise<void> {
 	const { accountId, botId } = parseComputerName(computer);
-	const generation =
-		plan.kind === "snapshot" ? plan.handle.generation : plan.kind === "archive" ? plan.generation : undefined;
+	const generation = generationOf(plan);
 	if (generation !== undefined)
 		try {
 			await restoreWorkspace(config, provider, computer, accountId, generation, botId);
@@ -695,13 +539,7 @@ async function fill(
 			await changed(config, computer);
 			throw new Error(SAVE_UNREADABLE, { cause: error });
 		}
-	await inAccount(config, accountId, async (sql) => {
-		await sql.query("DELETE FROM computer_meta WHERE computer = $1 AND key = 'unfilled' AND value = $2", [
-			computer,
-			attempt,
-		]);
-		await setComputerMeta(sql, accountId, computer, "save_unreadable", undefined);
-	});
+	await inAccount(config, accountId, (sql) => noteFilled(sql, accountId, computer, attempt));
 	const script = await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "setup_script"));
 	if (script && provider.runSetup) {
 		const result = await provider.runSetup(computer, script);
@@ -720,8 +558,7 @@ async function fill(
 async function awake(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
 	await inAccount(config, accountId, async (sql) => {
-		if (await computerMeta(sql, computer, "unfilled")) throw new Error("Another start of the computer took over.");
-		await setComputerMeta(sql, accountId, computer, "state", "running");
+		if (!(await noteRunning(sql, accountId, computer))) throw new Error("Another start of the computer took over.");
 		await setComputerMeta(sql, accountId, computer, "stopped_reason", undefined);
 		await setComputerMeta(sql, accountId, computer, "awake_since", String(clock(config)));
 	});
@@ -736,6 +573,7 @@ async function sleepComputer(config: BotComputersConfig, computer: string, reaso
 			await saveComputer(config, computer, `sleep:${reason}`);
 		} catch (error) {
 			console.error(`computer ${computer}: save before sleep`, error);
+			if (await staysUnsaved(config, computer, reason)) return;
 		}
 	await provider.stop(computer);
 	await settleBlock(config, computer);
@@ -746,6 +584,7 @@ async function sleepComputer(config: BotComputersConfig, computer: string, reaso
 		await setComputerMeta(sql, accountId, computer, "awake_since", undefined);
 	});
 	await changed(config, computer);
+	await tellLoss(config, computer);
 }
 
 async function reserveBlock(config: BotComputersConfig, computer: string): Promise<boolean> {
@@ -798,32 +637,6 @@ function coordinatorOf(config: BotComputersConfig, computer: string): SaveCoordi
 	return coordinator;
 }
 
-async function pointed(
-	config: BotComputersConfig,
-	computer: string,
-	botId: string,
-	x: number,
-	y: number,
-	click: boolean,
-): Promise<void> {
-	await appendAccountEvent(config.pool, parseComputerName(computer).accountId, {
-		kind: "cursor",
-		botId,
-		x,
-		y,
-		click,
-	}).catch(() => undefined);
-}
-
-function stepped(config: BotComputersConfig, computer: string, botId: string, label: string | undefined): void {
-	if (!label) return;
-	void appendAccountEvent(config.pool, parseComputerName(computer).accountId, {
-		kind: "screen-step",
-		botId,
-		label,
-	}).catch(() => undefined);
-}
-
 async function changed(config: BotComputersConfig, computer: string): Promise<void> {
 	const { accountId, botId } = parseComputerName(computer);
 	await screensRecheck(config, computer);
@@ -856,17 +669,18 @@ export async function revokeScreens(config: BotComputersConfig, computer: string
 	await screensRecheck(config, computer);
 }
 
-type MaintenanceJob = { kind: MaintenanceKind; running: boolean; saved?: boolean };
+type MaintenanceJob = { kind: MaintenanceKind; running: boolean; saved?: boolean; giveUpSaves?: boolean };
 
 export async function startMaintenance(
 	config: BotComputersConfig,
 	computer: string,
 	kind: MaintenanceKind,
+	giveUpSaves = false,
 ): Promise<ClientComputerState> {
 	const { accountId } = parseComputerName(computer);
 	const started = await inAccount(config, accountId, async (sql) => {
 		const running = (await computerState(sql, computer)) === "running";
-		const job: MaintenanceJob = { kind, running };
+		const job: MaintenanceJob = { kind, running, ...(giveUpSaves ? { giveUpSaves } : {}) };
 		const { rowCount } = await sql.query(
 			"INSERT INTO computer_meta (account_id, computer, key, value) VALUES ($1, $2, 'maintenance_job', $3) ON CONFLICT (computer, key) DO NOTHING",
 			[accountId, computer, JSON.stringify(job)],
@@ -882,24 +696,33 @@ export async function startMaintenance(
 	return computerClientState(config, computer);
 }
 
-async function runJob(config: BotComputersConfig, computer: string, { kind, running, saved }: MaintenanceJob) {
+async function runJob(config: BotComputersConfig, computer: string, job: MaintenanceJob) {
+	const { kind, running, saved } = job;
 	const { accountId, botId } = parseComputerName(computer);
 	const provider = config.provider(computer);
 	const setMeta = (key: string, value: string | undefined) =>
 		inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, key, value));
-	const markSaved = () =>
-		setMeta("maintenance_job", JSON.stringify({ kind, running, saved: true } satisfies MaintenanceJob));
+	const markSaved = () => setMeta("maintenance_job", JSON.stringify({ ...job, saved: true } satisfies MaintenanceJob));
 	let steps = Promise.resolve();
+	let done = false;
 	let attempt = "";
 	try {
 		await setMeta("state", "maintenance");
 		if (
 			kind === "reset" &&
+			job.giveUpSaves &&
 			(await inAccount(config, accountId, (sql) => computerMeta(sql, computer, "save_unreadable")))
 		)
-			await coordinatorOf(config, computer).giveUpUnreadable((generation) =>
-				openWorkspace(config, accountId, generation, botId),
-			);
+			try {
+				if (!(await storesWorkspace(config, accountId, botId)))
+					throw new Error("storage holds nothing of this computer, so none of its saves is given up");
+				await coordinatorOf(config, computer).giveUpUnreadable((generation) =>
+					checkWorkspace(config, accountId, generation, botId),
+				);
+			} catch (error) {
+				await tellOwner(config, computer, NOT_RESET);
+				throw error;
+			}
 		await runMaintenance(kind, {
 			provider,
 			id: computer,
@@ -914,7 +737,10 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 					}
 				: {}),
 			save: async () => {
-				await saveComputer(config, computer, `maintenance:${kind}`);
+				await saveComputer(config, computer, `maintenance:${kind}`).catch(async (error: unknown) => {
+					if (kind !== "stop" || (!provider.keepsMemory && (await staysUnsaved(config, computer, "idle")))) throw error;
+					console.error(`computer ${computer}: save before stop`, error);
+				});
 				await markSaved();
 			},
 			provision: async () => {
@@ -929,26 +755,38 @@ async function runJob(config: BotComputersConfig, computer: string, { kind, runn
 					.catch((error: unknown) => console.error(`computer ${computer}: job step`, error));
 			},
 		});
+		done = true;
 	} finally {
 		await steps;
-		const up = kind !== "stop" && running && !(await isUnfilled(config, computer));
+		const ended = async (sql: Sql) => {
+			await setComputerMeta(sql, accountId, computer, "step", undefined);
+			await setComputerMeta(sql, accountId, computer, "maintenance_job", undefined);
+		};
+		const up =
+			running &&
+			!(kind === "stop" && done) &&
+			(await inAccount(config, accountId, async (sql) => {
+				if (!(await noteRunning(sql, accountId, computer))) return false;
+				await ended(sql);
+				return true;
+			}));
 		if (kind !== "stop" && !up)
 			await putAway(config, computer, provider).catch((error: unknown) =>
 				console.error(`computer ${computer}: stop after job`, error),
 			);
-		if (!up) await settleBlock(config, computer);
-		await inAccount(config, accountId, async (sql) => {
-			await setComputerMeta(sql, accountId, computer, "step", undefined);
-			await setComputerMeta(sql, accountId, computer, "maintenance_job", undefined);
-			await setComputerMeta(sql, accountId, computer, "state", up ? "running" : "stopped");
-			if (!up) {
+		if (!up) {
+			await settleBlock(config, computer);
+			await inAccount(config, accountId, async (sql) => {
+				await ended(sql);
+				await setComputerMeta(sql, accountId, computer, "state", "stopped");
 				await sql.query("DELETE FROM computer_holds WHERE computer = $1", [computer]);
 				await setComputerMeta(sql, accountId, computer, "awake_since", undefined);
-			}
-			if (kind === "stop") await setComputerMeta(sql, accountId, computer, "stopped_reason", "stopped");
-		});
-		if (kind === "stop") await revokeScreens(config, computer);
-		if (up) await awake(config, computer);
+				if (kind === "stop") await setComputerMeta(sql, accountId, computer, "stopped_reason", "stopped");
+			});
+		}
+		if (kind === "stop" && !up) await revokeScreens(config, computer);
+		if (up && kind !== "stop") await awake(config, computer);
 		else await changed(config, computer);
+		if (!up) await tellLoss(config, computer);
 	}
 }

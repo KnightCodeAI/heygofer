@@ -138,7 +138,7 @@ describe("browser_run", () => {
 			await page.open("https://shop.example/never");
 		`);
 		expect(result.control).toBe(END_TURN);
-		expect(result.output[0]!.text).toContain("The owner was asked");
+		expect(result.output.map((part) => part.text).join("\n")).toContain("The owner was asked");
 		expect(calls.some((call) => call.includes("/never"))).toBe(false);
 	});
 
@@ -232,10 +232,11 @@ describe("browser_run", () => {
 		settledClick.resolve({ text: "URL: https://shop.example/submitted\nTitle: Submitted" });
 		const first = await runningFirst;
 		expect(first.control).toBe(END_TURN);
-		expect(first.output[0]!.text).toContain("The owner was asked");
-		expect(first.output[0]!.text).toContain("page.click(12) finished after the program stopped.");
-		expect(first.output[0]!.text).toContain("The page now:");
-		expect(first.output[0]!.text).toContain("https://shop.example/submitted");
+		const told = first.output.map((part) => part.text).join("\n");
+		expect(told).toContain("The owner was asked");
+		expect(told).toContain("page.click(12) finished after the program stopped.");
+		expect(told).toContain("The page now:");
+		expect(told).toContain("https://shop.example/submitted");
 
 		const stuckClickStarted = deferred<void>();
 		const stuckClick = deferred<ToolAnswer>();
@@ -258,10 +259,11 @@ describe("browser_run", () => {
 		try {
 			const second = await runningSecond;
 			expect(second.control).toBe(END_TURN);
-			expect(second.output[0]!.text).toContain("The owner was asked");
-			expect(second.output[0]!.text).toContain("page.click(12)");
-			expect(second.output[0]!.text).toContain("still running");
-			expect(second.output[0]!.text).toContain("outcome is unknown");
+			const ended = second.output.map((part) => part.text).join("\n");
+			expect(ended).toContain("The owner was asked");
+			expect(ended).toContain("page.click(12)");
+			expect(ended).toContain("still running");
+			expect(ended).toContain("outcome is unknown");
 		} finally {
 			stuckClick.resolve({ text: PAGE });
 		}

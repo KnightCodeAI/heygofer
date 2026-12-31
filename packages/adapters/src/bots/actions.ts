@@ -8,7 +8,7 @@ import {
 	botApprovals,
 	clientApproval,
 	type GateContext,
-	clearOutside,
+	inherit,
 	isOutside,
 	markOutside,
 	type OutsideSource,
@@ -30,9 +30,10 @@ import { type BotChannelsConfig, emailWriteAdapter, tellWaitingChats } from "./c
 import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/source-control/github/index.ts";
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
-import { COMPUTER_ALLOWED_KEY, computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, laneBusy, runGrant } from "./lane.ts";
+import { computerUseAdapter } from "./bot-computer.ts";
+import { askingTurn, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
+import type { RunningBot } from "../runs/runner.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -41,9 +42,16 @@ export const RUN_KEY = "current-run";
 export const OTHERS_KEY = "current-run:others";
 
 export async function markFromOthers(sql: Sql, accountId: string, botId: string, source: OutsideSource): Promise<void> {
-	if (!(await laneBusy(sql, botId))) await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
 	await markOutside(sql, accountId, botId, RUN_KEY, source);
 	await markOutside(sql, accountId, botId, OTHERS_KEY, source);
+}
+
+const asAsked = (key: string, card: string) => `${key}:${card}`;
+
+export async function markAsAsked(database: Database, { accountId, botId }: RunningBot, card: string): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		for (const key of [RUN_KEY, OTHERS_KEY]) await inherit(sql, accountId, botId, asAsked(key, card), key);
+	});
 }
 
 export interface BotActionsConfig {
@@ -188,8 +196,11 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			return model && { models: countedModels(config, accountId, botId), model };
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
-		queueDelivery: (actionId, failures = 0) => {
-			const wait = Math.min(DELIVERY_BACKUP_MS * 2 ** Math.max(0, failures - 1), DELIVERY_BACKUP_MAX_MS);
+		queueDelivery: (actionId, failures = 0, backOff = false) => {
+			const wait = Math.min(
+				DELIVERY_BACKUP_MS * 2 ** (backOff ? Math.max(0, failures - 1) : 0),
+				DELIVERY_BACKUP_MAX_MS,
+			);
 			return config.jobs.add(
 				"action-delivery",
 				{ botId, accountId, actionId, ...(failures ? { failures } : {}) },
@@ -261,6 +272,8 @@ export async function noteCard(
 	if (asking.length === 0) return [];
 	return config.database.account(accountId, async (sql) => {
 		await cardAsked(sql, botId, asking, cards);
+		for (const card of cards)
+			for (const key of [RUN_KEY, OTHERS_KEY]) await inherit(sql, accountId, botId, key, asAsked(key, card));
 		return waitingChats(sql, botId, asking);
 	});
 }
@@ -275,7 +288,6 @@ export async function ownerSpoke(
 	await database.account(accountId, async (sql) => {
 		await noteOwnerRequest(sql, accountId, botId, text, answered);
 		await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key IN ('chain_hop', 'chain_intent')", [botId]);
-		if (!(await laneBusy(sql, botId))) await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
 	});
 }
 

@@ -90,6 +90,31 @@ export function useLeave<E extends HTMLElement>(
 	};
 }
 
+export function usePointerMoved(): () => boolean {
+	const last = useRef<{ x: number; y: number; moved: boolean }>(undefined);
+	useEventListener<MouseEvent>(
+		pageWindow,
+		"mousemove",
+		({ clientX: x, clientY: y }) => {
+			const from = last.current;
+			last.current = { x, y, moved: from !== undefined && (from.x !== x || from.y !== y) };
+		},
+		{ capture: true },
+	);
+	useEventListener<MouseEvent>(
+		pageWindow,
+		"mouseover",
+		({ target }) => {
+			if (target instanceof HTMLIFrameElement) last.current = undefined;
+		},
+		{ capture: true },
+	);
+	useEventListener(pageWindow, "blur", () => {
+		last.current = undefined;
+	});
+	return () => last.current?.moved === true;
+}
+
 export function useInterval(callback: () => void, ms: number | null): void {
 	const latest = useLatest(callback);
 	useEffect(() => {

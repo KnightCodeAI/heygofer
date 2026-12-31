@@ -2,7 +2,14 @@ import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { Sql } from "@heygofer/ports";
 import { num, obj, opt, str } from "@knightcode/schema";
 import { END_TURN, type Gate, gateMessage } from "../actions/action-tools.ts";
-import type { BrowserRequest, BrowserResult, DesktopRequest, DesktopResult } from "./browser-tools.ts";
+import {
+	type BrowserRequest,
+	type BrowserResult,
+	type DesktopRequest,
+	type DesktopResult,
+	ownRefusal,
+} from "./browser-tools.ts";
+import { ownWords } from "../web/own-words.ts";
 import {
 	asksForMoney,
 	type Control,
@@ -29,7 +36,7 @@ const MODIFIER = /^(?:ctrl|control|alt|shift|super|meta|(?:control|alt|shift|sup
 const HARMLESS_KEY =
 	/^(?:[a-z0-9]|ctrl|control|alt|shift|super|meta|(?:control|alt|shift|super|meta)_[lr]|tab|iso_left_tab|escape|up|down|left|right|home|end|page_?(?:up|down)|prior|next|backspace|delete|f\d{1,2})$/i;
 
-type Held = { taken: string; as: "purchase" | "unclear" };
+type Held = { taken: string; about?: string; as: "purchase" | "unclear" };
 type Guarded<Request, Result> = { request: Request } | { refused: Result };
 
 export interface PurchaseGuardPorts {
@@ -52,7 +59,11 @@ const clicking = (control: Control | undefined, page: Page): Held | undefined =>
 	const as = finishes(control, page);
 	if (!as) return undefined;
 	const where = isLastStep(control?.name ?? "") || !isCheckout(page) ? "" : " on a checkout page";
-	return { taken: control?.name ? `clicking "${control.name}"${where}` : `clicking a control${where}`, as };
+	return {
+		taken: `clicking this control${where}`,
+		...(control?.name ? { about: `The control: "${control.name}"` } : {}),
+		as,
+	};
 };
 
 const pressing = (control: Control | undefined, page: Page, enter: boolean): Held | undefined => {
@@ -87,8 +98,8 @@ export class PurchaseGuard {
 		if (!script && (key === undefined ? !PRESSES.has(request.do) : !ACTIVATING_KEY.test(key))) return { request };
 		const page = await this.look(script ? "page" : request.ref, key !== undefined);
 		if (page.error) return { refused: page };
-		if (page.tabNote) return { refused: { ...page, error: OTHER_TAB } };
-		if (script) return isCheckout(page) ? { refused: { error: NO_SCRIPTS } } : { request };
+		if (page.tabNote) return { refused: { ...page, ...ownRefusal(OTHER_TAB) } };
+		if (script) return isCheckout(page) ? { refused: ownRefusal(NO_SCRIPTS) } : { request };
 		const { element } = page;
 		const held = key === undefined ? clicking(element, page) : pressing(element, page, !SPACE_KEY.test(key));
 		const refused = await this.hold(held, page);
@@ -102,9 +113,9 @@ export class PurchaseGuard {
 		if (!at && !keys) return undefined;
 		const { also = [], ...first } = at ? await this.ports.point(at.x, at.y) : await this.ports.read("focus");
 		await this.saw(first);
-		if (keys?.moves && first.url) return { error: ONE_PRESS };
+		if (keys?.moves && first.url) return ownRefusal(ONE_PRESS);
 		for (const page of [first, ...also]) {
-			if (keys?.twice && /^(?:button|link)$/.test(page.element?.role ?? "")) return { error: ONE_PRESS };
+			if (keys?.twice && /^(?:button|link)$/.test(page.element?.role ?? "")) return ownRefusal(ONE_PRESS);
 			const here = page.url ? page : this.last;
 			const held = page.error
 				? offPage(page, here)
@@ -152,26 +163,26 @@ export class PurchaseGuard {
 		if (!dialog || (dialog.type !== "confirm" && dialog.type !== "prompt")) return undefined;
 		const money = asksForMoney(dialog.message) || isLastStep(dialog.message);
 		return this.hold(
-			money || isCheckout(this.last)
-				? { taken: `accepting "${dialog.message}"`, as: money ? "purchase" : "unclear" }
-				: undefined,
+			money || isCheckout(this.last) ? { ...accepting(dialog.message), as: money ? "purchase" : "unclear" } : undefined,
 			this.last,
 		);
 	}
 
-	private async hold(held: Held | undefined, page: Page): Promise<{ error: string } | undefined> {
+	private async hold(held: Held | undefined, page: Page): Promise<ReturnType<typeof ownRefusal> | undefined> {
 		if (!held) return undefined;
 		if (await this.ports.confirmed(purchaseScope(page), held.as)) {
 			this.paying = { url: page.url, title: page.title, frames: page.frames };
 			return undefined;
 		}
 		this.asked = { url: page.url, as: held.as };
-		return { error: refusal(held) };
+		return ownRefusal(refusal(held), held.about);
 	}
 }
 
+const accepting = (message: string) => ({ taken: "accepting this dialog", about: `The dialog: "${message}"` });
+
 function offPage(page: BrowserResult, here: Page): Held | undefined {
-	if (asksForMoney(page.dialog?.message ?? "")) return { taken: `accepting "${page.dialog!.message}"`, as: "purchase" };
+	if (asksForMoney(page.dialog?.message ?? "")) return { ...accepting(page.dialog!.message), as: "purchase" };
 	return isCheckout(here) ? { taken: "a desktop step on a checkout page", as: "unclear" } : undefined;
 }
 
@@ -256,16 +267,7 @@ export function confirmPurchaseTool(gate: Gate, guard: Pick<PurchaseGuard, "toCo
 		}),
 		execute: async (args) => {
 			const at = await guard.toConfirm();
-			if (!at)
-				return {
-					output: [
-						{
-							type: "text" as const,
-							text: "Open the page with the order's last step in your browser first, then ask.",
-						},
-					],
-					isError: true,
-				};
+			if (!at) return ownWords("Open the page with the order's last step in your browser first, then ask.");
 			const site = named(args.site) === at.host ? at.host : `${at.host} (the bot calls it "${args.site}")`;
 			const result = await gate(
 				{
@@ -285,16 +287,13 @@ export function confirmPurchaseTool(gate: Gate, guard: Pick<PurchaseGuard, "toCo
 			);
 			if (result.decision === "ask")
 				return {
-					output: [
-						{
-							type: "text" as const,
-							text: `The owner was asked to confirm the order (approval ${result.approvalId}). End your turn; their answer comes as a message.`,
-						},
-					],
+					...ownWords(
+						`The owner was asked to confirm the order (approval ${result.approvalId}). End your turn; their answer comes as a message.`,
+						false,
+					),
 					control: END_TURN,
 				};
-			const told = gateMessage(result);
-			return { output: [{ type: "text" as const, text: told.text }], isError: result.decision !== "run" };
+			return ownWords(gateMessage(result).text, result.decision !== "run");
 		},
 	}) as ToolRegistration;
 }

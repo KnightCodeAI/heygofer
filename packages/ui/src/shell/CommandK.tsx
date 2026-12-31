@@ -16,12 +16,13 @@ import { type ReactNode, useMemo, useRef, useState } from "react";
 import { BotAvatar } from "../primitives/avatar/BotAvatar.tsx";
 import { closeTopEscapeLayer, useEscapeLayer } from "../framework/escape.ts";
 import { useTopLayer } from "../framework/layer.tsx";
+import { useReturnFocus } from "../framework/return-focus.ts";
 import { SETTINGS_NAV } from "./SettingsDialog.tsx";
 import { useBots } from "../client/store.ts";
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type Hit, useSearch } from "./Search.tsx";
 import { Shortcuts } from "./Shortcuts.tsx";
-import { useDerivedState, useEventListener, pageWindow } from "../framework/hooks.ts";
+import { useDerivedState, useEventListener, usePointerMoved, pageWindow } from "../framework/hooks.ts";
 
 export interface CommandKProps {
 	open: boolean;
@@ -52,8 +53,10 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const { hits, searching, failed, retry } = useSearch(query);
 	const route = useRoute();
 	const layer = useTopLayer(open);
+	const returnFocus = useReturnFocus(open, layer);
 	const close = () => onOpenChange(false);
 	useEscapeLayer(close, open);
+	const pointerMoved = usePointerMoved();
 	const choice = useRef<() => void>(undefined);
 	const go = (to: Route) => () => navigate(to);
 	const actions = useMemo<Row[]>(() => {
@@ -100,6 +103,10 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 		})),
 		...actions.filter((row) => !needle || row.title.toLowerCase().includes(needle)),
 	];
+	const move = (to: number) => {
+		setSelected(to);
+		document.getElementById(`kb-hit-${to}`)?.scrollIntoView({ block: "nearest" });
+	};
 	const run = (row: Row | undefined) => {
 		if (!row) return;
 		choice.current = row.run;
@@ -119,11 +126,10 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 							closeTopEscapeLayer(event);
 						}}
 						onCloseAutoFocus={(event) => {
+							returnFocus(event);
 							const chosen = choice.current;
-							if (!chosen) return;
 							choice.current = undefined;
-							event.preventDefault();
-							chosen();
+							chosen?.();
 						}}
 					>
 						<DialogPrimitive.Title className="kb-visually-hidden">Search</DialogPrimitive.Title>
@@ -144,10 +150,10 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 								onKeyDown={(event) => {
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
-										setSelected((i) => Math.min(rows.length - 1, i + 1));
+										move(Math.max(0, Math.min(rows.length - 1, selected + 1)));
 									} else if (event.key === "ArrowUp") {
 										event.preventDefault();
-										setSelected((i) => Math.max(0, i - 1));
+										move(Math.max(0, selected - 1));
 									} else if (event.key === "Enter") {
 										event.preventDefault();
 										run(rows[selected]);
@@ -177,7 +183,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 										role="option"
 										aria-selected={i === selected}
 										tabIndex={-1}
-										onMouseMove={() => setSelected(i)}
+										onMouseMove={() => pointerMoved() && setSelected(i)}
 										onClick={() => run(row)}
 									>
 										<span className="kb-palette__lead">{row.lead}</span>
