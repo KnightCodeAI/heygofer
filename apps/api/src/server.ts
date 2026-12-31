@@ -146,6 +146,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		metered: Boolean(composition.stripe.secretKey),
 		home: { pool, database, kek: composition.kek, models: composition.models, relay: desktop },
 		...(composition.computers.idleMs ? { idleMs: composition.computers.idleMs } : {}),
+		...push,
 	};
 	const screens = createScreens({
 		computers,

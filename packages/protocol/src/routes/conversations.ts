@@ -372,7 +372,15 @@ export const CONVERSATION_ROUTES = [
 		"runMaintenance",
 		"POST",
 		"/api/computer/maintenance",
-		Obj({ action: MaintenanceActionSchema, botId: Opt(Id) }),
+		Obj({
+			action: MaintenanceActionSchema,
+			botId: Opt(Id),
+			giveUpSaves: Opt(
+				Type.With(Type.Boolean(), {
+					description: "With reset, when saveUnreadable is set: go back past the saves that can't be read.",
+				}),
+			),
+		}),
 		ComputerStateSchema,
 	),
 	route("getSetupScript", "POST", "/api/computer/setup", Obj({ botId: Opt(Id) }), Obj({ script: Type.String() })),

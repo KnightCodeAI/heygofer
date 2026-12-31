@@ -144,7 +144,8 @@ async function remove(options: SupervisorOptions, id: string): Promise<void> {
 
 async function bridgeAddress(options: SupervisorOptions, id: string): Promise<string | undefined> {
 	const inspected = await options.engine.call("GET", `/containers/${id}/json`);
-	if (inspected.status !== 200) return undefined;
+	if (inspected.status === 404) return undefined;
+	expectStatus(inspected, "looking up the computer", 200);
 	const container = inspected.body as {
 		State?: { Running?: boolean };
 		NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> };

@@ -9,8 +9,11 @@ export interface WorkspaceStore {
 	kek: CryptoKey;
 }
 
+const homeOf = (accountId: string, botId?: string) =>
+	`computers/${accountId}/${botId ? `bots/${encodeURIComponent(botId)}/` : ""}`;
+
 const prefixOf = (accountId: string, generation: number, botId?: string) =>
-	`computers/${accountId}/${botId ? `bots/${encodeURIComponent(botId)}/` : ""}${String(generation).padStart(8, "0")}/`;
+	`${homeOf(accountId, botId)}${String(generation).padStart(8, "0")}/`;
 
 const storageIdOf = (accountId: string, botId?: string) => `workspace:${accountId}${botId ? `:${botId}` : ""}`;
 
@@ -31,12 +34,23 @@ export async function saveWorkspace(
 		storageId: storageIdOf(accountId, botId),
 		generation,
 	});
-	let index = 0;
-	for await (const segment of sealed.segments)
-		await store.storage.put(`${prefix}${String(index++).padStart(8, "0")}`, segment);
-	const manifest = await sealed.manifest;
-	await store.storage.put(`${prefix}manifest`, new TextEncoder().encode(JSON.stringify(manifest)));
-	return manifest;
+	const keyAt = (index: number) => `${prefix}${String(index).padStart(8, "0")}`;
+	const probe = `${homeOf(accountId, botId)}probe`;
+	let count = 0;
+	try {
+		await store.storage.put(probe, new Uint8Array());
+		for await (const segment of sealed.segments) await store.storage.put(keyAt(count++), segment);
+		if (count === 0) throw new Error("the computer sent an empty workspace");
+		const manifest = await sealed.manifest;
+		await store.storage.put(`${prefix}manifest`, new TextEncoder().encode(JSON.stringify(manifest)));
+		return manifest;
+	} catch (error) {
+		const stored = Array.from({ length: count }, (_, index) => keyAt(index));
+		await store.storage
+			.delete([probe, `${prefix}manifest`, ...stored])
+			.catch((failure: unknown) => console.error(`${prefix}: the rest of a failed save`, failure));
+		throw error;
+	}
 }
 
 export class UnreadableSave extends Error {
@@ -76,6 +90,26 @@ export async function* openWorkspace(
 	}
 }
 
+export async function checkWorkspace(
+	store: WorkspaceStore,
+	accountId: string,
+	generation: number,
+	botId?: string,
+): Promise<void> {
+	const pieces = openWorkspace(store, accountId, generation, botId)[Symbol.asyncIterator]();
+	while (!(await pieces.next()).done);
+}
+
+export async function storesWorkspace(
+	store: Pick<WorkspaceStore, "storage">,
+	accountId: string,
+	botId?: string,
+): Promise<boolean> {
+	const home = homeOf(accountId, botId);
+	for await (const key of store.storage.list(home)) if (/^\d{8}\//.test(key.slice(home.length))) return true;
+	return false;
+}
+
 export async function restoreWorkspace(
 	store: WorkspaceStore,
 	provider: Pick<ComputerProvider, "importWorkspace">,
@@ -95,6 +129,7 @@ export async function restoreWorkspace(
 	}
 	try {
 		await provider.importWorkspace(computer, files());
+		if (unreadable) throw unreadable;
 	} catch (error) {
 		throw unreadable ?? error;
 	}

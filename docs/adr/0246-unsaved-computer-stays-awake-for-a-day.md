@@ -1,0 +1,61 @@
+# 0246. A computer whose save fails stays awake for up to a day before its work is given up
+
+- Status: accepted
+- Code: `packages/adapters/src/bots/computers.ts` (`staysUnsaved`, `tellLoss`, `sleepComputer`, `runJob`,
+  `ensureRunning`), `packages/core/src/computers/computer-state.ts` (`noteUnsaved`, `noteSaved`, `nextDue`),
+  `packages/core/src/computers/workspace.ts` (`saveWorkspace`)
+
+## Context
+
+A Docker computer keeps nothing when it stops (0020): its container is removed and a wake restores the last save. When
+the save before a sleep failed, the error was logged and the container was removed all the same. Example: a bot works
+for a day, the disk of the storage is full, the computer is idle for ten minutes, and the day's work is gone. Nobody
+was told.
+
+## Decision
+
+- After a failed save, a computer that keeps nothing stays awake. It tries again every ten minutes, until 24 hours
+  after the first save that failed (`unsaved_since`). Then it sleeps without a save the next time it is idle and two
+  tries in a row have failed. Work that runs at that moment is not cut off. Using the computer does not move the limit: with a routine every hour and a
+  storage that stays broken, it would never sleep.
+- `unsaved_since` goes only when a save works, not when the computer sleeps or a stop of it fails. On a storage that
+  stays broken, each later use therefore ends in a sleep ten minutes after its first idle moment, instead of another
+  day awake. The second try is for a storage that works again: the first failure may be weeks old then, and one save
+  that fails by chance would lose the work.
+- A try counts as the one before when it was due less than an hour ago (`LAST_TRIES_MS`). "Not used since" would not do:
+  an open screen counts as use, so a tab left open would earn one more try for ever.
+  A save that failed because the machine is gone does not set it, since it says nothing about the storage.
+- It sleeps at once when there is nothing to keep or nothing to pay with: the machine is gone (`provider.reconnect`
+  says so), its files were never put back (0256), so no save of it can work, or the spending limit is reached. The
+  supervisor says "gone" only when Docker answers that there is no such container or that it does not run. Any other
+  answer is an error, and the computer waits.
+- A Stop follows the same rule: a failed save leaves the computer on, with its holds and its reserved time.
+- A Stop stores the computer as stopped only once the provider has stopped it. A computer stored as stopped while its
+  container runs would get its last save put over newer files by the next start.
+- The owner is told in the chat of the bot that used the computer last, or of another one when that bot is archived:
+  when the tries begin, when a save works again, and each time work is lost. A notification comes with the first failure
+  and with lost work, for lost work at most once a day.
+- `save_again_at` says that this machine holds work whose save failed. It goes when a save works or when the owner has
+  been told of the loss, so the loss is told also when the process dies between the two, and when the next start finds
+  the machine gone.
+- A save first writes an empty object, `probe`, next to the computer's saves. The export closes every bot's browser, so
+  it must not start while storage takes no writes. The object has a name of its own: on a storage that is slow to show
+  an overwrite, a piece written over it could be read back empty. What a failed save stored is deleted, since the tries
+  would pile it up.
+- The wait only moves the sleep. Holds still run out in time and computer time is still paid in blocks.
+
+A provider that keeps memory while asleep (E2B) is not part of this: it is paused without a save, and a Stop whose
+save fails now pauses it too.
+
+## Consequences
+
+The rule of 0014, that no failure leaves paid compute running, has one exception, and it ends at the first idle
+moment after a day. For that day the owner cannot stop such a computer from the app: a second press of Stop does not
+discard the work, because it is easily pressed twice by mistake.
+
+Past the day, two saves that fail ten minutes apart lose the work of that use, also when the first failure was weeks
+ago. While storage is broken, a computer that is used again within ten minutes of each try, and for an hour or so each
+time, gets one more try at every pause and stays on. It is in use most of that time anyway.
+
+When storage takes the small write but not the rest of the save, each try closes the browsers. At that time nobody
+uses the computer, or only a viewer does, or the owner pressed Stop.
