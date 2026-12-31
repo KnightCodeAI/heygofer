@@ -1,5 +1,6 @@
 import { botModel, type ModelsConfig, restingText, SettingsStore } from "@heygofer/core/bots";
 import { countedModels } from "./counted-models.ts";
+import type { DesktopRelay } from "../desktop/relay.ts";
 import {
 	addressees,
 	GROUP_EVENT,
@@ -40,6 +41,7 @@ export interface BotGroupsConfig {
 	database: Database;
 	models: ModelsConfig;
 	kek: CryptoKey;
+	relay?: DesktopRelay;
 }
 
 const TURN_MS = 120_000;
@@ -257,7 +259,10 @@ async function pickAnswerer(
 			text: row.text,
 		}));
 		const { system, user } = routePrompt(route, recent, asked.text);
-		const helper = modelHelper(countedModels(config, accountId, leadId, { helper: true, routineId: null }), model);
+		const helper = modelHelper(
+			await countedModels(config, accountId, leadId, { helper: true, routineId: null }),
+			model,
+		);
 		const signal = AbortSignal.any([asked.signal, AbortSignal.timeout(ROUTE_MS)]);
 		return routedMember(await helper(system, user, signal), route);
 	} catch {
@@ -284,7 +289,7 @@ export async function groupTurn(
 		model: await botModel(sql, botId),
 	}));
 	if (!model) throw new Error("this bot's model is unavailable");
-	const helper = modelHelper(countedModels(config, accountId, botId, { routineId: null }), model);
+	const helper = modelHelper(await countedModels(config, accountId, botId, { routineId: null }), model);
 	const system = [
 		`You are ${settings.name}${settings.purpose ? `, ${settings.purpose}` : ""}.`,
 		...(settings.instructions ? [settings.instructions] : []),

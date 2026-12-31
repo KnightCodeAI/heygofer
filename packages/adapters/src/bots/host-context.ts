@@ -31,6 +31,7 @@ import pg from "pg";
 export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 	const database = scopedDatabase(pool);
 	const files = { database, storage: config.storage, kek: config.kek };
+	const relay = config.desktop ? { relay: config.desktop } : {};
 	const connectors: ConnectorsConfig | undefined = config.connectors && {
 		...config.connectors,
 		database,
@@ -82,12 +83,13 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		gaveUp: (bot, run, gaveUp) => tellGaveUp(routines, bot, run, gaveUp),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
-	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek };
+	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek, ...relay };
 	const nudges: BotNudgesConfig = {
 		pool,
 		database,
 		models: config.models,
 		kek: config.kek,
+		...relay,
 		jobs: config.jobs,
 		runner: config.runner,
 		...(connectors ? { connectors } : {}),
@@ -107,7 +109,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		database,
 		models: config.models,
 		kek: config.kek,
-		...(config.desktop ? { relay: config.desktop } : {}),
+		...relay,
 	};
 	const hosted = new Map<string, Hosted>();
 	const delivering = new Map<string, Promise<void>>();
@@ -155,7 +157,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		if (!setup || (await chainHop(database, accountId, botId)) > 0) return;
 		if ((entry.runsEnded ?? 0) !== run || entry.stopUpdates) return;
 		const helper = modelHelper(
-			countedModels({ database, models: config.models, kek: config.kek }, accountId, botId),
+			await countedModels(memoryConfig, accountId, botId, { helper: true, background: true }),
 			setup.model,
 		);
 		entry.stopUpdates = watchQuickUpdates({

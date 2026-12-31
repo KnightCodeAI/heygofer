@@ -196,7 +196,8 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 		},
 		reviewer: async () => {
 			const model = await database.account(accountId, (sql) => botModel(sql, botId));
-			return model && { models: countedModels(config, accountId, botId), model };
+			const serverModels = { database, models: config.models, kek: config.kek };
+			return model && { models: await countedModels(serverModels, accountId, botId), model };
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
 		queueDelivery: (actionId, failures = 0, backOff = false) => {

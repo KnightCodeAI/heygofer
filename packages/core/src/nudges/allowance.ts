@@ -40,7 +40,7 @@ export async function reserveSpend(
 	);
 	const settings = await preparationSettings(sql, accountId);
 	if (settings.paused) return undefined;
-	if (Number(rows[0]!.reserved) + Number(rows[0]!.spent) + usd > settings.allowanceUsd) return undefined;
+	if (usd > 0 && Number(rows[0]!.reserved) + Number(rows[0]!.spent) + usd > settings.allowanceUsd) return undefined;
 	await sql.query("UPDATE nudge_spend SET reserved = reserved + $3 WHERE account_id = $1 AND month = $2", [
 		accountId,
 		month,
