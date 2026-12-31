@@ -17,6 +17,12 @@ export interface InboundMessage {
 	movedTo?: string;
 	attachments?: InboundAttachment[];
 	acknowledged?(): boolean;
+	tap?: CardTap | "bare";
+}
+
+export interface CardTap {
+	card: string;
+	choice: number;
 }
 
 export interface InboundAttachment {
@@ -63,6 +69,11 @@ export interface OutboundAudio {
 	fallback: string;
 }
 
+export interface CardChoices {
+	card: string;
+	words: readonly string[];
+}
+
 export interface ChannelOutbound {
 	text: string;
 	images?: OutboundImage[];
@@ -72,7 +83,7 @@ export interface ChannelOutbound {
 	subject?: string;
 	purpose?: "reply" | "progress" | "waiting" | "refused";
 	speaker?: string;
-	choices?: string[];
+	choices?: CardChoices;
 }
 
 export type ChannelDelivery =

@@ -1,12 +1,13 @@
 import { hmac, hmacVerify, randomToken } from "@heygofer/core/auth";
 import type {
+	CardChoices,
 	ChannelDelivery,
 	ChannelLink,
 	ChannelOutbound,
 	ChannelSender,
 	SlackChoice,
 } from "@heygofer/core/channels";
-import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, toSlackMrkdwn } from "@heygofer/core/channels";
+import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, tapData, toSlackMrkdwn } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
 
 export interface SlackConfig {
@@ -198,14 +199,14 @@ export function slack(config: SlackConfig) {
 			};
 		};
 		let ts: string | undefined;
-		const choices = message.choices?.slice(0, 25) ?? [];
-		const texts = (said.trim() ? splitMarkdown(said, choices.length ? SECTION_LIMIT : 3_500) : []).map(toSlackMrkdwn);
-		const carried = choices.length > 0 && texts.length > 0 && texts.at(-1)!.length <= SECTION_LIMIT;
+		const { choices } = message;
+		const texts = (said.trim() ? splitMarkdown(said, choices ? SECTION_LIMIT : 3_500) : []).map(toSlackMrkdwn);
+		const carried = choices && texts.length > 0 && texts.at(-1)!.length <= SECTION_LIMIT;
 		const posts: [string, unknown[] | undefined][] = texts.map((text, index) => [
 			text,
 			carried && index === texts.length - 1 ? choiceBlocks(text, choices) : undefined,
 		]);
-		if (choices.length && !carried) posts.push(["Tap an answer.", choiceBlocks("Tap an answer.", choices)]);
+		if (choices && !carried) posts.push(["Tap an answer.", choiceBlocks("Tap an answer.", choices)]);
 		for (const [text, blocks] of posts) {
 			const { response, body } = await post(text, blocks);
 			if (!body.ok) return refused("Slack", response, ts !== undefined, body.error ? ` (${body.error})` : "");
@@ -408,16 +409,16 @@ export type Slack = ReturnType<typeof slack>;
 
 const SECTION_LIMIT = 3_000;
 
-function choiceBlocks(text: string, choices: readonly string[]): unknown[] {
+function choiceBlocks(text: string, { card, words }: CardChoices): unknown[] {
 	return [
 		{ type: "section", text: { type: "mrkdwn", text } },
 		{
 			type: "actions",
-			elements: choices.map((choice, index) => ({
+			elements: words.slice(0, 25).map((word, index) => ({
 				type: "button",
 				action_id: `choice-${index}`,
-				text: { type: "plain_text", text: choice.slice(0, 75) },
-				value: choice.slice(0, 2_000),
+				text: { type: "plain_text", text: word.slice(0, 75) },
+				value: tapData(card, index),
 			})),
 		},
 	];

@@ -1,5 +1,6 @@
 import { hmacHex, sameSignature } from "../auth/util.ts";
 import type { InboundAttachment, InboundMessage } from "./contract.ts";
+import { readTap } from "./taps.ts";
 
 export type SlackDownload = (accountId: string, team: string, url: string) => Promise<Uint8Array>;
 type SlackShare = {
@@ -184,7 +185,7 @@ export function slackChoice(raw: string): SlackChoice | undefined {
 			channel: "slack",
 			externalChat: `${team}:${user}`,
 			externalUser: user,
-			text: value,
+			...readTap(value),
 			messageId: `${channel}:${ts}`,
 		},
 		...(body.response_url ? { responseUrl: body.response_url } : {}),

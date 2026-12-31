@@ -154,11 +154,16 @@ export async function cardsEnded(sql: Sql, botId: string, cards: readonly string
 	await waitNoMore(sql, botId, ended);
 }
 
-export async function answerQuestions(sql: Sql, botId: string, text: string): Promise<string[]> {
+export async function answerQuestions(sql: Sql, botId: string, text: string, only?: string): Promise<string[]> {
 	const answer = (card: Card) => (card.type === "question" ? answeredCard(card, text) : undefined);
 	const answered: string[] = [];
 	for (const entry of await hostEntries(sql, botId))
-		if (entry.kind === "card" && answer(entry.card) && (await patchCard(sql, botId, entry.id, answer)))
+		if (
+			entry.kind === "card" &&
+			(!only || entry.id === only) &&
+			answer(entry.card) &&
+			(await patchCard(sql, botId, entry.id, answer))
+		)
 			answered.push(entry.id);
 	await waitNoMore(sql, botId, answered);
 	return answered;

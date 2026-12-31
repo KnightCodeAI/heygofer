@@ -1,5 +1,6 @@
 import { hmacHex, sameSignature } from "@heygofer/core/auth";
 import {
+	type CardChoices,
 	type ChannelDelivery,
 	type ChannelLink,
 	type ChannelOutbound,
@@ -8,8 +9,10 @@ import {
 	contactText,
 	type InboundAttachment,
 	placeText,
+	readTap,
 	type SharedPlace,
 	splitMarkdown,
+	tapData,
 	toStarMarks,
 } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
@@ -95,9 +98,7 @@ export function whatsapp(config: WhatsAppConfig) {
 			const pieces = message.text.trim() ? splitMarkdown(message.text, LIMIT - 200) : [];
 			const last = toStarMarks(pieces.at(-1) ?? "");
 			const fits = pieces.length > 0 && last.length <= BODY_LIMIT;
-			const buttons = message.choices?.length
-				? choiceMessage(fits ? last : "Tap an answer.", message.choices)
-				: undefined;
+			const buttons = message.choices ? choiceMessage(fits ? last : "Tap an answer.", message.choices) : undefined;
 			const carried = buttons && fits ? pieces.length - 1 : -1;
 			const sends = [
 				...pieces.map((piece, index) =>
@@ -220,10 +221,11 @@ export function whatsapp(config: WhatsAppConfig) {
 							message.type === "video"
 								? message[message.type]
 								: undefined;
+						const data = message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id;
+						const tapped = data ? readTap(data) : undefined;
 						const text =
+							tapped?.text ??
 							message.text?.body ??
-							message.interactive?.button_reply?.id ??
-							message.interactive?.list_reply?.id ??
 							media?.caption ??
 							(message.location
 								? placeText(message.location)
@@ -235,13 +237,14 @@ export function whatsapp(config: WhatsAppConfig) {
 											]),
 										)
 										.join("\n"));
-						if (!text && !media) continue;
+						if (!text && !media && !tapped) continue;
 						const forwarded = message.context?.forwarded || message.context?.frequently_forwarded;
 						messages.push({
 							channel: "whatsapp",
 							externalChat: message.from,
 							externalUser: message.from,
 							text: forwarded ? "" : text,
+							...(tapped ? { tap: tapped.tap } : {}),
 							...(forwarded ? { shared: text ? [text] : [] } : {}),
 							...(media
 								? { attachments: [{ ...mediaFile(message.type, media), ...(forwarded ? { shared: true } : {}) }] }
@@ -259,18 +262,17 @@ export function whatsapp(config: WhatsAppConfig) {
 export type WhatsApp = ReturnType<typeof whatsapp>;
 
 const BODY_LIMIT = 1_024;
-const ID_LIMIT = 200;
 
-function choiceMessage(body: string, choices: readonly string[]): Record<string, unknown> {
-	const shown = choices.slice(0, 10);
+function choiceMessage(body: string, { card, words }: CardChoices): Record<string, unknown> {
+	const shown = words.slice(0, 10);
 	const interactive =
 		shown.length <= 3 && shown.every((choice) => choice.length <= 20)
 			? {
 					type: "button",
 					action: {
-						buttons: shown.map((choice) => ({
+						buttons: shown.map((choice, index) => ({
 							type: "reply",
-							reply: { id: choice.slice(0, ID_LIMIT), title: choice },
+							reply: { id: tapData(card, index), title: choice },
 						})),
 					},
 				}
@@ -280,8 +282,8 @@ function choiceMessage(body: string, choices: readonly string[]): Record<string,
 						button: "Choose",
 						sections: [
 							{
-								rows: shown.map((choice) => ({
-									id: choice.slice(0, ID_LIMIT),
+								rows: shown.map((choice, index) => ({
+									id: tapData(card, index),
 									title: choice.length <= 24 ? choice : `${choice.slice(0, 23)}…`,
 									...(choice.length > 24 ? { description: choice.slice(0, 72) } : {}),
 								})),

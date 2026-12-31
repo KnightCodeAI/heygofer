@@ -1,8 +1,9 @@
 # 0257. A routine's words go to the owner's own chat, and never take that chat over
 
 - Status: accepted
-- Code: `packages/core/src/channels/owners-chat.ts`, `packages/adapters/src/channels/routine-chat.ts`,
-  `routineAsked` in `packages/core/src/channels/replies.ts`, `noteCard` in `packages/adapters/src/bots/actions.ts`
+- Code: `packages/core/src/channels/owners-chat.ts`, `packages/core/src/channels/taps.ts`,
+  `packages/adapters/src/channels/routine-chat.ts`, `routineAsked` in `packages/core/src/channels/replies.ts`,
+  `noteCard` in `packages/adapters/src/bots/actions.ts`
 
 ## Context
 
@@ -16,12 +17,15 @@ that it waited for a yes, or that it was paused.
    address or an API task. A chat linked before this record has no time yet and gets nothing until the owner writes in
    it: an old link may be a chat they left.
 2. WhatsApp takes free text only within 24 hours of the person's last message. After that the next chat is used.
-3. In a chat shared by several bots, the message starts with the bot's name, and the owner's next words go to that
-   bot, unless another bot talked there in the last two minutes or still owes an answer there. Otherwise a routine that
-   ends while the owner talks to Ada would get the words meant for Ada. For the same reason an ordinary answer counts as
-   talking there, but only for the bot the owner wrote to last.
-4. A routine's card in such a chat asks for "Cleo, yes", in the text and on the buttons. A plain "yes" goes to whoever
-   talked last, so it could approve a card the owner was not looking at.
+3. In a chat shared by several bots, the message starts with the bot's name, and the owner's next words go to that bot,
+   unless another bot talked there in the last two minutes, still owes an answer there or has a card waiting there.
+   Otherwise a routine that ends while the owner talks to Ada would get the words meant for Ada. What is older than a
+   day holds the chat no longer: an approval has expired by then, and a row that lost its answer must end some time. For
+   the same reason an ordinary answer counts as talking there, but only for the bot the owner wrote to last.
+4. A button carries the id of its card and the number of the choice (`<choice>:<card>`, `taps.ts`), so a tap answers
+   that card, whichever bot has the chat, and an ended card says so. Names are for typed answers: every card in a shared
+   chat asks for "Cleo, yes", in the text and on the buttons. A bare "yes" while two bots wait, and a tap on a button
+   from before this, get the question which bot is meant. It could approve a card the owner was not looking at.
 5. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
    overnight the owner may have given that chat to another bot, linked another app, or turned the switch off. A card or
    a notice that something stopped is sent at once, as its push notification is.

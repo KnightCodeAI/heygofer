@@ -601,8 +601,8 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postTelegramUpdate(front, 571, "Book me a trip");
 		await expect.poll(async () => (await sent()).find((m) => m.text.startsWith("Which city?")), { timeout: 20_000 }).toBeDefined();
 		const asked = (await sent()).find((m) => m.text.startsWith("Which city?"))!;
-		expect(asked.reply_markup?.inline_keyboard.map((row) => row.map((button) => [button.text, button.callback_data]))).toEqual([[["Paris", "Paris"]], [["Rome", "Rome"]]]);
-		expect((await tap("Rome", 900_001)).status).toBe(200);
+		expect(asked.reply_markup?.inline_keyboard.map((row) => row.map((button) => [button.text, button.callback_data]))).toEqual([[["Paris", expect.stringMatching(/^0:card-/)]], [["Rome", expect.stringMatching(/^1:card-/)]]]);
+		expect((await tap(asked.reply_markup!.inline_keyboard[1]![0]!.callback_data, 900_001)).status).toBe(200);
 		await expect.poll(async () => (await sent()).map((m) => m.text), { timeout: 30_000 }).toContain("Rome it is.");
 		const card = await harness.database.query<{ answer: string }>("SELECT entry->'card'->>'answer' AS answer FROM host_entries WHERE bot_id = $1 AND entry->'card'->>'type' = 'question'", [bot.id]);
 		expect(card.rows[0]?.answer).toBe("Rome");
