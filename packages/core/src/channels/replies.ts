@@ -121,6 +121,8 @@ const readerOf = (link: ChannelLink | null) =>
 		? "owner"
 		: `${link.channel}:${link.externalChat}`;
 
+const requestReader = (fromBot: string) => `bot:${fromBot}`;
+
 const inList = (ids: string) => `ARRAY(SELECT jsonb_array_elements_text(${ids}::jsonb))`;
 
 async function withItsPair(sql: Sql, cards: readonly string[]): Promise<string> {
@@ -144,13 +146,16 @@ export async function cardsEnded(sql: Sql, botId: string, cards: readonly string
 }
 
 export async function waitingOnCard(sql: Sql, botId: string, card: string) {
-	const { rows } = await sql.query<{ request_id: string; link: ChannelLink | null }>(
-		`SELECT request_id, link, created_at FROM channel_replies WHERE bot_id = $1 AND cards ? $2::text
-			UNION ALL SELECT request_id, NULL, NULL FROM bot_requests WHERE bot_id = $1 AND cards ? $2::text AND NOT result_sent
+	const { rows } = await sql.query<{ request_id: string; link: ChannelLink | null; from_bot: string | null }>(
+		`SELECT request_id, link, NULL AS from_bot, created_at FROM channel_replies WHERE bot_id = $1 AND cards ? $2::text
+			UNION ALL SELECT request_id, NULL, from_bot, NULL FROM bot_requests WHERE bot_id = $1 AND cards ? $2::text AND NOT result_sent
 			ORDER BY created_at, request_id`,
 		[botId, card],
 	);
-	return rows;
+	return rows.map(({ from_bot, ...row }) => ({
+		...row,
+		reader: from_bot === null ? readerOf(row.link) : requestReader(from_bot),
+	}));
 }
 
 export async function replyAfterCard(
@@ -160,7 +165,7 @@ export async function replyAfterCard(
 	submissionId: string,
 ): Promise<"answered" | "others wait"> {
 	const waiting = await waitingOnCard(sql, botId, card);
-	const answered = waiting.filter((row) => readerOf(row.link) === readerOf(waiting[0]!.link));
+	const answered = waiting.filter((row) => row.reader === waiting[0]!.reader);
 	const ended = await withItsPair(sql, [card]);
 	for (const table of WAITING_TABLES)
 		await sql.query(
@@ -169,6 +174,34 @@ export async function replyAfterCard(
 			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, ended],
 		);
 	return answered.length < waiting.length ? "others wait" : "answered";
+}
+
+export async function readersOf(sql: Sql, botId: string, submissionIds: readonly string[]): Promise<string[]> {
+	const { rows } = await sql.query<{
+		submission_id: string;
+		card_run: string | null;
+		link: ChannelLink | null;
+		from_bot: string | null;
+	}>(
+		`SELECT submission_id, card_run, link, NULL AS from_bot FROM channel_replies WHERE bot_id = $1 AND ${inTurn("$2")}
+			UNION ALL SELECT submission_id, card_run, NULL, from_bot FROM bot_requests WHERE bot_id = $1 AND ${inTurn("$2")}`,
+		[botId, JSON.stringify(submissionIds)],
+	);
+	const inChats = new Set(rows.flatMap((row) => [row.submission_id, row.card_run]));
+	const readers = rows.map((row) => (row.from_bot === null ? readerOf(row.link) : requestReader(row.from_bot)));
+	return [...readers, ...(submissionIds.some((id) => !inChats.has(id)) ? ["owner"] : [])];
+}
+
+export async function readerOfInput(sql: Sql, botId: string, requestId: string, card?: string): Promise<string> {
+	const { rows } = await sql.query<{ link: ChannelLink | null; from_bot: string | null }>(
+		`SELECT link, NULL AS from_bot FROM channel_replies WHERE bot_id = $1 AND request_id = $2
+			UNION ALL SELECT NULL, from_bot FROM bot_requests WHERE bot_id = $1 AND request_id = $2`,
+		[botId, requestId],
+	);
+	const [own] = rows;
+	if (own) return own.from_bot === null ? readerOf(own.link) : requestReader(own.from_bot);
+	const [waiting] = card ? await waitingOnCard(sql, botId, card) : [];
+	return waiting?.reader ?? readerOf(null);
 }
 
 export async function moveToCardRun(

@@ -1,33 +1,34 @@
 # 0231. A routine run in the chat starts only when the bot is idle and has its wake to itself
 
 - Status: accepted
-- Code: `packages/adapters/src/bots/routines.ts` (`fireIn`, `routineWaits`, `routineStarting`,
-  `routineInputAdmitted`, `fireDue` handover), `packages/adapters/src/runs/wake.ts` (`submitInput`, `whenBusy:
-  "idle"`), `packages/adapters/src/bots/host.ts` (`onWake`)
+- Code: `packages/adapters/src/bots/routines.ts` (`fireIn`, `routineWaits`, `routineStarting`, `routineInputAdmitted`,
+  `fireDue` handover), `packages/adapters/src/runs/wake.ts` (`submitInput`, `whenBusy: "idle"`),
+  `packages/adapters/src/bots/host.ts` (`onWake`)
 
 ## Context
 
-The harness runs with `followUpMode: "all"`, so every follow-up queued while the bot is busy goes into one turn. The
-end of a wake credits everything to the routine in `routine_input`: the last reply becomes its report, run card, page
+The harness runs with `followUpMode: "all"`, so every follow-up queued while the bot is busy goes into one turn. The end
+of a wake credits everything to the routine in `routine_input`: the last reply becomes its report, run card, page
 widgets and `hand_to` text, and the wake's usage is charged to it. Example: the owner's long job runs, routine "Inbox
 sweep" fires and waits, the owner sends "What is two plus two?" as a follow-up. Both are placed in one turn; the reply
 "It is 4." was recorded as the sweep's report and the sweep's card stayed empty.
 
 ## Decision
 
-1. A chat-lane routine input is queued with `whenBusy: "idle"`: it stays in `bot_inputs` while a run is under way and
-   is submitted with the engine's `whenBusy: "reject"`, so it can only start a run of its own.
+1. A chat-lane routine input is queued with `whenBusy: "idle"`: it stays in `bot_inputs` while a run is under way and is
+   submitted with the engine's `whenBusy: "reject"`, so it can only start a run of its own.
 2. Its start-time state (outside marks, `owner_request`, `routine_input`) is written when it is submitted, not when it
    fires, so the turn that was running is not charged or marked for it.
-3. While `routine_input` is set, follow-up inputs and other routines wait in `bot_inputs`; owner steers still join the
-   running turn. When the bot goes idle with inputs waiting, `onWake` publishes the bot's work topic so they are
-   taken. It publishes rather than calling `runner.wake`, which waits for the bot to open and would deadlock inside
-   the `onWake` that opening awaits.
-4. The five-minute handover rewrites the waiting input to a steer, which joins the running turn on purpose.
+3. While `routine_input` is set, follow-up inputs and other routines wait in `bot_inputs`; the owner's steers still join
+   the running turn, while other chats wait for a turn of their own (ADR 0255). When the bot goes idle with inputs
+   waiting, `onWake` publishes the bot's work topic so they are taken. It publishes rather than calling `runner.wake`,
+   which waits for the bot to open and would deadlock inside the `onWake` that opening awaits.
+4. The five-minute handover rewrites the waiting input to a steer, which joins the running turn on purpose, unless that
+   turn answers a room, a mail or an API task.
 
 ## Consequences
 
 A routine's report, card, widgets, chain hand-off and usage come from its own turn. Input the owner queued behind it is
-answered in the next turn. Submitting routine inputs as plain follow-ups again, or writing `routine_input` at fire
-time, brings the mixing back; nothing but `apps/api/test/routines.test.ts` ("gives a routine that waited behind a long
-turn its own turn") catches it.
+answered in the next turn. Submitting routine inputs as plain follow-ups again, or writing `routine_input` at fire time,
+brings the mixing back; nothing but `apps/api/test/routines.test.ts` ("gives a routine that waited behind a long turn
+its own turn") catches it.

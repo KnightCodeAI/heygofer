@@ -29,6 +29,7 @@ export {
 	ownerSpokeAt,
 	ownerTexts,
 	type OwnerWords,
+	ownerSaid,
 	ownerWords,
 	setBotFlags,
 	lockStatus,

@@ -288,4 +288,24 @@ describe.skipIf(!testServerUrl)("fleet", () => {
 		await expect.poll(() => sent.filter((push) => push.endpoint === endpoint).length, { timeout: 30_000 }).toBe(1);
 		expect(sent.find((push) => push.endpoint === endpoint)!.payload).toMatchObject({ path: `/bots/${bot.id}` });
 	}, 90_000);
+
+	it("pings the owner for their own run while another bot's request waits behind it, and not for that request", async () => {
+		const { client, accountId, bot } = await account("Middle");
+		await script({ byBot: { Asking: "ok" }, forBot: { Middle: [{ tool: "tool_search", args: { query: "nothing" }, delayMs: 3_000 }, "Done for you.", "Done for the other bot."] } });
+		const sender = (await (await client.post("/api/bots", { name: "Asking" })).json()) as Bot;
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await scopedDatabase(pool).account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const messages: BotMessagesConfig = { pool, database: scopedDatabase(pool), runner: () => started.api.runner };
+		const socket = await say(client, bot.id, "look it up", "r-middle");
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'status' AND value = 'working'", [bot.id])).rowCount, { timeout: 20_000 }).toBe(1);
+		expect(await receiveBotMessage(messages, accountId, { id: `msg_${crypto.randomUUID()}`, fromBot: sender.id, fromName: "Asking", toBot: bot.id, text: "Status?", intent: "question", hop: 1 })).toBe(true);
+		const pushed = async () => (await harness.database.query("SELECT kind, body FROM held_pushes WHERE account_id = $1 AND kind = 'finish'", [accountId])).rows;
+		const preview = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'last_preview'", [bot.id])).rows[0]?.value;
+		await expect.poll(preview, { timeout: 30_000 }).toBe("Messaged Asking: Done for the other bot.");
+		expect(socket.messages(bot.id).at(-1)).toBe("assistant: Done for you.");
+		await expect.poll(pushed, { timeout: 30_000 }).toEqual([{ kind: "finish", body: "Done for you." }]);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect(await pushed()).toHaveLength(1);
+		socket.ws.close();
+	}, 60_000);
 });

@@ -9,6 +9,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT as context } from "@knightcode/chord/context";
 import type pg from "pg";
 import type { RunningBot } from "../runs/runner.ts";
+import { betweenInputs } from "../runs/wake.ts";
 import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import { cardsChanged } from "./actions.ts";
@@ -100,18 +101,30 @@ export async function returnToOwnModel(config: FallBackConfig, bot: RunningBot):
 }
 
 export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise<boolean> {
+	const run = await lastRun(config, bot);
+	return run.fresh ? betweenInputs(bot.harness, () => carryOn(config, bot)) : runEnded(config, bot, run);
+}
+
+async function runEnded(
+	{ database }: FallBackConfig,
+	{ accountId, botId }: RunningBot,
+	{ failure, state, primary, backToOwn }: Awaited<ReturnType<typeof lastRun>>,
+): Promise<false> {
+	await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
+	if (state.tried.length === 0 && primary && failure === undefined)
+		await rested(database, accountId, `${primary.provider}/${primary.modelId}`);
+	await backToOwn();
+	return false;
+}
+
+async function carryOn(config: FallBackConfig, bot: RunningBot): Promise<boolean> {
 	const { accountId, botId } = bot;
 	const { database } = config;
-	const { root, failure, fresh, state, primary, ownThinking, backToOwn } = await lastRun(config, bot);
+	const run = await lastRun(config, bot);
+	const { root, failure, fresh, state, primary, ownThinking, backToOwn } = run;
+	if (!fresh || !failure) return runEnded(config, bot, run);
 	const setBotMeta = (key: string, value: string) =>
 		database.account(accountId, (sql) => setMeta(sql, accountId, botId, key, value));
-	if (!fresh || !failure) {
-		await database.account(accountId, (sql) => forgetFailedRuns(sql, botId));
-		if (state.tried.length === 0 && primary && failure === undefined)
-			await rested(database, accountId, `${primary.provider}/${primary.modelId}`);
-		await backToOwn();
-		return false;
-	}
 	const limits = await failedRunLimits(database, bot, failure.inputs);
 	await setBotMeta("failure_seen", String(failure.taskId));
 	const models = await accountModelsWithLocal(config, accountId);
