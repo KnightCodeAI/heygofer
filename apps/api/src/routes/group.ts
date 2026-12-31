@@ -1,5 +1,5 @@
 import type { Principal } from "@heygofer/core/auth";
-import { AccountState, changedSince, OnceRequest } from "@heygofer/core/account";
+import { AccountState, OnceRequest } from "@heygofer/core/account";
 import { ownedBot } from "@heygofer/core/bots";
 import { createGroup, deleteGroup, groupOf, MAX_MEMBERS, MIN_MEMBERS, updateGroup } from "@heygofer/core/groups";
 import { hostEntries, hostEntry } from "@heygofer/core/threads";
@@ -34,13 +34,14 @@ export const GROUP_HANDLERS: Handlers = {
 		const id = await inAccount(deps, principal, async (sql) => {
 			for (const botId of memberIds) await ownedBot(sql, botId);
 			const wanted = { name, memberIds, leadId };
-			const once = new OnceRequest<typeof wanted>(sql, principal.accountId, "group", requestId);
+			const once = new OnceRequest(sql, principal.accountId, "group", requestId);
 			const earlier = await once.earlier();
 			const group = earlier && (await groupOf(sql, principal.accountId, earlier.id));
 			if (group) {
-				const patch = changedSince(earlier.sent, wanted, {});
-				const leads = (patch.memberIds ?? group.memberIds).includes(patch.leadId ?? group.leadId);
-				await updateGroup(sql, group, leads ? patch : { ...patch, leadId });
+				const patch = once.changed(earlier, wanted, {});
+				const members = patch.memberIds ?? group.memberIds;
+				const lead = [patch.leadId ?? group.leadId, group.leadId, leadId].find((id) => members.includes(id));
+				await updateGroup(sql, group, { ...patch, leadId: lead ?? members[0]! });
 			}
 			const made = group?.id ?? (await createGroup(sql, principal.accountId, wanted));
 			await once.keep(made, wanted);

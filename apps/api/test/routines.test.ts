@@ -77,7 +77,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 	});
 
 	it("clears on a second try what the owner took away since the first, keeps what changed elsewhere, and refuses another bot", async () => {
-		const { client, bot } = await accountWithBot(front, "Clearer");
+		const { client, bot, accountId } = await accountWithBot(front, "Clearer");
 		const second = (await (await client.post("/api/bots", { name: "Other" })).json()) as { id: string };
 		const requestId = crypto.randomUUID();
 		const fields = { name: "Weather", prompt: "Tell me the weather.", triggers: [{ kind: "schedule" as const, cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant };
@@ -91,6 +91,11 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		for (const key of Object.keys(extra)) expect(cleared).not.toHaveProperty(key);
 		expect((await save({}, second.id)).status).toBe(409);
 		await client.delete(`/api/routines/${made.id}`);
+		const { rows } = await harness.database.query<{ value: object }>("SELECT value FROM account_docs WHERE account_id = $1 AND key = 'requests'", [accountId]);
+		const kept = JSON.stringify(rows[0]!.value);
+		expect(kept).toContain(made.id);
+		for (const word of [requestId, "weather", "example.com", "it rains"]) expect(kept).not.toContain(word);
+		expect(kept.length).toBeLessThan(2_000);
 		const anew = (await (await save(extra)).json()) as Routine;
 		expect(anew).toMatchObject(extra);
 		expect(anew.id).not.toBe(made.id);

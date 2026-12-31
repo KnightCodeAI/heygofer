@@ -58,11 +58,16 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect(await make("Noa and Lin", [noa, lin], requestId)).toMatchObject({ id: made.id, name: "Plans" });
 		expect(await make("Noa and Lin", [noa, lin, mia], requestId)).toMatchObject({ id: made.id, name: "Plans", memberIds: [noa, lin, mia] });
 		expect((await make("Lin and Mia", [lin, mia])).id).not.toBe(made.id);
+		const moved = crypto.randomUUID();
+		const trio = await make("Trio", [lin, mia], moved);
+		await client.patch(`/api/groups/${trio.id}`, { memberIds: [lin, noa] });
+		const asked = await client.post("/api/groups", { name: "Trio", memberIds: [lin, mia], leadId: mia, requestId: moved });
+		expect(await asked.json()).toMatchObject({ id: trio.id, memberIds: [lin, noa], leadId: lin });
 		const twin = crypto.randomUUID();
 		const twins = await Promise.all([make("Twins", [lin, mia], twin), make("Twins", [lin, mia], twin)]);
 		expect(twins[0].id).toBe(twins[1].id);
 		const { groups } = (await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] };
-		expect(groups.map((group) => group.name)).toEqual(["Plans", "Lin and Mia", "Twins"]);
+		expect(groups.map((group) => group.name)).toEqual(["Plans", "Lin and Mia", "Trio", "Twins"]);
 	}, 60_000);
 
 	const entries = async (accountId: string, botId: string) => scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId));
