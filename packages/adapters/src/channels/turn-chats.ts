@@ -4,7 +4,7 @@ import { hostNote } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { AssistantEntry, type Harness, InboxDoc, LiveDoc, ToolResultEntry, UserEntry } from "@knightcode/durable";
-import { runningBeside, submissionsOf } from "../bots/lane.ts";
+import { lockLane, runningBeside, submissionsOf } from "../bots/lane.ts";
 import { clearMarks, goOnAfterCard, markFromOthers, RUN_KEY, setChain } from "./turn-marks.ts";
 import type { RunningBot } from "../runs/runner.ts";
 import type { BotInput } from "../runs/wake.ts";
@@ -47,11 +47,13 @@ export async function noteWhoSpeaks(
 	const idle = !running && queued.length === 0;
 	const until = idle ? await lastWords(harness) : undefined;
 	await database.account(accountId, async (sql) => {
+		await lockLane(sql, botId);
 		const asked = input.afterCard ? await cardTurn(sql, botId, input.afterCard) : undefined;
 		const begins = idle && (sources !== undefined || asked !== undefined);
 		if (begins && !(await runningBeside(sql, botId))) await clearMarks(sql, accountId, botId, until);
 		for (const source of sources ?? []) await markFromOthers(sql, accountId, botId, source);
 		if (input.afterCard && asked) await goOnAfterCard(sql, accountId, botId, input.afterCard);
+		for (const card of input.answers ?? []) await goOnAfterCard(sql, accountId, botId, card);
 		if (input.carries) await markOutside(sql, accountId, botId, RUN_KEY, input.carries);
 		if (input.chain) await setChain(sql, accountId, botId, input.chain);
 		else if (begins || input.spoke) await setChain(sql, accountId, botId, asked?.chain);
