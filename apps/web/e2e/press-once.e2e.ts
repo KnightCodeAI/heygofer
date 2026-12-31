@@ -169,6 +169,25 @@ test.describe("a button that gets the keyboard back while its tooltip still fade
 });
 
 test.describe("search", () => {
+	test("opens when its keys were pressed before the app was drawn", async ({ page }) => {
+		test.skip(REAL, "the fake backend's seed loading");
+		let start = () => {};
+		const pressed = new Promise<void>((done) => (start = done));
+		await page.route("**/__seed/late-start.json", async (route) => {
+			await pressed;
+			await route.fulfill({ json: defaultSeed() });
+		});
+		await page.goto("/bots/reviewer?seed=late-start");
+		await expect(page.locator("#root")).toBeEmpty();
+		await page.keyboard.press("Control+k");
+		start();
+		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await page.keyboard.press("Control+k");
+		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+	});
+
 	test("gives the keyboard back to the message box when it was opened again while closing", async ({ page }) => {
 		await page.goto("/bots/reviewer");
 		const box = page.getByRole("textbox", { name: "Message" });
