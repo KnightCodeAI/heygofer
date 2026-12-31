@@ -3,7 +3,7 @@ SELECT cards.account_id, cards.bot_id, 'card_turn:' || cards.id,
   '{"current":false,"marks":{"current-run":"web","current-run:others":"web"}}'
 FROM (
   SELECT p.account_id, p.bot_id, unnest(ARRAY[p.id, a.id]) AS id,
-    p.state = 'pending' OR (p.state = 'allowed' AND a.state = 'pending') AS waits
+    p.state = 'pending' OR (p.state = 'allowed' AND (a.state = 'pending' OR a.sending_until IS NOT NULL)) AS waits
   FROM approvals p JOIN actions a ON a.id = p.action_id
   UNION ALL
   SELECT account_id, bot_id, id,
