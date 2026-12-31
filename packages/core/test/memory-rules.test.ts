@@ -414,6 +414,7 @@ it("ends a value in a link at the next parameter, and only there", () => {
 		["https://x.test/?token=SEC&RET next", "https://x.test/?token=[redacted] next"],
 		["https://x.test/?token=SEC\\u0026RET=1 next", "https://x.test/?token=[redacted] next"],
 		['https://x.test/?token=a&key="SECRET next', "https://x.test/?token=[redacted] next"],
+		["body token=a&api_key=b&refresh_token=c", "body token=[redacted]&api_key=[redacted]&refresh_token=[redacted]"],
 		["https://x.test/?token=a&api_key=b", "https://x.test/?token=[redacted]&api_key=[redacted]"],
 		["https://x.test/?token=a&n=1&api_key=b&m=2", "https://x.test/?token=[redacted]&n=1&api_key=[redacted]&m=2"],
 		['<a href="https://x.test/?api_key=a&n=1">here</a>', '<a href="https://x.test/?api_key=[redacted]&n=1">here</a>'],
@@ -560,6 +561,7 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 		"'token': 'x...",
 		"password='b'c;",
 		"?key=\\",
+		"&a_token=x",
 	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
@@ -578,6 +580,7 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 		`password=${"\\".repeat(2_000_000)}`,
 		`?key=${"\\".repeat(2_000_000)}"`,
 		`{"token":"${"\\".repeat(2_000_000)}`,
+		`?a_token=${"\\".repeat(2_000_000)}x`,
 		`${deeper}\\`,
 	]) {
 		const start = performance.now();

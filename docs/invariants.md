@@ -172,7 +172,8 @@ a quote and an escaped line break with a label on its line, and over a label wit
 `?refresh_token=a&page=2`, ends at `&` as well when only parameters follow, up to the next label or the end of the link.
 When something else follows, as in `?token=a&b` or `?token=a&sig="b`, the value runs on to the next space: it may be a
 secret with a `&` in it. The value of a plain name such as `token` also runs on over `\u0026`, as it always did, so in
-`?token=a\u0026page=2` the page goes too.
+`?token=a\u0026page=2` the page goes too. Outside a link only a `&` right before the next label is kept, as in
+`token=a&api_key=b`.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
 quoting, and `'password': "it's"` counts too. A value that was cut off ends at the first of these: the end of the

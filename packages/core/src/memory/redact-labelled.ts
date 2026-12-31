@@ -41,7 +41,8 @@ const IN_WORD = /[\p{L}\p{N}]/u;
 const ENDS = /^(?:[\s,:;&>)\]}"'\\|]|$)/;
 const VALUE_QUOTE = /(\\*)(["'])/y;
 const IN_LINK = /(?:[?&]|&amp;|\\u0026)[\w.-]{0,64}$/i;
-const AND = "(?:&(?:amp;)?|\\\\+u0026)";
+const AND = "(?:&(?:amp;)?|(?<!\\\\)\\\\+u0026)";
+const LAST_AND = new RegExp(`${AND}$`, "i");
 const PARAMETER = `${AND}[\\w.%[\\]-]{1,64}=[^&\\s"'<>\\\\]*`;
 const START_OF_NAME = `${AND}[\\w.%[\\]-]{0,64}$`;
 const NEXT_PARAMETER = new RegExp(`${PARAMETER}|${START_OF_NAME}`, "i");
@@ -236,12 +237,12 @@ function unquotedEnd(text: string, start: number, strings: OpenStrings): number 
 	return at;
 }
 
-function withoutParameters(text: string, start: number, end: number): number {
+function withoutParameters(text: string, start: number, end: number, inLink: boolean): number {
 	const value = text.slice(start, end);
-	const next = value.search(NEXT_PARAMETER);
-	if (next < 0) return end;
-	const pattern = IN_WORD.test(text[end] ?? "") ? PARAMETERS_TO_LABEL : ONLY_PARAMETERS;
-	return pattern.test(value.slice(next)) ? start + next : end;
+	const toLabel = IN_WORD.test(text[end] ?? "");
+	const next = inLink ? value.search(NEXT_PARAMETER) : -1;
+	if (next >= 0 && (toLabel ? PARAMETERS_TO_LABEL : ONLY_PARAMETERS).test(value.slice(next))) return start + next;
+	return toLabel ? end - (LAST_AND.exec(value)?.[0].length ?? 0) : end;
 }
 
 function labelBefore(text: string, from: number, quote: number, next: number): number | undefined {
@@ -303,9 +304,9 @@ function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }
 		else if (!empty) {
 			while (next < spaced.length && spaced[next]! <= start) next++;
 			const until = spaced[next] ?? text.length;
-			const inLink = match[0].endsWith("=") && IN_LINK.test(text.slice(Math.max(0, match.index - 72), match.index));
+			const inLink = IN_LINK.test(text.slice(Math.max(0, match.index - 72), match.index));
 			const plainEnd = unquotedEnd(text, start, strings);
-			const alone = inLink ? withoutParameters(text, start, plainEnd) : plainEnd;
+			const alone = match[0].endsWith("=") ? withoutParameters(text, start, plainEnd, inLink) : plainEnd;
 			end = Math.min(until, Math.max(pairEnd(text, start, strings) ?? start, alone));
 			if (start >= runsTo) runsTo = Math.min(until, start + matchAt(/\S*/y, text, start)![0].length);
 		}
