@@ -144,9 +144,9 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	useEventListener(pageWindow, "pointerdown", () => markActive());
 	useEventListener(pageWindow, "keydown", () => markActive());
 
-	const view = mainView(route, atHome, catchUp, onboarding);
 	const noBots = beforeFirstBot && (!atHome || (catchUp === null && onboarding === null));
 	const under = isOverlay(route) && behind && (!data || holds(data, behind)) ? behind : route;
+	const view = mainView(under, atHome, catchUp, onboarding);
 	const botId =
 		under.name === "bot" ? under.botId : isOverlay(route) || view ? (data ? homeBot?.id : lastBot) : undefined;
 	const bot = data?.bots.find((b) => b.id === botId);
@@ -336,7 +336,7 @@ function useGiveUp(
 }
 
 function placeOf(route: Route): Route | undefined {
-	if (route.name === "home") return route;
+	if (["home", "inbox", "pages", "page"].includes(route.name)) return route;
 	if (route.name === "group") return route.groupId === "new" ? undefined : route;
 	if (route.name !== "bot") return undefined;
 	if (route.pane === "memory") return { name: "bot", botId: route.botId, pane: "library" };
@@ -346,10 +346,9 @@ function placeOf(route: Route): Route | undefined {
 }
 
 const holds = (list: BotList, place: Route): boolean =>
-	place.name === "home" ||
-	(place.name === "group"
+	place.name === "group"
 		? list.groups.some((group) => group.id === place.groupId)
-		: place.name === "bot" && list.bots.some((bot) => bot.id === place.botId && !bot.archived));
+		: place.name !== "bot" || list.bots.some((bot) => bot.id === place.botId && !bot.archived);
 
 function isOverlay(route: Route): boolean {
 	return (

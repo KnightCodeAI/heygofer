@@ -27,7 +27,9 @@ export function useReturnFocus(
 		if ((event.currentTarget as HTMLElement | null)?.isConnected) return;
 		left = [];
 		if (document.activeElement && document.activeElement !== document.body) return;
-		for (const element of [next?.(), ...openers.current]) {
+		const chosen = next?.();
+		if (chosen === null) return;
+		for (const element of [chosen, ...openers.current]) {
 			if (!element?.isConnected) continue;
 			element.focus({ preventScroll: true });
 			if (document.activeElement !== document.body) return;

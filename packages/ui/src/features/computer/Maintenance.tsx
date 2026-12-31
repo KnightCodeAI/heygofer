@@ -115,7 +115,7 @@ function ResetComputer({
 			onOpenChange={(open) => !open && onClose()}
 			title="Reset computer?"
 			width={420}
-			focusNext={() => (pressed.current ? focusAfter() : undefined)}
+			focusNext={() => (pressed.current ? (focusAfter() ?? undefined) : undefined)}
 			footer={
 				<>
 					<Button variant="secondary" onClick={onClose}>

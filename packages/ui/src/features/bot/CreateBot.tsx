@@ -32,6 +32,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	const [requestId] = useState(() => crypto.randomUUID());
 	const nameField = useRef<HTMLInputElement>(null);
 	const made = useRef(false);
+	const creating = useRef(false);
 	const touch = useMediaQuery("(pointer: coarse)");
 	const [isTyping, onType] = useMoment();
 	const [reaction, react] = useAvatarReaction();
@@ -42,7 +43,8 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	const go = (next: CreateTab) => navigate({ name: "new", tab: next }, { replace: true });
 
 	const create = async () => {
-		if (busy) return;
+		if (creating.current) return;
+		creating.current = true;
 		setBusy(true);
 		setError(undefined);
 		setNoModel(undefined);
@@ -63,6 +65,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			} else setError(describeError(cause));
 			react("confused");
 		} finally {
+			creating.current = false;
 			setBusy(false);
 		}
 	};
@@ -104,11 +107,12 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			dataRef="dialog"
 			onOpenAutoFocus={(event) => {
 				event.preventDefault();
-				if (tab === "create") nameField.current?.focus();
+				(tab === "create" ? nameField.current : (event.currentTarget as HTMLElement | null))?.focus();
 			}}
-			focusNext={() =>
-				made.current && !touch ? document.querySelector<HTMLElement>('[data-ref="prompt-field"]') : undefined
-			}
+			focusNext={() => {
+				if (!made.current) return undefined;
+				return touch ? null : document.querySelector<HTMLElement>('[data-ref="prompt-field"]');
+			}}
 			footer={
 				tab === "import" ? undefined : (
 					<>

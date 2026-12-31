@@ -43,4 +43,22 @@ test.describe("the first page", () => {
 			}
 			await expect(page).toHaveURL(/\/$/);
 		});
+
+	for (const [from, path] of [
+		["the Inbox", "/inbox"],
+		["Pages", "/pages"],
+		["a page", "/pages/weekly"],
+	] as const)
+		test(`closing Settings goes back to ${from}`, async ({ page }) => {
+			await page.goto(path);
+			const main = page.locator(".kb-chat");
+			const heading = await main.getByRole("heading").first().textContent();
+			await page.getByRole("button", { name: "Open account menu" }).click();
+			await page.getByRole("menuitem", { name: "Settings" }).click();
+			await expect(page.getByRole("dialog")).toBeVisible();
+			await expect(main.locator("h1, h2, h3").first()).toHaveText(heading!);
+			await page.keyboard.press("Escape");
+			await expect(page).toHaveURL(new RegExp(`${path}$`));
+			await expect(main.getByRole("heading").first()).toHaveText(heading!);
+		});
 });

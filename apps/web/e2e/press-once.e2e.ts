@@ -95,6 +95,20 @@ test.describe("closing a dialog", () => {
 		await expect(opener).toBeFocused();
 	});
 
+	test("keeps the keyboard in the templates when Connect apps leads there", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const opener = page.getByRole("button", { name: "Connect apps", exact: true });
+		await opener.press("Enter");
+		await page.getByRole("dialog").getByRole("button", { name: "Bot templates" }).press("Enter");
+		const templates = page.getByRole("dialog", { name: "Create new bot" });
+		await expect(templates).toBeVisible();
+		await page.waitForTimeout(300);
+		expect(await templates.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	});
+
 	test("gives the keyboard back to the dialog under it", async ({ page }) => {
 		await page.goto("/settings/vault");
 		const opener = page.getByRole("button", { name: "New item" });
@@ -104,6 +118,24 @@ test.describe("closing a dialog", () => {
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog", { name: "New vault item" })).toHaveCount(0);
 		await expect(opener).toBeFocused();
+	});
+});
+
+test.describe("on a tablet", () => {
+	test.use({ viewport: { width: 1080, height: 810 }, hasTouch: true, isMobile: true });
+
+	test("does not go back to New bot when the bot was made", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const opener = page.getByRole("button", { name: "New bot", exact: true });
+		await opener.press("Enter");
+		await page.getByRole("textbox", { name: "Bot name" }).fill("Tablet");
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await page.waitForTimeout(600);
+		await expect(opener).not.toBeFocused();
+		await expect(page.getByRole("tooltip")).toHaveCount(0);
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
 	});
 });
 
