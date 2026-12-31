@@ -113,7 +113,7 @@ Change server… in the app.
 
 ```bash
 git clone --recurse-submodules https://github.com/KnightCodeAI/heygofer.git
-cd bots
+cd heygofer
 bun install
 bun run hydrate:model-data   # the model catalog is generated, not committed
 bun run generate:db          # the Prisma client

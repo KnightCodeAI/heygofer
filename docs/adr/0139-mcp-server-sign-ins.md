@@ -1,8 +1,9 @@
 # 0139. MCP server credentials stay sealed, and OAuth renewals never lose a rotated token
 
 - Status: accepted
-- Code: `packages/core/src/connectors/mcp-servers.ts` (`RotationSafeProvider`, `finishSignIn`, `signOutAll`, the
-  shared renewals), `packages/core/src/connectors/mcp-revoke.ts` (`endSignIn`)
+- Code: `packages/core/src/connectors/mcp-servers.ts` (`finishSignIn`, `signOutAll`, the shared renewals),
+  `packages/core/src/connectors/mcp-secrets.ts`, `packages/core/src/connectors/mcp-renewals.ts`
+  (`RotationSafeProvider`), `packages/core/src/connectors/mcp-revoke.ts` (`endSignIn`)
 
 ## Context
 
@@ -41,13 +42,32 @@ hides it from the deletion. Two sign-ins are the same only when the access token
 because a service may keep one and change the other. New tokens that cannot be stored are revoked at once, also when the
 database fails before they are written. Only tokens the code exchange itself brought count as new; a renewal may have
 stored others meanwhile, and those stay in use. New tokens that share one with the stored sign-in are left alone:
-revoking the shared one would end the sign-in that still works.
+revoking the shared one would end the sign-in that still works. The same goes for a renewal that comes too late. They
+are compared with the sign-in stored at that moment, of the same client. The other new token may stay valid at the
+service, so that is logged. When the account is closed, there is nothing to protect, and every known token is ended.
 
-Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
-one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in
-again meanwhile, it stores nothing and revokes the tokens it was just given, with the client of its own sign-in.
-Replacing a client ID revokes the old sign-in the same way, and does not report the answer. It waits for it only when
-the same client ID is entered again, because a service may end every sign-in of a client at once.
+A sign-in that is being finished belongs to the `state` stored when it began. Disconnect removes it, so tokens that come
+back later find no `state`: they are revoked and not stored, and the owner reads that the app was disconnected. Two
+sign-ins that are started side by side share one `state`. The first to finish leaves it as `finished`, so the second is
+not taken for one that was disconnected: its tokens replace the first one's. The same goes for tokens that pressing
+Connect renews: they are stored only while the sign-in they belong to is. That is the sign-in whose refresh token was
+used, which another tab may have finished since Connect was pressed. When Disconnect comes after the tokens are stored,
+while the server's tools are read, the app has no connection any more, and the sign-in is ended then. When the owner has
+already pressed Connect again, there is a connection but no finished sign-in (`signIn`), and the app is not called
+connected either. What such a late check read is not stored. Only the write of new tokens replaces tokens and gives the
+sign-in its new id. Whatever else such a sign-in writes on its way keeps the stored tokens, so one that fails leaves the
+old sign-in and its renewals working. The same goes for a renewal: until it has new tokens it keeps the ones that are
+stored, and when its sign-in is gone it stops, before it registers a new client at the service. A renewal that the
+service refuses drops only the tokens it used: another process may have stored new ones since it looked. And it leaves
+the stored `state` and its verifier alone, because the owner may be at the service in the middle of a new sign-in.
+
+Each finished sign-in has an id of its own, stored with its tokens. One that finished before there were ids has none, so
+a sign-in that begins where none is stored gets a mark of its own (`started`): it is never taken for the old one that
+was disconnected before it. A renewal saves only while its sign-in is the stored one, also when another process's
+refused renewal has just removed the tokens. When the owner disconnected or signed in again meanwhile, it stores nothing
+and revokes the tokens it was just given, with the client of its own sign-in. Replacing a client ID revokes the old
+sign-in the same way, and does not report the answer. It waits for it only when the same client ID is entered again,
+because a service may end every sign-in of a client at once.
 
 ## Consequences
 
