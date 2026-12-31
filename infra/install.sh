@@ -7,8 +7,9 @@
 # Without a clone it keeps its files in ./heygofer (or $BOTS_DIR), fetched from the release its image runs
 # (the newest release for `latest`, the pinned one for a `v*` tag, main for anything else) or from BOTS_RAW_URL; run its
 # install.sh again to upgrade.
-# Options: --origin, --owner (first run only), --docker-computers, --prepare-only (write the .env and stop, to edit it
-# before the first start), --build (build the images from this clone).
+# Options: --origin, --owner (first run only), --docker-computers (also writes a systemd unit that sets the computers'
+# firewall after a reboot; --no-firewall-unit leaves it out), --prepare-only (write the .env and stop, to edit it before
+# the first start), --build (build the images from this clone).
 set -eu
 
 repository=KnightCodeAI/heygofer
@@ -16,11 +17,13 @@ script_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || script_dir=""
 origin=""
 owner=""
 docker_computers=false
+firewall_unit=true
 prepare_only=false
 build=false
 
 usage() {
-	echo "usage: install.sh [--origin https://...] [--owner you@example.com] [--docker-computers] [--prepare-only] [--build]"
+	echo "usage: install.sh [--origin https://...] [--owner you@example.com] [--docker-computers]"
+	echo "                  [--no-firewall-unit] [--prepare-only] [--build]"
 	echo "Run with no options to upgrade. infra/README.md explains each step."
 	exit "${1:-0}"
 }
@@ -30,6 +33,7 @@ while [ $# -gt 0 ]; do
 	--origin) origin=${2:?--origin needs a value}; shift 2 ;;
 	--owner) owner=${2:?--owner needs a value}; shift 2 ;;
 	--docker-computers) docker_computers=true; shift ;;
+	--no-firewall-unit) firewall_unit=false; shift ;;
 	--prepare-only) prepare_only=true; shift ;;
 	--build) build=true; shift ;;
 	-h | --help) usage ;;
@@ -119,6 +123,7 @@ if [ -n "$unused" ]; then
 fi
 
 value_of() { sed -n "s/^$1=//p" "$env_file" | tail -n 1; }
+asked_for_computers=$docker_computers
 [ "$(value_of COMPUTER_PROVIDER)" != docker ] || docker_computers=true
 compose="docker compose -f $compose_dir/docker-compose.yml --env-file $env_file"
 [ "$docker_computers" = false ] || compose="$compose --profile docker-computers"
@@ -143,13 +148,66 @@ if [ -z "$(value_of VAPID_PUBLIC_KEY)" ] || [ -z "$(value_of VAPID_PRIVATE_KEY)"
 	set_key VAPID_PRIVATE_KEY "${keys##* }"
 	echo "Made a Web Push key pair (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY): browsers and the desktop app get notifications."
 fi
+
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+if [ "$docker_computers" = true ]; then
+	firewall="$(cd "$here" && pwd)/computer-firewall.sh"
+	if ! as_root sh "$firewall"; then
+		echo "The firewall for the bots' computers could not be set, so nothing was started or stopped. Without it their" >&2
+		echo "computers reach this server, your network and mail ports. Solve the error above and run this again, or set" >&2
+		echo "COMPUTER_PROVIDER=e2b in $env_file to run without computers on this server." >&2
+		exit 1
+	fi
+	[ -n "$($compose ps -aq supervisor)" ] || asked_for_computers=true
+fi
 $compose stop api worker
 $compose up -d
-if [ "$docker_computers" = true ]; then
-	if [ "$(id -u)" = 0 ]; then
-		sh "$here/computer-firewall.sh"
+
+unit=heygofer-firewall.service
+unit_file=/etc/systemd/system/$unit
+write_unit() {
+	wanted=$(mktemp)
+	quoted=$(printf %s "$firewall" | sed 's/[\\"]/\\&/g; s/%/%%/g; s/\$/$$/g')
+	cat >"$wanted" <<EOF
+[Unit]
+Description=The firewall for the computers of HeyGofer's bots
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh "$quoted"
+
+[Install]
+WantedBy=docker.service
+EOF
+	written=true
+	if as_root cmp -s "$wanted" "$unit_file" 2>/dev/null; then
+		systemctl is-enabled --quiet "$unit" || as_root systemctl enable --now "$unit" || written=false
+	elif as_root install -m 644 "$wanted" "$unit_file" && as_root systemctl daemon-reload && as_root systemctl enable --now "$unit"; then
+		echo "Wrote $unit_file: whenever Docker starts, also after a reboot, systemd runs"
+		echo "$firewall, which keeps bots' computers away from this server and your network."
+		echo "infra/README.md, \"Computers\", says how to remove it."
 	else
-		sudo sh "$here/computer-firewall.sh"
+		written=false
+	fi
+	rm -f "$wanted"
+	[ "$written" = true ]
+}
+if [ "$docker_computers" = true ]; then
+	again=""
+	in_place=false
+	if command -v systemctl >/dev/null && systemctl cat docker.service >/dev/null 2>&1; then
+		again=" To have systemd do it, run $here/install.sh --docker-computers."
+		! systemctl is-enabled --quiet "$unit" 2>/dev/null || in_place=true
+		if [ "$in_place" = true ] || { [ "$asked_for_computers" = true ] && [ "$firewall_unit" = true ]; }; then
+			if write_unit; then in_place=true; else in_place=false; fi
+		fi
+	fi
+	if [ "$in_place" = false ]; then
+		echo "A reboot removes the firewall of the bots' computers, and nothing on this server puts it back. After each"
+		echo "reboot run: sudo sh $firewall.$again"
 	fi
 fi
 

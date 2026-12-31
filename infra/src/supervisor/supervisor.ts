@@ -3,6 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
 import { type Engine, expectStatus } from "./engine.ts";
+import { firewallAnswers } from "./firewall.ts";
 
 export interface SupervisorOptions {
 	engine: Engine;
@@ -11,6 +12,7 @@ export interface SupervisorOptions {
 	self: string;
 	limits: { cpus: number; memoryMb: number; pids: number };
 	bridgePort?: number;
+	firewallAnswers?: (gateway: string) => Promise<boolean>;
 }
 
 interface Supervising extends SupervisorOptions {
@@ -143,6 +145,21 @@ async function join(options: Supervising, id: string): Promise<void> {
 	);
 	if (!already) expectStatus(joined, "joining the computer's network", 200);
 	options.joined.add(id);
+	void reportMissingFirewall(options, id).catch((error: unknown) =>
+		console.error(`could not check the computer firewall for ${id}:`, error),
+	);
+}
+
+async function reportMissingFirewall(options: Supervising, id: string): Promise<void> {
+	const network = await options.engine.call("GET", `/networks/${id}`);
+	expectStatus(network, "looking up the computer's network", 200);
+	const { IPAM } = network.body as { IPAM?: { Config?: { Gateway?: string }[] } };
+	const gateway = IPAM?.Config?.find((config) => config.Gateway && net.isIPv4(config.Gateway))?.Gateway;
+	if (gateway && (await (options.firewallAnswers ?? firewallAnswers)(gateway))) return;
+	console.error(
+		`The computer firewall is not in place: the computer ${id} can reach this server, its network and mail ports. ` +
+			'Run computer-firewall.sh as root on this server, and after each reboot (infra/README.md, "Computers").',
+	);
 }
 
 async function remove(options: Supervising, id: string): Promise<void> {

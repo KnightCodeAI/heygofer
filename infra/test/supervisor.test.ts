@@ -1,9 +1,10 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { DockerComputerProvider } from "@heygofer/adapters/providers/computer/docker";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
 import { dockerEngine } from "../src/supervisor/engine.ts";
+import { firewallAnswers } from "../src/supervisor/firewall.ts";
 import { containerOf, createSupervisor } from "../src/supervisor/supervisor.ts";
 
 const TOKEN = "supervisor-token-0123456789abcdef";
@@ -19,6 +20,7 @@ const engineState = {
 };
 let bridgeHealthy = true;
 let inspection = 200;
+let firewall: (gateway: string) => Promise<boolean> = async () => true;
 const bridgeHeaders: http.IncomingHttpHeaders[] = [];
 
 let engine: http.Server;
@@ -50,6 +52,7 @@ beforeEach(() => {
 	bridgeHeaders.length = 0;
 	bridgeHealthy = true;
 	inspection = 200;
+	firewall = async () => true;
 });
 
 const supervisorWith = (engine: http.Server, bridge: http.Server) =>
@@ -60,6 +63,7 @@ const supervisorWith = (engine: http.Server, bridge: http.Server) =>
 		self: "supervisor-self",
 		limits: { cpus: 2, memoryMb: 6144, pids: 4096 },
 		bridgePort: port(bridge),
+		firewallAnswers: (gateway) => firewall(gateway),
 	});
 
 const provider = (token = TOKEN, url = supervisorUrl) =>
@@ -130,6 +134,29 @@ describe("starting and stopping a computer", () => {
 		} finally {
 			await new Promise((resolve) => replaced.close(resolve));
 		}
+	});
+
+	it("says how to protect the server when a computer starts without the firewall, and nothing when it is there", async () => {
+		const said = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const asked: string[] = [];
+			firewall = async (gateway) => asked.push(gateway) > 0;
+			await provider().provision(COMPUTER);
+			await vi.waitFor(() => expect(asked).toEqual(["127.0.0.1"]));
+			expect(said).not.toHaveBeenCalled();
+			await provider().stop(COMPUTER);
+			firewall = firewallAnswers;
+			await provider().provision(COMPUTER);
+			await vi.waitFor(() =>
+				expect(said).toHaveBeenCalledWith(expect.stringContaining("Run computer-firewall.sh as root")),
+			);
+		} finally {
+			said.mockRestore();
+		}
+	});
+
+	it("says who can start the supervisor when it does not answer", async () => {
+		await expect(provider(TOKEN, "http://127.0.0.1:1").reconnect(COMPUTER)).rejects.toThrow("--docker-computers");
 	});
 
 	it("has no snapshots, so a wake restores the save's archive", async () => {
@@ -215,7 +242,9 @@ function fakeEngine(request: http.IncomingMessage, response: http.ServerResponse
 		if (request.method === "DELETE" && (match = /^\/containers\/([^/]+)$/.exec(path)))
 			return answer(engineState.containers.delete(match[1]!) ? 204 : 404);
 		if (request.method === "GET" && (match = /^\/networks\/([^/]+)$/.exec(path)))
-			return engineState.networks.has(match[1]!) ? answer(200, {}) : answer(404, { message: "not found" });
+			return engineState.networks.has(match[1]!)
+				? answer(200, { IPAM: { Config: [{ Subnet: "127.0.0.0/8", Gateway: "127.0.0.1" }] } })
+				: answer(404, { message: "not found" });
 		if (path === "/networks/create") {
 			engineState.networks.set(body.Name as string, new Set());
 			engineState.bridges.set(
