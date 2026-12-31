@@ -29,3 +29,6 @@ export const awaitsSignIn = ({ oauth, finished }: ServerSecret, state: string): 
 
 export const sameSignIn = (stored: ServerSecret, began: ServerSecret): boolean =>
 	stored.oauth !== undefined && stored.signIn === began.signIn;
+
+export const holdsRefresh = ({ oauth }: ServerSecret, spent: string | undefined): boolean =>
+	spent !== undefined && oauth?.tokens?.refresh_token === spent;

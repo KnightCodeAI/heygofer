@@ -13,6 +13,7 @@ import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
 import { readBytes } from "../web/web-tools.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
+import { cleanSchema } from "./clean-schema.ts";
 import { importGraphql, introspection } from "./graphql.ts";
 import {
 	describeFailure,
@@ -24,7 +25,14 @@ import {
 } from "./mcp-failures.ts";
 import { type ConnectionSignIn, RotationSafeProvider, type SharedRenewal, sharedRenewal } from "./mcp-renewals.ts";
 import { Unreadable } from "../vault/envelope.ts";
-import { awaitsSignIn, sameSignIn, secretOf, type ServerSecret, withStoredTokens } from "./mcp-secrets.ts";
+import {
+	awaitsSignIn,
+	holdsRefresh,
+	sameSignIn,
+	secretOf,
+	type ServerSecret,
+	withStoredTokens,
+} from "./mcp-secrets.ts";
 import { endSignIn, sharedTokens, type SignInEnd } from "./mcp-revoke.ts";
 import { importOpenApi, type OpenApiOperation, openApiRequest } from "./openapi.ts";
 import { mcpAppOf, PANEL_HTML_MAX, type ToolApp } from "./mcp-apps.ts";
@@ -121,90 +129,6 @@ export function validateAuth(auth: ServerAuth): void {
 		const name = auth.header?.trim() ?? "";
 		if (!/^[A-Za-z0-9-]{1,100}$/.test(name) || FORBIDDEN_HEADERS.test(name))
 			throw new Error("That header name cannot be used.");
-	}
-}
-
-/**
- * A server's input schema, minus regex patterns JavaScript cannot compile (servers written for other regex dialects
- * send them, and one bad pattern makes a provider refuse every request that offers the tool), with its own `$ref`s
- * written out (some providers refuse references, and every provider tried refuses a schema that refers to itself, so
- * one such tool failed every request). Everything else stays: integer types, numeric bounds and length limits all
- * reach the model.
- */
-export function cleanSchema(schema: unknown): unknown {
-	return clean(inlineRefs(schema));
-}
-
-type SchemaNode = Record<string, unknown>;
-const isSchemaNode = (value: unknown): value is SchemaNode =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-const REF_DEPTH = 4;
-const REF_NODES_MAX = 5_000;
-
-const DATA_KEYS = new Set(["const", "default", "enum", "examples"]);
-const NAMED_SCHEMAS = new Set(["properties", "patternProperties", "dependentSchemas"]);
-
-export function inlineRefs(schema: unknown): unknown {
-	if (!isSchemaNode(schema) || !JSON.stringify(schema).includes('"$ref"')) return schema;
-	const budget = { nodes: 0 };
-	const target = (ref: string): unknown => {
-		if (ref === "#") return schema;
-		if (!ref.startsWith("#/")) return undefined;
-		let node: unknown = schema;
-		for (const part of ref.slice(2).split("/"))
-			node = isSchemaNode(node) ? node[decodeURIComponent(part).replace(/~1/g, "/").replace(/~0/g, "~")] : undefined;
-		return node;
-	};
-	const walk = (node: unknown, depth: number): unknown => {
-		if (++budget.nodes > REF_NODES_MAX) return {};
-		if (Array.isArray(node)) return node.map((item) => walk(item, depth));
-		if (!isSchemaNode(node)) return node;
-		if (typeof node.$ref === "string") {
-			const found = target(node.$ref);
-			const { $ref: _ref, ...beside } = node;
-			if (depth >= REF_DEPTH || !isSchemaNode(found)) return walk(beside, depth);
-			const { $defs: _defs, definitions: _definitions, ...referenced } = found;
-			return walk({ ...referenced, ...beside }, depth + 1);
-		}
-		const out: SchemaNode = {};
-		for (const [key, value] of Object.entries(node)) {
-			if (DATA_KEYS.has(key)) out[key] = value;
-			else if (NAMED_SCHEMAS.has(key) && isSchemaNode(value))
-				out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, walk(sub, depth)]));
-			else out[key] = walk(value, depth);
-		}
-		return out;
-	};
-	const { $defs: _defs, definitions: _definitions, ...root } = schema;
-	return walk(root, 0);
-}
-
-function clean(schema: unknown): unknown {
-	if (Array.isArray(schema)) return schema.map(clean);
-	if (!schema || typeof schema !== "object") return schema;
-	const out: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
-		if (key === "pattern" && typeof value === "string" && !compiles(value)) continue;
-		if (key === "patternProperties" && value && typeof value === "object") {
-			const kept = Object.fromEntries(
-				Object.entries(value)
-					.filter(([pattern]) => compiles(pattern))
-					.map(([pattern, sub]) => [pattern, clean(sub)]),
-			);
-			if (Object.keys(kept).length > 0) out[key] = kept;
-			continue;
-		}
-		out[key] = clean(value);
-	}
-	return out;
-}
-
-function compiles(pattern: string): boolean {
-	try {
-		new RegExp(pattern, "u");
-		return true;
-	} catch {
-		return false;
 	}
 }
 
@@ -440,6 +364,11 @@ export class McpServers {
 		this.#noteKept(id, config, shared === "one" ? "kept" : await this.#endSignIn(given, config, clientSecret));
 	}
 
+	async #endLost(id: string, config: ServerConfig, secret: ServerSecret, given: McpOAuthState): Promise<void> {
+		const stored = await this.#secret(id).catch(() => secret);
+		await this.#endUnstored(id, config, secret.clientSecret, given, stored.oauth);
+	}
+
 	#endSignIn(
 		oauth: McpOAuthState | undefined,
 		config: ServerConfig | undefined,
@@ -469,7 +398,7 @@ export class McpServers {
 		id: string,
 		config: ServerConfig,
 		secret: ServerSecret,
-		options: Pick<McpOAuthProviderOptions, "store"> & Partial<Pick<McpOAuthProviderOptions, "onRedirect">>,
+		options: Required<Pick<McpOAuthProviderOptions, "store">> & Partial<Pick<McpOAuthProviderOptions, "onRedirect">>,
 	): RotationSafeProvider {
 		return new RotationSafeProvider({
 			serverUrl: config.url,
@@ -488,15 +417,19 @@ export class McpServers {
 		config: ServerConfig,
 		began: ServerSecret,
 		state: McpOAuthState,
+		provider: RotationSafeProvider,
 		signIn = began.signIn,
+		spent?: string,
 	): Promise<boolean> {
 		let replacedBy: ServerSecret | undefined;
 		await this.#saveSecret(id, (current) => {
-			replacedBy = sameSignIn(current, began) ? undefined : current;
-			return replacedBy ? undefined : { ...current, oauth: state, signIn };
+			replacedBy = sameSignIn(current, began) || holdsRefresh(current, spent) ? undefined : current;
+			return replacedBy
+				? undefined
+				: { ...current, oauth: provider.merged(state, current), signIn: current.signIn ?? signIn };
 		});
 		if (!replacedBy) return true;
-		if (state.tokens)
+		if (provider.storingTokens)
 			await this.#endUnstored(id, config, began.clientSecret, { ...began.oauth, ...state }, replacedBy.oauth);
 		return false;
 	}
@@ -513,11 +446,13 @@ export class McpServers {
 		return sharedRenewal(key, {
 			provider: (store) => this.#oauth(id, config, secret, { store }),
 			store: {
-				load: async () => {
+				load: async (provider) => {
 					const kept = await this.#secret(id);
-					return sameSignIn(kept, secret) ? kept.oauth : undefined;
+					if (sameSignIn(kept, secret)) return kept.oauth;
+					if (provider.storingTokens) return undefined;
+					throw new SignInNeeded();
 				},
-				save: async (state) => void (await this.#storeRenewed(id, config, secret, state)),
+				save: async (state, provider) => void (await this.#storeRenewed(id, config, secret, state, provider)),
 			},
 		});
 	}
@@ -579,13 +514,11 @@ export class McpServers {
 				save: async (state) => {
 					known = { ...known, ...state };
 					if (!provider.storingTokens)
-						return this.#saveSecret(id, (current) => ({
-							...current,
-							oauth: provider.droppingTokens ? state : withStoredTokens(state, current),
-						}));
+						return this.#saveSecret(id, (current) => ({ ...current, oauth: provider.merged(state, current) }));
 					const signIn = secret.signIn ?? crypto.randomUUID();
 					const began = { ...secret, oauth: known };
-					if (!(await this.#storeRenewed(id, config, began, state, signIn))) await this.#stillSignedIn(id);
+					if (!(await this.#storeRenewed(id, config, began, state, provider, signIn, provider.spent)))
+						await this.#stillSignedIn(id);
 				},
 			},
 			onRedirect: (url) => {
@@ -595,7 +528,9 @@ export class McpServers {
 		const result = await authorizeMcp(provider, {
 			serverUrl: config.url,
 			fetch: guardedFetcher(this.policy()),
-		}).catch((error: unknown) => {
+		}).catch(async (error: unknown) => {
+			if (fromDatabase(error) && provider.issued)
+				await this.#endLost(id, config, secret, { serverUrl: config.url, ...known, tokens: provider.issued });
 			if (fromDatabase(error) || this.#deps.builtin(id)) throw error;
 			const said = describeFailure(error, `app ${id}: its sign-in`);
 			throw new Error(said, failedOnOurSide(error) ? {} : { cause: error });
@@ -653,7 +588,7 @@ export class McpServers {
 						if (ended) return undefined;
 						if (provider.storingTokens)
 							return { ...current, oauth: { ...next, oauthState: undefined }, signIn, finished: state };
-						return { ...current, oauth: provider.droppingTokens ? next : withStoredTokens(next, current) };
+						return { ...current, oauth: withStoredTokens(next, current) };
 					});
 					if (ended && provider.storingTokens) throw new Error(ENDED_MEANWHILE);
 				},
@@ -695,8 +630,7 @@ export class McpServers {
 				await removeAll().catch((left: unknown) => console.error(`app ${id}: its sign-in was not removed`, left));
 				throw error;
 			}
-			const stored = await this.#secret(id).catch(() => secret);
-			await this.#endUnstored(id, config, secret.clientSecret, given, stored.oauth);
+			await this.#endLost(id, config, secret, given);
 			throw error;
 		}
 		if (await accountDeleted()) {
@@ -814,33 +748,28 @@ export class McpServers {
 			const said = describeFailure(error, `app ${id}: ${JSON.stringify(tool)}`);
 			const failures = signin ? 0 : (config.health?.failures ?? 0) + 1;
 			const down = signin || failures >= UNREACHABLE_AFTER;
-			await this.#noteHealth(id, async () => {
-				if (signin && (await this.#signInOf(id, config)) !== signIn) return undefined;
-				return {
-					...(config.health ?? { status: "ok" as const }),
-					...(down ? { status: signin ? ("signin" as const) : ("error" as const), error: said } : {}),
-					checkedAt: Date.now(),
-					failures,
-				};
+			await this.#noteHealth(id, config, signIn, {
+				...(config.health ?? { status: "ok" as const }),
+				...(down ? { status: signin ? ("signin" as const) : ("error" as const), error: said } : {}),
+				checkedAt: Date.now(),
+				failures,
 			});
 			throw error;
 		}
-		await this.#noteHealth(id, async () => {
-			if (config.health && config.health.status !== "ok")
-				return {
-					status: "ok",
-					checkedAt: Date.now(),
-					...(config.health.toolCount !== undefined ? { toolCount: config.health.toolCount } : {}),
-				};
-			return config.health?.failures ? { ...config.health, failures: 0 } : undefined;
-		});
+		const { health } = config;
+		if (health && health.status !== "ok")
+			await this.#noteHealth(id, config, signIn, {
+				status: "ok",
+				checkedAt: Date.now(),
+				...(health.toolCount !== undefined ? { toolCount: health.toolCount } : {}),
+			});
+		else if (health?.failures) await this.#noteHealth(id, config, signIn, { ...health, failures: 0 });
 		return answered;
 	}
 
-	async #noteHealth(id: string, next: () => Promise<ServerHealth | undefined>): Promise<void> {
+	async #noteHealth(id: string, config: ServerConfig, signIn: string | undefined, health: ServerHealth): Promise<void> {
 		try {
-			const health = await next();
-			if (health) await this.#patch(id, { health });
+			if ((await this.#signInOf(id, config)) === signIn) await this.#patch(id, { health });
 		} catch (error) {
 			console.error(`app ${id}: its health was not stored`, error);
 		}

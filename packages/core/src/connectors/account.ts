@@ -21,6 +21,7 @@ import { outcomeUnknown } from "./app-tools.ts";
 import { SignInNeeded } from "./mcp-failures.ts";
 import { ENDED_MEANWHILE, McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
 import { DEFAULT_PERMISSIONS, permissionFor } from "./permissions.ts";
+import { type AppAccount, extraStatus, mainAccount } from "./app-accounts.ts";
 import { latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
 import { CATALOG_CACHE, integrationEntries, readGlobal } from "./catalog-cache.ts";
 import { addAppSkills, addPluginParts, HELPER_PRESETS, type HelperPreset } from "./plugin-parts.ts";
@@ -53,23 +54,10 @@ const CONNECTIONS = "connections";
 export const MAIN_LABEL = "Main";
 const APP_ACCOUNTS_MAX = 5;
 const ENDED_STATES = new Set(["EXPIRED", "FAILED", "INACTIVE"]);
-
-export interface AppAccount {
-	id: string;
-	label: string;
-	main: boolean;
-	status: "connected" | "pending" | "reconnect";
-}
 const CUSTOM = "custom-servers";
 const CUSTOM_MAX = 50;
 const SIGN_IN_CHECKS = 3;
 const APPROVAL_HOLD_MS = 2_000;
-
-const extraStatus = (row: Pick<AppAccount, "status"> & { approved: boolean; open: boolean }): AppAccount["status"] =>
-	row.approved || (row.status === "pending" && row.open) ? row.status : "reconnect";
-
-const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
-	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
 
 const notRevoked = (error: unknown) => console.error("revoke superseded", error);
@@ -380,17 +368,18 @@ export class AccountConnectors {
 		options: { skills: boolean; apiKey?: string; client?: { id: string; secret?: string } },
 	): Promise<{ entry: CatalogEntry; authorizeUrl?: string }> {
 		const servers = this.servers();
+		const known = Boolean((await this.connections())[appId]);
 		if (options.apiKey) await servers.setToken(appId, options.apiKey);
 		if (options.client) {
 			await servers.setClient(appId, options.client);
-			if ((await this.connections())[appId]) await this.#setConnection(appId, "reconnect");
+			await this.#setConnection(appId, "reconnect", true);
 		}
 		const authorizeUrl = auth === "oauth" ? await servers.startSignIn(appId) : undefined;
-		if (authorizeUrl) await this.#setConnection(appId, "reconnect");
+		if (authorizeUrl) await this.#setUnlessEnded(appId, "reconnect", known);
 		else {
 			const health = await (auth === "oauth" ? servers.checkSignedIn(appId) : servers.check(appId));
 			if (health.status !== "ok") throw new Error(health.error ?? "The server did not answer.");
-			await this.#setConnection(appId, "connected");
+			await this.#setUnlessEnded(appId, "connected", known || auth === "oauth");
 		}
 		return { entry: (await this.#entry(appId))!, ...(authorizeUrl ? { authorizeUrl } : {}) };
 	}
@@ -398,7 +387,12 @@ export class AccountConnectors {
 	async finishServerSignIn(state: string, code: string, iss?: string): Promise<string> {
 		const appId = await this.servers().finishSignIn(state, code, iss);
 		await this.servers().checkSignedIn(appId);
-		if (await this.#setConnection(appId, "connected", true)) return appId;
+		await this.#setUnlessEnded(appId, "connected", true);
+		return appId;
+	}
+
+	async #setUnlessEnded(appId: string, status: "connected" | "reconnect", onlyKnown: boolean): Promise<void> {
+		if (await this.#setConnection(appId, status, onlyKnown)) return;
 		await this.servers().signOut(appId);
 		throw new Error(ENDED_MEANWHILE);
 	}

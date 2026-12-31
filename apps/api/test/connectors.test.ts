@@ -707,6 +707,29 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 60_000);
 
+	it("stays disconnected when Connect renews the sign-in while Disconnect is between its two steps", async () => {
+		const { client, accountId } = await accountWithBot(front, "Renewing owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Renewed hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+		await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-n`);
+		expect((await entryOf(client, id))!.connection?.status).toBe("connected");
+		const answer = Promise.withResolvers<void>();
+		const listed = oauth.listed();
+		oauth.listToolsAfter(answer.promise);
+		try {
+			const connecting = client.post(`/api/connections/${id}`, { skills: false });
+			await expect.poll(() => oauth.listed(), { timeout: 15_000 }).toBeGreaterThan(listed);
+			await harness.database.query("UPDATE account_docs SET value = value - $2 WHERE account_id = $1 AND key = 'connections'", [accountId, id]);
+			answer.resolve();
+			expect(await (await connecting).text()).toContain("This app was disconnected before its sign-in was finished");
+		} finally {
+			answer.resolve();
+			oauth.listToolsAfter(undefined);
+		}
+		expect((await entryOf(client, id))!.connection).toBeUndefined();
+		expect((await harness.database.query("SELECT provider FROM provider_credentials WHERE account_id = $1", [accountId])).rows).toEqual([]);
+	}, 60_000);
+
 	it("does not call an app connected by an old sign-in when it was disconnected and a new one was started meanwhile", async () => {
 		const { client } = await accountWithBot(front, "Restarting owner");
 		const { id } = (await (await client.post("/api/connections", { name: "Restarted hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;

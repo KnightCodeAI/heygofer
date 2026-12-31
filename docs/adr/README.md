@@ -198,6 +198,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0137. A long app result is cut with a marker and kept for a day for read_result](0137-long-app-results-kept.md)
 - [0138. MCP App panels are served from a sibling sandbox origin under a strict CSP](0138-mcp-app-panels-sandbox-origin.md)
 - [0139. MCP server credentials stay sealed, and OAuth renewals never lose a rotated token](0139-mcp-server-sign-ins.md)
+- [0259. A server's tool schema loses its broken patterns and references, and nothing else](0259-server-schemas-cleaned.md)
 - [0140. Remote MCP uses Streamable HTTP, falls back to HTTP+SSE, and retries a connection that never opened](0140-mcp-transport-fallback.md)
 - [0141. OpenAPI and GraphQL endpoints become servers with read and write tools](0141-openapi-and-graphql-servers.md)
 - [0142. A plugin's files are fetched before the transaction that stores them](0142-plugin-files-read-outside-transactions.md)
