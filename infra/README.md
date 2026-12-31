@@ -358,10 +358,18 @@ and API keys that people stored, at the services they belong to, and the other s
 ## Restore
 
 With the release that made the backup or a newer one. This replaces everything the server holds, so first make sure that
-you have all three parts of the backup.
+you have all three parts of the backup. Then read its two files to their end, in the folder they are in. Nothing is
+deleted yet, and a copy that was cut off cannot be restored:
 
-If HeyGofer already ran on this server, remove it with its database, its files and its bots' computers. Otherwise the
-database keeps its old password and refuses the one in the `.env` of the backup. With `$compose` as in Install:
+```sh
+docker run --rm -i postgres:17 pg_restore -f /dev/null < bots-<date>.dump &&
+  docker run --rm -v "$PWD":/backup alpine tar tzf /backup/storage-<date>.tgz > /dev/null &&
+  echo "Both files are whole"
+```
+
+Go on only if it says so. If HeyGofer already ran on this server, remove it with its database, its files and its bots'
+computers. Otherwise the database keeps its old password and refuses the one in the `.env` of the backup. With
+`$compose` as in Install:
 
 ```sh
 $compose --profile docker-computers down -v
@@ -378,21 +386,19 @@ curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/in
 
 For a dump from before a change of `ENCRYPTION_KEY`, also set `PREVIOUS_ENCRYPTION_KEY` to the key of that time, and
 remove it afterwards as in step 6 there. Then, with the two files of the backup in this folder. The first line keeps
-HeyGofer from working on a database that is half restored. Both files are read to their end before anything is deleted,
-so a cut-off copy stops there:
+HeyGofer from working on a database that is half restored. The block stops at the first step that fails. Put that right
+and begin again at `down -v` above:
 
 ```sh
-$compose stop api worker
-$compose up -d postgres storage
-$compose run --rm migrate
-$compose exec -T postgres pg_restore -f /dev/null < bots-<date>.dump &&
-  $compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots'
-$compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bots --no-owner' < bots-<date>.dump
-$compose stop storage
-docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine sh -c \
-  'tar tzf /backup/storage-<date>.tgz >/dev/null && find /data -mindepth 1 -delete &&
-   tar xzf /backup/storage-<date>.tgz -C /data'
-sh heygofer/install.sh
+$compose stop api worker &&
+  $compose up -d postgres storage &&
+  $compose run --rm migrate &&
+  $compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots' &&
+  $compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bots --no-owner' < bots-<date>.dump &&
+  $compose stop storage &&
+  docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine sh -c \
+    'find /data -mindepth 1 -delete && tar xzf /backup/storage-<date>.tgz -C /data' &&
+  sh heygofer/install.sh
 ```
 
 `migrate` runs first so the runtime login exists for the dump's grants. The dump then goes into an empty database: an
