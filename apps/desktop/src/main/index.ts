@@ -43,7 +43,7 @@ const CSP = [
 ].join("; ");
 
 protocol.registerSchemesAsPrivileged([
-	{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+	{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
 const installing = squirrelEvent(LINK_SCHEME);
@@ -139,6 +139,7 @@ app.on("open-url", (event, url) => {
 async function serveRenderer(request: Request): Promise<Response> {
 	const url = new URL(request.url);
 	if (url.host !== "desktop") return new Response(null, { status: 404 });
+	if (url.pathname.startsWith("/api/")) return bots.file(url.pathname);
 	const relative = normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, "");
 	let file = join(RENDERER_DIR, relative);
 	if (file !== RENDERER_DIR && !file.startsWith(RENDERER_DIR + sep)) return new Response(null, { status: 403 });

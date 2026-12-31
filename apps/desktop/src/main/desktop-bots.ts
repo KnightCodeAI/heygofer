@@ -297,6 +297,19 @@ export class DesktopBots {
 		if (result?.status !== "connected") throw new Error(result?.error ?? "The sign-in did not finish.");
 	}
 
+	async file(path: string): Promise<Response> {
+		if (!SERVER_FILE.test(path)) return new Response(null, { status: 404 });
+		const answer = await this.#session.read(path);
+		const headers = new Headers({
+			"content-security-policy": "sandbox; default-src 'none'",
+			"content-disposition": answer.headers.get("content-disposition") ?? "attachment",
+			"x-content-type-options": "nosniff",
+		});
+		const type = answer.headers.get("content-type");
+		if (type) headers.set("content-type", type);
+		return new Response(answer.body, { status: answer.status, headers });
+	}
+
 	ticket(scope: "socket" | "screen" | "api") {
 		return this.#session.ticket(scope);
 	}
@@ -385,5 +398,7 @@ export class DesktopBots {
 		this.#screenAllowed.reset();
 	}
 }
+
+const SERVER_FILE = /^\/api\/(files\/[^/?#]+\/content|favicon\/[^/?#]+)$/;
 
 export const isBotsSignInLink = (url: string) => url.startsWith("heygofer://signin");
