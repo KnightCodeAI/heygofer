@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { WriteAdapter } from "@heygofer/core/actions";
 import { apiTaskStarted } from "@heygofer/core/api";
-import { expireApprovals, markOutside } from "@heygofer/core/approvals";
+import { expireApprovals } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
@@ -47,7 +47,7 @@ import { type FileStore, getFile } from "@heygofer/core/files";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
 import { CHANNEL_FILES_MAX, type ChannelFilesConfig, receiveChannelFiles } from "./channel-files.ts";
-import { isArchived, isPaused, meta, restingText, SettingsStore } from "@heygofer/core/bots";
+import { isArchived, isPaused, meta, ownerSaid, restingText, SettingsStore } from "@heygofer/core/bots";
 import { botWaitingCount } from "@heygofer/core/inbox";
 import { NotesStore, OpenWork } from "@heygofer/core/memory";
 import { usageRows } from "@heygofer/core/billing";
@@ -57,7 +57,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, noteInput, queueInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
 import { replyWithCharts } from "../channels/charts.ts";
-import { cardsChanged, markFromOthers, OTHERS_KEY, ownerSpoke, RUN_KEY } from "./actions.ts";
+import { cardsChanged } from "./actions.ts";
 import { MODEL_FAILURES } from "./lane.ts";
 import { setPaused } from "./pause.ts";
 
@@ -207,10 +207,12 @@ async function takeMessage(
 	if (looping !== "answer") return;
 	if (answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
 		await commands?.questions?.(link, inbound.text);
-	const rules = await database.account(accountId, async (sql) => {
-		if (options.outside) await markFromOthers(sql, accountId, botId, inbound.channel === "email" ? "email" : "channel");
-		return link.mode === "direct" ? undefined : channelRules(sql, accountId, `${link.channel}:${link.externalChat}`);
-	});
+	const rules =
+		link.mode === "direct"
+			? undefined
+			: await database.account(accountId, (sql) =>
+					channelRules(sql, accountId, `${link.channel}:${link.externalChat}`),
+				);
 	await hearMessage(pool, database, runner, link, inbound, { ...options, rules }, commands?.files);
 }
 
@@ -250,16 +252,12 @@ async function hearMessage(
 		text: [inbound.text, ...own.words, ...(outside ? own.named : [])].filter(Boolean).join("\n\n"),
 		...(inbound.shared ? { shared: [...inbound.shared, ...passed.words, ...passed.named] } : {}),
 	};
-	if (!outside) {
-		await ownerSpoke(database, accountId, botId, said.text);
-		if (inbound.shared)
-			await database.account(accountId, async (sql) => {
-				for (const key of [RUN_KEY, OTHERS_KEY]) await markOutside(sql, accountId, botId, key, "channel");
-			});
-	}
+	const spoke = outside ? undefined : await database.account(accountId, (sql) => ownerSaid(sql, botId, said.text));
 	const text = channelInputText(link, said, outside, rules);
 	const input: BotInput = {
 		requestId,
+		...(spoke ? { spoke } : {}),
+		outside: !outside && !inbound.shared ? null : inbound.channel === "email" ? "email" : "channel",
 		...(said.text.trim() && !outside ? { recall: recallText(said.text) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
 	};

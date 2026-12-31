@@ -47,7 +47,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect(await (await made.client.post("/api/account/handle", { handle })).json()).toEqual({ result: "ok" });
 		return { ...made, handle };
 	};
-	const answering = (bot: string, replies: (string | { text: string; delayMs: number } | { tool: string; args: Record<string, unknown>; say?: string; delayMs?: number })[]) =>
+	const answering = (bot: string, replies: (string | { text: string; delayMs: number } | { tool: string; args: Record<string, unknown>; say?: string; delayMs?: number } | { error: string; delayMs?: number })[]) =>
 		harness.models.script({ forBot: { [bot]: replies } });
 	const userMessages = async (bot: string, raw = false) => {
 		const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; user: string }[] };
@@ -668,6 +668,111 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postTelegramUpdate(front, 5160, "Do the thing");
 		await expect.poll(async () => (await telegramSent(5160)).map((m) => m.text), { timeout: 30_000 }).toContain("All done.");
 		expect((await telegramSent(5160)).map((m) => m.text)).toEqual(["Looking at what I can do.", "All done."]);
+	}, 60_000);
+
+	it("gives a private chat and a room that writes meanwhile each only its own answer and progress", async () => {
+		const { bot, accountId } = await owner("Apart");
+		await answering("Apart", [
+			{ tool: "list_abilities", args: {}, say: "Looking at your calendar.", delayMs: 3_000 },
+			"Your dentist is at three.",
+			"Lunch is at noon.",
+		]);
+		await setLink(accountId, bot.id, "telegram", "5162");
+		await setLink(accountId, bot.id, "telegram", "-5163", "mentions");
+		const sent = async (chat: number) => (await telegramSent(chat)).map((message) => message.text);
+		await postTelegramUpdate(front, 5162, "When is my dentist?");
+		await expect.poll(() => userMessages("Apart"), { timeout: 20_000 }).toHaveLength(1);
+		await postTelegramUpdate(front, -5163, "Apart, when is lunch?", undefined, { type: "group", from: 978, reply_to_message: { from: { id: 123456 } } });
+		await expect.poll(async () => [await sent(5162), await sent(-5163)], { timeout: 30_000 }).toEqual([["Looking at your calendar.", "Your dentist is at three."], ["Lunch is at noon."]]);
+		expect((await userMessages("Apart")).slice(0, 2).join(" ")).not.toContain("lunch");
+	}, 60_000);
+
+	it("answers a room that waited before the bot has taken its notes of the turn before, and takes notes of each turn by itself", async () => {
+		const { bot, accountId } = await owner("Prompter");
+		await answering("Prompter", [{ tool: "list_abilities", args: {}, delayMs: 3_000 }, "Your optician is at three.", "Supper is at noon.", "Your bonus is due on Friday."]);
+		await harness.models.script({ memoryDelayMs: 8_000 });
+		await setLink(accountId, bot.id, "telegram", "5166");
+		await setLink(accountId, bot.id, "telegram", "-5167", "mentions");
+		await postTelegramUpdate(front, 5166, "When is my optician?");
+		await expect.poll(() => userMessages("Prompter"), { timeout: 20_000 }).toHaveLength(1);
+		await postTelegramUpdate(front, -5167, "Prompter, when is supper?", undefined, { type: "group", from: 981, reply_to_message: { from: { id: 123456 } } });
+		await expect.poll(async () => (await telegramSent(5166)).length, { timeout: 30_000 }).toBe(1);
+		const answered = Date.now();
+		await expect.poll(async () => (await telegramSent(-5167)).map((message) => message.text), { timeout: 30_000 }).toEqual(["Supper is at noon."]);
+		expect(Date.now() - answered).toBeLessThan(6_000);
+		await harness.models.script({ memoryDelayMs: 0 });
+		await postTelegramUpdate(front, 5166, "When is my bonus due?");
+		await expect.poll(async () => (await telegramSent(5166)).length, { timeout: 30_000 }).toBe(2);
+		const topics = ["optician", "supper", "bonus"];
+		const learned = async () => {
+			const { learned } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__learned`)).json()) as { learned: string[] };
+			return learned.map((text) => topics.filter((topic) => text.includes(topic))).filter((found) => found.length > 0);
+		};
+		await expect.poll(learned, { timeout: 30_000 }).toHaveLength(3);
+		expect(await learned()).toEqual([["optician"], ["supper"], ["bonus"]]);
+	}, 60_000);
+
+	it("keeps what the owner writes in the app out of a room's answer, and the room's outside mark off the owner's turn", async () => {
+		const { client, bot, accountId } = await owner("Between");
+		await answering("Between", [{ tool: "list_abilities", args: {}, delayMs: 3_000 }, "Lunch is at noon.", "Your salary is due on Friday."]);
+		await setLink(accountId, bot.id, "telegram", "-5164", "mentions");
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await postTelegramUpdate(front, -5164, "Between, when is lunch?", undefined, { type: "group", from: 979, reply_to_message: { from: { id: 123456 } } });
+		await expect.poll(() => userMessages("Between"), { timeout: 20_000 }).toHaveLength(1);
+		socket.send({ type: "submit", botId: bot.id, text: "When is my salary due?", requestId: "r-between" });
+		const ownersWords = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'owner_request'", [bot.id])).rows[0]?.value;
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 2_000 }).toBe(1);
+		expect(await ownersWords()).toBeUndefined();
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: Your salary is due on Friday.");
+		expect((await telegramSent(-5164)).map((message) => message.text)).toEqual(["Lunch is at noon."]);
+		expect(await ownersWords()).toBe("When is my salary due?");
+		const marks = await harness.database.query("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id]);
+		expect(marks.rows).toEqual([]);
+		socket.ws.close();
+	}, 60_000);
+
+	it("carries on a room's request after its card under the room's outside mark, also when the owner wrote in between", async () => {
+		const { client, bot, accountId } = await owner("Resumer");
+		await withoutAddress(accountId);
+		await answering("Resumer", [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, "", "All good here.", "It did not go."]);
+		await setLink(accountId, bot.id, "telegram", "-5168", "listen");
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1 AND run_id IN ('current-run', 'current-run:others') ORDER BY run_id", [bot.id])).rows;
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await postTelegramUpdate(front, -5168, "Mail Dana for us", undefined, { type: "group", from: 982 });
+		await expect.poll(async () => (await telegramSent(-5168)).length, { timeout: 30_000 }).toBe(1);
+		expect(await marks()).toHaveLength(2);
+		socket.send({ type: "submit", botId: bot.id, text: "All well?", requestId: "r-resumer" });
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: All good here.");
+		expect(await marks()).toEqual([]);
+		const [approval] = ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
+		expect((await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).status).toBe(200);
+		await expect.poll(async () => (await telegramSent(-5168)).at(-1)?.text, { timeout: 30_000 }).toBe("It did not go.");
+		expect(await marks()).toEqual([
+			{ run_id: "current-run", source: "channel" },
+			{ run_id: "current-run:others", source: "channel" },
+		]);
+		socket.ws.close();
+	}, 90_000);
+
+	it("answers the owner's message that waited behind a failed run before a room's, not with it", async () => {
+		const { client, bot, accountId } = await owner("Keeper");
+		await answering("Keeper", [{ error: "401 Unauthorized: invalid api key", delayMs: 3_000 }, "Your salary is due on Friday.", "Lunch is at noon."]);
+		await setLink(accountId, bot.id, "telegram", "-5165", "mentions");
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Look something up", requestId: "r-keeper-1" });
+		await expect.poll(() => userMessages("Keeper"), { timeout: 20_000 }).toHaveLength(1);
+		socket.send({ type: "submit", botId: bot.id, text: "When is my salary due?", requestId: "r-keeper-2" });
+		await expect.poll(() => (socket.view(bot.id)?.entries ?? []).some((entry) => entry.kind === "event" && entry.text.includes("invalid api key")), { timeout: 30_000 }).toBe(true);
+		await postTelegramUpdate(front, -5165, "Keeper, when is lunch?", undefined, { type: "group", from: 980, reply_to_message: { from: { id: 123456 } } });
+		await expect.poll(async () => (await telegramSent(-5165)).map((message) => message.text), { timeout: 30_000 }).toEqual(["Lunch is at noon."]);
+		expect(socket.messages(bot.id).filter((text) => text.startsWith("assistant:"))).toEqual(["assistant: Your salary is due on Friday.", "assistant: Lunch is at noon."]);
+		socket.ws.close();
 	}, 60_000);
 
 	it("posts the status the bot sets to the chat as progress", async () => {

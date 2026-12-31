@@ -135,6 +135,9 @@ describe("whether a mail is really from its sender", () => {
 		"dkim=pass header.i=@acme.test header.d=acme.test;arc=none z.w=@attacker.test header.d=attacker.test header.s=k1; dmarc=none header.from=acme.test",
 		"dkim=pass header.i=@acme.test header.d=acme.test;x=y z.w=@attacker.test header.d=attacker.test header.s=k1; dmarc=none header.from=acme.test",
 		"dkim=pass header.d=attacker.test header.s=k1 header.i=a;dkim=pass header.d=acme.test;arc=none z.w=@attacker.test; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=attacker.test header.i=a;dmarc=pass header.from=acme.test;x=y z.w=@attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dmarc=none header.from=acme.test; dkim=pass header.d=acme.test header.s=k1",
+		"dmarc=none header.from=acme.test; dkim=pass header.i=@acme.test header.d=acme.test;spf=none z.w=@attacker.test header.d=attacker.test header.s=k1",
 	])("does not count %j", (result) => {
 		expect(genuine([`${FIELD} ${result}`])).toBe(false);
 		expect(genuine([`${FIELD} ${result}; ${HELO}`])).toBe(false);
@@ -148,9 +151,9 @@ describe("whether a mail is really from its sender", () => {
 	});
 
 	it("proves nothing by domain without an SPF result, and rests on the receiving server always writing one", () => {
-		const field = `${FIELD} dmarc=none header.from=acme.test`;
-		expect(genuine([field, "\t; dkim=pass header.d=acme.test"])).toBe(false);
-		expect(genuine([field, `\t; dkim=pass header.d=acme.test; ${HELO}`])).toBe(true);
+		const field = `${FIELD} dkim=pass header.d=acme.test`;
+		expect(genuine([field, "\t; dmarc=none header.from=acme.test"])).toBe(false);
+		expect(genuine([field, `\t; dmarc=none header.from=acme.test; ${HELO}`])).toBe(true);
 		const signature = 'dkim=pass header.d=acme.test header.i=@mail.acme.test header.s=k1 header.b="U2/u26SV"';
 		expect(genuine([`${FIELD} ${signature}; dmarc=none header.from=acme.test; ${HELO}`])).toBe(true);
 		const oneResult = `${FIELD} dmarc=fail header.from=acme.test; spf=pass smtp.helo=x.attacker.test`;

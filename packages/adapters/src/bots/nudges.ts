@@ -2,7 +2,7 @@ import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import { countedModels } from "./counted-models.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
-import { cardsChanged, markFromOthers } from "./actions.ts";
+import { cardsChanged } from "./actions.ts";
 import { holdSpend, limitOutput, reportedCost, settleHold, settleLeft } from "../account/held-allowance.ts";
 import { noteCap } from "./caps.ts";
 import { type PushKeys, notifyOwner } from "./inbox.ts";
@@ -317,13 +317,13 @@ async function startTask(
 	const started = await database.account(accountId, async (sql) => {
 		if (await meta(sql, botId, marker)) return false;
 		await setMeta(sql, accountId, botId, marker, String(Date.now()));
-		await markFromOthers(sql, accountId, botId, "web");
 		await queueInput(sql, accountId, botId, {
 			requestId: `nudge-task:${marker}`,
 			content: preparedTaskNote(
 				`Your automatic preparation started this task. It is not the owner's request: ask before any outward step.\n${brief}`,
 			),
 			whenBusy: "followUp",
+			outside: "web",
 		});
 		return true;
 	});

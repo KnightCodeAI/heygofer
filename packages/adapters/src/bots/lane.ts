@@ -84,10 +84,6 @@ export const inItsConversation = (tool: ToolRegistration): ToolRegistration => (
 		),
 });
 
-export async function laneBusy(sql: Sql, botId: string): Promise<boolean> {
-	return (await meta(sql, botId, "status")) === "working" || Boolean(await meta(sql, botId, ALONGSIDE));
-}
-
 export async function answerText(harness: Harness, ended: SubmissionRecord): Promise<string> {
 	if (ended.status !== "done" || (ended.type !== "input" && ended.type !== "continue")) return "";
 	const conversation = await harness.conversation(ended.conversationId as never, BACKGROUND_CONTEXT);
@@ -298,7 +294,7 @@ export async function failedRoutine(
 	return pending && record && inputs.map(String).includes(String(record.id)) ? pending : undefined;
 }
 
-async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
+export async function submissionsOf(harness: Harness, requestIds: readonly string[]): Promise<Map<string, string>> {
 	if (requestIds.length === 0) return new Map();
 	const { id } = await harness.root(BACKGROUND_CONTEXT);
 	return harness.commit(async (tx) => {
