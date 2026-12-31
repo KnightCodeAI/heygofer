@@ -3,6 +3,7 @@ import { countedModels } from "./counted-models.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
+import { holdSpend, limitOutput, reportedCost, settleHold, settleLeft } from "../account/held-allowance.ts";
 import { noteCap } from "./caps.ts";
 import { type PushKeys, notifyOwner } from "./inbox.ts";
 import { CALENDAR, MAIL, MINUTE, botProviders } from "./nudge-sources.ts";
@@ -16,18 +17,14 @@ import {
 	type NudgeEngine,
 	OBSERVER_INSTRUCTIONS,
 	type ObservationProvider,
-	type Reservation,
 	fingerprint,
 	isQuietTime,
-	maxRequestCost,
 	nudgeEngine,
 	observations,
 	observerTools,
 	preparationSettings,
 	preparationState,
 	preparedTools,
-	reserveSpend,
-	settleSpend,
 	spentThisMonth,
 	updatePreparationSettings,
 } from "@heygofer/core/nudges";
@@ -166,6 +163,8 @@ async function queueAndWake(config: BotNudgesConfig, accountId: string, botId: s
 	wakeBot(config.pool, config.runner(), accountId, botId);
 }
 
+const screening = new Set<string>();
+
 async function attention(
 	config: BotNudgesConfig,
 	accountId: string,
@@ -179,18 +178,17 @@ async function attention(
 	const model = ref && models.getModel(ref.provider, ref.modelId);
 	if (!model) return true;
 	const user = JSON.stringify(input);
-	const reservation = await database.account(accountId, (sql) =>
-		reserveSpend(sql, accountId, maxRequestCost(model.cost, ATTENTION_INSTRUCTIONS.length + user.length, 64)),
-	);
-	if (!reservation) return true;
-	let cost = 0;
+	const by = { accountId, botId, owner: `attention:${crypto.randomUUID()}` };
+	screening.add(by.owner);
+	let cost: number | "unknown" = 0;
 	try {
+		if (!(await holdSpend(database, by, model.cost, ATTENTION_INSTRUCTIONS + user, 64))) return true;
 		const reply = await models.completeSimple(
 			model,
 			{ systemPrompt: ATTENTION_INSTRUCTIONS, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
 			{ maxTokens: 64, signal },
 		);
-		cost = reply.usage?.cost?.total ?? 0;
+		cost = reportedCost(reply);
 		const text = reply.content
 			.filter((block) => block.type === "text")
 			.map((block) => block.text)
@@ -199,8 +197,48 @@ async function attention(
 		const decision = match ? (JSON.parse(match[0]) as { review?: unknown }).review : undefined;
 		return decision !== false;
 	} finally {
-		await database.account(accountId, (sql) => settleSpend(sql, accountId, reservation, cost));
+		await settleHold(database, by, cost);
+		screening.delete(by.owner);
 	}
+}
+
+async function holdsGone(bot: RunningBot, owner: string): Promise<boolean> {
+	const id = storedId<"task">(Number(/^task:(\d+)$/.exec(owner)?.[1]));
+	if (id === undefined) return !screening.has(owner);
+	try {
+		return ((await bot.harness.getTask(id, context))?.state.status ?? "terminal") === "terminal";
+	} catch {
+		return false;
+	}
+}
+
+const settleGone = (config: BotNudgesConfig, bot: RunningBot) =>
+	settleLeft(config.database, bot.accountId, bot.botId, (owner) => holdsGone(bot, owner));
+
+async function stopRefused(
+	config: BotNudgesConfig,
+	accountId: string,
+	botId: string,
+	conversationId: ConversationId,
+	signal: AbortSignal,
+): Promise<void> {
+	await config.database
+		.account(accountId, async (sql) => {
+			const saved = await meta(sql, botId, OBSERVER_KEY);
+			if (saved && readObserverConversation(saved)?.id === conversationId)
+				await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2", [botId, OBSERVER_KEY]);
+		})
+		.catch((error: unknown) => console.error(`bot ${botId}: leave the conversation of a refused check`, error));
+	const stopped = new Promise<void>((resolve) => {
+		if (signal.aborted) resolve();
+		else signal.addEventListener("abort", () => resolve(), { once: true });
+	});
+	const stopping = config
+		.runner()
+		.wake(botId, accountId, async ({ harness }) =>
+			(await harness.conversation(conversationId, context))?.abort(context),
+		);
+	await Promise.race([stopped, stopping.then(() => stopped)]);
 }
 
 export interface ObserverPersona {
@@ -218,7 +256,7 @@ export function observerExtension(
 ): Extension {
 	const { database } = config;
 	const engine = botNudges(config, accountId, botId);
-	let held: Reservation[] = [];
+	const sent = new WeakSet<AbortSignal>();
 	return defineExtension({
 		name: OBSERVER_EXTENSION,
 		tools: observerTools({
@@ -229,23 +267,29 @@ export function observerExtension(
 		hooks: [
 			hook(ToolTask, { afterTool: (call, result) => fenceOutsideResult(call, result) }),
 			hook(GenerationTask, {
-				beforeProviderRequest: async (request) => {
-					const max = (request.model as { maxTokens?: number }).maxTokens ?? 32_000;
-					const usd = maxRequestCost(request.model.cost, JSON.stringify(request.payload).length, max);
-					const reservation = await database.account(accountId, (sql) => reserveSpend(sql, accountId, usd));
-					if (!reservation) throw new Error("Automatic preparation is paused or its monthly allowance is used up.");
-					held.push(reservation);
-					return undefined;
-				},
-				afterResponse: async (message) => {
-					await persona.onResponse?.(message as AssistantMessage);
-					const cost = (message as AssistantMessage).usage?.cost?.total ?? 0;
-					const settling = held;
-					held = [];
-					await database.account(accountId, async (sql) => {
-						for (const [index, reservation] of settling.entries())
-							await settleSpend(sql, accountId, reservation, index === 0 ? cost : 0);
+				beforeProviderRequest: async (request, api, asking) => {
+					const { payload, maxTokens } = limitOutput(request.payload, request.model.maxTokens);
+					const signal = asking.abortSignal!;
+					const by = { accountId, botId, owner: `task:${api.taskId}` };
+					const fits = await holdSpend(
+						database,
+						by,
+						request.model.cost,
+						JSON.stringify(payload),
+						maxTokens,
+						sent.has(signal),
+					).catch((error: unknown) => {
+						console.error(`bot ${botId}: hold the cost of a preparation request`, error);
+						return false;
 					});
+					sent.add(signal);
+					if (fits) return { payload };
+					await stopRefused(config, accountId, botId, api.conversationId, signal);
+					throw new Error("Automatic preparation is paused, or its monthly allowance has no room for this request.");
+				},
+				afterResponse: async (message, api) => {
+					await settleHold(database, { accountId, botId, owner: `task:${api.taskId}` }, reportedCost(message));
+					await persona.onResponse?.(message);
 				},
 			}),
 		],
@@ -313,11 +357,12 @@ async function runObserverCheck(
 	const stop = new AbortController();
 	observing.set(botId, stop);
 	try {
+		await settleGone(config, bot);
 		const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10 * MINUTE)]);
 		const notificationRule = (await config.database.account(accountId, (sql) => preparationSettings(sql, accountId)))
 			.rule;
 		const screened = await engine.screen(checkId, signal, { notificationRule });
-		if (screened === true) return await finish(config, engine, accountId, botId, checkId, "succeeded");
+		if (screened === true) return await finish(config, engine, bot, checkId, "succeeded");
 		const start = await engine.context(signal);
 		const content = [
 			input.prompt,
@@ -343,9 +388,9 @@ async function runObserverCheck(
 		);
 		if (stop.signal.aborted) await conversation.abort(context);
 		const settled = await submission.wait(context);
-		await finish(config, engine, accountId, botId, checkId, settled.status === "done" ? "succeeded" : "failed");
+		await finish(config, engine, bot, checkId, settled.status === "done" ? "succeeded" : "failed");
 	} catch (error) {
-		await finish(config, engine, accountId, botId, checkId, "failed");
+		await finish(config, engine, bot, checkId, "failed");
 		if (!stop.signal.aborted) throw error;
 	} finally {
 		if (observing.get(botId) === stop) observing.delete(botId);
@@ -355,17 +400,18 @@ async function runObserverCheck(
 async function finish(
 	config: BotNudgesConfig,
 	engine: NudgeEngine,
-	accountId: string,
-	botId: string,
+	bot: RunningBot,
 	checkId: string,
 	status: "succeeded" | "failed",
 ) {
 	await engine.finishCheck(checkId, status);
-	await armNudges(config, accountId, botId, new Date(Date.now() + MINUTE));
+	await settleGone(config, bot);
+	await armNudges(config, bot.accountId, bot.botId, new Date(Date.now() + MINUTE));
 }
 
 export async function resumeObserverCheck(config: BotNudgesConfig, bot: RunningBot): Promise<void> {
 	const { accountId, botId } = bot;
+	await settleGone(config, bot);
 	const saved = await config.database.account(accountId, (sql) => meta(sql, botId, OBSERVER_CHECK_KEY));
 	const stored = saved ? readObserverCheck(saved) : undefined;
 	if (!stored) return;
@@ -373,12 +419,10 @@ export async function resumeObserverCheck(config: BotNudgesConfig, bot: RunningB
 	const engine = botNudges(config, accountId, botId);
 	if ((await engine.runningCheck())?.id !== checkId) return;
 	const submission = await bot.harness.submission(submissionId, context);
-	if (!submission) return finish(config, engine, accountId, botId, checkId, "failed");
+	if (!submission) return finish(config, engine, bot, checkId, "failed");
 	void submission
 		.wait(context)
-		.then((settled) =>
-			finish(config, engine, accountId, botId, checkId, settled.status === "done" ? "succeeded" : "failed"),
-		)
+		.then((settled) => finish(config, engine, bot, checkId, settled.status === "done" ? "succeeded" : "failed"))
 		.catch((error: unknown) => console.error(`bot ${botId}: preparation check`, error));
 }
 

@@ -1,4 +1,5 @@
 import { asOutsideText } from "../routines/triggers.ts";
+import type { Sql } from "@heygofer/ports";
 import type { EngineReads } from "./engine-reads.ts";
 import {
 	BATCH_LEAD,
@@ -8,14 +9,25 @@ import {
 	RESTORED_SCAN,
 	STALE_CHECK,
 	backoff,
+	failedWait,
 	pick,
 } from "./engine-shared.ts";
 import type { Row } from "./engine.ts";
-import { deliveryTime, isQuietTime } from "./settings.ts";
+import { deliveryTime, isQuietTime, preparationChangedAt } from "./settings.ts";
 import { randomUUID } from "node:crypto";
 
 export function engineDue(ctx: EngineReads) {
 	const { deps, accountId, botId, inAccount, state, catalog, toWork, nextWake } = ctx;
+	async function waitsAfterFailure(sql: Sql): Promise<boolean> {
+		const { rows } = await sql.query<{ failures: number; last: Date | null }>(
+			`SELECT count(*)::int AS failures,max(finished_at) AS last FROM nudge_checks WHERE bot_id=$1 AND status='failed'
+			AND created_at>COALESCE((SELECT max(created_at) FROM nudge_checks WHERE bot_id=$1 AND status='succeeded'),'-infinity')
+			AND finished_at>$2`,
+			[botId, new Date(await preparationChangedAt(sql, accountId)).toISOString()],
+		);
+		const { failures, last } = rows[0]!;
+		return last !== null && Date.now() < last.getTime() + failedWait(failures);
+	}
 	async function due(): Promise<{ checkId?: string; next: Date }> {
 		const snapshot = await catalog(undefined, true);
 		const prefs = await state();
@@ -70,6 +82,7 @@ export function engineDue(ctx: EngineReads) {
 				(await sql.query("SELECT 1 FROM nudge_checks WHERE bot_id=$1 AND status='running' LIMIT 1", [botId])).rows
 					.length > 0;
 			if (busy) return undefined;
+			const waits = await waitsAfterFailure(sql);
 			if (quietEnd)
 				await sql.query(
 					`UPDATE nudge_matters SET next_check=$2 WHERE bot_id=$1 AND state IN ('open','offered') AND next_check<=now()
@@ -88,7 +101,7 @@ export function engineDue(ctx: EngineReads) {
 					[botId],
 				)
 			).rows;
-			if (quietEnd && !issues.length) return undefined;
+			if (quietEnd && (waits || !issues.length)) return undefined;
 			const stored = (
 				await sql.query<{
 					source_id: string;
@@ -124,10 +137,10 @@ export function engineDue(ctx: EngineReads) {
 				if (ids.length < 10) ids.push(row.resource_id);
 				retries.set(row.source_id, ids);
 			}
-			const dueWithin = (horizon: number) =>
+			const dueWithin = (horizon: number, polls = true) =>
 				sources.filter((source) => {
 					const previous = stored.find((row) => row.source_id === source.id);
-					const pollDue = !previous?.next_poll || previous.next_poll.getTime() <= Date.now() + horizon;
+					const pollDue = polls && (!previous?.next_poll || previous.next_poll.getTime() <= Date.now() + horizon);
 					const changed = source.changeToken !== undefined && source.changeToken !== previous?.change_token;
 					const dirty = Number(previous?.signal_version ?? 0) > Number(previous?.inspected_signal ?? 0);
 					const unclaimed = Number(previous?.signal_version ?? 0) > Number(previous?.claimed_signal ?? 0);
@@ -137,15 +150,15 @@ export function engineDue(ctx: EngineReads) {
 						source.readable &&
 						Boolean(source.changeToken !== undefined || dirty || previous?.cursor || retries.get(source.id)?.length) &&
 						(previous?.status !== "blocked" || previous.policy !== policy) &&
-						(Boolean(retries.get(source.id)?.length) ||
+						((polls && Boolean(retries.get(source.id)?.length)) ||
 							changedScope ||
 							(changedWork && (previous?.status !== "unavailable" || pollDue)) ||
-							(source.changeToken === undefined && unclaimed) ||
+							((!polls || source.changeToken === undefined) && unclaimed) ||
 							(pollDue && (dirty || Boolean(previous?.cursor))))
 					);
 				});
-			const pending = (quietEnd ? [] : issues.length || dueWithin(0).length ? dueWithin(BATCH_LEAD) : []).slice(0, 10);
-			if (!issues.length && !pending.length) return undefined;
+			if ((waits || !issues.length) && !dueWithin(0, !waits).length) return undefined;
+			const pending = quietEnd ? [] : dueWithin(BATCH_LEAD).slice(0, 10);
 			const checkId = `chk_${randomUUID()}`;
 			await sql.query("INSERT INTO nudge_checks(id,account_id,bot_id,status,policy) VALUES($1,$2,$3,'running',$4)", [
 				checkId,

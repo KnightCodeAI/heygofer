@@ -40,7 +40,7 @@ export {
 } from "./bots.ts";
 export { currentTimeText, noteCurrentTime, ownerNow, TIME_ENTRY } from "./current-time.ts";
 export { localProvider, localProviderId, withLocalModels } from "./local-models.ts";
-export { FIRST_OUTPUT_MS, quickToAnswer, type SilentModelWatch } from "./quick-to-answer.ts";
+export { FIRST_OUTPUT_MS, quickToAnswer, silenced, type SilentModelWatch } from "./quick-to-answer.ts";
 export { type BotSnapshot, exportRecipe, type ImportPlan, importRecipe, type PlanItem } from "./recipes.ts";
 export {
 	OutsideText,

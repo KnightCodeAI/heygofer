@@ -1,7 +1,7 @@
 # 0054. Vault values are filled on the server, only into the item's own origin, and never returned
 
 - Status: accepted
-- Code: `packages/adapters/src/bots/computers.ts` (`computerFillLogin`, `computerFillCard`)
+- Code: `packages/adapters/src/computers/screen-actions.ts` (`computerFillLogin`, `computerFillCard`)
 
 ## Context
 
