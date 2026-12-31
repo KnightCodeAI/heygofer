@@ -7,7 +7,7 @@ import { setViewParam } from "../../framework/routes.ts";
 import { useResource } from "../../client/store.ts";
 import { PeerAvatar } from "./BotMessageRow.tsx";
 import { layoutEntries } from "./layout.ts";
-import { formatStamp } from "../../framework/time.ts";
+import { formatStamp, timeZoneName } from "../../framework/time.ts";
 import { Message } from "./Message.tsx";
 
 function useExchange(botId: string, entryId: string) {
@@ -62,6 +62,7 @@ export function ExchangeSheet({
 }) {
 	const exchange = useExchange(botId, entryId);
 	const [closing, setClosing] = useState(false);
+	const timeZone = timeZoneName();
 	const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 	const close = () => (reducedMotion ? setViewParam("exchange", null) : setClosing(true));
 	useEscapeLayer(close);
@@ -98,7 +99,14 @@ export function ExchangeSheet({
 								</div>
 							</div>
 						) : (
-							<Message key={row.key} entry={row.entry} place={row.place} bots={bots} botId={botId} />
+							<Message
+								key={row.key}
+								entry={row.entry}
+								place={row.place}
+								bots={bots}
+								botId={botId}
+								timeZone={timeZone}
+							/>
 						),
 					)}
 				</div>

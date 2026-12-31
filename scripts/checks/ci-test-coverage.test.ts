@@ -12,6 +12,12 @@ test("current ci.yml covers every workspace with a test script on Linux and Wind
 	assert.deepEqual(checkCiTestCoverage(workflow, workspaces), []);
 });
 
+test("sees a workspace that is listed by its own folder, and flags it when no job runs it", () => {
+	assert.ok(workspaces.some((item) => item.dir === "infra"));
+	const problems = checkCiTestCoverage(workflow.replaceAll(" --filter '@heygofer/infra'", ""), workspaces);
+	assert.equal(problems.filter((line) => line.includes("@heygofer/infra")).length, 2, problems.join("\n"));
+});
+
 test("flags a workspace removed from Linux test-unit despite test-evals running bun run test", () => {
 	const edited = workflow.replace("--filter '@heygofer/core' ", "");
 	assert.notEqual(edited, workflow);

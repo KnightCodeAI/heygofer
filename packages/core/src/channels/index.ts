@@ -128,6 +128,8 @@ export {
 	cardAsked,
 	cardsEnded,
 	waitForCards,
+	cardsBeside,
+	reportId,
 	afterWords,
 	moveToCardRun,
 	readerOfInput,

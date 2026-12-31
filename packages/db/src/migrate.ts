@@ -50,6 +50,18 @@ export async function migrationsAtHead(client: Pick<pg.Pool, "query">, expected:
 	return expected.every((name) => done.has(name));
 }
 
+export async function waitForMigrations(
+	client: Pick<pg.Pool, "query">,
+	expected: readonly string[],
+	waiting: () => void,
+	everyMs = 2_000,
+): Promise<void> {
+	if (await migrationsAtHead(client, expected)) return;
+	waiting();
+	do await new Promise((resolve) => setTimeout(resolve, everyMs));
+	while (!(await migrationsAtHead(client, expected)));
+}
+
 export async function provisionRuntimeLogin(migrationUrl: string, runtimeUrl: string): Promise<void> {
 	const parsed = new URL(runtimeUrl);
 	const login = decodeURIComponent(parsed.username);
