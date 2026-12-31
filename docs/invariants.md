@@ -175,12 +175,18 @@ quotes would otherwise take seconds to read. The strings that hold a value are a
 before or after they open.
 
 A skill may name the value to fill in, so only the check that refuses a skill (`holdsSecret`) passes a value that is one
-of a few forms as a whole: `your-api-key`, `<your token>`, `${API_KEY}`, `$API_KEY`, `...` and `xxxx`. What stands in
-`<…>` or after a `$` ends with a word such as key, token or password, and the words after `your-` come from a fixed list
-in `placeholder.ts`, so `<hunter2>`, `$UMMER22` and `your-x7Gk29QpLm4v` still count as secrets. So does `changeme`: it is
-a real password in places. After the value the line, the string or the pair must end, so `password: your password is
-hunter2` is refused; only after `=` may another word follow, as in `API_KEY=your-key python run.py`. Stored text loses
-such a value like any other.
+of a few forms as a whole: `your-api-key`, `<your token>`, `${API_KEY}`, `$API_KEY`, `${{ secrets.API_KEY }}`,
+`process.env.API_KEY`, `sk-...` and other known beginnings, `...`, `xxxx`, or nothing at all. What stands in `<…>` or
+after a `$` ends with a word such as key, token or password, and the words after `your-` come from a fixed list in
+`placeholder.ts`, so `<hunter2>`, `$UMMER22` and `your-x7Gk29QpLm4v` still count as secrets. So does `changeme`: it is a
+real password in places.
+
+After the value the line, the string or the pair must end; only after `=` may another word follow, as in
+`API_KEY=your-key python run.py`. When the string ends or a word follows, the next four words are looked at too: a word
+of six or more with a letter and a digit in it is refused, and so is a quoted one after "to" or "with", as in "set
+`password: your-password` to hunter2". Not seen are a real secret made of letters only there, one on the next line, one
+after a comma (`password: your-password, really: hunter2`), and one made of plain words that end like a name for it
+(`<dragon password>`). Stored text loses such a value like any other.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 

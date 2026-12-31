@@ -387,6 +387,12 @@ it("lets a skill name a value to fill in, but no value that could be real", () =
 		"token: <token> x7Gk29QpLm4v",
 		"password: 'your-password' + 'hunter2'",
 		'password: "xxxx"hunter2',
+		"Set `password: your-password` to hunter2",
+		"Change `password: your-password` to `swordfish`",
+		"(password: <password>) hunter2",
+		"API_KEY=your-key # x7Gk29QpLm4v",
+		"password=your-password hunter2",
+		"GITHUB_TOKEN=ghp_...hunter2",
 	])
 		expect(holdsSecret(text), text).toBe(true);
 	for (const text of [
@@ -395,6 +401,11 @@ it("lets a skill name a value to fill in, but no value that could be real", () =
 		'curl -H "X-Api-Key: your-api-key" https://x.test',
 		'client = Client(api_key="your-key", model="x")',
 		'auth: { "auth_token": "<credential>" } # see above',
+		"Replace `API_KEY=your-api-key` with your own key, then run `API_KEY=$API_KEY python3 run.py`.",
+		"OPENAI_API_KEY=sk-...  # from the dashboard",
+		"GITHUB_TOKEN: $" + "{{ secrets.GITHUB_TOKEN }}",
+		"token: process.env.GITHUB_TOKEN!,",
+		"Write it on the `GEMINI_API_KEY=` line.",
 	])
 		expect(holdsSecret(text), text).toBe(false);
 });
