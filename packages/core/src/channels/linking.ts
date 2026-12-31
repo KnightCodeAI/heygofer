@@ -69,8 +69,8 @@ export async function consumeLinkCode(
 
 export async function setLink(sql: Sql, link: StoredLink, now = Date.now()): Promise<StoredLink> {
 	await sql.query(
-		"INSERT INTO channel_links (channel, external_chat, account_id, bot_id, mode, created_at) VALUES ($1, $2, $3, $4, $5, $6) " +
-			"ON CONFLICT (channel, external_chat) DO UPDATE SET account_id = excluded.account_id, bot_id = excluded.bot_id, mode = excluded.mode, last_bot_id = NULL, last_routed_at = NULL",
+		"INSERT INTO channel_links (channel, external_chat, account_id, bot_id, mode, created_at, last_heard_at) VALUES ($1, $2, $3, $4, $5, $6, $6) " +
+			"ON CONFLICT (channel, external_chat) DO UPDATE SET account_id = excluded.account_id, bot_id = excluded.bot_id, mode = excluded.mode, last_bot_id = NULL, last_routed_at = NULL, last_heard_at = excluded.last_heard_at",
 		[link.channel, link.externalChat, link.accountId, link.botId ?? null, link.mode, now],
 	);
 	await sql.query(

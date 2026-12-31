@@ -22,6 +22,7 @@ export {
 } from "./commands.ts";
 export {
 	type AnsweringChat,
+	type AskedChat,
 	type ChannelDelivery,
 	type ChannelId,
 	type ChannelLink,
@@ -84,9 +85,11 @@ export {
 	routerAnswer,
 	routerPrompt,
 	ROUTER_MIN_CONFIDENCE,
+	withoutName,
 } from "./router.ts";
 export { type CardTurn, cardTurn, currentCardTurns, forgetCardTurns, saveCardTurn } from "./card-turns.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
+export { noteAnswered, noteHeard, noteSpokeUp, ownersChat } from "./owners-chat.ts";
 export {
 	channelInputText,
 	channelRequestId,
@@ -104,6 +107,7 @@ export {
 	replyDone,
 	cardAsked,
 	cardsEnded,
+	routineAsked,
 	moveToCardRun,
 	readerOfInput,
 	readersOf,

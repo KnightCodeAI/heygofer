@@ -13,9 +13,18 @@ import {
 	RULES_ACTION,
 	updateApprovalSettings,
 } from "@heygofer/core/approvals";
-import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
+import { botModel, meta, type ModelsConfig, noteOwnerRequest, SettingsStore } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { cardAsked, type ChannelLink, forgetCardTurns, waitingChats, waitingOnCard } from "@heygofer/core/channels";
+import {
+	type AskedChat,
+	cardAsked,
+	forgetCardTurns,
+	noteSpokeUp,
+	ownersChat,
+	routineAsked,
+	waitingChats,
+	waitingOnCard,
+} from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -29,7 +38,7 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, runGrant } from "./lane.ts";
+import { askingTurn, callingRoutine, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -260,13 +269,22 @@ export async function noteCard(
 	accountId: string,
 	botId: string,
 	cards: readonly string[],
-): Promise<ChannelLink[]> {
-	const asking = await askingTurn(config.harnessOf?.(botId));
+): Promise<AskedChat[]> {
+	const harness = config.harnessOf?.(botId);
+	const asking = await askingTurn(harness);
+	const routine = harness && (await callingRoutine(config.database, harness, accountId, botId));
 	return config.database.account(accountId, async (sql) => {
 		await keepForCards(sql, accountId, botId, cards, asking.length > 0 ? await chainOf(sql, botId) : undefined);
-		if (asking.length === 0) return [];
-		await cardAsked(sql, botId, asking, cards);
-		return waitingChats(sql, botId, asking);
+		if (asking.length === 0 && !routine) return [];
+		if (asking.length) await cardAsked(sql, botId, asking, cards);
+		const chats: AskedChat[] = asking.length ? await waitingChats(sql, botId, asking) : [];
+		const link = routine && !routine.test ? await ownersChat(sql, accountId, botId) : undefined;
+		if (!link || chats.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
+			return chats;
+		if (!(await routineAsked(sql, link, cards))) return chats;
+		if (!link.routed) return [...chats, link];
+		await noteSpokeUp(sql, link);
+		return [...chats, { ...link, called: (await new SettingsStore(sql, accountId, botId).read()).name }];
 	});
 }
 

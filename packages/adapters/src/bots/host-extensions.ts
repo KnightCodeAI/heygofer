@@ -458,6 +458,7 @@ export function hostExtensions(ctx: HostContext) {
 					progressAt.set(botId, Date.now());
 					void turnInputs(harness)
 						.then((turn) => sendProgress(database, channels, accountId, botId, turn, line))
+						.then(() => entry.typing?.again())
 						.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
 				}
 				if (!entry) return;

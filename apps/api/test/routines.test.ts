@@ -331,7 +331,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			expect(row()).toMatchObject({ status: "failed", messages: [] });
 			expect((socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []))).toEqual(['Routine "Mail check" could not check everything. Gmail: the sign-in ended.']);
 			expect((await runsOf(client, routine.id))[0]).toMatchObject({ status: "failed", summary: "Could not check everything. Gmail: the sign-in ended." });
-			expect((await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows).toEqual([{ kind: "input", topic: "routines" }]);
+			await expect.poll(async () => (await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows, { timeout: 10_000 }).toEqual([{ kind: "input", topic: "routines" }]);
 			socket.ws.close();
 		} finally {
 			holder.release(true);
