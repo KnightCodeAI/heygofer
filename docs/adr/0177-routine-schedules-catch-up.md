@@ -34,12 +34,13 @@ again.
 
 A schedule's last time before the end date ends the routine, also when it only checked what the routine watches and
 started no run; the chat then says what the check found and that it was the last one. A reminder that such a check ends
-reads "Ended", because it never ran. A routine that also runs after another one stays on until its end date, and a
+reads "Ended", because it never ran; one that ran reads "Done", also when it has an end date. A routine that also runs after another one stays on until its end date, and a
 reminder with several times until the last of them.
 
 An alarm can come after the end date for a time that lay before it. That run does not start, and the chat says so. For a
 watched page it also says what changed. Example: the worker is down on the last day from 8:00 to 13:00, the end date is
-12:00, and the price dropped at 9:00. The routine used to end without a word.
+12:00, and the price dropped at 9:00. The routine used to end without a word. The chat says so whatever ends the routine
+first: a retry of an earlier run or an event can come before the alarm gets to the missed time.
 
 A due firing that may not run (the plan has lapsed, the bot is paused or archived, a usage cap is reached) moves to the
 next time all the same. The bot's alarm is set to the earliest due time, so one left in the past sets the alarm to now,
@@ -54,7 +55,8 @@ matched and whose run was not recorded is noted: an account that never should ha
 
 A notice wakes its bot, also one that the alarm writes. The chat shows only what an open bot has put in its view, and
 most bots are closed, so a notice that is only stored would wait for the next message. Open lists of routines are told
-at the same time, so one that just ended does not go on reading "On".
+at the same time, so one that just ended does not go on reading "On". They are also told when a run starts and when it
+ends, in the chat or beside it, so a run does not go on reading "Queued" or "Running".
 
 ## Consequences
 

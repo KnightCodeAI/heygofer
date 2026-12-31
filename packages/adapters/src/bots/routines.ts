@@ -233,10 +233,12 @@ async function fireIn(
 			noteCap(sql, accountId, botId, cap, `Routine "${routine.name}" did not run.`),
 		);
 	if (routine.endsAt !== undefined && routineNow() >= routine.endsAt && !run.test) {
-		if (routine.active) {
+		const current = await store.get(routine.id);
+		const missed = current?.nextRunAt !== undefined && current.nextRunAt <= routineNow();
+		if (current?.active) {
 			const ended = await store.end(routine.id, END_DATE_PASSED);
 			if (ended) await indexRoutine(sql, ended, accountId);
-			if (due)
+			if (missed)
 				await noteEvent(
 					sql,
 					accountId,
@@ -246,7 +248,7 @@ async function fireIn(
 						: `Routine "${routine.name}" was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.`,
 				);
 		}
-		if (attempt === 0) return { ran: false, ...(routine.active ? { noted: due, over: true } : {}) };
+		if (attempt === 0) return { ran: false, ...(current?.active ? { noted: missed, over: true } : {}) };
 	}
 	const delivery = run.event?.fields.delivery;
 	if (delivery && attempt === 0) {

@@ -152,6 +152,7 @@ export async function startAlongside(
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+	await routinesChanged(config.pool, accountId, botId);
 }
 
 export async function refusedInput(
@@ -407,6 +408,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+	await routinesChanged(config.pool, accountId, botId);
 	if (unread)
 		await config
 			.told?.(botId, unread)

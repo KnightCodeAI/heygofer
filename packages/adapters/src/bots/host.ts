@@ -23,6 +23,7 @@ import {
 	rearmBot,
 	routineInputAdmitted,
 	routinesCalledOff,
+	routinesChanged,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
@@ -172,6 +173,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			onAdmitted: async (bot, input, id) => {
 				await channelInputAdmitted(database, bot, input, id);
 				await routineInputAdmitted(database, bot, input, id);
+				if ("routine" in input && input.routine) await routinesChanged(pool, bot.accountId, bot.botId);
 				await botRequestAdmitted(database, bot, input, id);
 			},
 		},
