@@ -45,8 +45,10 @@ was told.
   container fails, and the owner would be told of a loss that never was.
 - Whether there is something to save is decided at the first try of a job, not at the press, and stored in the job
   (`running`) in the same transaction as the state `maintenance`. Between the press and the first try the computer can
-  fall asleep, or finish starting and get new work. A later try that still finds `maintenance` uses what is stored. One
-  that finds another state goes by that state: a bot that had waited got its turn and started the computer.
+  fall asleep, or finish starting and get new work. A later try finds `maintenance` and uses what is stored.
+- Nobody gets the computer while its state is `maintenance`, also not a bot that began to wait before. A job that failed
+  stays in that state until its next try. A start in between would put the last save over newer files, or its new work
+  would be lost at that try.
 - A Stop stores the computer as stopped only once the provider has stopped it. A computer stored as stopped while its
   container runs would get its last save put over newer files by the next start.
 - The owner is told in the chat of the bot that used the computer last, or of another one when that bot is archived:

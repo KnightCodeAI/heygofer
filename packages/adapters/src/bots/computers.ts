@@ -123,10 +123,14 @@ export async function acquireComputer(
 ): Promise<{ holdId: string } | HoldRefused> {
 	const { accountId, botId: privateBot } = parseComputerName(computer);
 	if (privateBot && botId !== privateBot) throw new Error("This computer belongs to another bot.");
-	if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "maintenance")
-		return { refused: "maintenance" };
-	if (!(await withComputer(config, computer, () => ensureRunning(config, computer))))
-		return { refused: "spending_limit" };
+	const inMaintenance = async () =>
+		(await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "maintenance";
+	if (await inMaintenance()) return { refused: "maintenance" };
+	const refused = await withComputer(config, computer, async () => {
+		if (await inMaintenance()) return "maintenance" as const;
+		return (await ensureRunning(config, computer)) ? undefined : ("spending_limit" as const);
+	});
+	if (refused) return { refused };
 	const holdId = await inAccount(config, accountId, (sql) =>
 		addHold(sql, accountId, computer, botId, kind, clock(config), ttlMs),
 	);
@@ -710,8 +714,8 @@ const beginJob = (config: BotComputersConfig, computer: string, stored: Maintena
 	const { accountId } = parseComputerName(computer);
 	return inAccount(config, accountId, async (sql) => {
 		const state = await computerState(sql, computer);
-		const running = state === "maintenance" ? stored.running : state === "running";
-		const job: MaintenanceJob = { ...stored, running };
+		const job: MaintenanceJob =
+			state === "maintenance" ? stored : { ...stored, running: state === "running", saved: false };
 		await setComputerMeta(sql, accountId, computer, "maintenance_job", JSON.stringify(job));
 		await setComputerMeta(sql, accountId, computer, "state", "maintenance");
 		return job;

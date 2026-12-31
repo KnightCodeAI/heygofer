@@ -120,7 +120,7 @@ export const NOT_RESET =
 
 export const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes while nobody uses it. If no save works within ${UNSAVED_MS / 3_600_000} hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.`;
 
-export const NOT_STOPPED = `The computer could not be saved, so it did not stop. It tries again as soon as nobody uses it, at the earliest in ${SAVE_AGAIN_MS / 60_000} minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.`;
+export const NOT_STOPPED = `The computer could not be saved, so it did not stop. It tries again once nobody uses it, at the earliest in ${SAVE_AGAIN_MS / 60_000} minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.`;
 
 const WORK_LOST = "The computer stopped without a save. The work since its last save is lost.";
 

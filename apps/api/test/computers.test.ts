@@ -25,7 +25,7 @@ import {
 	startMaintenance,
 	wakeRun,
 } from "@heygofer/adapters";
-import { FakeComputerProvider } from "@heygofer/adapters/testing";
+import { FakeComputerProvider, withComputer } from "@heygofer/adapters/testing";
 import { balance, grantCredits, setSpendingLimit, unitCost } from "@heygofer/core/billing";
 import { botUserFor, type BrowserRequest, chromeProfileDir, forgetSignIn, noteSignIn, setComputerMeta, SHARED_DIR, signedInSites } from "@heygofer/core/computers";
 import { hostEntries } from "@heygofer/core/threads";
@@ -337,7 +337,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const REPORT = `${SHARED_DIR}/report.md`;
 		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes while nobody uses it. If no save works within 24 hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST = "The computer stopped without a save. The work since its last save is lost.";
-		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again as soon as nobody uses it, at the earliest in 10 minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
+		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again once nobody uses it, at the earliest in 10 minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST_EARLIER = "Earlier the computer stopped without a save, and you could not be told then. The work between that stop and the save before it is lost.";
 		const working = async (name: string, cents = 1_000) => {
 			const made = await account(name, cents);
@@ -744,37 +744,53 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect(await report(computer)).toBe("written after the start");
 		});
 
-		it("a Stop tried again saves what a bot wrote that got its turn after the first try", async () => {
-			const { computer, fake, hold, told } = await working("Waitedturn");
-			await releaseHold(config, computer, hold);
-			quietly();
-			const stop = fake.stop.bind(fake);
-			let pressed!: Promise<unknown>;
-			let waiting!: Promise<string>;
-			vi.spyOn(fake, "stop").mockImplementationOnce(async (id) => {
-				pressed = alarm(computer).catch((error: unknown) => error);
-				const reads = vi.spyOn(config.database, "account");
-				waiting = acquire(computer, "b1");
-				await reads.mock.results[0]!.value;
-				reads.mockRestore();
-				await startMaintenance(config, computer, "stop");
-				await stop(id);
+		const stopFailsWhileABotWaits = async (computer: string, key: string, value: string) => {
+			await refuseMeta(key, value);
+			let free!: () => void;
+			const busy = new Promise<void>((started) => {
+				void withComputer(config, computer, () => new Promise<void>((resolve) => {
+					free = resolve;
+					started();
+				}));
 			});
-			await refuseMeta("stopped_reason", "stopped");
-			try {
-				await later(computer, 10 * MINUTE);
-				expect(String(await pressed)).toContain("the process died");
-				await waiting;
-			} finally {
-				await harness.database.query("DROP TRIGGER refuse_meta ON computer_meta");
-			}
-			mendStorage();
-			expect(fake.running).toBe(true);
-			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "written in between" });
+			await busy;
+			const pressed = alarm(computer).catch((error: unknown) => error);
+			const mended = withComputer(config, computer, () => harness.database.query("DROP TRIGGER refuse_meta ON computer_meta"));
+			const reads = vi.spyOn(config.database, "account");
+			const waiting = acquireComputer(config, computer, "b1", "run");
+			await reads.mock.results[0]!.value;
+			reads.mockRestore();
+			await startMaintenance(config, computer, "stop");
+			free();
+			expect(String(await pressed)).toContain("the process died");
+			await mended;
+			return waiting;
+		};
+
+		it("refuses a bot that waited for its turn while a Stop has still to be finished", async () => {
+			const { computer, fake, told } = await working("Waitedturn");
+			quietly();
+			expect(await stopFailsWhileABotWaits(computer, "stopped_reason", "stopped")).toEqual({ refused: "maintenance" });
+			expect(fake.running).toBe(false);
+			await alarm(computer);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", stoppedReason: "stopped" });
+			expect(await told()).toEqual([]);
+			expect(await report(computer)).toBe("a day of work");
+		});
+
+		it("does not put the last save over newer files when a bot waited while a Stop failed to save", async () => {
+			const { computer, fake } = await working("Waitednewer");
+			await saveComputer(config, computer, "earlier");
+			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "newer than the save" });
+			quietly();
+			vi.spyOn(fake, "exportWorkspace").mockImplementationOnce(() => {
+				throw new Error("the export broke off");
+			});
+			expect(await stopFailsWhileABotWaits(computer, "state", "running")).toEqual({ refused: "maintenance" });
+			expect(fake.files.get(REPORT)?.data).toBe("newer than the save");
 			await alarm(computer);
 			expect(fake.running).toBe(false);
-			expect(await told()).toEqual([]);
-			expect(await report(computer)).toBe("written in between");
+			expect(await report(computer)).toBe("newer than the save");
 		});
 
 		it("does not count a failure from before a save that an older release made", async () => {
