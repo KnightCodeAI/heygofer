@@ -54,6 +54,15 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   app's settings, turn wildcard matching of the callback address off if it is on, and at GitHub and Google remove any
   callback address other than your server's.
 
+### Fixed
+
+- `install.sh --docker-computers` turns Docker computers on for a server that was installed without them. Before, it
+  started everything they need and left `COMPUTER_PROVIDER=e2b` in the `.env`, so bots still had no computer.
+- With Docker computers, an upgrade no longer cuts bots off from a computer that is awake. Before, a bot waited two
+  minutes for it and was told that the computer is unavailable.
+- With Docker computers, run `sudo sh heygofer/computer-firewall.sh` after each reboot, or let the server do it:
+  `infra/README.md`, "Computers". A reboot removes these rules, and without them a bot's computer reaches your network.
+
 ## [0.1.1] - 2026-12-18
 
 A security release for servers. Upgrade now: run `heygofer/install.sh` again, or pull the new image and recreate the

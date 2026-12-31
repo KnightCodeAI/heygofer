@@ -153,12 +153,34 @@ docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env
   run --rm --no-deps api node infra/dist/e2b-template.js [image]
 ```
 
-To run them on this server instead, install with `--docker-computers`: it pulls the computer image
+To run them on this server instead, install with `--docker-computers`, or on a server that already runs,
+`sh heygofer/install.sh --docker-computers`; later upgrades remember it. It pulls the computer image
 (`ghcr.io/knightcodeai/bots-computer`, amd64 only), starts the supervisor (the only service with the Docker socket) and
 runs `computer-firewall.sh` as root. Each computer is a container on a network of its own; the firewall drops its new
-connections to private and link-local addresses, to this host and to mail ports. Run `computer-firewall.sh` again
-after a reboot, or save its rules with the distribution's iptables persistence. Docker's default address pools hold
+connections to private and link-local addresses, to this host and to mail ports. Docker's default address pools hold
 about 30 networks; for more computers, widen `default-address-pools` in `/etc/docker/daemon.json`.
+
+A reboot removes the firewall's rules, while HeyGofer starts again by itself. Until the rules are back, a bot's computer
+can reach this server's own ports, other machines on your network and mail ports. So run
+`sudo sh heygofer/computer-firewall.sh` after each reboot, or let the server do it whenever Docker starts. In the folder
+that holds `heygofer`:
+
+```sh
+sudo tee /etc/systemd/system/heygofer-firewall.service <<EOF
+[Unit]
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh "$PWD/heygofer/computer-firewall.sh"
+
+[Install]
+WantedBy=docker.service
+EOF
+sudo systemctl daemon-reload && sudo systemctl enable --now heygofer-firewall
+```
 
 ## What each feature needs
 

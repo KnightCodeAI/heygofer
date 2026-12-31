@@ -1,8 +1,8 @@
 # 0205. The computer supervisor pins an old Engine API, strips raw sockets and its own token, and leaves computers running
 
 - Status: accepted
-- Code: `infra/src/supervisor/engine.ts` (`API_VERSION`), `infra/src/supervisor/supervisor.ts` (`start`, `DROPPED`),
-  `infra/src/supervisor/main.ts` (signal handlers)
+- Code: `infra/src/supervisor/engine.ts` (`API_VERSION`), `infra/src/supervisor/supervisor.ts` (`start`, `join`,
+  `DROPPED`), `infra/src/supervisor/main.ts` (signal handlers)
 
 ## Context
 
@@ -21,6 +21,9 @@ or safe to change, but each guards a property nothing tests end to end against a
 - On SIGTERM or SIGINT the supervisor only closes its server. Computers keep running, and the computer's alarm job
   finds them again, so a deploy does not kill every bot's work in progress. Stopping containers on shutdown was rejected
   for that reason.
+- A supervisor reaches a computer only from that computer's own network, and a recreated container is on none of them.
+  So each new process joins a computer's network the first time it is asked for that computer, not only when it starts
+  one.
 
 ## Consequences
 
