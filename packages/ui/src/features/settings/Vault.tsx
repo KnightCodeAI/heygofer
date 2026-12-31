@@ -1,6 +1,6 @@
 import type { VaultItem } from "@heygofer/protocol";
 import { ChevronDown, KeyRound, LogIn, Plus, Search, Terminal, Trash2, X } from "../../primitives/icons/index.ts";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { formatDay } from "../../framework/time.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
@@ -187,7 +187,10 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		(login ? fieldsValid : value) &&
 		(!needsOrigin || origin.trim().startsWith("https://")) &&
 		(kind !== "api" || injection !== "header" || header.trim());
+	const pending = useRef(false);
 	const save = async () => {
+		if (pending.current) return;
+		pending.current = true;
 		setProblem(undefined);
 		setSaving(true);
 		try {
@@ -204,6 +207,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "Could not save.");
 			setSaving(false);
+			pending.current = false;
 			return;
 		}
 		setValue("");

@@ -53,8 +53,9 @@ export function SecretRequestCard({
 	onAnswer,
 }: {
 	card: Extract<Card, { type: "secret-request" }>;
-	onAnswer: (answer: SecretAnswer | undefined) => void;
+	onAnswer: (answer: SecretAnswer | undefined) => Promise<void>;
 }) {
+	const [busy, setBusy] = useState(false);
 	const [value, setValue] = useState("");
 	const [username, setUsername] = useState("");
 	const [once, setOnce] = useState(false);
@@ -68,9 +69,18 @@ export function SecretRequestCard({
 		chosen: `Using “${card.chose ?? "a saved login"}”`,
 		myself: "You're signing in on the screen",
 	};
+	const answer = async (given: SecretAnswer | undefined) => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			await onAnswer(given);
+		} finally {
+			setBusy(false);
+		}
+	};
 	const submit = () => {
 		if (!value) return;
-		onAnswer({ value, ...(card.kind === "login" ? { username } : {}), ...(once ? { once } : {}) });
+		void answer({ value, ...(card.kind === "login" ? { username } : {}), ...(once ? { once } : {}) });
 	};
 	return (
 		<div className="kb-msg-card" role="group" aria-label={title}>
@@ -94,7 +104,12 @@ export function SecretRequestCard({
 					<div className="kb-secret-saved" role="group" aria-label="Saved logins">
 						<span className="kb-secret-saved__label">Use a saved login</span>
 						{card.saved!.map((login) => (
-							<Button key={login.id} variant="secondary" onClick={() => onAnswer({ savedId: login.id })}>
+							<Button
+								key={login.id}
+								variant="secondary"
+								disabled={busy}
+								onClick={() => void answer({ savedId: login.id })}
+							>
 								{login.name}
 							</Button>
 						))}
@@ -130,15 +145,15 @@ export function SecretRequestCard({
 						/>
 						<div className="kb-secret-buttons">
 							{card.kind === "login" && (
-								<Button variant="subtle" onClick={() => onAnswer({ myself: true })}>
+								<Button variant="subtle" disabled={busy} onClick={() => void answer({ myself: true })}>
 									I'll sign in myself
 								</Button>
 							)}
-							<Button variant="secondary" onClick={() => onAnswer(undefined)}>
+							<Button variant="secondary" disabled={busy} onClick={() => void answer(undefined)}>
 								Dismiss
 							</Button>
-							<Button variant="primary" type="submit" disabled={!value}>
-								{card.kind === "login" ? "Sign in" : card.kind === "code" ? "Send code" : "Save"}
+							<Button variant="primary" type="submit" disabled={!value || busy}>
+								{busy ? "Sending…" : card.kind === "login" ? "Sign in" : card.kind === "code" ? "Send code" : "Save"}
 							</Button>
 						</div>
 					</form>

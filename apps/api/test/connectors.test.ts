@@ -298,7 +298,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
 		await allowApp(client, await start());
 		await start();
-		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect((await entryOf(client, "gmail"))?.connection).toEqual({ status: "reconnect", connectedAt: expect.any(Number) });
 		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND NOT approved", [accountId]);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
@@ -311,9 +311,11 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const connected = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { entry: CatalogEntry; authorizeUrl: string };
 		expect(connected.authorizeUrl).toMatch(/\/connect\/ca_\d+\?next=/);
 		expect(connected.entry.connection?.status).toBe("reconnect");
-		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
-		await allowApp(client, connected.authorizeUrl);
-		expect((await entryOf(otherClient(client), "gmail"))?.connection?.status).toBe("connected");
+		expect((await entryOf(client, "gmail"))?.connection).toMatchObject({ status: "reconnect", pending: true });
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		expect((await entryOf(client, "gmail"))?.connection?.pending).toBe(true);
+		await allowApp(client, authorizeUrl);
+		expect((await entryOf(otherClient(client), "gmail"))?.connection).toEqual({ status: "connected", connectedAt: expect.any(Number) });
 		expect((await held(accountId)).rows.map((row) => row.app_id)).toEqual(["gmail"]);
 		await client.delete("/api/connections/gmail");
 		expect((await held(accountId)).rows).toEqual([]);

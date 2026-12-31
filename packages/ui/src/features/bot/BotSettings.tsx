@@ -54,7 +54,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 	const connectedApps = (catalog?.entries ?? []).filter((entry) => entry.connection?.status === "connected");
 	const [name, setName] = useState(bot.name);
 	const [purpose, setPurpose] = useState(bot.purpose);
-	const [instructions, setInstructions, settleInstructions] = useTyped(`instructions:${bot.id}`, bot.instructions);
+	const [instructions, setInstructions, keepInstructions] = useTyped(`instructions:${bot.id}`, bot.instructions);
 	const [starters, setStarters] = useState((bot.starters ?? []).join("\n"));
 	const [history, setHistory] = useState(false);
 	const [computerError, setComputerError] = useState<string>();
@@ -154,7 +154,7 @@ export function BotSettings({ bot, onClose, page }: { bot: Bot; onClose?: () => 
 							variant="primary"
 							size="sm"
 							disabled={instructions === bot.instructions}
-							onClick={() => void update({ instructions }).then(() => settleInstructions(instructions))}
+							onClick={() => void keepInstructions(instructions, update({ instructions }))}
 						>
 							Save instructions
 						</Button>

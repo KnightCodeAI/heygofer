@@ -95,6 +95,20 @@ test.describe("closing a dialog", () => {
 		await expect(opener).toBeFocused();
 	});
 
+	test("keeps the keyboard in the templates when Connect apps leads there", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const opener = page.getByRole("button", { name: "Connect apps", exact: true });
+		await opener.press("Enter");
+		await page.getByRole("dialog").getByRole("button", { name: "Bot templates" }).press("Enter");
+		const templates = page.getByRole("dialog", { name: "Create new bot" });
+		await expect(templates).toBeVisible();
+		await page.waitForTimeout(300);
+		expect(await templates.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	});
+
 	test("gives the keyboard back to the dialog under it", async ({ page }) => {
 		await page.goto("/settings/vault");
 		const opener = page.getByRole("button", { name: "New item" });
@@ -104,6 +118,24 @@ test.describe("closing a dialog", () => {
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog", { name: "New vault item" })).toHaveCount(0);
 		await expect(opener).toBeFocused();
+	});
+});
+
+test.describe("on a tablet", () => {
+	test.use({ viewport: { width: 1080, height: 810 }, hasTouch: true, isMobile: true });
+
+	test("does not go back to New bot when the bot was made", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const opener = page.getByRole("button", { name: "New bot", exact: true });
+		await opener.press("Enter");
+		await page.getByRole("textbox", { name: "Bot name" }).fill("Tablet");
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await page.waitForTimeout(600);
+		await expect(opener).not.toBeFocused();
+		await expect(page.getByRole("tooltip")).toHaveCount(0);
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
 	});
 });
 
@@ -169,6 +201,25 @@ test.describe("a button that gets the keyboard back while its tooltip still fade
 });
 
 test.describe("search", () => {
+	test("opens when its keys were pressed before the app was drawn", async ({ page }) => {
+		test.skip(REAL, "the fake backend's seed loading");
+		let start = () => {};
+		const pressed = new Promise<void>((done) => (start = done));
+		await page.route("**/__seed/late-start.json", async (route) => {
+			await pressed;
+			await route.fulfill({ json: defaultSeed() });
+		});
+		await page.goto("/bots/reviewer?seed=late-start");
+		await expect(page.locator("#root")).toBeEmpty();
+		await page.keyboard.press("Control+k");
+		start();
+		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await page.keyboard.press("Control+k");
+		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
+	});
+
 	test("gives the keyboard back to the message box when it was opened again while closing", async ({ page }) => {
 		await page.goto("/bots/reviewer");
 		const box = page.getByRole("textbox", { name: "Message" });
@@ -200,31 +251,35 @@ test.describe("search", () => {
 			await scrollsUnder(page, page.getByRole("listbox", { name: "Results" }), page.getByRole("option", { selected: true }), rest);
 		});
 
-	test("keeps the highlight when the pointer moved while the window was in the background", async ({ page }) => {
-		await page.goto("/bots/reviewer");
-		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
-		await page.keyboard.press("Control+k");
-		const list = page.getByRole("listbox", { name: "Results" });
-		await expect(list).toBeVisible();
-		const place = (await list.boundingBox())!;
-		const at = { clientX: Math.round(place.x + 200), clientY: Math.round(place.y + place.height / 2) };
-		await page.mouse.move(20, 20);
-		await page.mouse.move(30, 30);
-		await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-		for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
-		expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-		const chosen = await page.getByRole("option", { selected: true }).getAttribute("id");
-		const fakeMove = () =>
-			page.evaluate(({ clientX, clientY }) => {
-				const row = document.elementFromPoint(clientX, clientY)?.closest("[role=option]");
-				row?.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, bubbles: true }));
-				return row?.id;
-			}, at);
-		for (let i = 0; i < 2; i++) expect(await fakeMove()).not.toBe(chosen);
-		await page.waitForTimeout(100);
-		await expect(page.getByRole("option", { selected: true })).toHaveAttribute("id", chosen!);
-	});
+	for (const { left, tells } of [
+		{ left: "the app", tells: "blur" },
+		{ left: "an embedded page", tells: "focus" },
+	] as const)
+		test(`keeps the highlight when the pointer moved while the window was in the background, with the keyboard in ${left}`, async ({ page }) => {
+			await page.goto("/bots/reviewer");
+			await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+			await page.keyboard.press("Control+k");
+			const list = page.getByRole("listbox", { name: "Results" });
+			await expect(list).toBeVisible();
+			const place = (await list.boundingBox())!;
+			const at = { clientX: Math.round(place.x + 200), clientY: Math.round(place.y + place.height / 2) };
+			await page.mouse.move(20, 20);
+			await page.mouse.move(30, 30);
+			await page.evaluate((type) => window.dispatchEvent(new Event(type)), tells);
+			for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
+			expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+			const chosen = await page.getByRole("option", { selected: true }).getAttribute("id");
+			const fakeMove = () =>
+				page.evaluate(({ clientX, clientY }) => {
+					const row = document.elementFromPoint(clientX, clientY)?.closest("[role=option]");
+					if (!row) throw new Error("the pointer rests on no row");
+					row.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, bubbles: true }));
+					return row.id;
+				}, at);
+			for (let i = 0; i < 2; i++) expect(await fakeMove()).not.toBe(chosen);
+			await page.waitForTimeout(100);
+			await expect(page.getByRole("option", { selected: true })).toHaveAttribute("id", chosen!);
+		});
 
 	test("keeps the highlight when the results open and scroll over an embedded page that the pointer rests on", async ({ page }) => {
 		test.skip(REAL, "the fake backend's seed loading");

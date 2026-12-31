@@ -92,6 +92,10 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 	it("trades a one-time code from a signed-in browser for the app's session, once, for its own state", async () => {
 		const { client, accountId } = await accountWithBot(front, "Signer");
 		const state = "s".repeat(20);
+		const first = (await client.get(`/auth/desktop?state=${state}`)).headers.get("location")!;
+		expect(new URL(first).pathname).toBe("/handle");
+		expect(new URL(first).searchParams.get("next")).toBe(`/auth/desktop?state=${state}`);
+		await takeHandle(client);
 		const asked = await client.get(`/auth/desktop?state=${state}`);
 		expect(asked.status).toBe(302);
 		const location = new URL(asked.headers.get("location")!);
@@ -360,8 +364,13 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		expect(long).toMatch(/(again|and)…$/);
 	});
 
+	async function takeHandle(client: Browser) {
+		await client.post("/api/account/handle", { handle: `d${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}` });
+	}
+
 	async function desktopCode(client: Browser) {
 		const state = "d".repeat(20);
+		await takeHandle(client);
 		const code = new URL((await client.get(`/auth/desktop?state=${state}`)).headers.get("location")!).searchParams.get("code")!;
 		return { code, state };
 	}
