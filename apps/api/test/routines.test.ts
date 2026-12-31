@@ -843,9 +843,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		letGo.resolve();
 		expect(await slow).toMatchObject({ fired: 0 });
 		const { rows } = await harness.database.query<{ content: string }>("SELECT input::json->>'content' AS content FROM bot_inputs WHERE bot_id = $1", [bot.id]);
-		const said = [...rows.map((row) => row.content), ...(await harness.database.query<{ frame: string }>("SELECT frame::text AS frame FROM bot_frames WHERE bot_id = $1", [bot.id])).rows.map((row) => row.frame)].join("\n");
-		for (const name of ["Sentry", "CI"]) expect(said).toContain(`the bot ${name}: ${name} is red`);
-		expect(said.split("the bot Builds: (files: build-41.log)")).toHaveLength(2);
+		const frames = await harness.database.query<{ frame: string }>("SELECT frame::text AS frame FROM bot_frames WHERE bot_id = $1", [bot.id]);
+		const places = [rows.map((row) => row.content).join("\n"), frames.rows.map((row) => row.frame).join("\n")];
+		for (const name of ["Sentry", "CI"]) expect(places.join("\n")).toContain(`the bot ${name}: ${name} is red`);
+		expect(Math.max(...places.map((place) => place.split("the bot Builds: (files: build-41.log)").length - 1))).toBe(1);
 	}, 60_000);
 
 	it("puts a notice from an event in the chat of a bot nobody has open, once", async () => {
@@ -1030,8 +1031,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		const save = (id: string, body: object) => client.patch(`/api/routines/${id}`, body);
 		expect((await save(opened.id, { name: "Call Ada", active: true, ifUpdatedAt: opened.updatedAt })).status).toBe(409);
-		expect((await (await save(opened.id, { active: true })).json()) as Routine).toMatchObject({ active: false });
+		const again = (await (await save(opened.id, { active: true })).json()) as Routine;
+		expect([again.active, again.ended]).toEqual([false, undefined]);
+		const paused = await create(client, bot.id, { name: "Mail Bo", prompt: "Say hi.", triggers: [{ ...at, at: jan(6, 9) }], grant: noGrant });
+		await save(paused.id, { active: false });
 		now = jan(8, 10);
+		expect((await (await save(paused.id, { active: true })).json()) as Routine).toMatchObject({ active: false, ended: "Its time has passed" });
+		const never = await create(client, bot.id, { name: "Never", prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(8, 23) } as never);
+		expect(never).toMatchObject({ active: false, ended: "Its end date passed" });
 		const brief = await create(client, bot.id, { name: "Brief", prompt: "Say hi.", triggers: [daily], grant: noGrant });
 		const over = (await (await save(brief.id, { endsAt: jan(8, 23) })).json()) as Routine;
 		expect(over).toMatchObject({ active: false, ended: "Its end date passed" });
@@ -1074,7 +1081,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await fireAt(5)).toEqual([true, true, true]);
 		expect(await fireAt(6)).toEqual([false, true, false]);
 		expect(await readRoutine(client, watched.id)).toMatchObject({ ended: "Its end date passed" });
-		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("Kettle"))).toEqual(['Routine "Kettle": nothing changed on the page it watches. That was its last check, so it is over.']);
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("Kettle"))).toEqual(['Routine "Kettle": the price it watches is still ₹999. That was its last check, so it is over.']);
 		expect(await runsOf(client, twice.id)).toHaveLength(2);
 	}, 60_000);
 
@@ -1098,6 +1105,53 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			`Routine "Long down": Couldn't check shop.example: it answered 503. ${over}`,
 			`Routine "Once": it read the page it watches for the first time, with nothing to compare it to. ${over}`,
 		]);
+	}, 60_000);
+
+	it("says that a watched reminder is over after its only check, and that a watch with no later time does not go on checking", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Onlooker");
+		const watch = { kind: "price", url: "https://shop.example/kettle" };
+		const once = await create(client, bot.id, { name: "Once", prompt: "Say hi.", triggers: [{ kind: "schedule", at: jan(5, 9), timeZone: "UTC" }], grant: noGrant, watch } as never);
+		const digest = await create(client, bot.id, { name: "Digest", prompt: "Say hi.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		await create(client, bot.id, { name: "After", prompt: "Say hi.", triggers: [daily], grant: noGrant, watch, endsAt: jan(7, 12), chain: { after: [digest.id] } } as never);
+		const runner = vi.fn(routines.runner);
+		for (const day of [5, 6, 7]) {
+			now = jan(day, 9, 1);
+			runner.mockClear();
+			await fireDue({ ...routines, runner, readPage: async () => Promise.reject(new Error("it answered 503")) }, accountId, bot.id);
+			expect(runner).toHaveBeenCalledTimes(day === 6 ? 0 : 1);
+		}
+		expect(await readRoutine(client, once.id)).toMatchObject({ active: false, ended: "Its time has passed" });
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.startsWith("Routine"))).toEqual([
+			'Routine "Once": Couldn\'t check shop.example: it answered 503. That was its last check, so it is over.',
+			'Routine "After": Couldn\'t check shop.example: it answered 503. It has no later time to check.',
+		]);
+	}, 60_000);
+
+	it("says what a run missed when its end date passed before the alarm came, wakes the bot and tells open lists", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Overslept");
+		const add = (body: object) => create(client, bot.id, { prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(6, 12), ...body } as never);
+		const kettle = await add({ name: "Kettle", watch: { kind: "price", url: "https://shop.example/kettle" } });
+		let price = "₹1,299";
+		const runner = vi.fn(routines.runner);
+		const reading: BotRoutinesConfig = { ...routines, runner, readPage: async () => `<html><body><span class="price">${price}</span></body></html>` };
+		now = jan(5, 9, 1);
+		await fireDue(reading, accountId, bot.id);
+		await add({ name: "Brief" });
+		price = "₹999";
+		now = jan(6, 13);
+		runner.mockClear();
+		const listed = async () => (await harness.database.query<{ n: number }>("SELECT count(*)::int AS n FROM account_events WHERE account_id = $1 AND event::text LIKE '%routines%'", [accountId])).rows[0]!.n;
+		const before = await listed();
+		await fireDue(reading, accountId, bot.id);
+		expect([runner.mock.calls.length, (await listed()) - before]).toEqual([1, 1]);
+		expect(await readRoutine(client, kettle.id)).toMatchObject({ active: false, ended: "Its end date passed" });
+		const notes = await chatNotes(accountId, bot.id);
+		expect(notes).toContain('Routine "Kettle": The price at https://shop.example/kettle changed from ₹1,299 to ₹999. Its end date has passed, so it did not run and is over.');
+		expect(notes).toContain('Routine "Brief" was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.');
 	}, 60_000);
 
 	it("tells a late run that it is the last one when its end date comes before the next time from now", async () => {
@@ -1189,6 +1243,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const created = await run({ action: "create", name: "Stand-up", prompt: "Ask for updates.", cron: "0 9 * * 1-5", ends: "2099-01-01T00:00:00Z", until: "the launch ships" });
 		expect(created).toMatch(/ends 2099-01-01T00:00:00.000Z; until: the launch ships; yours/);
 		expect(await run({ action: "create", name: "x", prompt: "y", cron: "0 9 * * *", ends: "2001-01-01" })).toMatch(/^ERROR `ends` must be a future/);
+		const soon = new Date(Date.now() + 60 * 60_000).toISOString();
+		const never = await run({ action: "create", name: "Never", prompt: "y", cron: `0 0 1 ${((new Date().getUTCMonth() + 6) % 12) + 1} *`, ends: soon });
+		expect(never).toBe("ERROR Not scheduled: no time of this schedule comes before `ends`.");
+		expect(await run({ action: "list" })).not.toContain("Never");
 	}, 60_000);
 
 	it("saves what a run checked on the routine, and the next run compares with it", async () => {

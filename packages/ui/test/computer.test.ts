@@ -59,6 +59,16 @@ describe("the computer preview", () => {
 		});
 	});
 
+	it("says that the last save can't be read, awake or not, except while a job runs", () => {
+		const stage = { kind: "unreachable", title: "The last save can't be read", saveUnreadable: true };
+		expect(previewStage({ ...computer("sleeping"), saveUnreadable: true }, false, loading)).toEqual(stage);
+		const failed = { loading: false, failure: { message: "The computer could not start.", reason: "unavailable" } };
+		expect(previewStage({ ...computer("off"), saveUnreadable: true }, true, failed)).toEqual(stage);
+		expect(
+			previewStage({ ...computer("maintenance", { action: "reset" }), saveUnreadable: true }, false, loading),
+		).toEqual({ kind: "starting", label: "Resetting…" });
+	});
+
 	it("says the screen can't be reached, naming the reason only when it helps", () => {
 		expect(previewStage(computer("error"), true, loading)).toEqual({
 			kind: "unreachable",

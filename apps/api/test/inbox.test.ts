@@ -242,6 +242,8 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		expect(puts.at(-1)!.payload.attempt).toBe(5);
 		expect(await owed()).toBe(1);
 		await retry(5);
+		expect([puts.length, await owed()]).toEqual([2, 1]);
+		await retry(5, Date.now() + 31 * 60_000);
 		expect(puts).toHaveLength(2);
 		expect(await owed()).toBe(0);
 		state.answer = () => new Response(null, { status: 403 });

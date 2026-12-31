@@ -393,12 +393,30 @@ export async function botSender(
 
 export async function recordMailRoute(
 	sql: Sql,
-	input: { messageId: string; accountId: string; botId: string; correspondent: string; sent?: boolean },
+	input: {
+		messageId: string;
+		accountId: string;
+		botId: string;
+		correspondent: string;
+		settled: boolean;
+		sent?: boolean;
+	},
 	now = Date.now(),
 ): Promise<void> {
 	await sql.query(
-		"INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id) DO NOTHING",
-		[input.messageId, input.accountId, input.botId, input.correspondent.toLowerCase(), now, input.sent ?? false],
+		`INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent, settled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (account_id, message_id) DO UPDATE SET bot_id = excluded.bot_id, correspondent = excluded.correspondent, settled = true
+		 WHERE excluded.settled AND NOT mail_routes.settled`,
+		[
+			input.messageId,
+			input.accountId,
+			input.botId,
+			input.correspondent.toLowerCase(),
+			now,
+			input.sent ?? false,
+			input.settled,
+		],
 	);
 }
 
@@ -458,6 +476,7 @@ export function emailSender(config: MailConfig): ChannelSender {
 							accountId: link.accountId,
 							botId: link.botId,
 							correspondent: link.externalChat,
+							settled: true,
 							sent: true,
 						}),
 					)
