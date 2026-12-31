@@ -1353,6 +1353,14 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await catalog(client)).find((entry) => entry.id === "gmail")?.connection?.status).toBe("reconnect");
 	}, 60_000);
 
+	it("asks to reconnect an app whose account is gone at its service, instead of naming an error number", async () => {
+		const { client, accountId, bot } = await gmailBot("Gone");
+		const connection = (await held(accountId)).rows[0]!.id;
+		await fetch(`${composio.url}/connected_accounts/${connection}`, { method: "DELETE", headers: { "x-api-key": COMPOSIO_TEST_KEY } });
+		expect((await turn(client, bot.id, "Profile?", "GMAIL_GET_PROFILE", { user_id: "me" })).result).toContain("needs to be reconnected");
+		expect((await catalog(client)).find((entry) => entry.id === "gmail")?.connection?.status).toBe("reconnect");
+	}, 60_000);
+
 	it("draws a tool's panel in the chat and serves it only from the sandbox origin, behind a signed link", async () => {
 		const { client, accountId, bot } = await accountWithBot(front, "Weather");
 		const appsUrl = mcp.url.replace(/\/mcp$/, "/apps");

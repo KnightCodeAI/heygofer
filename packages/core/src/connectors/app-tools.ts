@@ -262,7 +262,10 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const permission = permissionFor(app.permissions, marked, appId);
 	const destructive = isDestructive(marked, appId);
 	if (permission === "blocked") throw new NotAllowed(`${slug} is blocked in this app's permissions.`);
-	const status = await provider.connectionStatus(connectionId, context.signal);
+	const status = await provider.connectionStatus(connectionId, context.signal).catch((error: unknown) => {
+		if ((error as { status?: number }).status === 404) return "INACTIVE";
+		throw error;
+	});
 	if (status !== "ACTIVE") {
 		if (!ENDED.has(status)) throw new OwnRefusal(`${app.name} needs to be reconnected.`);
 		await context.connectors.appSignInExpired(appId, connectionId).catch(() => false);
