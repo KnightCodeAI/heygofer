@@ -1,10 +1,11 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, wakeRun, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, wakeBot, wakeRun, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
 import { RoutineStore, myRoutinesTool, routineInput, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
 import { hostEntries } from "@heygofer/core/threads";
+import { setPreviewsAllowed } from "@heygofer/core/inbox";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, ConversationView, Routine, Run } from "@heygofer/protocol";
@@ -201,6 +202,40 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sweep).toHaveLength(1);
 		expect(sweep[0]!.recent).not.toContain("What is two plus two?");
 		expect(asked.filter((request) => request.user.includes("What is two plus two?"))).toHaveLength(1);
+		socket.ws.close();
+	}, 90_000);
+
+	it("takes an answer to a message the owner typed during a routine's turn as theirs, not as the routine's report", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 58);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Joined");
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await scopedDatabase(pool).account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const routine = await create(client, bot.id, { name: "Mail check", prompt: "Check the inbox.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant });
+		const next = await create(client, bot.id, { name: "After mail", prompt: "Go on.", triggers: [], grant: noGrant, chain: { after: [routine.id] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const pushed = async () => (await harness.database.query("SELECT topic, body FROM held_pushes WHERE account_id = $1 AND kind = 'finish' ORDER BY body", [accountId])).rows;
+
+		await answering("Joined", [{ tool: "set_status", args: { status: "Reading the inbox" }, delayMs: 4_000 }, "A dentist appointment at 3."]);
+		now = Date.UTC(2026, 0, 5, 11, 0, 10);
+		await fireDue(routines, accountId, bot.id);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(true);
+		socket.send({ type: "submit", botId: bot.id, text: "What is on at 3?", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
+		expect(socket.messages(bot.id)).toEqual(["user: What is on at 3?", "assistant: A dentist appointment at 3."]);
+		await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ topic: "replies", body: "A dentist appointment at 3." }]);
+		const reports = async () => (await harness.database.query<{ report: string | null }>("SELECT report FROM routine_runs WHERE routine_id = $1 ORDER BY fired_at", [routine.id])).rows.map((row) => row.report);
+		expect(await reports()).toEqual([null]);
+		expect(await runsOf(client, next.id)).toEqual([]);
+
+		await answering("Joined", ["Two new mails.", "Went on."]);
+		now = Date.UTC(2026, 0, 6, 11, 0, 10);
+		await fireDue(routines, accountId, bot.id);
+		await expect.poll(async () => (await runsOf(client, next.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
+		expect(await reports()).toEqual([null, "Two new mails."]);
+		expect(await pushed()).toContainEqual({ topic: "routines", body: "Two new mails." });
 		socket.ws.close();
 	}, 90_000);
 
@@ -895,10 +930,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await dispatchEvent(routines, event)).toMatchObject({ fired: 0, why: "your plan has lapsed, so routines are off" });
 		const shown = async () => (await harness.database.query("SELECT 1 FROM bot_frames WHERE bot_id = $1 AND frame::text LIKE '%Routine _\"Orders_\" did not run%'", [bot.id])).rows.length;
 		await expect.poll(shown, { timeout: 20_000 }).toBeGreaterThan(0);
-		const woken = wake.mock.calls.length;
-		expect(woken).toBeGreaterThan(0);
+		const woken = () => wake.mock.calls.filter(([botId]) => botId === bot.id).length;
+		expect(woken()).toBe(1);
 		await dispatchEvent(routines, event);
-		expect(wake).toHaveBeenCalledTimes(woken);
+		expect(woken()).toBe(1);
 		wake.mockRestore();
 	}, 60_000);
 
@@ -1458,6 +1493,59 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sent).toEqual([]);
 	}, 60_000);
 
+	const heldAfterFailure = async (botId: string) => {
+		const name = `hold_${botId.replace(/\W/g, "_").toLowerCase()}`;
+		const key = Math.floor(Math.random() * 1_000_000_000);
+		const holder = new pg.Client({ connectionString: harness.database.runtimeUrl });
+		await holder.connect();
+		await holder.query("SELECT pg_advisory_lock($1)", [key]);
+		await harness.database.query(`
+			CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				PERFORM pg_advisory_xact_lock(${key});
+				RETURN OLD;
+			END $$;
+			CREATE TRIGGER ${name} BEFORE DELETE ON run_inputs FOR EACH ROW WHEN (OLD.bot_id = '${botId}') EXECUTE FUNCTION ${name}();`);
+		return {
+			reached: () => expect.poll(async () => (await harness.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = $1", [key])).rowCount, { timeout: 20_000 }).toBeGreaterThan(0),
+			go: () => holder.end(),
+		};
+	};
+	const modelsAsked = async (name: string) =>
+		((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; model: string }[] }).requests.flatMap((request) => (request.bot === name ? [request.model] : []));
+
+	it.each([
+		["Stopall", "the whole chat, with a backup model"],
+		["Stopone", "one routine's run, with a backup model"],
+		["Stoplast", "one routine's run, with no backup model"],
+	])("ends a run whose model just failed when %s stops: %s", async (name) => {
+		const { client, bot, accountId } = await owner(name);
+		if (name !== "Stoplast") await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const routine = await create(client, bot.id, { name: "Sweep", prompt: "Sweep.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		await harness.models.script({ forBot: { [name]: [refusedKey, "Went on."] } });
+		const held = await heldAfterFailure(bot.id);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const run = { firedAt: Date.now(), title: "Webhook", startedBy: "webhook" as const, lateMs: 0 };
+		await fireRoutine(routines, accountId, await readRoutine(client, routine.id), run);
+		await held.reached();
+		if (name === "Stopall") {
+			socket.send({ type: "stop", botId: bot.id });
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND fail_reason IS NOT NULL", [routine.id])).rowCount, { timeout: 10_000 }).toBe(1);
+		} else expect((await client.post(`/api/runs/${(await runsOf(client, routine.id))[0]!.id}/stop`, {})).status).toBe(200);
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		await held.go();
+		await expect.poll(async () => (await runsOf(client, routine.id)).map((one) => one.status), { timeout: 20_000 }).toEqual(["stopped"]);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+		expect(await modelsAsked(name)).toEqual(["fake-model"]);
+		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		const said = (socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+		expect(said.filter((text) => text.includes("did not answer"))).toEqual([
+			`fake-model did not answer (401 Unauthorized: invalid api key). ${name === "Stoplast" ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : "It was stopped, so no backup model carries on."}`,
+		]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("says that the model failed and offers Retry when a backup model's run cannot keep its limits, and starts nothing", async () => {
 		const { client, bot, accountId, routine, why } = await tellingRoutine("Unrelayed");
 		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
@@ -1810,6 +1898,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			["Scheduled run of Last day", "Test run of Last day"],
 			["Scheduled run of Call mum", "Test run of Call mum"],
 		]);
+		const named = await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND title LIKE 'Retry of%'", [retried.id]);
+		expect(named.rows).toEqual([{ request_id: `routine:${retried.id}:legacy-${now}:retry1-${now}` }]);
 		expect(await read(tested.id)).toMatchObject({ active: true, nextRunAt: Date.UTC(2026, 0, 6, 9, 0) });
 		expect(await read(last.id)).toMatchObject({ active: false, ended: "Its end date passed" });
 		expect(await read(reminder.id)).toMatchObject({ active: false });
@@ -2260,9 +2350,9 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await run(testRun, { action: "failed" })).toMatch(/^ERROR failed needs the reason/);
 	}, 60_000);
 
-	const hookedOrders = async (name: string) => {
+	const hookedOrders = async (name: string, extra: object = {}) => {
 		const made = await owner(name);
-		const routine = await create(made.client, made.bot.id, { name: "Orders", prompt: "Look at the order.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		const routine = await create(made.client, made.bot.id, { name: "Orders", prompt: "Look at the order.", triggers: [{ kind: "webhook" }], grant: noGrant, ...extra });
 		const { url } = (await (await made.client.post(`/api/routines/${routine.id}/webhook`, {})).json()) as { url: string };
 		const post = (order: string) => fetch(url.replace(/^https?:\/\/[^/]+/, other), { method: "POST", headers: { "content-type": "application/json", "webhook-id": order }, body: JSON.stringify({ order }) });
 		const retries = async () => (await harness.database.query<{ failures: number; waits: boolean; order: string }>("SELECT failures, due_at IS NOT NULL AS waits, run->'event'->'fields'->>'delivery' AS order FROM routine_retries WHERE routine_id = $1 ORDER BY 3", [routine.id])).rows;
@@ -2303,13 +2393,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await harness.models.script({ forBot: { Twofold: Array.from({ length: 6 }, () => refusedKey) } });
 		const failed = (count: number) => expect.poll(async () => (await runsOf(client, routine.id)).filter((run) => run.status === "failed").length, { timeout: 30_000 }).toBe(count);
 		const failures = async () => (await harness.database.query<{ failures: number }>("SELECT failures FROM routine_retries WHERE routine_id = $1 AND due_at IS NOT NULL", [routine.id])).rows.map((row) => row.failures);
-		for (const [at, count] of [[Date.UTC(2026, 0, 5, 9, 1, 30), 1], [Date.UTC(2026, 0, 5, 9, 2, 10), 2], [Date.UTC(2026, 0, 5, 9, 4), 4]] as const) {
+		for (const [at, count] of [[Date.UTC(2026, 0, 5, 9, 1, 30), 1], [Date.UTC(2026, 0, 5, 9, 2, 10), 2], [Date.UTC(2026, 0, 5, 9, 4), 3]] as const) {
 			now = at;
 			await fireDue(routines, accountId, bot.id);
 			await failed(count);
 		}
 		await expect.poll(async () => ((await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine).active, { timeout: 30_000 }).toBe(false);
 		await expect.poll(failures, { timeout: 10_000 }).toEqual([]);
+		await expect.poll(async () => (await runsOf(client, routine.id)).map((run) => run.status).sort(), { timeout: 10_000 }).toEqual(["failed", "failed", "failed", "stopped"]);
 	}, 120_000);
 
 
@@ -2333,6 +2424,69 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(retries, { timeout: 10_000 }).toEqual([{ failures: 1, waits: true, order: "order-four" }]);
 		expect((await readRoutine(client, routine.id)).active).toBe(true);
 	}, 120_000);
+
+	const busyFor = async (client: Browser, name: string, botId: string, steps: number) => {
+		await answering(name, [...Array.from({ length: steps }, (_, step) => ({ tool: "set_status", args: { status: `Step ${step}` }, delayMs: step ? 4_000 : 0 })), "Finished the long job."]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId });
+		await expect.poll(() => socket.view(botId), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.view(botId)?.running, { timeout: 10_000 }).toBe(true);
+		return socket;
+	};
+
+	it("starts no run that still waited when three failures paused its routine", async () => {
+		const orders = ["order-a", "order-b", "order-c", "order-d", "order-e"];
+		const { client, accountId, bot, routine, post, retries, ended, asked } = await hookedOrders("Backlog", { whenBusy: "wait" });
+		await harness.models.script({ forText: Object.fromEntries(orders.map((order) => [order, refusedKey])) as never });
+		const socket = await busyFor(client, "Backlog", bot.id, 2);
+		for (const order of orders) await post(order);
+		await ended(5);
+		expect((await runsOf(client, routine.id)).map((run) => run.status).sort()).toEqual(["failed", "failed", "failed", "stopped", "stopped"]);
+		expect((await runsOf(client, routine.id)).flatMap((run) => (run.status === "stopped" ? [run.summary] : []))).toEqual(Array(2).fill("Stopped because its routine was turned off."));
+		expect((await Promise.all(orders.map(asked))).reduce((sum, count) => sum + count, 0)).toBe(3);
+		expect([(await readRoutine(client, routine.id)).active, await retries()]).toEqual([false, []]);
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.startsWith('Routine "Orders" failed'))).toHaveLength(3);
+		expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		socket.ws.close();
+	}, 90_000);
+
+	it("pauses a routine whose last three runs beside the chat failed, and asks the owner", async () => {
+		const orders = ["order-x", "order-y", "order-z"];
+		const { client, accountId, bot, routine, post, ended } = await hookedOrders("Besidefail");
+		await harness.models.script({ forText: Object.fromEntries(orders.map((order) => [order, refusedKey])) as never });
+		const socket = await busyFor(client, "Besidefail", bot.id, 8);
+		for (const [index, order] of orders.entries()) {
+			await post(order);
+			await ended(index + 1);
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		}
+		expect(socket.view(bot.id)?.running).toBe(true);
+		expect(socket.view(bot.id)?.entries.filter((entry) => entry.kind === "routine-run")).toHaveLength(3);
+		expect((await readRoutine(client, routine.id)).active).toBe(false);
+		expect(await chatNotes(accountId, bot.id)).toEqual([expect.stringMatching(/^Routine "Orders" failed 3 times in a row \(.*401.*\) and is paused\./)]);
+		const asks = ((await (await client.get("/api/inbox")).json()) as { items: { botId: string; title: string }[] }).items.filter((item) => item.botId === bot.id);
+		expect(asks).toMatchObject([{ title: 'Routine "Orders" is paused after 3 failures' }]);
+		socket.ws.close();
+	}, 90_000);
+
+	it("frees the place beside the chat when a run waiting there is called off, and still starts a Test of a routine that is off", async () => {
+		const { client, accountId, bot, routine, asked } = await hookedOrders("Freed");
+		await client.patch(`/api/routines/${routine.id}`, { active: false });
+		const shown = { routineId: routine.id, name: "Orders", title: "Orders", prompt: "Look at the order." };
+		const waits = async (requestId: string, source: string) => {
+			const beside = { requestId, routineId: routine.id, name: "Orders" };
+			await scopedDatabase(pool).account(accountId, async (sql) => {
+				await setMeta(sql, accountId, bot.id, "alongside_routine", JSON.stringify(beside));
+				await sql.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ($1, $2, $3, $4)", [requestId, accountId, bot.id, JSON.stringify({ kind: "alongside", ...beside, prompt: `Look at ${source}-order.`, shown: { ...shown, source } })]);
+			});
+			wakeBot(pool, routines.runner(), accountId, bot.id);
+			await expect.poll(async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' UNION ALL SELECT id FROM bot_inputs WHERE bot_id = $1", [bot.id])).rows, { timeout: 20_000 }).toEqual([{ value: "" }]);
+		};
+		await waits(`off-${routine.id}`, "webhook");
+		await waits(`test-${routine.id}`, "test");
+		expect([await asked("webhook-order"), await asked("test-order")]).toEqual([0, 1]);
+	}, 60_000);
 
 	it("never runs a routine again that the bot finished, also when the run that finished it fails", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 0);
@@ -2382,14 +2536,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		let now = Date.UTC(2026, 0, 5, 17, 0);
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Lastly");
-		const last = await create(client, bot.id, { name: "Closing", prompt: "Close the day.", triggers: [{ kind: "schedule", cron: "55 17 * * *", timeZone: "UTC" }], grant: noGrant, endsAt: Date.UTC(2026, 0, 5, 18, 0) } as never);
+		const last = await create(client, bot.id, { name: "Sign the trust and will", prompt: "Close the day.", triggers: [{ kind: "schedule", cron: "55 17 * * *", timeZone: "UTC" }], grant: noGrant, endsAt: Date.UTC(2026, 0, 5, 18, 0) } as never);
 		await harness.models.script({ forBot: { Lastly: Array.from({ length: 3 }, () => refusedKey) } });
 		for (const [index, at] of [Date.UTC(2026, 0, 5, 17, 55, 5), Date.UTC(2026, 0, 5, 17, 56, 10), Date.UTC(2026, 0, 5, 18, 1, 20)].entries()) {
 			now = at;
 			await fireDue(routines, accountId, bot.id);
 			await expect.poll(async () => (await runsOf(client, last.id)).filter((run) => run.status === "failed").length, { timeout: 30_000 }).toBe(index + 1);
 		}
-		await expect.poll(async () => (await chatNotes(accountId, bot.id)).at(-1), { timeout: 15_000 }).toMatch(/^Routine "Closing" failed 3 times in a row \(.*401.*\) and will not run again\.$/);
+		await expect.poll(async () => (await chatNotes(accountId, bot.id)).at(-1), { timeout: 15_000 }).toMatch(/^Routine "Sign the trust and will" failed 3 times in a row \(.*401.*\) and will not run again\.$/);
 		expect(((await (await client.get("/api/inbox")).json()) as { items: { botId: string }[] }).items.filter((item) => item.botId === bot.id)).toEqual([]);
 		expect((await readRoutine(client, last.id)).ended).toBe("Its end date passed");
 	}, 90_000);

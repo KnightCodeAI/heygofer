@@ -217,6 +217,26 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(async () => (await texts(chat)).slice(1), { timeout: 20_000 }).toEqual(['Routine "Digest" is paused after 3 failures.']);
 	}, 90_000);
 
+	it("tells the chat that a routine is paused after three failures beside it, once", async () => {
+		const { client, bot, accountId } = await owner("Sidefault");
+		const chat = await linked(client);
+		const routine = await routineOf(client, bot.id, "Side digest");
+		await script("Sidefault", [{ tool: "set_status", args: { status: "Working" } }, { text: "Finished the long job.", delayMs: 15_000 }]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await write(chat, "Do the long job");
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		for (const count of [1, 2, 3]) {
+			await harness.models.script({ forText: { 'Routine "Side digest" is running now': { error: "401 Unauthorized: invalid api key", status: 401 } } });
+			await run(accountId, routine);
+			await ended(client, routine, count);
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		}
+		await expect.poll(async () => (await texts(chat)).filter((text) => text !== "Working").slice(1), { timeout: 30_000 }).toEqual(['Routine "Side digest" is paused after 3 failures.', "Finished the long job."]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("picks a chat of that bot or of no single bot, WhatsApp only within a day of the owner's last message, and none the owner never wrote from", async () => {
 		const { client, bot, accountId } = await owner("Picker");
 		const other = (await (await client.post("/api/bots", { name: "Other" })).json()) as { id: string };

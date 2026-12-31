@@ -60,6 +60,7 @@ import { reportId, type RoutineSaid } from "../channels/routine-chat.ts";
 import { markFromOthers } from "../channels/turn-marks.ts";
 import { cardsChanged } from "./actions.ts";
 import {
+	answersOwner,
 	answerText,
 	claimBeside,
 	limitsAdmitted,
@@ -71,6 +72,7 @@ import {
 	routineRecord,
 	runningBeside,
 	tellUnread,
+	withdrawRun,
 } from "./lane.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -574,16 +576,18 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 			routine_id: string;
 			request_id: string;
 			failures: number;
+			due_at: string;
 			run: RoutineRunSpec;
 		}>(
-			"SELECT routine_id, request_id, failures, run FROM routine_retries WHERE bot_id = $1 AND due_at IS NOT NULL AND due_at <= $2 ORDER BY due_at, request_id FOR UPDATE SKIP LOCKED",
+			"SELECT routine_id, request_id, failures, due_at, run FROM routine_retries WHERE bot_id = $1 AND due_at IS NOT NULL AND due_at <= $2 ORDER BY due_at, request_id FOR UPDATE SKIP LOCKED",
 			[botId, now],
 		);
 		const givenUp = new Map<string, string>();
 		for (const retry of retries) {
 			const routine = await store.get(retry.routine_id);
 			const { waits = 0, ...before } = retry.run;
-			const again = { ...before, firedAt: now, title: `Retry of ${routine?.name}`, retryOf: retry.request_id };
+			const retryOf = retry.request_id || `routine:${retry.routine_id}:legacy-${retry.due_at}`;
+			const again = { ...before, firedAt: now, title: `Retry of ${routine?.name}`, retryOf };
 			const row = [retry.routine_id, retry.request_id];
 			const move = (requestId: string) =>
 				sql.query(
@@ -701,6 +705,11 @@ export async function routineInputAdmitted(
 					submission: submissionId,
 				} satisfies PendingRoutine),
 			);
+		else if ("typed" in input && input.typed)
+			await sql.query(
+				"UPDATE bot_meta SET value = jsonb_set(value::jsonb, '{typed}', coalesce(value::jsonb->'typed', '[]') || to_jsonb($3::text))::text WHERE bot_id = $1 AND key = $2 AND value <> ''",
+				[bot.botId, ROUTINE_INPUT, submissionId],
+			);
 	});
 }
 
@@ -711,6 +720,24 @@ export async function routineWaits(
 ): Promise<boolean> {
 	if (!input.routine && input.whenBusy !== "followUp") return false;
 	return Boolean(await database.account(bot.accountId, (sql) => meta(sql, bot.botId, ROUTINE_INPUT)));
+}
+
+export async function withdrawIfOff(
+	config: Pick<BotRoutinesConfig, "pool" | "database">,
+	bot: RunningBot,
+	input: Extract<BotInput, { content: unknown } | { kind: "alongside" }>,
+): Promise<boolean> {
+	const beside = input.kind === "alongside";
+	const routineId = beside ? input.routineId : input.routine?.routineId;
+	const test = beside ? input.shown.source === "test" : input.routine?.run.test;
+	if (!routineId || test) return false;
+	const why = "Stopped because its routine was turned off.";
+	const found = await withdrawRun(config.database, bot, input.requestId, why, async (store) => {
+		const routine = await store.get(routineId);
+		return !routine || !mayRetry(routine, routineNow());
+	});
+	if (found === "withdrawn") await routinesChanged(config.pool, bot.accountId, bot.botId);
+	return found === "withdrawn" || found === "over";
 }
 
 export async function routineStarting(
@@ -740,10 +767,80 @@ export async function routinesCalledOff(
 
 const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 
+export type GaveUp = { notice: string; paused: boolean; appEvents: boolean };
+
+export async function giveUpFailing(
+	sql: Sql,
+	accountId: string,
+	routine: Routine,
+	failures: number,
+	detail: string | undefined,
+	reason: string,
+): Promise<GaveUp | undefined> {
+	const store = new RoutineStore(sql, accountId, routine.botId);
+	if (failures < ROUTINE_MAX_FAILURES && !(await store.lastRunsFailed(routine, ROUTINE_MAX_FAILURES))) return undefined;
+	await store.dropRetries(routine.id);
+	const say = (why: string, then: string) =>
+		addHostEntry(sql, accountId, routine.botId, {
+			kind: "event",
+			id: `event-${crypto.randomUUID()}`,
+			text: `Routine "${routine.name}" failed ${ROUTINE_MAX_FAILURES} times in a row${why} and ${then}`,
+			createdAt: Date.now(),
+		});
+	if (!routine.active) {
+		await say(whyFailed(detail), "will not run again.");
+		return {
+			notice: `Routine "${routine.name}" failed ${ROUTINE_MAX_FAILURES} times in a row and will not run again.`,
+			paused: false,
+			appEvents: false,
+		};
+	}
+	const appEvents = await indexRoutine(sql, await store.update(routine.id, { active: false }), accountId);
+	await say(whyFailed(detail), "is paused. Turn it on again in its settings once the cause is fixed.");
+	const notice = `Routine "${routine.name}" is paused after ${ROUTINE_MAX_FAILURES} failures`;
+	await new Inbox(sql, accountId).add({
+		kind: "question",
+		botId: routine.botId,
+		title: notice,
+		detail: storedText(detail?.slice(0, 300) ?? reason),
+	});
+	return { notice: `${notice}.`, paused: true, appEvents };
+}
+
+const whyFailed = (detail: string | undefined) => (detail ? ` (${detail.replace(/\s+/g, " ").slice(0, 160)})` : "");
+
+type RunOfBot = { requestId: string; test?: boolean };
+
+async function tellOwner(
+	config: BotRoutinesConfig,
+	{ accountId, botId }: { accountId: string; botId: string },
+	{ requestId, test }: RunOfBot,
+	what: "unread" | "paused" | "given-up",
+	text: string,
+): Promise<void> {
+	await notifyOwner(config, accountId, botId, "input", text, "routines");
+	if (!test)
+		await config
+			.inOwnersChat?.({ accountId, botId }, { requestId: `${what}:${requestId}`, text })
+			.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error));
+}
+
+export async function tellGaveUp(
+	config: BotRoutinesConfig,
+	bot: { accountId: string; botId: string },
+	run: RunOfBot,
+	{ notice, paused, appEvents }: GaveUp,
+): Promise<void> {
+	const { accountId, botId } = bot;
+	if (paused) await needsYouChanged(config, accountId, [botId]);
+	await tellOwner(config, bot, run, paused ? "paused" : "given-up", notice);
+	if (appEvents) await config.appEventsChanged?.(accountId);
+}
+
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-): Promise<{ routineId: string; report: string; inChat?: RoutineSaid } | undefined> {
+): Promise<{ routineId: string; report: string; toOwner?: string; inChat?: RoutineSaid } | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -753,15 +850,15 @@ export async function routineOutcome(
 	const root = await harness.root(context);
 	const failure = (await harness.snapshot(LiveDoc, root.id, context))?.runFailure;
 	const reason = record?.status === "unanswered" ? record.reason : undefined;
-	const stopped = reason !== undefined && CALLED_OFF.has(reason);
-	const failed = reason !== undefined && !stopped && reason !== "nothing_to_answer";
+	let stopped = reason !== undefined && CALLED_OFF.has(reason);
+	let failed = reason !== undefined && !stopped && reason !== "nothing_to_answer";
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
-	const report = record ? await answerText(harness, record) : "";
+	const answer = record ? await answerText(harness, record) : "";
+	const toOwner = answer !== "" && (await answersOwner(harness, record!, pending.typed ?? []));
+	const report = toOwner ? "" : answer;
 	let said: string | undefined;
-	let appEvents = false;
-	let paused: { name: string; failures: number; detail: string } | undefined;
-	let givenUp: string | undefined;
+	let gaveUp: GaveUp | undefined;
 	let chained: ChainFollowUp | undefined;
 	let unread: string | undefined;
 	const retryAt = await database.account(accountId, async (sql) => {
@@ -769,6 +866,7 @@ export async function routineOutcome(
 		if ((await pendingRoutine(sql, botId))?.requestId !== pending.requestId) return undefined;
 		const store = new RoutineStore(sql, accountId, botId);
 		await setMeta(sql, accountId, botId, ROUTINE_INPUT, "");
+		if (failed && (await store.stopNoted(pending.requestId))) [stopped, failed] = [true, false];
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;
@@ -794,7 +892,7 @@ export async function routineOutcome(
 		if (!failed && !stopped && verdict && "note" in verdict) await store.noteOnRun(pending.requestId, verdict.note);
 		if (!failed || !routine) return undefined;
 		await store.markFailed(pending.requestId);
-		const why = detail ? ` (${detail.replace(/\s+/g, " ").slice(0, 160)})` : "";
+		const why = whyFailed(detail);
 		const say = (text: string) =>
 			addHostEntry(sql, accountId, botId, {
 				kind: "event",
@@ -803,29 +901,8 @@ export async function routineOutcome(
 				createdAt: Date.now(),
 			});
 		if (!mayRetry(routine, routineNow())) return void (await say(`Routine "${routine.name}" failed${why}.`));
-		if (failures >= ROUTINE_MAX_FAILURES || (await store.lastRunsFailed(routine, ROUTINE_MAX_FAILURES))) {
-			await store.dropRetries(routine.id);
-			if (!routine.active) {
-				givenUp = `Routine "${routine.name}" failed ${ROUTINE_MAX_FAILURES} times in a row and will not run again.`;
-				return void (await say(givenUp.replace(" and will", `${why} and will`)));
-			}
-			appEvents = await indexRoutine(sql, await store.update(routine.id, { active: false }), accountId);
-			await say(
-				`Routine "${routine.name}" failed ${ROUTINE_MAX_FAILURES} times in a row${why} and is paused. Turn it on again in its settings once the cause is fixed.`,
-			);
-			paused = {
-				name: routine.name,
-				failures: ROUTINE_MAX_FAILURES,
-				detail: storedText(detail?.slice(0, 300) ?? reason!),
-			};
-			await new Inbox(sql, accountId).add({
-				kind: "question",
-				botId,
-				title: `Routine "${paused.name}" is paused after ${paused.failures} failures`,
-				detail: paused.detail,
-			});
-			return undefined;
-		}
+		gaveUp = await giveUpFailing(sql, accountId, routine, failures, detail, reason!);
+		if (gaveUp) return undefined;
 		const wait = ROUTINE_RETRY_MS[failures - 1]!;
 		await sql.query(
 			"INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (routine_id, request_id) DO UPDATE SET failures = excluded.failures, due_at = excluded.due_at, run = excluded.run",
@@ -838,39 +915,31 @@ export async function routineOutcome(
 	});
 	await routinesChanged(config.pool, accountId, botId);
 	if (chained) await followChain(config, accountId, chained);
-	const tell = async (what: string, text: string) => {
-		await notifyOwner(config, accountId, botId, "input", text, "routines");
-		if (!pending.run.test)
-			await config
-				.inOwnersChat?.(bot, { requestId: `${what}:${pending.requestId}`, text })
-				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error));
-	};
+	const run: RunOfBot = { requestId: pending.requestId, ...(pending.run.test ? { test: true } : {}) };
 	if (unread) {
 		await cardsChanged(config.pool, botId);
-		await tell("unread", unread);
+		await tellOwner(config, bot, run, "unread", unread);
 	}
-	const answer = record?.status === "done" && "answer" in record ? String(record.answer) : undefined;
 	const outcome = {
 		routineId: pending.routineId,
 		report: said ?? "",
-		...(said !== undefined && !failed && !stopped && !pending.run.test
+		...(toOwner ? { toOwner: answer } : {}),
+		...(said !== undefined && !toOwner && !failed && !stopped && !pending.run.test
 			? {
 					inChat: {
 						requestId: reportId(pending.requestId),
 						text: said,
-						result: { answer, since: pending.run.firedAt },
+						result: {
+							answer: record?.status === "done" && "answer" in record ? String(record.answer) : undefined,
+							since: pending.run.firedAt,
+						},
 					},
 				}
 			: {}),
 	};
 	if (!failed) return outcome;
 	await cardsChanged(config.pool, botId);
-	if (paused) {
-		await needsYouChanged(config, accountId, [botId]);
-		await tell("paused", `Routine "${paused.name}" is paused after ${paused.failures} failures.`);
-	}
-	if (givenUp) await tell("given-up", givenUp);
-	if (appEvents) await config.appEventsChanged?.(accountId);
+	if (gaveUp) await tellGaveUp(config, bot, run, gaveUp);
 	if (retryAt !== undefined) await rearmBot(config, accountId, botId);
 	return outcome;
 }

@@ -12,7 +12,7 @@ import type { BotNudgesConfig } from "./nudges.ts";
 import { reportId, type RoutineSaid, sayInOwnersChat } from "../channels/routine-chat.ts";
 import type { TypingSign } from "../channels/typing.ts";
 import { watchQuickUpdates } from "./quick-updates.ts";
-import { type BotRoutinesConfig, chainedReport } from "./routines.ts";
+import { type BotRoutinesConfig, chainedReport, tellGaveUp } from "./routines.ts";
 import { AccountState } from "@heygofer/core/account";
 import { SettingsStore, meta } from "@heygofer/core/bots";
 import { pendingReplies } from "@heygofer/core/channels";
@@ -79,6 +79,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		runner: config.runner,
 		told: (botId, text) => notifyOwner(routines, accountId, botId, "input", text, "routines"),
 		...(inOwnersChat ? { inOwnersChat } : {}),
+		gaveUp: (bot, run, gaveUp) => tellGaveUp(routines, bot, run, gaveUp),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
 	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek };
