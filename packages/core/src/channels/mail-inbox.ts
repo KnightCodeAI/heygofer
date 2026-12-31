@@ -51,6 +51,7 @@ export async function keepMail(
 		references?: string[];
 		files?: MailFile[];
 		started: boolean;
+		inPlaceOfStrangers?: boolean;
 	},
 	now = Date.now(),
 ): Promise<string | undefined> {
@@ -77,7 +78,7 @@ export async function keepMail(
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
 		 ON CONFLICT (bot_id, message_id) DO UPDATE SET sender = excluded.sender, subject = excluded.subject, text = excluded.text,
 			refs = excluded.refs, files = excluded.files, received_at = excluded.received_at, started = true
-		 WHERE excluded.started AND NOT bot_mail.started RETURNING id`,
+		 WHERE excluded.started AND (NOT bot_mail.started OR $12) RETURNING id`,
 		[
 			`mail_${crypto.randomUUID()}`,
 			accountId,
@@ -90,6 +91,7 @@ export async function keepMail(
 			mail.started,
 			now,
 			jsonbText(mail.files ?? []),
+			mail.inPlaceOfStrangers ?? false,
 		],
 	);
 	return rows[0]?.id ?? (await kept());

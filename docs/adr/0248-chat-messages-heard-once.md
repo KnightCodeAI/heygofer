@@ -58,8 +58,9 @@ without its type, or not at all.
   sender, a mail that comes both directly and through a mailing list would be handled by the routine and then heard by
   the bot as well. The routine itself does not run twice: it remembers the Message-ID, and a routine that ran for it
   before counts as having taken this copy too, so it does not matter whether the first copy was already kept. The price
-  is that a stranger's copy which a routine takes first hides a known sender's mail to that bot. It does not hide one to
-  another bot: a route that a stranger's copy picked is not settled, so the known sender's copy picks its own bot.
+  is that a stranger's copy which a routine takes first hides a known sender's mail to that bot: the bot does not hear
+  it, but its inbox then holds the known sender's mail in place of the stranger's. It does not hide one to another bot:
+  a route that a stranger's copy picked is not settled, so the known sender's copy picks its own bot.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
   server that stops waits up to 20 seconds for such messages, and for Discord's.

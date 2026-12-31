@@ -373,6 +373,29 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		for (const from of ["bounce@list.test", dave]) await sentTo("other", from, "@Scout the invoice", id);
 		expect(woken).toEqual([]);
 		expect(await routeOf(id)).toEqual([{ bot_id: "other", correspondent: dave, sent: false }]);
+		const { rows } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT sender FROM bot_mail WHERE message_id = $1", [id]),
+		);
+		expect(rows).toEqual([{ sender: dave }]);
+		await forget(id);
+	});
+
+	it("keeps a known sender's mail readable when a routine took a stranger's with its Message-ID", async () => {
+		woken.length = 0;
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		const send = (from: string, body: string) =>
+			receiveMail(
+				{ ...routing(), mailRoutines: async () => 1 },
+				{ from, to: "box+mb@bots.example", raw: raw(from, "Rent", body, id) },
+			);
+		await send("mallory@else.com", "nothing to see");
+		await send(OWNER, "pay the rent");
+		await send("mallory@else.com", "nothing to see");
+		expect(woken).toEqual([]);
+		const { rows } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT sender, text FROM bot_mail WHERE message_id = $1", [id]),
+		);
+		expect(rows).toEqual([{ sender: OWNER, text: "pay the rent" }]);
 		await forget(id);
 	});
 
