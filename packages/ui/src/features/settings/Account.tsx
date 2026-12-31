@@ -25,6 +25,7 @@ import { SignedInDevices } from "./Devices.tsx";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { playReplySound } from "../../framework/reply-sound.ts";
 import { useDerivedState, useLeave } from "../../framework/hooks.ts";
+import { saveFrom } from "../../framework/save-file.ts";
 
 const ZONES = [
 	"UTC",
@@ -94,7 +95,7 @@ export function Account() {
 			}
 			const { fileId } = await store.api.exportAccount(passkey === undefined ? {} : { passkey });
 			const { url } = await store.api.getFile({ id: fileId });
-			window.open(url, "_blank", "noopener");
+			saveFrom(url);
 		} catch (cause) {
 			toast({
 				text: "Your data could not be exported",

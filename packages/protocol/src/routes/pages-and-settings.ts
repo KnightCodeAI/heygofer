@@ -103,7 +103,7 @@ export const PAGE_ROUTES = [
 		"exportPage",
 		"POST",
 		"/api/pages/:id/export",
-		Obj({ id: Id, format: Type.Union([Type.Literal("markdown"), Type.Literal("pdf")]) }),
+		Obj({ id: Id, format: Type.Literal("markdown") }),
 		Obj({ fileId: Id }),
 	),
 

@@ -11,7 +11,7 @@ import {
 	Trash2,
 } from "../primitives/icons/index.ts";
 import { HoverCard } from "radix-ui";
-import { type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useRef, useState } from "react";
 import { BotAvatar } from "../primitives/avatar/BotAvatar.tsx";
 import { FilePreview } from "../shared/files/FilePreview.tsx";
 import { ImageLightbox, useFileUrl } from "../shared/files/ImageView.tsx";
@@ -32,7 +32,8 @@ const GROUPS = [
 	["week", "This week"],
 	["older", "Older"],
 ] as const;
-const STEP = 5;
+const FIRST = 5;
+const STEP = 25;
 
 export function PaneLibrary({ bot }: { bot: Bot }) {
 	const { data: pages, error: pagesError, reload: reloadPages } = useResource("pages", (api) => api.listPages({}));
@@ -71,23 +72,29 @@ export function PaneLibrary({ bot }: { bot: Bot }) {
 }
 
 function LibraryGroup({ label, items, bot, now }: { label: string; items: Item[]; bot: Bot; now: number }) {
-	const [count, setCount] = useState(STEP);
+	const [count, setCount] = useState(FIRST);
+	const [focused, setFocused] = useState<number>();
+	const showMore = (event: MouseEvent) => {
+		const last = count + STEP >= items.length;
+		if (last && event.detail === 0) setFocused(count);
+		setCount(count + STEP);
+	};
 	return (
 		<section className="kb-group">
 			<div className="kb-group__title">{label}</div>
 			<ul className="kb-group__list">
 				{items
 					.slice(0, count)
-					.map((item) =>
+					.map((item, index) =>
 						"page" in item ? (
-							<PageRow key={item.key} page={item.page} bot={bot} />
+							<PageRow key={item.key} page={item.page} bot={bot} autoFocus={index === focused} />
 						) : (
-							<FileRow key={item.key} file={item.file} bot={bot} now={now} />
+							<FileRow key={item.key} file={item.file} bot={bot} now={now} autoFocus={index === focused} />
 						),
 					)}
 				{count < items.length && (
 					<li>
-						<button type="button" className="kb-library__more" onClick={() => setCount(count + STEP)}>
+						<button type="button" className="kb-library__more" onClick={showMore}>
 							Show more
 						</button>
 					</li>
@@ -97,7 +104,7 @@ function LibraryGroup({ label, items, bot, now }: { label: string; items: Item[]
 	);
 }
 
-function PageRow({ page, bot }: { page: PageSummary; bot: Bot }) {
+function PageRow({ page, bot, autoFocus }: { page: PageSummary; bot: Bot; autoFocus: boolean }) {
 	const store = useStore();
 	const [sharing, setSharing] = useState(false);
 	const [deleting, setDeleting] = useState(false);
@@ -110,6 +117,7 @@ function PageRow({ page, bot }: { page: PageSummary; bot: Bot }) {
 	return (
 		<Row
 			title={page.title}
+			autoFocus={autoFocus}
 			keepFocus={sharing || deleting}
 			lead={<PageMark />}
 			accessory={
@@ -193,7 +201,7 @@ function DeletePage({ page, onClose }: { page: PageSummary; onClose: () => void 
 	);
 }
 
-function FileRow({ file, bot, now }: { file: FileRef; bot: Bot; now: number }) {
+function FileRow({ file, bot, now, autoFocus }: { file: FileRef; bot: Bot; now: number; autoFocus: boolean }) {
 	const store = useStore();
 	const url = useFileUrl(file);
 	const [viewing, setViewing] = useState(false);
@@ -209,6 +217,7 @@ function FileRow({ file, bot, now }: { file: FileRef; bot: Bot; now: number }) {
 	return (
 		<Row
 			title={title}
+			autoFocus={autoFocus}
 			age={formatAge(file.createdAt, now)}
 			lead={
 				image ? (
@@ -232,13 +241,14 @@ function FileRow({ file, bot, now }: { file: FileRef; bot: Bot; now: number }) {
 			{viewing && image && url && (
 				<ImageLightbox url={url} name={file.name} caption={title} onClose={() => setViewing(false)} />
 			)}
-			{viewing && !image && <FilePreview file={file} onClose={() => setViewing(false)} />}
+			{viewing && !(image && url) && <FilePreview file={file} onClose={() => setViewing(false)} />}
 		</Row>
 	);
 }
 
 function Row({
 	title,
+	autoFocus,
 	age,
 	lead,
 	accessory,
@@ -249,6 +259,7 @@ function Row({
 	children,
 }: {
 	title: string;
+	autoFocus: boolean;
 	age?: string;
 	lead: ReactNode;
 	accessory?: ReactNode;
@@ -260,11 +271,32 @@ function Row({
 }) {
 	const layer = useLayer();
 	const [menuOpen, setMenuOpen] = useState(false);
+	const [cardOpen, setCardOpen] = useState(false);
+	const pressed = useRef(false);
+	const press = () => {
+		pressed.current = true;
+		setCardOpen(false);
+		onOpen();
+	};
 	return (
 		<li className="kb-library__row" data-menu-open={menuOpen || undefined}>
-			<HoverCard.Root openDelay={500} closeDelay={100}>
+			<HoverCard.Root
+				openDelay={500}
+				closeDelay={100}
+				open={cardOpen}
+				onOpenChange={(next) => setCardOpen(next && !pressed.current)}
+			>
 				<HoverCard.Trigger asChild>
-					<button type="button" className="kb-library__item" aria-label={title} onClick={onOpen}>
+					<button
+						type="button"
+						className="kb-library__item"
+						aria-label={title}
+						autoFocus={autoFocus}
+						onClick={press}
+						onPointerEnter={() => {
+							pressed.current = false;
+						}}
+					>
 						<span className="kb-library__lead" aria-hidden>
 							{lead}
 						</span>
