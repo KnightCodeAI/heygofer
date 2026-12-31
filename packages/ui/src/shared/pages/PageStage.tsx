@@ -1,6 +1,6 @@
 import type { Page } from "@heygofer/protocol";
 import { Copy, ExternalLink, Globe, Lock, X } from "../../primitives/icons/index.ts";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { IconButton } from "../../primitives/IconButton.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
@@ -11,16 +11,26 @@ import { PageBlocks } from "./blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "./PageFrame.tsx";
 import { useEventListener, useLeave, pageWindow } from "../../framework/hooks.ts";
 import { useCopy } from "../../primitives/use-copy.ts";
+import { useViewFocus } from "../../framework/return-focus.ts";
 
 export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => void }) {
 	const { data: page, error, reload } = useResource(`page:${pageId}`, (api) => api.getPage({ id: pageId }));
+	const root = useRef<HTMLDivElement>(null);
+	useViewFocus(root);
 	useEventListener<KeyboardEvent>(
 		pageWindow,
 		"keydown",
 		(event) => event.key === "Escape" && !event.defaultPrevented && onClose(),
 	);
 	return (
-		<div className="kb-page-stage" role="dialog" aria-label={page?.title ?? "Page"} data-ref="page-stage">
+		<div
+			ref={root}
+			className="kb-page-stage"
+			role="dialog"
+			tabIndex={-1}
+			aria-label={page?.title ?? "Page"}
+			data-ref="page-stage"
+		>
 			<header className="kb-page-stage__bar">
 				<IconButton label="Back to chat" icon={<X size={16} />} onClick={onClose} />
 				{page && <PageTitle page={page} />}

@@ -125,7 +125,11 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		},
 		issueTicket: () => ({ ticket: newId("ticket"), expiresAt: now() + 60_000 }),
 		getOnboarding: () => state.onboarding,
-		getCatchUp: () => ({ catchUp: state.catchUp }),
+		getCatchUp: () => ({ catchUp: state.catchUp, until: now() }),
+		markCatchUpSeen: () => {
+			state.catchUp = null;
+			return { ok: true };
+		},
 		search: ({ q }) => {
 			const needle = q.toLowerCase();
 			const hits: RouteResponse<"search">["hits"] = [];

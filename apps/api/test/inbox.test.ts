@@ -5,7 +5,7 @@ import { ACTIVE_MS, addSubscription, Inbox, owe, setPreviewsAllowed, setPushTran
 import { NotesStore } from "@heygofer/core/memory";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
-import type { Bot, CatchUp, InboxItem, Task } from "@heygofer/protocol";
+import type { Bot, InboxItem, RouteResponse, Task } from "@heygofer/protocol";
 import pg from "pg";
 import { preparationState, updatePreparationSettings } from "@heygofer/core/nudges";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -106,7 +106,11 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 
 	it("keeps tasks and the items' marks, and writes a catch-up only after time away with something to say", async () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Catcher");
-		expect(((await (await client.get("/api/catch-up")).json()) as { catchUp: CatchUp | null }).catchUp).toBeNull();
+		const read = async () => (await (await client.get("/api/catch-up")).json()) as RouteResponse<"getCatchUp">;
+		const seen = async (until: number) => expect((await client.post("/api/catch-up/seen", { until })).status).toBe(200);
+		const first = await read();
+		expect(first.catchUp).toBeNull();
+		await seen(first.until);
 		const task = (await (await client.post("/api/tasks", { title: "Renew the domain", ownerBotId: bot.id })).json()) as Task;
 		expect(task).toMatchObject({ title: "Renew the domain", status: "open", source: "user", ownerBotId: bot.id });
 		expect(await (await client.patch(`/api/tasks/${task.id}`, { status: "done", title: "Renew knightcode.dev" })).json()).toMatchObject({ status: "done", title: "Renew knightcode.dev" });
@@ -116,9 +120,15 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		expect((await itemsOf(client)).tasks.map((t) => t.id)).toEqual([task.id]);
 		await harness.database.query("UPDATE account_docs SET value = $1 WHERE account_id = $2 AND key = 'last_activity'", [JSON.stringify(Date.now() - 5 * 60 * 60_000), accountId]);
 		await harness.database.query("UPDATE inbox_items SET created_at = $1 WHERE id = $2", [Date.now() - 60 * 60_000, item.id]);
-		const caught = ((await (await client.get("/api/catch-up")).json()) as { catchUp: CatchUp }).catchUp;
-		expect(caught).toMatchObject({ summary: "1 update while you were away.", waiting: [expect.objectContaining({ id: item.id })], finished: [], failed: [] });
-		expect(((await (await client.get("/api/catch-up")).json()) as { catchUp: CatchUp | null }).catchUp).toBeNull();
+		const caught = await read();
+		expect(caught.catchUp).toMatchObject({ summary: "1 update while you were away.", waiting: [expect.objectContaining({ id: item.id })], finished: [], failed: [] });
+		expect((await read()).catchUp, "an answer that was lost is read again").toEqual(caught.catchUp);
+		const later = await inbox(accountId)((store) => store.add({ kind: "question", botId: bot.id, title: "Which color?" }));
+		await seen(caught.until);
+		expect((await read()).catchUp, "what came after the read is not marked").toMatchObject({ waiting: [expect.objectContaining({ id: later.id })] });
+		await seen((await read()).until);
+		await seen(caught.until);
+		expect((await read()).catchUp, "an older mark does not bring anything back").toBeNull();
 	}, 60_000);
 
 	it("marks every unread item read at once", async () => {

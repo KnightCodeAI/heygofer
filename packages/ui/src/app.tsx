@@ -46,7 +46,16 @@ import {
 	viewParam,
 } from "./framework/routes.ts";
 import { Sidebar, sidebarBotOrder } from "./shell/Sidebar.tsx";
-import { StoreContext, useBots, useBotsStore, useReloadOnOpen, useResource } from "./client/store.ts";
+import {
+	type BotList,
+	type Resource,
+	StoreContext,
+	useBots,
+	useBotsStore,
+	useReloadOnOpen,
+	useResource,
+	useStore,
+} from "./client/store.ts";
 import { useDerivedState, useEventListener, pageWindow } from "./framework/hooks.ts";
 
 export interface BotsAppProps {
@@ -80,6 +89,7 @@ export function BotsApp({ api, connect, platform, sidebarHeader, desktop }: Bots
 
 function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	useUnhandledRefusals();
+	const store = useStore();
 	const [shared, setShared] = useState(takeShareFromLocation);
 	const route = useRoute();
 	const { data, error, reload } = useBots();
@@ -89,10 +99,15 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const openPalette = useCallback(() => setPaletteOpen(true), []);
 	useCommandKShortcut(openPalette);
+	const [showArchived, setShowArchived] = useState(false);
+	const [behind, setBehind] = useState<Route>();
+	const place = placeOf(route);
+	if (place && (!behind || formatRoute(behind) !== formatRoute(place))) setBehind(place);
 	const [lastBot, setLastBot] = useState<string>();
 	if (route.name === "bot" && route.botId !== lastBot) setLastBot(route.botId);
 
 	const firstBot = data?.bots.find((b) => !b.archived);
+	const homeBot = data?.bots.find((b) => b.id === lastBot && !b.archived) ?? firstBot;
 	// Ctrl+Tab and Ctrl+Shift+Tab step through the bots (the desktop app; browsers keep those keys for their own
 	// tabs, so Alt+Down and Alt+Up do the same everywhere).
 	useEventListener<KeyboardEvent>(pageWindow, "keydown", (event) => {
@@ -115,13 +130,12 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const catchUp = useCatchUp(route.name === "home");
 	const onboarding = useOnboarding(route.name === "home" && catchUp === null);
 	const toChat = useCallback(
-		(replace = false) =>
-			firstBot && navigate({ name: "bot", botId: lastBot ?? firstBot.id, pane: "closed" }, { replace }),
-		[firstBot, lastBot],
+		(replace = false) => homeBot && navigate({ name: "bot", botId: homeBot.id, pane: "closed" }, { replace }),
+		[homeBot],
 	);
 	useRedirect(
-		route.name === "home" && catchUp === null && onboarding === null && firstBot
-			? { name: "bot", botId: lastBot ?? firstBot.id, pane: "closed" }
+		route.name === "home" && catchUp === null && onboarding === null && homeBot
+			? { name: "bot", botId: homeBot.id, pane: "closed" }
 			: undefined,
 	);
 	useEventListener(pageWindow, "pointerdown", () => markActive());
@@ -130,39 +144,64 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const view = mainView(route, catchUp, onboarding);
 	const noBots =
 		data !== undefined && !firstBot && (route.name !== "home" || (catchUp === null && onboarding === null));
-	const botId = route.name === "bot" ? route.botId : isOverlay(route) || view ? (lastBot ?? firstBot?.id) : undefined;
+	const under = isOverlay(route) && behind && (!data || holds(data, behind)) ? behind : route;
+	const botId =
+		under.name === "bot" ? under.botId : isOverlay(route) || view ? (data ? homeBot?.id : lastBot) : undefined;
 	const bot = data?.bots.find((b) => b.id === botId);
-	const group = route.name === "group" ? data?.groups.find((g) => g.id === route.groupId) : undefined;
-	const pane = route.name === "bot" ? route.pane : route.name === "page" ? "library" : "closed";
+	const group = under.name === "group" ? data?.groups.find((g) => g.id === under.groupId) : undefined;
+	const pane = under.name === "bot" ? under.pane : under.name === "page" ? "library" : "closed";
 	const phone = useIsPhone();
 	const shownPane = phone && route.name !== "bot" ? "closed" : pane;
-	const groupPane = route.name === "group" ? (route.pane ?? "closed") : "closed";
+	const groupPane = under.name === "group" && !(phone && under !== route) ? (under.pane ?? "closed") : "closed";
 	const path = formatRoute(route);
 	const [navOpen, setNavOpen] = useDerivedState(false, [path]);
 	const clearing = useViewParam("clear") !== null;
-	const backToChat = () =>
-		botId ? navigate({ name: "bot", botId, pane: route.name === "bot" ? route.pane : "closed" }) : navigate("/");
+	const backToChat = () => navigate(under !== route ? under : botId ? { name: "bot", botId, pane: "closed" } : "/");
 
 	return (
 		<>
 			<div className="kb-shell" data-ref="shell" data-nav-open={phone && navOpen ? "" : undefined}>
-				<Sidebar route={route} onSearch={openPalette} header={sidebarHeader} />
+				<Sidebar
+					route={route}
+					onSearch={openPalette}
+					header={sidebarHeader}
+					showArchived={showArchived}
+					onShowArchived={setShowArchived}
+				/>
 				<main className="kb-chat" data-ref="chat">
 					{phone && <MobileNav open={navOpen} onOpenChange={setNavOpen} />}
-					{route.name === "group" ? (
+					{under.name === "group" ? (
 						group ? (
 							<GroupChat group={group} paneOpen={groupPane !== "closed"} />
-						) : route.groupId === "new" ? (
+						) : under.groupId === "new" ? (
 							<CreateGroup onClose={() => toChat()} />
 						) : (
 							<MainView route={route} loading={!data} error={error} onRetry={reload} />
 						)
 					) : view ? (
-						<MainContent view={view} catchUp={catchUp} onboarding={onboarding} onDone={() => toChat()} />
+						<MainContent
+							view={view}
+							catchUp={catchUp}
+							onboarding={onboarding}
+							onDone={() => {
+								if (view.kind === "catch-up") store.set("catch-up", () => ({ catchUp: null }));
+								toChat();
+							}}
+						/>
 					) : bot && route.name !== "home" ? (
 						<ChatView bot={bot} paneOpen={shownPane !== "closed"} />
 					) : (
-						<MainView route={route} loading={!data} noBots={noBots} error={error} onRetry={reload} />
+						<MainView
+							route={route}
+							loading={!data}
+							noBots={noBots}
+							error={error}
+							onRetry={reload}
+							onArchived={() => {
+								setShowArchived(true);
+								setNavOpen(true);
+							}}
+						/>
 					)}
 				</main>
 				{group ? (
@@ -251,12 +290,13 @@ function useOnboarding(home: boolean): OnboardingItem[] | null | undefined {
 	const [skipped, setSkipped] = useState(onboardingSkipped);
 	useEventListener(pageWindow, ONBOARDING_SKIPPED, () => setSkipped(true));
 	const wanted = home && (forced || !skipped);
-	const { data, error, retrying } = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
+	const read = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
+	const { gaveUp } = useGiveUp(wanted, read);
 	useReloadOnOpen(wanted ? ["onboarding"] : []);
 	if (!home) return undefined;
 	if (!wanted) return null;
-	if (data === undefined) return error && !retrying ? null : undefined;
-	const open = openItems(data.items);
+	if (read.data === undefined) return gaveUp ? null : undefined;
+	const open = openItems(read.data.items);
 	return open.length > 0 ? open : null;
 }
 
@@ -267,14 +307,44 @@ function useCatchUp(home: boolean): CatchUpData | null | undefined {
 		markActive();
 		return since;
 	});
-	const { data, error, retrying } = useResource(home && isAway(away ? awayFor(away) : gap) ? "catch-up" : null, (api) =>
-		api.getCatchUp({}),
-	);
+	const wanted = home && isAway(away ? awayFor(away) : gap);
+	const read = useResource(wanted ? "catch-up" : null, async (api) => {
+		const { catchUp, until } = await api.getCatchUp({});
+		void api.markCatchUpSeen({ until }).catch(() => undefined);
+		return { catchUp };
+	});
+	const { gaveUp, failedBefore } = useGiveUp(wanted, read);
+	useReloadOnOpen(wanted && failedBefore ? ["catch-up"] : []);
 	if (!home) return undefined;
-	if (!isAway(away ? awayFor(away) : gap)) return null;
-	if (data === undefined) return error && !retrying ? null : undefined;
-	return data.catchUp;
+	if (!wanted) return null;
+	if (read.data === undefined) return gaveUp ? null : undefined;
+	return read.data.catchUp;
 }
+
+function useGiveUp(
+	visiting: boolean,
+	{ data, error, retrying }: Resource<unknown>,
+): { gaveUp: boolean; failedBefore: boolean } {
+	const [before] = useDerivedState(error, [visiting]);
+	const [given, setGiven] = useDerivedState(false, [visiting]);
+	const gaveUp = given || (visiting && data === undefined && error !== undefined && error !== before && !retrying);
+	if (gaveUp && !given) setGiven(true);
+	return { gaveUp, failedBefore: before !== undefined };
+}
+
+function placeOf(route: Route): Route | undefined {
+	if (route.name === "group") return route.groupId === "new" ? undefined : route;
+	if (route.name !== "bot") return undefined;
+	if (route.pane === "memory") return { name: "bot", botId: route.botId, pane: "library" };
+	if (route.pane === "routines" || route.pane === "routine-new")
+		return { name: "bot", botId: route.botId, pane: "details" };
+	return route;
+}
+
+const holds = (list: BotList, place: Route): boolean =>
+	place.name === "group"
+		? list.groups.some((group) => group.id === place.groupId)
+		: place.name === "bot" && list.bots.some((bot) => bot.id === place.botId && !bot.archived);
 
 function isOverlay(route: Route): boolean {
 	return (
@@ -293,12 +363,14 @@ function MainView({
 	noBots,
 	error,
 	onRetry,
+	onArchived,
 }: {
 	route: Route;
 	loading: boolean;
 	noBots?: boolean;
 	error: Error | undefined;
 	onRetry: () => void;
+	onArchived?: () => void;
 }) {
 	if (loading)
 		return error ? (
@@ -322,23 +394,27 @@ function MainView({
 				</div>
 			</div>
 		);
-	return noBots ? <NoBots /> : null;
+	return noBots ? <NoBots onArchived={onArchived} /> : null;
 }
 
-function NoBots() {
+function NoBots({ onArchived }: { onArchived?: () => void }) {
 	const { data: archived } = useResource("bots:archived", (api) => api.listBots({ archived: true }));
 	return (
 		<div className="kb-view">
 			<div className="kb-view__inner kb-view__inner--narrow">
 				<h1 className="kb-view__title">You have no bots</h1>
 				<p className="kb-view__lead">
-					Create one to start.
-					{archived?.bots.length ? " The bots you archived are in the sidebar, under More, Archived bots." : ""}
+					{archived?.bots.length ? "Create one to start, or restore one you archived." : "Create one to start."}
 				</p>
-				<div>
+				<div className="kb-view__actions">
 					<Button variant="primary" onClick={() => navigate({ name: "new", tab: "create" })}>
 						New bot
 					</Button>
+					{archived?.bots.length ? (
+						<Button variant="secondary" onClick={onArchived}>
+							Archived bots
+						</Button>
+					) : null}
 				</div>
 			</div>
 		</div>
