@@ -1,4 +1,4 @@
-import { nudgeAppEvent, runNudges } from "@heygofer/adapters";
+import { nudgeAppEvent, resumeObserverCheck, runNudges } from "@heygofer/adapters";
 import { fingerprint } from "@heygofer/core/nudges";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
@@ -11,6 +11,8 @@ import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket
 import { linkOwnComputer, useOwnModel } from "./support/own-model.ts";
 import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 
+const REQUEST_USD = (10 * 5 + 5 * 25) / 1_000_000;
+
 describe.skipIf(!testServerUrl)("nudges", () => {
 	let harness: ApiHarness;
 	let composio: Awaited<ReturnType<typeof startComposio>>;
@@ -21,7 +23,7 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		harness = await openApiHarness();
 		composio = await startComposio();
 		provider = new ComposioClient({ apiKey: COMPOSIO_TEST_KEY, baseUrl: composio.url });
-		front = (await harness.start({ idleMs: 30_000, connectors: { integration: provider, allowPrivate: [], sandboxOrigin: "http://sandbox.test" } })).base;
+		front = (await harness.start({ idleMs: 30_000, modelCost: { input: 5, output: 25 }, connectors: { integration: provider, allowPrivate: [], sandboxOrigin: "http://sandbox.test" } })).base;
 	}, 180_000);
 
 	afterAll(async () => {
@@ -32,6 +34,11 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 	const models = (path: string) => `${harness.models.url.slice(0, -"/v1".length)}${path}`;
 	const process = () => harness.processes[0]!.api;
 	const checks = (botId: string) => harness.database.query<{ status: string }>("SELECT status FROM nudge_checks WHERE bot_id = $1 ORDER BY created_at", [botId]);
+	const held = async (botId: string) => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'observer_held:%'", [botId])).rowCount;
+	const spend = async (accountId: string) =>
+		(await harness.database.query<{ reserved: number; spent: number }>("SELECT reserved::float8, spent::float8 FROM nudge_spend WHERE account_id = $1", [accountId])).rows[0]!;
+	const asked = async (name: string) =>
+		((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string }[] }).requests.filter((request) => request.bot === name).length;
 	const nudgeCards = async (accountId: string, botId: string) => {
 		const pool = harness.processes[0]!.composition.database.pool;
 		return (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId))).flatMap((entry) =>
@@ -105,6 +112,9 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		const used = (await harness.database.query("SELECT helper, routine_id FROM usage WHERE bot_id = $1 AND input > 0", [bot.id])).rows;
 		expect(used.length).toBeGreaterThanOrEqual(requests.length);
 		for (const row of used) expect(row).toEqual({ helper: true, routine_id: null });
+		const { reserved, spent } = await spend(accountId);
+		expect(reserved).toBeCloseTo(0);
+		expect(spent).toBeCloseTo((requests.length + 1) * REQUEST_USD, 8);
 
 		const dismissed = (await (await client.post(`/api/prepared/${card!.matterId}`, { action: "dismiss" })).json()) as PreparedWork;
 		expect(dismissed.state).toBe("dismissed");
@@ -119,12 +129,49 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		await harness.models.script({ reset: true, forBot: { Stopwatch: [{ text: "Nothing to prepare.", delayMs: 20_000 }] } });
 		await runNudges(process().nudges, accountId, bot.id);
 		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'observer_check'", [bot.id])).rowCount, { timeout: 30_000 }).toBe(1);
+		await expect.poll(() => held(bot.id), { timeout: 30_000 }).toBe(1);
+		await expect.poll(() => asked("Stopwatch"), { timeout: 30_000 }).toBe(1);
+		const { reserved } = await spend(accountId);
+		for (const owner of ["task:999999", "attention:before-a-restart"])
+			await harness.database.query("INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4)", [accountId, bot.id, `observer_held:${owner}`, JSON.stringify({ month: "2000-01", usd: 1, sentUsd: 1 })]);
+		await process().runner.wake(bot.id, accountId, (running) => resumeObserverCheck(process().nudges, running));
+		expect(await held(bot.id)).toBe(1);
+		expect((await spend(accountId)).reserved).toBe(reserved);
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 		socket.send({ type: "stop", botId: bot.id });
 		await expect.poll(async () => (await checks(bot.id)).rows.map((row) => row.status), { timeout: 10_000 }).toEqual(["failed"]);
+		await expect.poll(() => held(bot.id), { timeout: 10_000 }).toBe(0);
+		const after = await spend(accountId);
+		expect(after.reserved).toBeCloseTo(0);
+		expect(after.spent).toBeGreaterThan(0.001);
+		expect(after.spent).toBeLessThan(reserved / 4);
 		socket.ws.close();
+	}, 90_000);
+
+	it.each([
+		["Pausedcheck", "preparation is paused"],
+		["Usedup", "the allowance has no room for the request"],
+	])("sends no request and ends the check when %s: %s", async (name) => {
+		const { client, bot, accountId } = await watcher(name);
+		await harness.models.script({ reset: true, forBot: { [name]: ["Nothing to prepare."] } });
+		const execute = provider.execute.bind(provider);
+		const reading = vi.spyOn(provider, "execute").mockImplementation(async (...args) => {
+			if ((await checks(bot.id)).rows.some((row) => row.status === "running"))
+				await client.patch("/api/settings/preparation", name === "Usedup" ? { allowanceUsd: 0.01 } : { paused: true });
+			return execute(...args);
+		});
+		try {
+			await runNudges(process().nudges, accountId, bot.id);
+			await expect.poll(async () => (await checks(bot.id)).rows.map((row) => row.status), { timeout: 30_000 }).toEqual(["failed"]);
+			expect(await asked(name)).toBe(0);
+			expect(await held(bot.id)).toBe(0);
+			const screened = name === "Usedup" ? REQUEST_USD : 0;
+			expect(await spend(accountId)).toEqual({ reserved: expect.closeTo(0), spent: expect.closeTo(screened, 8) });
+		} finally {
+			reading.mockRestore();
+		}
 	}, 90_000);
 
 	it("starts no observer check when the bot is stopped while it still reads the sources", async () => {
@@ -208,6 +255,64 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		expect(cards).toHaveLength(2);
 		expect(cards[1]).toMatchObject({ state: "offered", summary: "Ana now says the invoice is 30 days late." });
 		expect(cards[1]!.matterId).not.toBe(first!.matterId);
+		await received(["INBOX", "UNREAD"]);
+	}, 120_000);
+
+	it.each([
+		["Badkey", "the model fails"],
+		["Noroom", "the allowance has no room"],
+	])("waits longer after each failed check of an open matter when %s: %s", async (name) => {
+		await received(["INBOX", "UNREAD"]);
+		const { client, bot, accountId } = await watcher(name);
+		await check(name, accountId, bot.id, saveFor(["INBOX", "UNREAD"], "none"));
+		const { spent } = await spend(accountId);
+		const allow = async (usd: number) => {
+			const saved = await client.patch("/api/settings/preparation", { allowanceUsd: name === "Noroom" ? spent + usd : 5 + usd });
+			expect(saved.status).toBe(200);
+		};
+		await allow(0.1);
+		await harness.models.script({ reset: true, forBot: { [name]: Array.from({ length: 10 }, () => ({ error: "bad key", status: 401 })) } });
+		await harness.database.query("UPDATE nudge_matters SET next_check = now() WHERE bot_id = $1", [bot.id]);
+		const failedAfter = async (minutes: number) => {
+			await harness.database.query("UPDATE nudge_checks SET finished_at = finished_at - $2 * interval '1 minute' WHERE bot_id = $1 AND status = 'failed'", [bot.id, minutes]);
+			await harness.database.query("UPDATE account_docs SET value = to_jsonb(value::text::float8 - $2 * 60000) WHERE account_id = $1 AND key = 'preparation_changed'", [accountId, minutes]);
+			for (let pass = 0; pass < 2; pass++) await runNudges(process().nudges, accountId, bot.id);
+			await expect.poll(async () => (await checks(bot.id)).rows.some((row) => row.status === "running"), { timeout: 30_000 }).toBe(false);
+			return (await checks(bot.id)).rows.filter((row) => row.status === "failed").length;
+		};
+		expect(await failedAfter(0)).toBe(1);
+		expect(await failedAfter(4)).toBe(1);
+		expect(await failedAfter(2)).toBe(2);
+		expect(await failedAfter(9)).toBe(2);
+		expect(await failedAfter(2)).toBe(3);
+		expect(await failedAfter(19)).toBe(3);
+		await allow(0.11);
+		expect(await failedAfter(0)).toBe(4);
+		expect(await failedAfter(4)).toBe(4);
+		await received(["INBOX"]);
+		await nudgeAppEvent(process().nudges, accountId, "gmail", "New email from Ana");
+		expect(await failedAfter(0)).toBe(5);
+		expect(await asked(name)).toBe(name === "Noroom" ? 0 : 5);
+		expect((await spend(accountId)).spent).toBeCloseTo(spent, 8);
+		await received(["INBOX", "UNREAD"]);
+	}, 120_000);
+
+	it("starts the next check in a new conversation when the old one has grown past the allowance", async () => {
+		await received(["INBOX", "UNREAD"]);
+		const { client, bot, accountId } = await watcher("Grown");
+		await client.patch("/api/settings/preparation", { allowanceUsd: 1 });
+		const next = async (labels: string[], script: Reply[]) => {
+			await received(labels);
+			await nudgeAppEvent(process().nudges, accountId, "gmail", `New email from Ana ${labels.join(" ")}`);
+			await harness.models.script({ reset: true, forBot: { Grown: script } });
+			const before = (await checks(bot.id)).rows.length;
+			await runNudges(process().nudges, accountId, bot.id);
+			await expect.poll(async () => (await checks(bot.id)).rows.slice(before).some((row) => row.status !== "running"), { timeout: 30_000 }).toBe(true);
+			return { status: (await checks(bot.id)).rows.at(-1)!.status, asked: await asked("Grown") };
+		};
+		expect(await next(["INBOX", "UNREAD"], ["x".repeat(200_000)])).toEqual({ status: "succeeded", asked: 1 });
+		expect(await next(["INBOX"], ["Nothing to prepare."])).toEqual({ status: "failed", asked: 0 });
+		expect(await next(["INBOX", "IMPORTANT"], ["Nothing to prepare."])).toEqual({ status: "succeeded", asked: 1 });
 		await received(["INBOX", "UNREAD"]);
 	}, 120_000);
 
