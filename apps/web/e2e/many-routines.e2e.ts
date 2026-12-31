@@ -65,3 +65,12 @@ test("Search finds a routine by its name and opens it", async ({ page }) => {
 	await expect(page).toHaveURL(/\/bots\/reviewer\/routines\/rt-many-17/);
 	await expect(page.getByRole("dialog").getByRole("textbox", { name: "Name" })).toHaveValue("Price watch 17");
 });
+
+test("Search takes the owner to the routines, like to the other lists", async ({ page }) => {
+	await open(page, "/bots/inbox");
+	await expect(page.getByRole("textbox", { name: /message/i }).first()).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+k");
+	await page.getByRole("combobox", { name: "Search" }).fill("routines");
+	await page.getByRole("option", { name: "Routines Go to" }).click();
+	await expect(page).toHaveURL(/\/routines$/);
+});

@@ -85,6 +85,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 			),
 			action("inbox", "Inbox", <Inbox size={12} />, go({ name: "inbox" }), "Go to"),
 			action("pages", "Pages", <FileText size={12} />, go({ name: "pages" }), "Go to"),
+			action("routines", "Routines", <Repeat size={12} />, go({ name: "routines" }), "Go to"),
 			action("skills", "Skills", <Sparkles size={12} />, go({ name: "skills" }), "Go to"),
 			action("connectors", "Connect apps", <Plug size={12} />, go({ name: "connectors" }), "Go to"),
 			...(botId
