@@ -1,6 +1,16 @@
 import { getPrefs } from "../framework/prefs.ts";
 import { playReplySound, watching } from "../framework/reply-sound.ts";
-import type { ApiClient, Bot, ConversationView, Group, Section, ServerEvent, WebSocketLike } from "@heygofer/protocol";
+import type {
+	ApiClient,
+	Avatar,
+	Bot,
+	ConversationView,
+	Group,
+	Section,
+	ServerEvent,
+	Template,
+	WebSocketLike,
+} from "@heygofer/protocol";
 import { ApiError } from "@heygofer/protocol";
 import {
 	createContext,
@@ -39,11 +49,14 @@ const SAVE_MS = 30_000;
 
 const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-tools:"];
 
+type UnmadeBot = { name: string; avatar: Avatar; template?: Template | undefined };
+
 export class BotsStore {
 	readonly api: ApiClient;
 	readonly socket: ThreadSocket;
 	readonly desks = new ChatDesks();
 	readonly typed = new TypedTexts();
+	unmadeBot: UnmadeBot | undefined;
 	private readonly entries = new Map<string, Entry>();
 	private readonly saves = new Map<string, Promise<unknown>>();
 	private readonly listeners = new Set<() => void>();
@@ -65,6 +78,10 @@ export class BotsStore {
 				} else hiddenAt = undefined;
 			});
 		}
+	}
+
+	keepUnmadeBot(bot?: UnmadeBot): void {
+		this.unmadeBot = bot;
 	}
 
 	refreshAll(): void {

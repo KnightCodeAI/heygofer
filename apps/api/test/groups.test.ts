@@ -45,6 +45,20 @@ describe.skipIf(!testServerUrl)("groups", () => {
 	};
 	const groupOf = async (client: Browser, name: string, memberIds: string[]) =>
 		(await (await client.post("/api/groups", { name, memberIds, leadId: memberIds[0] })).json()) as Group;
+
+	it("makes a group once when its answer was lost and the owner tries again with other members", async () => {
+		const { client, bots } = await team(["Lin", "Mia", "Noa"]);
+		const [lin, mia, noa] = bots.map((bot) => bot.id) as [string, string, string];
+		const requestId = crypto.randomUUID();
+		const make = async (name: string, memberIds: string[], request?: string) =>
+			(await (await client.post("/api/groups", { name, memberIds, leadId: memberIds[0], ...(request ? { requestId: request } : {}) })).json()) as Group;
+		const made = await make("Lin and Mia", [lin, mia], requestId);
+		expect(await make("Noa and Lin", [noa, lin], requestId)).toMatchObject({ id: made.id, name: "Noa and Lin", memberIds: [noa, lin], leadId: noa });
+		expect((await make("Lin and Mia", [lin, mia])).id).not.toBe(made.id);
+		const { groups } = (await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] };
+		expect(groups.map((group) => group.name)).toEqual(["Noa and Lin", "Lin and Mia"]);
+	}, 60_000);
+
 	const entries = async (accountId: string, botId: string) => scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId));
 
 	it("in a group of three, a bot that passes posts nothing and a cancelled turn's late result is rejected", async () => {

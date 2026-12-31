@@ -21,6 +21,13 @@ const UNAVAILABLE = "Sign-in is unavailable right now. Your details are kept; tr
 
 const refusalText = (status: number, otherwise: string) => (status >= 500 ? UNAVAILABLE : status === 409 ? ERRORS.get("closing")! : otherwise);
 
+const triesText = async (response: Response) => {
+	const { retryAt } = (await response.json().catch(() => ({}))) as { retryAt?: number };
+	if (!retryAt) return undefined;
+	const time = new Date(Math.ceil(retryAt / 60_000) * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	return `Too many wrong codes. Ask for a new code after ${time}, or sign in another way.`;
+};
+
 export type SignInOptions = { github: boolean; google: boolean; mail: boolean; mailDomain?: string };
 
 export function SignIn({ options = { github: true, google: true, mail: true } }: { options?: SignInOptions | undefined }) {
@@ -57,7 +64,7 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 				setCode("");
 				setSentTo(to);
 			}
-			else if (response.status === 429) setError("Too many codes; wait a little.");
+			else if (response.status === 429) setError((await triesText(response)) ?? "Too many codes; wait a little.");
 			else if (response.status === 403) setError(ERRORS.get("signups_closed")!);
 			else if (response.status >= 500) setError(UNAVAILABLE);
 			else setError("We could not send a code to that address.");
@@ -68,7 +75,7 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 		void submit("verify", async () => {
 			const response = await post("/auth/email/verify", { email: sentTo, code: code.replace(/\D/g, ""), next: next() });
 			if (!response.ok)
-				return setError(refusalText(response.status, "That code is not right, or it expired."));
+				return setError((response.status === 429 && (await triesText(response))) || refusalText(response.status, "That code is not right, or it expired."));
 			const body = (await response.json().catch(() => ({}))) as { next?: string };
 			location.assign(body.next ?? next());
 		});

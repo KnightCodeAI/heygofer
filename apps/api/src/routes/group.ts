@@ -1,7 +1,7 @@
 import type { Principal } from "@heygofer/core/auth";
 import { AccountState } from "@heygofer/core/account";
 import { ownedBot } from "@heygofer/core/bots";
-import { createGroup, deleteGroup, groupOf, MAX_MEMBERS, MIN_MEMBERS, updateGroup } from "@heygofer/core/groups";
+import { createGroup, deleteGroup, groupFromRequest, groupOf, MAX_MEMBERS, MIN_MEMBERS, updateGroup } from "@heygofer/core/groups";
 import { hostEntries, hostEntry } from "@heygofer/core/threads";
 import { GROUP_REACTIONS, groupChanged, groupView } from "@heygofer/adapters";
 import { updateDoc } from "@heygofer/core/account";
@@ -28,12 +28,16 @@ const changed = async (deps: RouteDependencies, principal: Principal, groupId: s
 };
 
 export const GROUP_HANDLERS: Handlers = {
-	createGroup: async (deps, principal, { name, memberIds, leadId }) => {
+	createGroup: async (deps, principal, { name, memberIds, leadId, requestId }) => {
 		if (memberIds.length < MIN_MEMBERS || memberIds.length > MAX_MEMBERS) throw new HttpError(400, "invalid", `a group has ${MIN_MEMBERS} to ${MAX_MEMBERS} bots`);
 		if (!memberIds.includes(leadId)) throw new HttpError(400, "invalid", "the lead must be a member");
 		const id = await inAccount(deps, principal, async (sql) => {
 			for (const botId of memberIds) await ownedBot(sql, botId);
-			return createGroup(sql, principal.accountId, { name, memberIds, leadId });
+			const made = requestId ? await groupFromRequest(sql, requestId) : undefined;
+			const group = made && (await groupOf(sql, principal.accountId, made));
+			if (!group) return createGroup(sql, principal.accountId, { name, memberIds, leadId }, requestId);
+			await updateGroup(sql, group, { name, memberIds, leadId });
+			return group.id;
 		});
 		return changed(deps, principal, id);
 	},

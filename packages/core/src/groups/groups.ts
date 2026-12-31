@@ -1,5 +1,6 @@
 import type { ConversationView, Entry, Group } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
+import { idFromRequest, namedId } from "../account/named-id.ts";
 import { AccountState, type GroupFlags } from "../account/state.ts";
 import { splitAttachments } from "../threads/reply-context.ts";
 import { GROUP_EVENT } from "./turns.ts";
@@ -44,17 +45,15 @@ export async function groupOf(sql: Sql, accountId: string, groupId: string): Pro
 	return rows[0] && toGroup(rows[0], (await new AccountState(sql, accountId).sidebar()).groups[groupId]);
 }
 
+export const groupFromRequest = (sql: Sql, requestId: string) => idFromRequest(sql, "bot_groups", requestId);
+
 export async function createGroup(
 	sql: Sql,
 	accountId: string,
 	fields: { name: string; memberIds: string[]; leadId: string },
+	requestId?: string,
 ): Promise<string> {
-	const base =
-		fields.name
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/^-|-$/g, "") || "group";
-	const id = `${base}-${crypto.randomUUID().slice(0, 6)}`;
+	const id = namedId(fields.name, "group", requestId);
 	await sql.query(
 		"INSERT INTO bot_groups (id, account_id, name, lead_bot, members, turn_budget, created_at) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)",
 		[id, accountId, fields.name, fields.leadId, JSON.stringify(fields.memberIds), TURN_BUDGET, Date.now()],

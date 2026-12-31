@@ -196,9 +196,13 @@ export function oneLine(description: string | undefined, max = 90): string | und
 	return sentence.length <= max ? sentence : `${sentence.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
 }
 
+export const connectWord = ({ connection }: CatalogEntry) =>
+	connection?.pending ? "Sign in" : connection?.status === "reconnect" ? "Reconnect" : "Connect";
+
 function AppRow({ entry }: { entry: CatalogEntry }) {
 	const href = `/connectors/${encodeURIComponent(entry.id)}`;
 	const state = entry.connection?.status;
+	const action = state === "connected" ? "Manage" : connectWord(entry);
 	return (
 		<Row
 			icon={<AppTile entry={entry} />}
@@ -222,9 +226,9 @@ function AppRow({ entry }: { entry: CatalogEntry }) {
 						rememberCatalog();
 						navigate(state === "connected" ? href : `${href}?connect=1`);
 					}}
-					aria-label={`${state === "connected" ? "Manage" : state === "reconnect" ? "Reconnect" : "Connect"} ${entry.name}`}
+					aria-label={`${action}${action === "Sign in" ? " to" : ""} ${entry.name}`}
 				>
-					{state === "connected" ? "Manage" : state === "reconnect" ? "Reconnect" : "Connect"}
+					{action}
 				</button>
 			}
 		/>

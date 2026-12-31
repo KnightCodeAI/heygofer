@@ -7,7 +7,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { navigate, useViewParam } from "../../framework/routes.ts";
 import { useResource, useStore } from "../../client/store.ts";
 import { AppAccounts } from "./AppAccounts.tsx";
-import { catalogHref } from "./Catalog.tsx";
+import { catalogHref, connectWord } from "./Catalog.tsx";
 import { AppTile } from "../../primitives/browser.tsx";
 import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { ConnectFlow } from "./ConnectFlow.tsx";
@@ -88,7 +88,7 @@ export function ConnectorPage({ appId }: { appId: string }) {
 				</div>
 				{!connected && !connecting && (
 					<Button variant="primary" onClick={() => setConnecting(true)}>
-						{entry.connection?.status === "reconnect" ? "Reconnect" : "Connect"}
+						{connectWord(entry)}
 					</Button>
 				)}
 				{entry.connection && !connecting && (

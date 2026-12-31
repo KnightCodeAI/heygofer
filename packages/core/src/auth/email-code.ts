@@ -1,4 +1,4 @@
-import type { Database } from "@heygofer/ports";
+import type { Database, Sql } from "@heygofer/ports";
 import { accountForIdentity, maySignIn, type Signups, SignupsClosed } from "./accounts.ts";
 import { hmac } from "./util.ts";
 
@@ -14,6 +14,17 @@ export class TooManyCodes extends Error {
 		this.name = "TooManyCodes";
 	}
 }
+
+export class TooManyTries extends Error {
+	readonly retryAt: number;
+
+	constructor(retryAt: number) {
+		super("too many wrong codes; wait before trying again");
+		this.name = "TooManyTries";
+		this.retryAt = retryAt;
+	}
+}
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type SendMail = (message: { to: string; subject: string; text: string }) => Promise<void>;
@@ -29,6 +40,14 @@ function sixDigits(): string {
 	}
 }
 
+async function lockedUntil(sql: Sql, address: string, now: number): Promise<TooManyTries | undefined> {
+	const { rows } = await sql.query<{ window_start: string }>(
+		"SELECT window_start FROM email_codes WHERE email = $1 AND attempts >= $2 AND window_start > $3",
+		[address, MAX_ATTEMPTS, now - HOUR_MS],
+	);
+	return rows[0] && new TooManyTries(Number(rows[0].window_start) + HOUR_MS);
+}
+
 export async function sendEmailCode(
 	db: Database,
 	secret: string,
@@ -42,8 +61,8 @@ export async function sendEmailCode(
 	if (!(await db.system("may sign in", (sql) => maySignIn(sql, signups, address)))) throw new SignupsClosed();
 	const code = sixDigits();
 	const now = Date.now();
-	const { rows } = await db.system("email code", async (sql) =>
-		sql.query<{ email: string }>(
+	const outcome = await db.system("email code", async (sql) => {
+		const { rows } = await sql.query<{ email: string }>(
 			`INSERT INTO email_codes (email, code_hash, expires_at, attempts, sent_at, sends, window_start) VALUES ($1, $2, $3, 0, $4, 1, $4)
 			 ON CONFLICT (email) DO UPDATE SET
 			   code_hash = excluded.code_hash,
@@ -52,7 +71,7 @@ export async function sendEmailCode(
 			   sends = CASE WHEN email_codes.window_start <= $4 - $5 THEN 1 ELSE email_codes.sends + 1 END,
 			   window_start = CASE WHEN email_codes.window_start <= $4 - $5 THEN $4 ELSE email_codes.window_start END,
 			   sent_at = $4
-			 WHERE email_codes.sent_at <= $4 - $6 AND (email_codes.window_start <= $4 - $5 OR email_codes.sends < $7)
+			 WHERE email_codes.sent_at <= $4 - $6 AND (email_codes.window_start <= $4 - $5 OR (email_codes.sends < $7 AND email_codes.attempts < $8))
 			 RETURNING email`,
 			[
 				address,
@@ -62,10 +81,12 @@ export async function sendEmailCode(
 				HOUR_MS,
 				RESEND_AFTER_MS,
 				SENDS_PER_HOUR,
+				MAX_ATTEMPTS,
 			],
-		),
-	);
-	if (rows.length === 0) throw new TooManyCodes();
+		);
+		return rows.length > 0 || (await lockedUntil(sql, address, now)) || new TooManyCodes();
+	});
+	if (outcome !== true) throw outcome;
 	await send({
 		to: address,
 		subject: `${code} is your HeyGofer sign-in code`,
@@ -82,14 +103,14 @@ export async function verifyEmailCode(
 ): Promise<string | undefined> {
 	const address = normalize(email);
 	if (!/^\d{6}$/.test(code)) return undefined;
-	return db.system("verify email code", async (sql) => {
+	const now = Date.now();
+	const outcome = await db.system("verify email code", async (sql) => {
 		const { rows } = await sql.query<{ code_hash: string }>(
 			"UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 AND attempts < $2 AND expires_at > $3 RETURNING code_hash",
-			[address, MAX_ATTEMPTS, Date.now()],
+			[address, MAX_ATTEMPTS, now],
 		);
 		const row = rows[0];
-		if (!row) return undefined;
-		if ((await codeHash(secret, address, code)) !== row.code_hash) return undefined;
+		if (!row || (await codeHash(secret, address, code)) !== row.code_hash) return lockedUntil(sql, address, now);
 		const spent = await sql.query("DELETE FROM email_codes WHERE email = $1 AND code_hash = $2", [
 			address,
 			row.code_hash,
@@ -103,4 +124,6 @@ export async function verifyEmailCode(
 			throw error;
 		}
 	});
+	if (outcome instanceof TooManyTries) throw outcome;
+	return outcome;
 }

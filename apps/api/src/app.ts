@@ -44,6 +44,7 @@ import {
 	type SendMail,
 	SignupsClosed,
 	TooManyCodes,
+	TooManyTries,
 	verifyEmailCode,
 	verifyTicket,
 } from "@heygofer/core/auth";
@@ -272,12 +273,14 @@ function mountAuth(app: Hono, routes: Routes): void {
 			...(routes.channelRoutes.mailDomain ? { mailDomain: routes.channelRoutes.mailDomain } : {}),
 		}),
 	);
+	const tooManyTries = (c: Context, { retryAt }: TooManyTries) => c.json({ error: "too_many_tries", retryAt }, 429);
 	app.post("/auth/email", async (c) => {
 		const { email } = (await c.req.json().catch(() => ({}))) as { email?: unknown };
 		if (typeof email !== "string") return c.json({ error: "bad_request" }, 400);
 		try {
 			await sendEmailCode(routes.database, routes.sessionSecret, routes.sendMail ?? codeToLog, email, routes.oauth.signups);
 		} catch (error) {
+			if (error instanceof TooManyTries) return tooManyTries(c, error);
 			if (error instanceof TooManyCodes) return c.json({ error: "too_many_codes" }, 429);
 			if (error instanceof SignupsClosed) return c.json({ error: "signups_closed" }, 403);
 			return c.json({ error: "email_unavailable" }, 400);
@@ -336,8 +339,14 @@ function mountAuth(app: Hono, routes: Routes): void {
 	});
 	app.post("/auth/email/verify", async (c) => {
 		const { email, code, next } = (await c.req.json().catch(() => ({}))) as { email?: unknown; code?: unknown; next?: unknown };
-		const accountId =
-			typeof email === "string" && typeof code === "string" ? await verifyEmailCode(routes.database, routes.sessionSecret, email, code, routes.oauth.signups) : undefined;
+		if (typeof email !== "string" || typeof code !== "string") return c.json({ error: "invalid_code" }, 401);
+		let accountId: string | undefined;
+		try {
+			accountId = await verifyEmailCode(routes.database, routes.sessionSecret, email, code, routes.oauth.signups);
+		} catch (error) {
+			if (error instanceof TooManyTries) return tooManyTries(c, error);
+			throw error;
+		}
 		if (!accountId) return c.json({ error: "invalid_code" }, 401);
 		const token = await sessionFor(routes, c, accountId);
 		if (!token) return c.json({ error: "closing" }, 409);

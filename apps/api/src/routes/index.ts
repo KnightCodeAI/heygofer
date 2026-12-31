@@ -203,7 +203,7 @@ export async function newBot(deps: RouteDependencies, principal: Principal, { te
 	const made = requestId
 		? await botCall(() =>
 				inAccount(deps, principal, async (sql) => {
-					const id = await botFromRequest(sql, fields.name, requestId);
+					const id = await botFromRequest(sql, requestId);
 					return id ? updateBot(sql, principal.accountId, id, defined(fields)) : undefined;
 				}),
 			)

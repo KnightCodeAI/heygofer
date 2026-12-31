@@ -21,13 +21,15 @@ const pick = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list
 
 export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => void }) {
 	const store = useStore();
-	const [name, setName] = useState("");
-	const [avatar, setAvatar] = useState<Avatar>(() => ({ shape: pick(PICKER_SHAPES), color: pick(AVATAR_COLORS) }));
-	const [template, setTemplate] = useState<Template>();
+	const [name, setName] = useState(store.unmadeBot?.name ?? "");
+	const [avatar, setAvatar] = useState<Avatar>(
+		() => store.unmadeBot?.avatar ?? { shape: pick(PICKER_SHAPES), color: pick(AVATAR_COLORS) },
+	);
+	const [template, setTemplate] = useState(store.unmadeBot?.template);
 	const [error, setError] = useState<string>();
 	const [noModel, setNoModel] = useState<"providers" | "models">();
 	const [busy, setBusy] = useState(false);
-	const [requestId] = useState(() => crypto.randomUUID());
+	const [requestId, setRequestId] = useState(() => crypto.randomUUID());
 	const nameField = useRef<HTMLInputElement>(null);
 	const made = useRef(false);
 	const touch = useMediaQuery("(pointer: coarse)");
@@ -52,6 +54,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			);
 			store.reload(BOTS);
 			made.current = true;
+			store.keepUnmadeBot();
 			navigate({ name: "bot", botId: bot.id, pane: "closed" });
 		} catch (cause) {
 			if (cause instanceof ApiError && cause.code === "model_required") {
@@ -63,8 +66,20 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			setBusy(false);
 		}
 	};
-	const useTemplate = (chosen: Template) => {
+	const changeTemplate = (chosen?: Template) => {
 		setTemplate(chosen);
+		setRequestId(crypto.randomUUID());
+	};
+	const close = () => {
+		store.keepUnmadeBot();
+		onClose();
+	};
+	const setUpModel = () => {
+		store.keepUnmadeBot({ name, avatar, template });
+		navigate({ name: "settings", section: noModel === "providers" ? "providers" : "account" });
+	};
+	const useTemplate = (chosen: Template) => {
+		changeTemplate(chosen);
 		setName(chosen.name);
 		setError(undefined);
 		setAvatar(chosen.avatar);
@@ -86,7 +101,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && close()}
 			title={tab === "import" ? "Import an agent" : "Create new bot"}
 			width={440}
 			className="kb-create"
@@ -103,7 +118,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 					<>
 						{tabs}
 						<span className="kb-create__spacer" />
-						<Button variant="secondary" onClick={onClose} data-ref="cancel">
+						<Button variant="secondary" onClick={close} data-ref="cancel">
 							Cancel
 						</Button>
 						{tab === "create" && (
@@ -154,7 +169,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 						{template && (
 							<p className="kb-create__note">
 								From the {template.name} template.{" "}
-								<button type="button" className="kb-link-button" onClick={() => setTemplate(undefined)}>
+								<button type="button" className="kb-link-button" onClick={() => changeTemplate()}>
 									Start blank
 								</button>
 							</p>
@@ -164,13 +179,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 								{noModel === "providers"
 									? "Bots run on your own AI provider, and none is connected yet."
 									: "New bots need a model to run on."}{" "}
-								<button
-									type="button"
-									className="kb-link-button"
-									onClick={() =>
-										navigate({ name: "settings", section: noModel === "providers" ? "providers" : "account" })
-									}
-								>
+								<button type="button" className="kb-link-button" onClick={setUpModel}>
 									{noModel === "providers" ? "Connect a provider" : "Choose a model"}
 								</button>
 							</p>
@@ -193,7 +202,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 							Templates
 						</Button>
 					}
-					onCancel={onClose}
+					onCancel={close}
 				/>
 			)}
 		</Dialog>

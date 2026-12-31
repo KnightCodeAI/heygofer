@@ -207,7 +207,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		}),
 		createBot: ({ templateId, requestId, ...fields }) => {
 			const made = state.bots.find((b) => b.id === madeBy.get(requestId ?? ""));
-			if (made?.name === fields.name.trim()) return updateBot(made.id, defined(fields));
+			if (made) return updateBot(made.id, defined(fields));
 			const template = templateId ? state.templates.find((t) => t.id === templateId) : undefined;
 			const created = makeBot({
 				...(template

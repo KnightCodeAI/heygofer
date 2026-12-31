@@ -9,6 +9,7 @@ import {
 import { capLimits } from "../account/cap-limits.ts";
 import type { Sql } from "@heygofer/ports";
 import { markOnboarding, readAccount } from "../account/account.ts";
+import { idFromRequest, namedId } from "../account/named-id.ts";
 import { AccountState, type BotFlags, type Sidebar } from "../account/state.ts";
 import { botWaits } from "../inbox/inbox.ts";
 import { type BotSettings, SettingsStore } from "./settings.ts";
@@ -26,12 +27,6 @@ export class BotError extends Error {
 }
 
 const notFound = (what: string) => new BotError(404, "not_found", `no ${what}`);
-
-const slug = (name: string) =>
-	name
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-|-$/g, "") || "bot";
 
 export async function meta(sql: Sql, botId: string, key: string): Promise<string | undefined> {
 	const { rows } = await sql.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = $2", [
@@ -234,23 +229,16 @@ async function register(sql: Sql, accountId: string, botId: string): Promise<voi
 
 type NewBot = Partial<Bot> & { name: string; model?: Bot["model"] };
 
-const newBotId = (name: string, requestId: string) => `${slug(name)}-${requestId.slice(0, 6)}`;
-
-export async function botFromRequest(sql: Sql, name: string, requestId: string): Promise<string | undefined> {
-	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bots WHERE id = $1", [
-		newBotId(checkedName(name), requestId),
-	]);
-	return rows[0]?.id;
-}
+export const botFromRequest = (sql: Sql, requestId: string) => idFromRequest(sql, "bots", requestId);
 
 export function createBot(
 	sql: Sql,
 	accountId: string,
 	given: NewBot,
 	managedBy?: string,
-	requestId: string = crypto.randomUUID(),
+	requestId?: string,
 ): Promise<Bot> {
-	return insertBot(sql, accountId, given, (name) => newBotId(name, requestId), managedBy);
+	return insertBot(sql, accountId, given, (name) => namedId(name, "bot", requestId), managedBy);
 }
 
 export function seedBot(sql: Sql, accountId: string, botId: string, given: NewBot): Promise<Bot> {

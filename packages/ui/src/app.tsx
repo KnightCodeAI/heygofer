@@ -113,7 +113,8 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 		navigate({ name: "bot", botId: next.id, pane: "closed" });
 	});
 	const catchUp = useCatchUp(route.name === "home");
-	const onboarding = useOnboarding(route.name === "home" && catchUp === null);
+	const beforeFirstBot = data !== undefined && !firstBot && isOverlay(route);
+	const onboarding = useOnboarding(beforeFirstBot || (route.name === "home" && catchUp === null));
 	const toChat = useCallback(
 		(replace = false) =>
 			firstBot && navigate({ name: "bot", botId: lastBot ?? firstBot.id, pane: "closed" }, { replace }),
@@ -124,10 +125,11 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			? { name: "bot", botId: lastBot ?? firstBot.id, pane: "closed" }
 			: undefined,
 	);
+	useReloadOnOpen(route.name === "home" && !firstBot ? ["onboarding"] : []);
 	useEventListener(pageWindow, "pointerdown", () => markActive());
 	useEventListener(pageWindow, "keydown", () => markActive());
 
-	const view = mainView(route, catchUp, onboarding);
+	const view = mainView(route, catchUp, onboarding, beforeFirstBot);
 	const noBots =
 		data !== undefined && !firstBot && (route.name !== "home" || (catchUp === null && onboarding === null));
 	const botId = route.name === "bot" ? route.botId : isOverlay(route) || view ? (lastBot ?? firstBot?.id) : undefined;
@@ -219,12 +221,13 @@ function mainView(
 	route: Route,
 	catchUp: CatchUpData | null | undefined,
 	onboarding: OnboardingItem[] | null | undefined,
+	beforeFirstBot: boolean,
 ): MainViewKind | undefined {
 	if (route.name === "inbox") return { kind: "inbox" };
 	if (route.name === "pages") return { kind: "pages" };
 	if (route.name === "page") return { kind: "page", pageId: route.pageId };
 	if (route.name === "home" && catchUp) return { kind: "catch-up" };
-	if (route.name === "home" && onboarding) return { kind: "onboarding" };
+	if (route.name === "home" ? onboarding : beforeFirstBot && onboarding !== null) return { kind: "onboarding" };
 	return undefined;
 }
 

@@ -112,6 +112,8 @@ describe.skipIf(!testServerUrl)("account", () => {
 		const made = await json<{ id: string }>(await make({ requestId }));
 		const again = await json<{ id: string; purpose: string }>(await make({ requestId, purpose: "Finds things" }));
 		expect(again).toMatchObject({ id: made.id, purpose: "Finds things" });
+		expect(await json(await make({ requestId, name: "Found" }))).toMatchObject({ id: made.id, name: "Found" });
+		expect(await json(await make({ requestId }))).toMatchObject({ id: made.id, name: "Lost" });
 		expect((await make({})).status).toBe(409);
 		expect((await make({ requestId: crypto.randomUUID() })).status).toBe(409);
 		const { bots } = await json<{ bots: { name: string }[] }>(await client.post("/api/bots/query", {}));
