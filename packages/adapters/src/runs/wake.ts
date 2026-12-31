@@ -41,7 +41,7 @@ export type BotInput =
 			spoke?: { text: string; answered: string };
 			chain?: { hop: number; intent: BotMessage["intent"] };
 	  }
-	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
+	| { kind: "stop"; requestId: string; run?: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -159,6 +159,7 @@ export interface InputHooks {
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
 	callingOff?(sql: Sql, bot: RunningBot, input: Extract<BotInput, { kind: "stop" | "clear" }>): Promise<void>;
+	stopRun?(bot: RunningBot, run: string, why?: string): Promise<boolean>;
 	stopped?(bot: RunningBot): Promise<void>;
 	taken?(bot: RunningBot): Promise<void>;
 }
@@ -191,12 +192,21 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
 	let behind = false;
 	let heldByTurn = false;
+	const calledOff = new Set<string>();
 	for (const { row, input } of [...after, ...waiting]) {
+		if (calledOff.has(row.id)) continue;
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
+			const { run } = input;
+			if (run !== undefined && !input.queued && (await hooks?.stopRun?.(bot, run, input.why))) {
+				calledOff.add(run);
+				taken++;
+				await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
+				continue;
+			}
 			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0), hooks);
 			await root.abort(context);
-			await hooks?.stopped?.(bot);
+			if (run === undefined) await hooks?.stopped?.(bot);
 			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") {

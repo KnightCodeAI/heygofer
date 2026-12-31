@@ -289,6 +289,16 @@ export type PendingRoutine = {
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
 	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
 
+export async function openRuns(sql: Sql, botId: string): Promise<ReadonlyMap<string, "queued" | "running">> {
+	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE bot_id = $1", [botId]);
+	const open = new Map<string, "queued" | "running">(rows.map((row) => [row.id, "queued"]));
+	const inChat = await pendingRoutine(sql, botId);
+	if (inChat) open.set(inChat.requestId, "running");
+	const beside = await runningBeside(sql, botId);
+	if (beside?.conversationId !== undefined) open.set(beside.requestId, "running");
+	return open;
+}
+
 export async function routineRecord(harness: Harness, pending: PendingRoutine): Promise<SubmissionRecord | undefined> {
 	const carried = pending.carriedOn
 		? (await submissionsOf(harness, [pending.carriedOn])).get(pending.carriedOn)

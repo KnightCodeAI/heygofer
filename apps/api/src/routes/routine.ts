@@ -1,8 +1,8 @@
 import { listGroups } from "@heygofer/core/groups";
-import { type BotRoutinesConfig, dispatchEvent, fireRoutine, rearmBot, routinesChanged, wakeRun } from "@heygofer/adapters";
+import { type BotRoutinesConfig, dispatchEvent, fireRoutine, openRuns, rearmBot, routinesChanged, wakeRun } from "@heygofer/adapters";
 import { accountAllows, runCosts } from "@heygofer/core/billing";
 import type { Principal } from "@heygofer/core/auth";
-import { accountBotIds, BotError, meta, ownedBot } from "@heygofer/core/bots";
+import { accountBotIds, BotError, ownedBot } from "@heygofer/core/bots";
 import {
 	accountRoutines,
 	CALENDAR_SPAN_MS,
@@ -58,7 +58,7 @@ async function botRuns(sql: Sql, accountId: string, botId: string, routineId?: s
 	const runs = clientRuns(
 		botId,
 		(await Promise.all(ids.map((id) => store.runs(id)))).flat(),
-		(await meta(sql, botId, "status")) === "working",
+		await openRuns(sql, botId),
 	);
 	const costs = await runCosts(sql, runs);
 	return runs.map((run) => (costs.has(run.id) ? { ...run, costUsd: costs.get(run.id)! } : run));
@@ -208,14 +208,16 @@ export const ROUTINE_HANDLERS: Handlers = {
 			};
 		}),
 	stopRun: async (deps, principal, { id }) => {
-		const run = await inAccount(deps, principal, async (sql) => {
-			const { rows } = await sql.query<{ bot_id: string; routine_id: string }>("SELECT bot_id, routine_id FROM routine_runs WHERE id = $1", [id]);
+		const found = await inAccount(deps, principal, async (sql) => {
+			const { rows } = await sql.query<{ bot_id: string; request_id: string | null }>("SELECT bot_id, request_id FROM routine_runs WHERE id = $1", [id]);
 			if (!rows[0]) throw notFound(`run ${id}`);
-			return (await botRuns(sql, principal.accountId, rows[0].bot_id)).find((candidate) => candidate.id === id);
+			const run = (await botRuns(sql, principal.accountId, rows[0].bot_id)).find((candidate) => candidate.id === id);
+			return run && { run, requestId: rows[0].request_id };
 		});
-		if (!run) throw notFound(`run ${id}`);
-		if (run.status !== "running") return run;
-		await wakeRun(deps.pool, deps.routineRoutes.config.runner(), principal.accountId, run.botId, { kind: "stop", requestId: crypto.randomUUID(), why: STOPPED_BY_HAND });
+		if (!found) throw notFound(`run ${id}`);
+		const { run, requestId } = found;
+		if (requestId === null || (run.status !== "running" && run.status !== "queued")) return run;
+		await wakeRun(deps.pool, deps.routineRoutes.config.runner(), principal.accountId, run.botId, { kind: "stop", requestId: crypto.randomUUID(), run: requestId, why: STOPPED_BY_HAND });
 		return { ...run, status: "stopped" as const, summary: STOPPED_BY_HAND, endedAt: Date.now() };
 	},
 };
