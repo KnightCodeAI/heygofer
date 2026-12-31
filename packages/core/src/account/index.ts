@@ -20,5 +20,5 @@ export {
 	staysOpen,
 } from "./deletion.ts";
 export { listSecurityEvents, recordSecurityEvent } from "./audit.ts";
-export { changedSince, OnceRequest } from "./once.ts";
+export { OnceRequest } from "./once.ts";
 export { takeDeviceTimeZone } from "./time-zone.ts";

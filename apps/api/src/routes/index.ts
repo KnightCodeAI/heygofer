@@ -1,5 +1,5 @@
 import type { Bot, RouteName, RouteRequest, RouteResponse, SignInState } from "@heygofer/protocol";
-import { onboarding, readAccount, updateAccount, AccountState, changedSince, listSecurityEvents, OnceRequest, recordSecurityEvent, takeDeviceTimeZone } from "@heygofer/core/account";
+import { onboarding, readAccount, updateAccount, AccountState, listSecurityEvents, OnceRequest, recordSecurityEvent, takeDeviceTimeZone } from "@heygofer/core/account";
 import { type BotInboxConfig, type BotsVoice, type LiveCalls, resolveInboxItem, setPaused } from "@heygofer/adapters";
 import { claimHandle, issueTicket, listDevices, type OAuthConfig, type Principal, signOutDevices } from "@heygofer/core/auth";
 import { ApiKeyError, createApiKey, listApiKeys, listApiTasks, revokeApiKey } from "@heygofer/core/api";
@@ -247,23 +247,22 @@ export async function newBot(deps: RouteDependencies, principal: Principal, { te
 	const save = (making: boolean, model?: Bot["model"]) =>
 		botCall(() =>
 			inAccount(deps, principal, async (sql) => {
-				const once = new OnceRequest<Partial<Bot> & { templateId?: string }>(sql, accountId, "bot", requestId);
+				const once = new OnceRequest(sql, accountId, "bot", requestId);
 				const earlier = await once.earlier();
 				const patch: Partial<Bot> = {};
 				let id = earlier?.id;
 				if (earlier) {
-					const { templateId: before, ...sent } = earlier.sent;
-					Object.assign(patch, changedSince<Partial<Bot>>(sent, wanted, NOT_GIVEN));
+					Object.assign(patch, once.changed<Partial<Bot>>(earlier, wanted, NOT_GIVEN));
 					if (patch.appIds) patch.appIds = [...new Set([...patch.appIds, ...(await connectedApps(sql, accountId))])];
 					await updateBot(sql, accountId, earlier.id, { ...patch, archived: false });
-					await useTemplate(sql, accountId, earlier.id, templateId, before);
+					await useTemplate(sql, accountId, earlier.id, templateId, earlier.of);
 				} else {
 					if (await nameTaken(sql, wanted.name)) throw new BotError(409, "name_taken", `You already have a bot called ${wanted.name}. Give this one another name.`);
 					if (!making) return undefined;
 					id = (await createBot(sql, accountId, { ...wanted, ...(model ? { model } : {}) })).id;
 					await useTemplate(sql, accountId, id, templateId);
 				}
-				await once.keep(id!, { ...wanted, ...(templateId ? { templateId } : {}) });
+				await once.keep(id!, wanted, templateId);
 				return { bot: await botEntity(sql, accountId, id!), patch };
 			}),
 		);
