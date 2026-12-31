@@ -20,9 +20,9 @@ who looked away could not see which of them had answered.
   back to work is in the chat too, so it counts, and so does the next one.
 - The number is stored in the account's sidebar state, so it is the same on every device and outlives a restart.
 - The browser clears it, because only the browser knows that a chat is on a screen: its messages have loaded, the tab
-  is visible, no routine or bot-to-bot page covers it, and on a phone no pane does. The chat has to stay there for a
-  second, so stepping through the list with the keyboard clears nothing. The server sends the change to every other
-  screen.
+  is visible, no dialog with an address of its own (Settings, New bot), routine or bot-to-bot page covers it, and on a
+  phone no pane does. The chat has to stay there for a second, so stepping through the list with the keyboard clears
+  nothing. The server sends the change to every other screen.
 - The screen that shows the chat never draws that chat's mark, so no mark flashes up at each answer.
 - The messages of a chat get their bots without the mark (`chatBots` in `packages/ui/src/client/chat-bots.ts`), so a
   mark that goes up or down draws no message of a long chat again.

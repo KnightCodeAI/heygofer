@@ -15,6 +15,11 @@ const markUnread = async (page: Page, name: string) => {
 	await page.getByRole("menuitem", { name: "Mark unread" }).click();
 	await expect(row(page, name)).toHaveAccessibleDescription("1 unread");
 };
+const markedGroup = () => {
+	const seed = defaultSeed();
+	seed.groups.find((group) => group.id === "launch")!.unread = 3;
+	return seed;
+};
 const hide = (page: Page, hidden: boolean) =>
 	page.evaluate((value) => {
 		Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
@@ -105,11 +110,26 @@ test("a routine's page over the chat keeps the mark until the chat shows", async
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("");
 });
 
+test("a chat or group behind Connect apps keeps its mark until that closes", async ({ page }) => {
+	test.skip(REAL, "the seed is changed on its way to the page");
+	await page.route("**/__seed/marked.json", (route) => route.fulfill({ json: markedGroup() }));
+	await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
+	for (const [chat, unread] of [["/bots/reviewer", "2 unread"], ["/groups/launch", "3 unread"]] as const) {
+		await page.goto(`${chat}?seed=marked`);
+		await page.getByRole("button", { name: /Connect apps/ }).click();
+		await expect(page.getByRole("dialog")).toBeVisible();
+		await hide(page, false);
+		await look(page);
+		const mark = page.locator(`nav a[href="${chat}"]`).first();
+		await expect(mark).toHaveAttribute("aria-description", unread);
+		await page.keyboard.press("Escape");
+		await expect(mark).not.toHaveAttribute("aria-description");
+	}
+});
+
 test("opening a group takes its mark off", async ({ page }) => {
 	test.skip(REAL, "the seed is changed on its way to the page");
-	const seed = defaultSeed();
-	seed.groups.find((group) => group.id === "launch")!.unread = 3;
-	await page.route("**/__seed/marked.json", (route) => route.fulfill({ json: seed }));
+	await page.route("**/__seed/marked.json", (route) => route.fulfill({ json: markedGroup() }));
 	await page.goto("/bots/designer?seed=marked");
 	await expect(row(page, "Launch, group of 3 bots")).toHaveAccessibleDescription("3 unread");
 	await row(page, "Launch, group of 3 bots").click();

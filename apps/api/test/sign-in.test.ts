@@ -34,10 +34,44 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 		const code = codeFor(address);
 		const wrong = code === "000000" ? "111111" : "000000";
 		const guesses = await Promise.all(Array.from({ length: 6 }, () => client.post("/auth/email/verify", { email: address, code: wrong })));
-		expect(guesses.map((guess) => guess.status)).toEqual(Array(6).fill(401));
-		expect((await client.post("/auth/email/verify", { email: address, code })).status).toBe(401);
+		expect(guesses.map((guess) => guess.status).toSorted()).toEqual([401, 401, 401, 401, 429, 429]);
+		expect((await client.post("/auth/email/verify", { email: address, code })).status).toBe(429);
 		const { rows } = await harness.database.query<{ attempts: number }>("SELECT attempts FROM email_codes WHERE email = $1", [address]);
 		expect(rows[0]?.attempts).toBe(5);
+	});
+
+	it("says after five wrong codes when to try again, sends no code that could not work until then, and says nothing of the account", async () => {
+		const client = browser(open);
+		const known = `${crypto.randomUUID()}@example.com`;
+		await client.post("/auth/email", { email: known });
+		expect((await client.post("/auth/email/verify", { email: known, code: codeFor(known) })).status).toBe(200);
+		const unknown = `${crypto.randomUUID()}@example.com`;
+		const answered = async (address: string) => {
+			const asked = Date.now();
+			expect((await client.post("/auth/email", { email: address })).status).toBe(200);
+			const code = codeFor(address);
+			const wrong = code === "000000" ? "111111" : "000000";
+			const verify = (entered: string) => client.post("/auth/email/verify", { email: address, code: entered });
+			expect((await verify("12345")).status).toBe(401);
+			const tries = [];
+			for (let i = 0; i < 6; i++) tries.push(await verify(wrong));
+			await harness.database.query("UPDATE email_codes SET sent_at = sent_at - 120000 WHERE email = $1", [address]);
+			const sent = mail.length;
+			const locked = [...tries.slice(4), await verify(code), await verify("12345"), await client.post("/auth/email", { email: address })];
+			expect(mail).toHaveLength(sent);
+			const bodies = await Promise.all(locked.map((response) => json<{ error: string; retryAt: number }>(response)));
+			for (const { retryAt } of bodies) {
+				expect(retryAt).toBeGreaterThanOrEqual(asked + 3_600_000);
+				expect(retryAt).toBeLessThanOrEqual(Date.now() + 3_600_000);
+			}
+			await harness.database.query("UPDATE email_codes SET window_start = window_start - 3600000 WHERE email = $1", [address]);
+			expect((await client.post("/auth/email", { email: address })).status).toBe(200);
+			expect((await client.post("/auth/email/verify", { email: address, code: codeFor(address) })).status).toBe(200);
+			return [tries.map((response) => response.status), locked.map((response) => response.status), bodies.map(({ error }) => error)];
+		};
+		const said = await answered(known);
+		expect(said).toEqual([[401, 401, 401, 401, 429, 429], Array(5).fill(429), Array(5).fill("too_many_tries")]);
+		expect(await answered(unknown)).toEqual(said);
 	});
 
 	it("answers the same for an address that bounces, so nobody can ask it whether a mailbox exists, and tells the log", async () => {

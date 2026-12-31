@@ -26,7 +26,7 @@ Preconditions:
 
 - Baseline from `README.md`.
 
-- **Open.** `node .agents/skills/verify-heygofer/scripts/drive.ts goto connectors`. `dialog "Connect apps"` shows `button "Your apps"` reading "6 connected · 1 needs
+- **Open.** `node .agents/skills/verify-heygofer/scripts/drive.ts goto connectors`. `dialog "Connect apps"` shows `button "Your apps"` reading "5 connected · 1 needs
   attention", and `searchbox "Search apps"`.
 - **Search.** `node .agents/skills/verify-heygofer/scripts/drive.ts fill --role searchbox --name "Search apps" --value sentry`.
 - **Choose.** `node .agents/skills/verify-heygofer/scripts/drive.ts click --role button --name "Connect Sentry"`. `heading "Sentry"` shows with `textbox "Usage note"`.

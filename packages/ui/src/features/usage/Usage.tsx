@@ -172,28 +172,23 @@ export function Usage() {
 	} = useResource("usage", (api) => api.listUsage({ from: Date.now() - 30 * DAY }));
 	const { data: bots } = useBots();
 	const [now] = useState(() => new Date());
-	const { data: archived } = useResource("bots:archived", (api) => api.listBots({ archived: true }));
-	if (!billing)
-		return billingError ? (
-			<p className="kb-usage-note">
-				Couldn't load your usage.{" "}
-				<Button variant="subtle" size="sm" onClick={reloadBilling}>
-					Try again
-				</Button>
-			</p>
-		) : null;
+	const { data: archived, error: archivedError } = useResource("bots:archived", (api) =>
+		api.listBots({ archived: true }),
+	);
+	if (!billing && !billingError) return null;
 	const chart =
 		usage || !usageError ? (
 			<UsageChart rows={usage?.rows ?? []} />
 		) : (
 			<NotLoaded error={usageError} onRetry={reloadUsage} what="what your bots used" />
 		);
-	const modelUse = bots && archived && (usage || usageError) && (
-		<ModelUse bots={bots.bots} archived={archived.bots} rows={usage?.rows} />
+	const modelUse = bots && (archived || archivedError) && (usage || usageError) && (
+		<ModelUse bots={bots.bots} archived={archived?.bots} rows={usage?.rows} />
 	);
-	if (!billing.metered)
+	if (!billing?.metered)
 		return (
 			<>
+				{!billing && <NotLoaded error={billingError} onRetry={reloadBilling} what="your plan" />}
 				{chart}
 				{modelUse}
 			</>

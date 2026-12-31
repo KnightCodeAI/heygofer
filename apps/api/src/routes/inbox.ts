@@ -1,5 +1,5 @@
 import type { Principal } from "@heygofer/core/auth";
-import { touch } from "@heygofer/core/account";
+import { caughtUpAt, markCaughtUp } from "@heygofer/core/account";
 import { addSubscription, AWAY_MS, Inbox, type PushSubscription, removeSubscription, takeFromOtherAccounts } from "@heygofer/core/inbox";
 import { needsYouChanged } from "@heygofer/adapters";
 import { appendAccountEvent } from "@heygofer/db";
@@ -40,14 +40,14 @@ export const INBOX_HANDLERS: Handlers = {
 		return task;
 	},
 	getCatchUp: async (deps, principal) => {
+		const until = Date.now();
 		const { since, items } = await inInbox(deps, principal, async (inbox, sql) => {
-			const now = Date.now();
-			const seen = await touch(sql, principal.accountId, now);
-			const since = seen ?? now - AWAY_MS;
+			const since = (await caughtUpAt(sql, principal.accountId)) ?? until - AWAY_MS;
 			return { since, items: await inbox.since(since) };
 		});
-		if (items.length === 0) return { catchUp: null };
+		if (items.length === 0) return { catchUp: null, until };
 		return {
+			until,
 			catchUp: {
 				since,
 				summary: `${items.length} update${items.length === 1 ? "" : "s"} while you were away.`,
@@ -56,6 +56,10 @@ export const INBOX_HANDLERS: Handlers = {
 				failed: items.filter((item) => item.kind === "failure"),
 			},
 		};
+	},
+	markCatchUpSeen: async (deps, principal, { until }) => {
+		await inInbox(deps, principal, (_, sql) => markCaughtUp(sql, principal.accountId, until));
+		return { ok: true };
 	},
 	getPushKey: async (deps) => ({ publicKey: deps.inbox.push?.publicKey ?? "" }),
 	subscribePush: async (deps, principal, { subscription }) => {

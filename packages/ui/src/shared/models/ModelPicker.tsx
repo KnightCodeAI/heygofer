@@ -54,11 +54,13 @@ export function useFavoriteModels(): {
 		toggle: (model) => {
 			const starred = (list: readonly Ref[]) => list.some((other) => modelKey(other) === modelKey(model));
 			const was = starred(data.favoriteModels ?? []);
-			const change = (list: Ref[]) => (starred(list) === was ? toggleFavorite(list, model) : list);
 			store
 				.save<Account>(
 					"account",
-					(account) => ({ ...account, favoriteModels: change(account.favoriteModels ?? []) }),
+					(account) => {
+						const list = account.favoriteModels ?? [];
+						return { ...account, favoriteModels: starred(list) === was ? toggleFavorite(list, model) : list };
+					},
 					({ favoriteModels }) => store.api.updateAccount({ favoriteModels }),
 				)
 				.catch(() => toast({ text: "Favorites were not saved", tone: "error" }));
