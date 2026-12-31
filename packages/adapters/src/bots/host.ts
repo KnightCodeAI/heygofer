@@ -5,7 +5,7 @@ import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts
 import { type InputHooks, wakeBot } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
-import { type BotActionsConfig, cardsChanged, gateContext, markAsAsked, ownerSpoke, viewExtras } from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
 import { resumeAlongside, refusedInput, startAlongside, stopAlongside, stopOneRun } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
@@ -18,7 +18,7 @@ import { type Hosted, context, hostContext, lastMaskValues } from "./host-contex
 import { hostExtensions } from "./host-extensions.ts";
 import { type PushKeys, notifyOwner } from "./inbox.ts";
 import { learnFromRun, recallBeforeInput, runToLearnFrom } from "./memory.ts";
-import { botRequestAdmitted, chainHop, noteChain, returnResults } from "./messages.ts";
+import { botRequestAdmitted, chainHop, returnResults } from "./messages.ts";
 import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObserver } from "./nudges.ts";
 import {
 	rearmBot,
@@ -132,11 +132,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				(await routineWaits(database, bot, input)) || (await waitsForOtherChat(database, bot, input, behind)),
 			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
+				await noteWhoSpeaks(database, bot, input);
 				await routineStarting(database, bot, input);
-				if (input.outside !== undefined)
-					await noteWhoSpeaks(database, bot, input.outside === null ? [] : [input.outside]);
-				if (input.afterCard) await markAsAsked(database, bot, input.afterCard);
-				if (input.chain) await noteChain(database, bot, input.chain);
 				if (input.spoke) await ownerSpoke(database, bot.accountId, bot.botId, input.spoke.text, input.spoke.answered);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
 					const root = await bot.harness.root(context);

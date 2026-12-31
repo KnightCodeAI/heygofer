@@ -5,12 +5,10 @@ export {
 	cardsChanged,
 	DELIVERY_FAILURES_MAX,
 	gateContext,
-	markFromOthers,
-	OTHERS_KEY,
 	ownerSpoke,
-	RUN_KEY,
 	viewExtras,
 } from "./actions.ts";
+export { COMPUTER_ALLOWED_KEY, markFromOthers, OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 export { setPaused } from "./pause.ts";
 export {
 	accountConnectors,
@@ -125,7 +123,7 @@ export {
 	type ScreenSession,
 } from "./computer-screens.ts";
 export { type ComputerSettings, computerProviders, computerSettingsFrom } from "./computer-providers.ts";
-export { type BotComputer, botComputer, COMPUTER_ALLOWED_KEY, computerAllowed } from "./bot-computer.ts";
+export { type BotComputer, botComputer, computerAllowed } from "./bot-computer.ts";
 export { verifyPasskey } from "./passkey-check.ts";
 export {
 	type BotMessagesConfig,
