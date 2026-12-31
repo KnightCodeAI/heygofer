@@ -31,6 +31,8 @@ import {
 	defined,
 } from "./support.ts";
 
+const AFTER_FOUND = 4;
+
 export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: FakeClock } = {}) {
 	const vars: {
 		counter: number;
@@ -332,12 +334,27 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 		for (const approval of state.approvals)
 			if (approval.state === "pending" && now() > approval.expiresAt) settleApproval(approval, "expired");
 	}
-	function history(key: ThreadKey, before: string | undefined, limit: number | undefined): ConversationView {
-		const view = threadView(key);
-		const end = before ? view.entries.findIndex((e) => e.id === before) : view.entries.length;
-		const stop = end < 0 ? view.entries.length : end;
-		const start = Math.max(0, stop - (limit ?? 50));
-		return { entries: view.entries.slice(start, stop), running: view.running, hasEarlier: start > 0 };
+	function wholeThread(key: ThreadKey): Entry[] {
+		const { entries, from } = threadView(key);
+		const older = state.olderEntries?.[key] ?? [];
+		return older.length === 0 ? entries : [...older, ...entries.slice(entries.findIndex((entry) => entry.id === from))];
+	}
+	function history(
+		key: ThreadKey,
+		{ before, around, limit = 50 }: { before?: string; around?: string; limit?: number },
+		keep: (entry: Entry) => boolean = () => true,
+	): ConversationView {
+		const entries = wholeThread(key).filter(keep);
+		const at = entries.findIndex((entry) => entry.id === (around ?? before));
+		const stop = around ? at + 1 + AFTER_FOUND : at < 0 ? entries.length : at;
+		const page = entries.slice(Math.max(0, stop - limit), stop);
+		const hasEarlier = stop > limit;
+		return {
+			entries: around && at < 0 ? [] : page,
+			running: threadView(key).running,
+			hasEarlier,
+			...(hasEarlier && page[0] ? { from: page[0].id } : {}),
+		};
 	}
 	function react(key: ThreadKey, entryId: string, emoji: string): { ok: true } {
 		const index = threadView(key).entries.findIndex((e) => e.id === entryId);
@@ -402,6 +419,7 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 		withFiles,
 		hub,
 		threadView,
+		wholeThread,
 		find,
 		bot,
 		changed,

@@ -156,7 +156,16 @@ export const ACCOUNT_ROUTES = [
 	),
 	route("getOnboarding", "GET", "/api/onboarding", None, OnboardingSchema),
 	route("getCatchUp", "GET", "/api/catch-up", None, Obj({ catchUp: Type.Union([CatchUpSchema, Type.Null()]) })),
-	route("search", "POST", "/api/search", Obj({ q: Type.String() }), Obj({ hits: Type.Array(SearchHitSchema) })),
+	route(
+		"search",
+		"POST",
+		"/api/search",
+		Obj({ q: Type.String() }),
+		Obj({
+			hits: Type.Array(SearchHitSchema),
+			moreMessages: Opt(Type.Boolean({ description: "More messages match than the newest ones given here." })),
+		}),
+	),
 	route("getPushKey", "GET", "/api/push/key", None, Obj({ publicKey: Type.String() })),
 	route("subscribePush", "POST", "/api/push", Obj({ subscription: Type.Unknown() }), Ok),
 	route("unsubscribePush", "DELETE", "/api/push", Obj({ endpoint: Type.String() }), Ok),

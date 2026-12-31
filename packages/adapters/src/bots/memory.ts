@@ -23,6 +23,7 @@ import { isOutside } from "@heygofer/core/approvals";
 import { meta, setMeta } from "@heygofer/core/bots";
 import { ROUTINE_RUN_ENTRY, withoutRoomNotes } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
+import { indexMessages } from "../chats/message-index.ts";
 import type { Note } from "@heygofer/protocol";
 import {
 	AssistantEntry,
@@ -148,6 +149,9 @@ export async function learnFromRun(
 	const { database } = config;
 	const { accountId, botId } = bot;
 	if (last === undefined) return;
+	await indexMessages(database, accountId, botId).catch((error: unknown) =>
+		console.error(`bot ${botId}: its messages were not indexed`, error),
+	);
 	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null });
 	if (!helper) return;
 	const root = await bot.harness.root(context);

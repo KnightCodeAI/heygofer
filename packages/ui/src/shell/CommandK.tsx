@@ -50,7 +50,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const [query, setQuery] = useDerivedState("", [open]);
 	const [selected, setSelected] = useDerivedState(0, [query]);
 	const [shortcuts, setShortcuts] = useState(false);
-	const { hits, searching, failed, retry } = useSearch(query);
+	const { hits, moreMessages, searching, failed, retry } = useSearch(query);
 	const route = useRoute();
 	const layer = useTopLayer(open);
 	const returnFocus = useReturnFocus(open, layer);
@@ -194,6 +194,9 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 										<span className="kb-visually-hidden">{row.type}</span>
 									</button>
 								))}
+								{moreMessages && (
+									<p className="kb-palette__empty">These are the newest messages. Add a word to find an older one.</p>
+								)}
 							</div>
 						)}
 					</DialogPrimitive.Content>

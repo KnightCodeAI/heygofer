@@ -7,6 +7,7 @@ import {
 	defaultSeed,
 	seedFrom,
 	encodeFrame,
+	type Entry,
 	type ServerFrame,
 } from "../src/index.ts";
 
@@ -334,4 +335,28 @@ describe("onboarding", () => {
 		await api.linkSlackDms({});
 		expect(await done()).toEqual(["providers", "bot", "app", "approvals", "chat-app"]);
 	});
+});
+
+it("pages through the messages before the live chat, gives one with those around it, and finds them by search", async () => {
+	const seed = defaultSeed();
+	const said = (id: string, at: number): Entry => ({
+		kind: "message",
+		id,
+		role: "user",
+		text: `Old ${id}`,
+		createdAt: at,
+	});
+	const live = seed.threads["bot:inbox"]!;
+	seed.threads["bot:inbox"] = { ...live, hasEarlier: true, from: live.entries[0]!.id };
+	seed.olderEntries = { "bot:inbox": Array.from({ length: 30 }, (_, index) => said(`o${index}`, index)) };
+	const api = createApiClient(createFakeBackend(seed).fetch, "https://bots.test");
+	const page = await api.getHistory({ botId: "inbox", before: live.entries[0]!.id, limit: 20 });
+	expect(page).toMatchObject({ hasEarlier: true, from: "o10" });
+	expect((await api.getHistory({ botId: "inbox", before: "o10", limit: 20 })).entries).toHaveLength(10);
+	const around = await api.getHistory({ botId: "inbox", around: "o3" });
+	expect(around.entries.map((entry) => entry.id)).toContain("o4");
+	expect((await api.getHistory({ botId: "inbox", around: "gone" })).entries).toEqual([]);
+	expect((await api.search({ q: "old o29" })).hits).toMatchObject([
+		{ kind: "message", id: "o29", botId: "inbox", at: 29 },
+	]);
 });

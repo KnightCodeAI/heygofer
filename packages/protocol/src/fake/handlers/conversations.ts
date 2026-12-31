@@ -30,22 +30,17 @@ export function conversationHandlers(ctx: FakeContext) {
 		hub.emit({ kind: "computer", state: state.computer });
 	};
 	return {
-		getHistory: ({ botId, before, limit, routineId }) => {
-			if (!routineId) return history(`bot:${bot(botId).id}`, before, limit);
+		getHistory: ({ botId, routineId, ...page }) => {
+			const key = `bot:${bot(botId).id}` as const;
+			if (!routineId) return history(key, page);
 			const routine = find(state.routines, routineId, "routine");
-			const view = threadView(`bot:${bot(botId).id}`);
-			const entries = view.entries.filter(
-				(entry) =>
-					(entry.kind === "routine-run" && entry.routineId === routine.id) ||
-					(entry.kind === "message" && entry.routineId === routine.id),
+			return history(
+				key,
+				page,
+				(entry) => (entry.kind === "routine-run" || entry.kind === "message") && entry.routineId === routine.id,
 			);
-			const end = before ? entries.findIndex((entry) => entry.id === before) : entries.length;
-			const stop = end < 0 ? entries.length : end;
-			const start = Math.max(0, stop - (limit ?? 50));
-			return { entries: entries.slice(start, stop), running: view.running, hasEarlier: start > 0 };
 		},
-		getGroupHistory: ({ groupId, before, limit }) =>
-			history(`group:${find(state.groups, groupId, "group").id}`, before, limit),
+		getGroupHistory: ({ groupId, ...page }) => history(`group:${find(state.groups, groupId, "group").id}`, page),
 		react: ({ botId, entryId, emoji }) => react(`bot:${bot(botId).id}`, entryId, emoji),
 		reactInGroup: ({ groupId, entryId, emoji }) =>
 			react(`group:${find(state.groups, groupId, "group").id}`, entryId, emoji),

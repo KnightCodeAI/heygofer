@@ -311,6 +311,12 @@ export const ConversationViewSchema = Type.Object(
 		hasEarlier: Type.Boolean({
 			description: "Entries before the first one here exist and are paged through the history route.",
 		}),
+		from: Opt(
+			Type.With(Id, {
+				description:
+					"With `hasEarlier`: where the page of history before this one ends (the route's `before`). In a live view it is also the first entry of the unbroken stretch: the entries above it are cards of older days, with messages missing between them.",
+			}),
+		),
 	},
 	{ description: "The live state of one thread: what `view` frames carry and `ops` frames patch." },
 );
@@ -324,6 +330,8 @@ export const SearchHitSchema = Type.Object({
 	groupId: Opt(Id),
 	title: Type.String(),
 	snippet: Opt(Type.String()),
+	at: Opt(Type.With(Time, { description: "When a message was written." })),
+	routineId: Opt(Type.With(Id, { description: "The routine's conversation the message is shown in." })),
 });
 
 export type SearchHit = Static<typeof SearchHitSchema>;

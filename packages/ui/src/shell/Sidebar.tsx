@@ -877,11 +877,11 @@ function BotMenu({
 async function exportChat(store: ReturnType<typeof useStore>, bot: Bot): Promise<void> {
 	const entries: Parameters<typeof chatMarkdown>[1][number][] = [];
 	let before: string | undefined;
-	for (let page = 0; page < 40; page++) {
+	for (;;) {
 		const view = await store.api.getHistory({ botId: bot.id, limit: 500, ...(before ? { before } : {}) });
 		entries.unshift(...view.entries);
-		if (!view.hasEarlier || view.entries.length === 0) break;
-		before = view.entries[0]!.id;
+		if (!view.hasEarlier || view.from === undefined) break;
+		before = view.from;
 	}
 	const text = chatMarkdown(bot, entries, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 	const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));

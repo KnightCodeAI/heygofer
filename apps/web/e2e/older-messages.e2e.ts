@@ -1,0 +1,135 @@
+import { defaultSeed, type Entry } from "@heygofer/protocol";
+import { readFileSync } from "node:fs";
+import type { Page } from "@playwright/test";
+import { expect, REAL, test } from "./fixtures.ts";
+
+test.skip(REAL, "the API's own test reads old pages from the database");
+
+const MINUTE = 60_000;
+const BEGAN = Date.UTC(2026, 0, 5, 9);
+
+const said = (id: string, index: number, text: string, more: object = {}): Entry => ({
+	kind: "message",
+	id,
+	role: index % 2 === 0 ? "user" : "assistant",
+	text,
+	createdAt: BEGAN + index * MINUTE,
+	...more,
+});
+
+async function open(page: Page, path: string, query = "") {
+	const seed = defaultSeed();
+	const live = Array.from({ length: 30 }, (_, index) => said(`n${index}`, 5_000 + index, `Newer line ${index}`));
+	const older = Array.from({ length: 130 }, (_, index) => said(`o${index}`, index, index === 21 ? "The locksmith is Ottoline Brack" : `Older line ${index}`));
+	const routine = seed.routines.find((one) => one.botId === "inbox")!;
+	const talk = Array.from({ length: 230 }, (_, index) => said(`t${index}`, 1_000 + index, `About the routine ${index}`, { routineId: routine.id }));
+	seed.threads["bot:inbox"] = { entries: live, running: false, hasEarlier: true, from: "n0" };
+	seed.olderEntries = { "bot:inbox": [...older, ...talk] };
+	seed.threads["group:launch"] = { entries: [said("launch-1", 0, "Who has the spare key?"), ...Array.from({ length: 40 }, (_, index) => said(`launch-${index + 2}`, index + 1, `Group line ${index}`))], running: false, hasEarlier: false };
+	await page.route("**/__seed/older.json", (route) => route.fulfill({ json: seed }));
+	await page.goto(`${path}${path.includes("?") ? "&" : "?"}seed=older${query}`);
+	return { routine };
+}
+
+const older = (page: Page) => page.getByRole("button", { name: "Show earlier messages" });
+const line = (page: Page, text: string) => page.locator(".kb-transcript").getByText(text, { exact: true });
+
+for (const [name, viewport] of [
+	["a computer", { width: 1440, height: 900 }],
+	["a phone", { width: 390, height: 844 }],
+] as const)
+	test(`on ${name}, earlier messages come in above by keyboard, and the chat stays where it was read`, async ({ page }) => {
+		await page.setViewportSize(viewport);
+		await open(page, "/bots/inbox");
+		await expect(line(page, "Newer line 29")).toBeInViewport();
+		await expect(line(page, "Older line 129")).toHaveCount(0);
+		await older(page).focus();
+		await expect(older(page)).toBeInViewport();
+		const first = line(page, "Newer line 0");
+		const top = async () => Math.round((await first.boundingBox())!.y);
+		const before = await top();
+		await page.keyboard.press("Enter");
+		await expect(line(page, "Older line 129")).toHaveCount(1);
+		expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+		expect(await page.evaluate(() => document.activeElement?.textContent)).toContain("Newer line 0");
+		await page.keyboard.press("Shift+Tab");
+		expect(await page.evaluate(() => document.querySelector(".kb-transcript")!.contains(document.activeElement))).toBe(true);
+		for (let index = 0; index < 5 && (await older(page).count()) > 0; index++) {
+			await older(page).focus();
+			const shown = await page.locator("[data-entry]").count();
+			await page.keyboard.press("Enter");
+			await expect.poll(() => page.locator("[data-entry]").count()).toBeGreaterThan(shown);
+		}
+		await expect(line(page, "Older line 0")).toHaveCount(1);
+		await expect(older(page)).toHaveCount(0);
+	});
+
+test("a page that did not load says so and loads on Try again", async ({ page }) => {
+	await open(page, "/bots/inbox", "&refuse=getHistory:500:1");
+	await older(page).press("Enter");
+	await expect(page.getByRole("alert")).toHaveText("These messages did not load.");
+	await page.getByRole("button", { name: "Try again" }).press("Enter");
+	await expect(line(page, "Older line 129")).toHaveCount(1);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("search finds an old message, says when it was written, and opens the chat at it with the way back to today", async ({ page }) => {
+	await open(page, "/bots/inbox");
+	await expect(line(page, "Newer line 29")).toBeVisible();
+	await page.keyboard.press("Control+k");
+	await page.getByRole("combobox").fill("ottoline");
+	const hit = page.getByRole("option").filter({ hasText: "The locksmith is Ottoline Brack" });
+	await expect(hit).toContainText("Jan 5");
+	await hit.click();
+	await expect(line(page, "The locksmith is Ottoline Brack")).toBeInViewport();
+	const between = page.getByRole("button", { name: "Show the messages in between" });
+	await expect(between).toHaveCount(1);
+	await expect(line(page, "Older line 60")).toHaveCount(0);
+	for (let index = 0; index < 5 && (await between.count()) > 0; index++) {
+		const shown = await page.locator("[data-entry]").count();
+		await between.press("Enter");
+		await expect.poll(() => page.locator("[data-entry]").count()).toBeGreaterThan(shown);
+	}
+	await expect(line(page, "Older line 60")).toHaveCount(1);
+	await expect(between).toHaveCount(0);
+	const texts = await page.locator(".kb-transcript [data-entry]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-entry")!));
+	expect(texts).toEqual([...new Set(texts)]);
+});
+
+test("search opens a group at the message", async ({ page }) => {
+	await open(page, "/bots/inbox");
+	await expect(line(page, "Newer line 29")).toBeVisible();
+	await page.keyboard.press("Control+k");
+	await page.getByRole("combobox").fill("spare key");
+	await page.getByRole("option").filter({ hasText: "Who has the spare key?" }).click();
+	await expect(page).toHaveURL(/\/groups\/launch/);
+	await expect(line(page, "Who has the spare key?")).toBeInViewport();
+});
+
+test("a link to a message that is gone says so, and one that did not load says that", async ({ page }) => {
+	await open(page, "/bots/inbox?entry=gone");
+	await expect(page.getByText("That message is no longer in this chat")).toBeVisible();
+	await open(page, "/bots/inbox?entry=o3", "&refuse=getHistory:500:1");
+	await expect(page.getByText("That message did not load")).toBeVisible();
+});
+
+test("a routine's conversation goes back past its newest messages", async ({ page }) => {
+	const { routine } = await open(page, "/bots/inbox");
+	await page.goto(`/bots/inbox?routine=${routine.id}&seed=older`);
+	const sheet = page.locator('[data-ref="routine-sheet"]');
+	await expect(sheet.getByText("About the routine 229", { exact: true })).toBeVisible();
+	await expect(sheet.getByText("About the routine 0", { exact: true })).toHaveCount(0);
+	await sheet.getByRole("button", { name: "Show earlier messages" }).press("Enter");
+	await expect(sheet.getByText("About the routine 0", { exact: true })).toHaveCount(1);
+	await expect(sheet.getByRole("button", { name: "Show earlier messages" })).toHaveCount(0);
+});
+
+test("Export chat holds the whole chat", async ({ page }) => {
+	await open(page, "/bots/inbox");
+	await expect(line(page, "Newer line 29")).toBeVisible();
+	await page.getByRole("navigation", { name: "Bots", exact: true }).locator('a[href="/bots/inbox"]').click({ button: "right" });
+	const file = page.waitForEvent("download");
+	await page.getByRole("menuitem", { name: "Export as Markdown" }).click();
+	const text = readFileSync(await (await file).path(), "utf8");
+	for (const part of ["Older line 0", "Older line 129", "Newer line 29"]) expect(text).toContain(part);
+});

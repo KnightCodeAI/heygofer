@@ -1,4 +1,5 @@
 import { useMoment } from "../framework/hooks.ts";
+import { onlyShown } from "../client/older-messages.ts";
 import { deskKey } from "../client/drafts.ts";
 import { useBots, useConversation, useUploading } from "../client/store.ts";
 import { Thread } from "../features/chat/Thread.tsx";
@@ -27,7 +28,7 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 	const routineParam = useViewParam("routine");
 	const routine = exchange ? null : routineParam;
 	const chatView = useMemo(
-		() => view && { ...view, entries: chatOnly(view.entries), running: view.running && !answeringInRoutine(view) },
+		() => view && { ...onlyShown(view, chatOnly), running: view.running && !answeringInRoutine(view) },
 		[view],
 	);
 	const runActions = useMemo(() => {
@@ -99,6 +100,7 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 				onType={onType}
 				onReact={react}
 				extraActions={runActions}
+				shows={chatOnly}
 				cover={
 					exchange ? (
 						<ExchangeSheet botId={bot.id} entryId={exchange} bots={bots} />

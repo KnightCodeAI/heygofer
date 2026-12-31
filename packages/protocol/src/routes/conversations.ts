@@ -20,7 +20,13 @@ export const CONVERSATION_ROUTES = [
 		"getHistory",
 		"POST",
 		"/api/bots/:botId/history",
-		Obj({ botId: Id, before: Opt(Id), limit: Opt(Type.Number()), routineId: Opt(Id) }),
+		Obj({
+			botId: Id,
+			before: Opt(Id),
+			around: Opt(Type.With(Id, { description: "The page that ends soon after this message, instead of `before`." })),
+			limit: Opt(Type.Number()),
+			routineId: Opt(Id),
+		}),
 		ConversationViewSchema,
 	),
 	route(

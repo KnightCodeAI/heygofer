@@ -9,6 +9,7 @@ import {
 	type WebSocketLike,
 } from "@heygofer/protocol";
 import { applyImmutable } from "@knightcode/chord/delta";
+import { type ShownChat, type Kept, keptOf, shownOf, withFound, withPage } from "./older-messages.ts";
 import { getPrefs } from "../framework/prefs.ts";
 
 export type ThreadTarget = { botId: string } | { groupId: string };
@@ -16,8 +17,10 @@ export type ThreadTarget = { botId: string } | { groupId: string };
 type Watch = {
 	target: ThreadTarget;
 	version?: number;
-	view?: ConversationView;
-	listeners: Set<(view: ConversationView) => void>;
+	live?: ConversationView;
+	kept: Kept;
+	view?: ShownChat;
+	listeners: Set<(view: ShownChat) => void>;
 };
 
 const OPEN = 1;
@@ -71,11 +74,11 @@ export class ThreadSocket {
 		this.ticket = ticket;
 	}
 
-	watch(target: ThreadTarget, listener: (view: ConversationView) => void): () => void {
+	watch(target: ThreadTarget, listener: (view: ShownChat) => void): () => void {
 		const key = threadKey(target);
 		let watch = this.watches.get(key);
 		if (!watch) {
-			watch = { target, listeners: new Set() };
+			watch = { target, kept: {}, listeners: new Set() };
 			this.watches.set(key, watch);
 			this.send({ type: "subscribe", ...target });
 		} else if (watch.view) listener(watch.view);
@@ -88,8 +91,16 @@ export class ThreadSocket {
 		};
 	}
 
-	view(target: ThreadTarget): ConversationView | undefined {
+	view(target: ThreadTarget): ShownChat | undefined {
 		return this.watches.get(threadKey(target))?.view;
+	}
+
+	keepPage(target: ThreadTarget, before: string, page: ConversationView): void {
+		this.keep(target, (kept, live) => withPage(kept, live, before, page));
+	}
+
+	keepFound(target: ThreadTarget, page: ConversationView): void {
+		this.keep(target, (kept, live) => withFound(kept, live, page));
 	}
 
 	onEvent(listener: (event: ServerEvent) => void): () => void {
@@ -314,22 +325,34 @@ export class ThreadSocket {
 		} else if (frame.type === "view" || frame.type === "ops") this.applyThread(frame);
 	}
 
+	private keep(target: ThreadTarget, change: (kept: Kept, live: ConversationView) => Kept): void {
+		const watch = this.watches.get(threadKey(target));
+		if (watch?.live) this.show(watch, watch.live, change(watch.kept, watch.live));
+	}
+
+	private show(watch: Watch, live: ConversationView, kept: Kept): void {
+		watch.live = live;
+		watch.kept = kept;
+		watch.view = shownOf(live, kept);
+		for (const listener of watch.listeners) listener(watch.view);
+	}
+
 	private applyThread(frame: Extract<ServerFrame, { type: "view" | "ops" }>): void {
 		const target: ThreadTarget = "botId" in frame ? { botId: frame.botId } : { groupId: frame.groupId };
 		const watch = this.watches.get(threadKey(target));
 		if (!watch) return;
 		if (frame.type === "view") {
-			watch.view = frame.view;
 			watch.version = frame.version;
+			this.show(watch, frame.view, watch.live ? keptOf(frame.view, watch.live, watch.kept) : watch.kept);
 		} else {
 			if (watch.version === undefined || frame.version <= watch.version) return;
-			if (frame.version !== watch.version + 1 || !watch.view) {
+			if (frame.version !== watch.version + 1 || !watch.live) {
 				this.send({ type: "subscribe", ...target, since: watch.version });
 				return;
 			}
-			watch.view = applyImmutable(watch.view, frame.ops);
 			watch.version = frame.version;
+			const live = applyImmutable(watch.live, frame.ops);
+			this.show(watch, live, live.from === watch.live.from ? watch.kept : keptOf(live, watch.live, watch.kept));
 		}
-		for (const listener of watch.listeners) listener(watch.view);
 	}
 }

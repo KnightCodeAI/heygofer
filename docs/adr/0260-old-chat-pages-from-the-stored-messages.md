@@ -1,0 +1,35 @@
+# 0260. Older chat pages come from the stored messages, start where a turn starts, and go through the chat's own view
+
+- Status: accepted
+- Code: `packages/adapters/src/chats/`, `packages/core/src/threads/stored-entries.ts`, `project` in
+  `packages/core/src/threads/live-view.ts`, `packages/ui/src/client/older-messages.ts`
+
+## Context
+
+A bot that was idle is closed, and opens again at the next message with its last 50 to 100 stored entries. The chat,
+its history route, search and Export chat all read that short view, so everything older was still stored and could not
+be reached by its owner.
+
+## Decision
+
+- An older page is read from the stored entries and turned into messages by `project`, the same function that makes
+  the live chat. What the chat hides (a quiet run, a note to the bot, an answer to another bot) depends on the entries
+  before it, so a page always starts where a turn starts. The live view starts there too and names the place in
+  `from`; the browser sends it back as `before`. A page cut at any other entry shows hidden text as a message.
+- `before` and `around` come from the browser and are no authorization: the route checks that the bot is the owner's,
+  and every read is limited to that bot's entries in the account's own scope.
+- What the owner cleared is never read again: pages and search stop at the time of the clear.
+- Search looks at the index of the bot's messages, which is filled after each run, but a hit is shown only when
+  `project` shows it and the words are in what it shows.
+- Search takes a word as the beginning of a word in the message, not as one of Postgres's text-search words: those
+  hold `kettle-blue.pdf` as one word, and "blue" would not find it. The account rules keep Postgres from using the
+  text index in either case (ADR 0253).
+- Results are the 50 newest. When there are more, the search says so.
+
+## Consequences
+
+A chat of 50,000 messages opens as quickly as a short one, and a page takes about 0.04 seconds. One search over it
+takes 0.4 to 0.7 seconds for one word and up to 2 for two very common ones. It gives up after five seconds.
+
+The first search after this change indexes messages that no run has indexed yet. When that takes over five seconds, the
+search says that it failed, goes on in the background, and works when tried again.

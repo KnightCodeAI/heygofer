@@ -1,6 +1,6 @@
 import { getPrefs } from "../framework/prefs.ts";
 import { playReplySound, watching } from "../framework/reply-sound.ts";
-import type { ApiClient, Bot, ConversationView, Group, Section, ServerEvent, WebSocketLike } from "@heygofer/protocol";
+import type { ApiClient, Bot, Group, Section, ServerEvent, WebSocketLike } from "@heygofer/protocol";
 import { ApiError } from "@heygofer/protocol";
 import {
 	createContext,
@@ -17,6 +17,7 @@ import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, 
 import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
 import { TypedTexts } from "./typed.ts";
 import { withTimeout } from "../framework/time.ts";
+import type { ShownChat } from "./older-messages.ts";
 import { ThreadSocket, type ThreadTarget } from "./socket.ts";
 
 type Entry = {
@@ -337,7 +338,7 @@ export function useBot(id: string | undefined): Bot | undefined {
 	return useBots().data?.bots.find((bot) => bot.id === id);
 }
 
-export function useConversation(target: ThreadTarget | undefined): ConversationView | undefined {
+export function useConversation(target: ThreadTarget | undefined): ShownChat | undefined {
 	const store = useStore();
 	const botId = target && "botId" in target ? target.botId : undefined;
 	const groupId = target && "groupId" in target ? target.groupId : undefined;

@@ -182,12 +182,13 @@ export function typedWords(content: UserInput): string | undefined {
 }
 
 export function project(
-	view: ConversationView,
-	all: readonly EntryRecord[] = view.entries,
+	view: Pick<ConversationView, "docs"> & Partial<ConversationView>,
+	stored: readonly EntryRecord[] = view.entries ?? [],
 	earlier = view.before !== undefined,
 	extras: ViewExtras = NO_EXTRAS,
 ): ProtocolView {
 	const entries: Entry[] = [];
+	const all = earlier ? fromTurnStart(stored) : stored;
 	let answeringBot = false;
 	let used: string[] = [];
 	const quietCalls = quietRoutineCalls(all);
@@ -319,6 +320,7 @@ export function project(
 		}
 		if (entry.kind === AssistantEntry.kind) used = [];
 	}
+	const from = earlier ? (entries[0]?.id ?? (all[0] && String(all[0].id))) : undefined;
 	if (extras.entries.length > 0) {
 		const withReactions = extras.entries.map((entry) =>
 			entry.kind === "message" && extras.reactions[entry.id]?.length
@@ -361,10 +363,21 @@ export function project(
 			...(scoped ? { routineId: scoped } : {}),
 		});
 	const activity = live?.run ? (live.generation?.retry ? RETRYING : runningActivity(live, all)) : undefined;
-	return { entries, running: live?.run !== undefined, ...(activity ? { activity } : {}), hasEarlier: earlier };
+	return {
+		entries,
+		running: live?.run !== undefined,
+		...(activity ? { activity } : {}),
+		hasEarlier: earlier,
+		...(earlier && from !== undefined ? { from } : {}),
+	};
 }
 
-function startsTurn(entry: EntryRecord): boolean {
+export function fromTurnStart(stored: readonly EntryRecord[]): readonly EntryRecord[] {
+	const start = stored.findIndex(startsTurn);
+	return start > 0 ? stored.slice(start) : stored;
+}
+
+export function startsTurn(entry: EntryRecord): boolean {
 	if (entry.kind === ROUTINE_RUN_ENTRY) return true;
 	if (entry.kind !== UserEntry.kind) return false;
 	const message = entry.model?.[0] as Message | undefined;

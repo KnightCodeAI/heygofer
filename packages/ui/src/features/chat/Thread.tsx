@@ -1,6 +1,7 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
 import { type ChatDraft, deskKey, type WaitingRow } from "../../client/drafts.ts";
+import { type Gap, holds, pageBefore, type ShownChat } from "../../client/older-messages.ts";
 import {
 	BOTS,
 	INBOX,
@@ -44,7 +45,14 @@ import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
 import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
-import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
+import {
+	ApiError,
+	type Bot,
+	type ConversationView,
+	type Entry,
+	MAX_MESSAGE_CHARS,
+	previewLine,
+} from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useLatest, usePromise } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
@@ -64,9 +72,11 @@ export function Thread({
 	intro,
 	placeholder,
 	extraActions,
+	onOlder,
+	shows,
 }: {
 	target: ThreadTarget;
-	view: ConversationView | undefined;
+	view: ShownChat | undefined;
 	name: string;
 	botId?: string;
 	below?: ReactNode;
@@ -79,6 +89,8 @@ export function Thread({
 	intro?: ReactNode;
 	placeholder?: string;
 	extraActions?: Partial<ChatActions>;
+	onOlder?: (gap: Gap) => Promise<() => void>;
+	shows?: (entries: readonly Entry[]) => Entry[];
 }) {
 	const store = useStore();
 	const { notice, offline, notify, dismiss } = useChatNotice();
@@ -130,6 +142,27 @@ export function Thread({
 	const setupNext = useSetupStep(chatKey);
 	const setSetupNext = (setup: boolean) => store.desks.draft(chatKey, () => ({ setup }));
 	const entry = useViewParam("entry");
+	const whole = store.socket.view(target);
+	const sought = entry && botId && !routineId && whole?.hasEarlier && !holds(whole.entries, entry) ? entry : undefined;
+	const finding = usePromise(
+		async () => {
+			const page = await store.api.getHistory({ botId: botId!, around: sought!, limit: 50 }).catch(() => undefined);
+			if (page && holds(page.entries, sought!)) store.socket.keepFound(target, page);
+			else
+				notify({
+					text: page ? "That message is no longer in this chat" : "That message did not load",
+					...(page ? {} : { detail: "Open it again." }),
+					tone: "error",
+				});
+		},
+		sought ? [sought] : null,
+	);
+	const showOlder =
+		onOlder ??
+		(async ({ page: before }: Gap) => {
+			const page = await pageBefore((from) => store.api.getHistory({ botId: botId!, before: from }), before, shows);
+			return () => store.socket.keepPage(target, before, page);
+		});
 	const pinIds = new Set(usePins(botId && "botId" in target ? botId : undefined).map((pin) => pin.entryId));
 	const pin = usePinAction(botId && "botId" in target ? botId : undefined);
 	const openPage = useViewParam("page");
@@ -360,7 +393,7 @@ export function Thread({
 	);
 	const told = store.socket.view(target)?.entries ?? view?.entries ?? [];
 	usePromise(async () => store.desks.hear(told), store.desks.hears(told) ? [told] : null);
-	const shown: ConversationView | undefined =
+	const shown: ShownChat | undefined =
 		unconfirmed.length > 0
 			? {
 					running: false,
@@ -393,6 +426,8 @@ export function Thread({
 							botName={name}
 							actions={actions}
 							focus={entry}
+							onOlder={showOlder}
+							finding={finding.loading}
 							tail={
 								tail ?? (
 									<Working

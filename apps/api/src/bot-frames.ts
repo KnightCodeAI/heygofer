@@ -3,6 +3,8 @@ import {
 	answerOwnerCard,
 	type BotComputersConfig,
 	cardsChanged,
+	chatEntry,
+	chatHistory,
 	type ChannelFilesConfig,
 	copyFilesToComputer,
 	type BotRunner,
@@ -30,7 +32,7 @@ import { accountCredentials } from "@heygofer/core/vault";
 import { addHostEntry, hostEntry, viewOfFrames, withReplyContext } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database } from "@heygofer/ports";
-import type { Bot, ClientFrame, RoutineRunEntry } from "@heygofer/protocol";
+import type { Bot, ClientFrame, Entry, RoutineRunEntry } from "@heygofer/protocol";
 import { RoutineStore, STOPPED_BY_HAND } from "@heygofer/core/routines";
 import type pg from "pg";
 
@@ -55,16 +57,16 @@ export async function botFrame(
 	if (frame.type === "submit" && (await pausedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit" && (await cappedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit") {
-		const shown = frame.replyTo || frame.routineId || frame.quote ? viewOfFrames(await framesSince(work.pool, accountId, botId, undefined)) : undefined;
-		const replied = frame.replyTo ? shown?.entries.find((entry) => entry.id === frame.replyTo) : undefined;
+		const shown = frame.quote ? viewOfFrames(await framesSince(work.pool, accountId, botId, undefined)) : undefined;
+		const replied = frame.replyTo ? await chatEntry(work, accountId, botId, frame.replyTo) : undefined;
 		const quoted = frame.quote?.replace(/\s+/g, " ").trim();
 		const quoteFrom = quoted
 			? shown?.entries.flatMap((entry) => (entry.kind === "message" && entry.from && entry.text.replace(/\s+/g, " ").includes(quoted) ? [entry.from] : []))[0]
 			: undefined;
 		const routine = frame.routineId ? await work.database.account(accountId, (sql) => new RoutineStore(sql, accountId, botId).get(frame.routineId!)) : undefined;
-		const lastRun = routine
-			? shown?.entries.findLast((entry): entry is RoutineRunEntry => entry.kind === "routine-run" && entry.routineId === routine.id && entry.messages.length > 0)
-			: undefined;
+		const reports = (entries: Entry[]) =>
+			entries.filter((entry): entry is RoutineRunEntry => entry.kind === "routine-run" && entry.routineId === routine?.id && entry.messages.length > 0);
+		const lastRun = routine ? reports((await chatHistory(work, accountId, botId, { limit: 1, keep: reports })).entries).at(-1) : undefined;
 		const setup =
 			frame.setup === true &&
 			(await work.database.account(accountId, async (sql) => {
