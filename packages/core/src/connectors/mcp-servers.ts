@@ -424,9 +424,10 @@ export class McpServers {
 		let replacedBy: ServerSecret | undefined;
 		await this.#saveSecret(id, (current) => {
 			replacedBy = sameSignIn(current, began) || holdsRefresh(current, spent) ? undefined : current;
-			return replacedBy
-				? undefined
-				: { ...current, oauth: provider.merged(state, current), signIn: current.signIn ?? signIn };
+			if (replacedBy) return undefined;
+			const { oauthState, codeVerifier } = current.oauth ?? {};
+			const oauth = { ...provider.merged(state, current), oauthState, codeVerifier };
+			return { ...current, oauth, signIn: current.signIn ?? signIn };
 		});
 		if (!replacedBy) return true;
 		if (provider.storingTokens)
@@ -517,8 +518,8 @@ export class McpServers {
 						return this.#saveSecret(id, (current) => ({ ...current, oauth: provider.merged(state, current) }));
 					const signIn = secret.signIn ?? crypto.randomUUID();
 					const began = { ...secret, oauth: known };
-					if (!(await this.#storeRenewed(id, config, began, state, provider, signIn, provider.spent)))
-						await this.#stillSignedIn(id);
+					const store = () => this.#storeRenewed(id, config, began, state, provider, signIn, provider.spent);
+					if (!(await patiently(store))) await this.#stillSignedIn(id);
 				},
 			},
 			onRedirect: (url) => {

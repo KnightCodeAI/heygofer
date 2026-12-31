@@ -74,6 +74,7 @@ function world(name: string) {
 			const discovery = { authorizationServerUrl: ORIGIN, authorizationServerMetadata: METADATA };
 			kept.key = JSON.stringify({ oauth: { ...oauth, discovery }, signIn: "one" });
 		},
+		keep: (secret: object) => void (kept.key = JSON.stringify(secret)),
 		stored: () => JSON.parse(kept.key) as object,
 		tokens: () => (JSON.parse(kept.key) as { oauth: { tokens?: { refresh_token: string } } }).oauth.tokens,
 		health: () => (docs["mcp-servers"] as { mine: { health?: ServerHealth } }).mine.health,
@@ -485,4 +486,44 @@ it("leaves the health of an app alone that was disconnected while a bot called i
 	app.answer = (asked) => (asked === "tools/call" ? signOut() : undefined);
 	await app.servers.call("mine", "whoami", {});
 	expect(app.health()).toBeUndefined();
+});
+
+it("keeps the tokens another process stored just before a refused renewal drops the spent ones", async () => {
+	for (const [signIn, ask] of [
+		["one", "check"],
+		["two", "startSignIn"],
+	] as const) {
+		const app = world(`refused-beside-${ask}`);
+		app.answer = (asked) =>
+			asked === "tokens" && app.renewals.at(-1) === "refresh-1" ? json({ error: "invalid_grant" }, 400) : undefined;
+		app.beforeWrite = () => {
+			if (app.renewals.length === 1 && app.tokens()?.refresh_token === "refresh-1") app.storeOther(signIn, "refresh-9");
+		};
+		await app.servers[ask]("mine");
+		expect([app.renewals, app.tokens()?.refresh_token]).toEqual([["refresh-1", "refresh-9"], "refresh-2"]);
+	}
+});
+
+it("lets the owner finish a sign-in when a bot called the app while they were at the service", async () => {
+	const app = world("called-while-away");
+	const { tokens, ...oauth } = (app.stored() as { oauth: { tokens: { refresh_token?: string } } }).oauth;
+	app.keep({ oauth: { ...oauth, tokens: { ...tokens, refresh_token: undefined } }, signIn: "one" });
+	const url = new URL((await app.servers.startSignIn("mine"))!);
+	expect((await app.servers.check("mine")).status).toBe("signin");
+	const { codeVerifier } = (app.stored() as { oauth: { codeVerifier: string } }).oauth;
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
+	expect(url.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
+	expect(await app.servers.finishSignIn(url.searchParams.get("state")!, "code-1")).toBe("mine");
+});
+
+it("stores what Connect renewed when the database fails once", async () => {
+	const app = world("connect-one-failure");
+	let failed = false;
+	app.beforeWrite = () => {
+		if (app.renewals.length === 0 || failed) return;
+		failed = true;
+		throw lost();
+	};
+	expect(await app.servers.startSignIn("mine")).toBeUndefined();
+	expect([failed, app.tokens()?.refresh_token, app.revoked]).toEqual([true, "refresh-2", []]);
 });

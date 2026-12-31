@@ -57,7 +57,9 @@ already pressed Connect again, there is a connection but no finished sign-in (`s
 connected either. What such a late check read is not stored. Only the write of new tokens replaces tokens and gives the
 sign-in its new id. Whatever else such a sign-in writes on its way keeps the stored tokens, so one that fails leaves the
 old sign-in and its renewals working. The same goes for a renewal: until it has new tokens it keeps the ones that are
-stored, and when its sign-in is gone it stops, before it registers a new client at the service.
+stored, and when its sign-in is gone it stops, before it registers a new client at the service. A renewal that the
+service refuses drops only the tokens it used: another process may have stored new ones since it looked. And it leaves
+the stored `state` and its verifier alone, because the owner may be at the service in the middle of a new sign-in.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

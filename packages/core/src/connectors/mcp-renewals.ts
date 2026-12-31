@@ -19,7 +19,9 @@ export class RotationSafeProvider extends McpOAuthProvider {
 	}
 
 	merged(state: McpOAuthState, stored: ServerSecret): McpOAuthState {
-		return this.storingTokens || this.droppingTokens ? state : withStoredTokens(state, stored);
+		const refresh = stored.oauth?.tokens?.refresh_token;
+		const replaced = refresh !== undefined && refresh !== this.#seen;
+		return this.storingTokens || (this.droppingTokens && !replaced) ? state : withStoredTokens(state, stored);
 	}
 
 	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
