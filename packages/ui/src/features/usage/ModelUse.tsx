@@ -1,5 +1,5 @@
 import { useEscapeLayer } from "../../framework/escape.ts";
-import type { Bot, CapLimits, CapState, UsageCaps as Caps, UsageRow } from "@heygofer/protocol";
+import type { Account as AccountData, Bot, CapLimits, CapState, UsageCaps as Caps, UsageRow } from "@heygofer/protocol";
 import { useId, useRef, useState } from "react";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { Users } from "../../primitives/icons/index.ts";
@@ -65,7 +65,7 @@ export function ModelUse({
 	rows,
 }: {
 	bots: readonly Bot[];
-	archived: readonly Bot[];
+	archived: readonly Bot[] | undefined;
 	rows: UsageRow[] | undefined;
 }) {
 	const store = useStore();
@@ -97,18 +97,25 @@ export function ModelUse({
 		all.cost += row.costUsd;
 		totals.set(row.botId, total);
 	}
+	const gone = archived ? "A deleted bot" : "An archived or deleted bot";
 	const live = [...bots].sort((a, b) => (totals.get(b.id)?.cost ?? -1) - (totals.get(a.id)?.cost ?? -1));
-	const gone: Who[] = [...totals.keys()]
+	const goneBots: Who[] = [...totals.keys()]
 		.filter((id) => !bots.some((bot) => bot.id === id))
 		.map((id) => {
-			const bot = archived.find((b) => b.id === id);
-			return { kind: "gone", id, name: bot ? `${bot.name} (archived)` : "A deleted bot", bot };
+			const bot = archived?.find((b) => b.id === id);
+			return { kind: "gone", id, name: bot ? `${bot.name} (archived)` : gone, bot };
 		});
-	const who: Who[] = [{ kind: "account" }, ...live.map((bot): Who => ({ kind: "bot", bot })), ...gone];
+	const who: Who[] = [{ kind: "account" }, ...live.map((bot): Who => ({ kind: "bot", bot })), ...goneBots];
 
+	const saveCaps = (change: Caps) =>
+		store.save<AccountData>(
+			"account",
+			(current) => ({ ...current, usageCaps: { ...current.usageCaps, ...change } }),
+			({ usageCaps }) => store.api.updateAccount({ usageCaps }),
+		);
 	const saveAccount = async (next: CapLimits) => {
-		await store.api.updateAccount({ usageCaps: { ...caps, account: next } });
-		await Promise.all([store.reload("account"), store.reload("usage-caps")]);
+		await saveCaps({ account: next });
+		store.reload("usage-caps");
 	};
 	const saveBot = async (bot: Bot, next: CapLimits) => {
 		const saved = await store.api.updateBot({ botId: bot.id, caps: next });
@@ -164,11 +171,7 @@ export function ModelUse({
 							label="When a cap is reached"
 							dataRef="caps-stops"
 							value={caps.stops ?? "unattended"}
-							onValueChange={(stops) =>
-								void store.api
-									.updateAccount({ usageCaps: { ...caps, stops: stops as Caps["stops"] } })
-									.then(() => store.reload("account"))
-							}
+							onValueChange={(stops) => void saveCaps({ stops: stops as Caps["stops"] })}
 							options={[
 								{ value: "unattended", label: "Stop work nobody waits on" },
 								{ value: "everything", label: "Stop everything" },
@@ -184,10 +187,10 @@ export function ModelUse({
 					disabled={!rows?.length}
 					onClick={() => {
 						if (!rows) return;
-						const names = new Map([...bots, ...archived].map((bot) => [bot.id, bot.name]));
+						const names = new Map([...bots, ...(archived ?? [])].map((bot) => [bot.id, bot.name]));
 						downloadCsv(
 							`usage-${new Date().toISOString().slice(0, 10)}.csv`,
-							usageCsv(rows, (id) => names.get(id) ?? "A deleted bot", routineNamer(routines?.routines)),
+							usageCsv(rows, (id) => names.get(id) ?? gone, routineNamer(routines?.routines)),
 						);
 					}}
 				>

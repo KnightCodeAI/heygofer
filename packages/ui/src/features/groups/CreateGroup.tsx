@@ -24,6 +24,7 @@ export function CreateGroup({ onClose }: { onClose: () => void }) {
 	const [active, setActive] = useState<number | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string>();
+	const [requestId] = useState(() => crypto.randomUUID());
 	const input = useRef<HTMLInputElement>(null);
 	const pending = useRef(false);
 	const resultsId = useId();
@@ -69,7 +70,7 @@ export function CreateGroup({ onClose }: { onClose: () => void }) {
 			const name = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(
 				members.map((bot) => bot.name),
 			);
-			const saved = await store.api.createGroup({ name, memberIds: ids, leadId });
+			const saved = await store.api.createGroup({ name, memberIds: ids, leadId, requestId });
 			store.set<BotList>(
 				BOTS,
 				(list) => list && { ...list, groups: [...list.groups.filter((group) => group.id !== saved.id), saved] },

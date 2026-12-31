@@ -258,7 +258,9 @@ export function Thread({
 				onReact?.("proud");
 			}),
 		discardSkillDraft: (entryId) => botId && void store.api.discardSkillDraft({ botId, entryId }),
-		answerSecret: (entryId, answer) => botId && void store.api.answerSecretRequest({ botId, entryId, ...answer }),
+		answerSecret: async (entryId, answer) => {
+			if (botId) await store.api.answerSecretRequest({ botId, entryId, ...answer });
+		},
 		runSetup: (skill) => void store.socket.submit(target, `/${skill}`),
 		testSkillDraft: (draft) => void store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
 		addDraftToRoutine: (draft) =>

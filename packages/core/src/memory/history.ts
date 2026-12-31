@@ -5,6 +5,7 @@ import { num, obj, opt, str } from "@knightcode/schema";
 import type { Database, Sql } from "@heygofer/ports";
 import { withoutRoomNotes } from "../threads/live-view.ts";
 import { fenceSafe } from "../web/outside-fence.ts";
+import { fitsFenced } from "../web/output-size.ts";
 import { ROUTINE_RUN_ENTRY } from "../threads/routine-runs.ts";
 import { askedTerms, lowered, spellings, tsqueryOf, wholeFirst } from "./words.ts";
 import { redactSecrets } from "./redact.ts";
@@ -74,6 +75,14 @@ const stillFenced = (text: string, part: string) =>
 		: part;
 
 export type StoredChat = Pick<Conversation, "entries">;
+
+function partFrom(text: string, start: number, max: number): { text: string; next?: number; length?: number } {
+	const full = start + max;
+	const next = /[\uD800-\uDBFF]/.test(text[full - 1] ?? "") ? full - 1 : full;
+	const part = stillFenced(text, text.slice(start, next).toWellFormed());
+	if (next < text.length) return { text: part, next, length: text.length };
+	return { text: part, ...(start > 0 ? { length: text.length } : {}) };
+}
 
 export class HistoryIndex {
 	readonly #database: Database;
@@ -199,14 +208,16 @@ export class HistoryIndex {
 		ref: string;
 		before?: number;
 		after?: number;
-	}): Promise<{ messages: (HistoryHit & { text: string })[] }> {
+		start?: number;
+	}): Promise<{ messages: (HistoryHit & { text: string; next?: number; length?: number })[] }> {
 		const match = /^(.+):(\d+)$/.exec(args.ref);
 		if (!match || match[1] !== this.#botId) throw new NotFound();
 		const id = Number(match[2]);
 		const root = await this.#conversation();
 		const target = await root.entries({ minEntryId: id as EntryId, maxEntryId: id as EntryId }, 1, undefined, context);
 		if (!target.items[0] || !messageText(target.items[0])) throw new NotFound();
-		const take = (n: number | undefined) => Math.min(Math.max(0, n ?? 3), READ_AROUND);
+		const start = Math.trunc(Math.max(0, args.start ?? 0));
+		const take = (n: number | undefined) => Math.min(Math.max(0, n ?? (start > 0 ? 0 : 3)), READ_AROUND);
 		const before = (
 			await root.entries({ maxEntryId: (id - 1) as EntryId }, Math.max(1, take(args.before) * 3), undefined, context)
 		).items;
@@ -225,17 +236,21 @@ export class HistoryIndex {
 					!!item.message?.text,
 			);
 		const index = messages.findIndex((item) => Number(item.entry.id) === id);
-		return {
-			messages: messages
-				.slice(Math.max(0, index - take(args.before)), index + take(args.after) + 1)
-				.map(({ entry, message }) => ({
-					ref: `${this.#botId}:${Number(entry.id)}`,
-					role: message.role,
-					at: message.at,
-					excerpt: stillFenced(message.text, message.text.slice(0, EXCERPT)),
-					text: stillFenced(message.text, message.text.slice(0, READ_MAX_CHARS)),
-				})),
-		};
+		const shown = messages.slice(Math.max(0, index - take(args.before)), index + take(args.after) + 1);
+		const answer = (around: number) => ({
+			messages: shown.map(({ entry, message }) => ({
+				ref: `${this.#botId}:${Number(entry.id)}`,
+				role: message.role,
+				at: message.at,
+				excerpt: stillFenced(message.text, message.text.slice(0, Math.min(EXCERPT, around))),
+				...(Number(entry.id) === id
+					? partFrom(message.text, start, READ_MAX_CHARS)
+					: partFrom(message.text, 0, around)),
+			})),
+		});
+		let around = READ_MAX_CHARS;
+		while (around > 50 && !fitsFenced(JSON.stringify(answer(around)))) around = Math.floor(around / 2);
+		return answer(around);
 	}
 }
 
@@ -265,13 +280,13 @@ export function historyTools(history: HistoryIndex) {
 		}),
 		defineTool({
 			name: "read_history",
-			description: "Read a search_history ref with the messages around it.",
+			description: `Read a search_history ref with the messages around it, up to ${READ_MAX_CHARS.toLocaleString("en")} characters of each. A message with \`next\` goes on: read its ref with start = next.`,
 			deferred: true,
 			parameters: obj({
 				ref: str(),
 				before: opt(num({ description: "Messages before it, at most 10" })),
 				after: opt(num({ description: "Messages after it, at most 10" })),
-				cursor: opt(str()),
+				start: opt(num({ description: "Character of this message to start at" })),
 			}),
 			execute: async (args) => {
 				try {

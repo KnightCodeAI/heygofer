@@ -16,19 +16,22 @@ it("lets any site open without rules, refuses a never site with its subdomains, 
 	expect(siteRuleRefusal("https://anything.com/", undefined)).toBeUndefined();
 	expect(siteRuleRefusal("https://anything.com/", {})).toBeUndefined();
 	const never = { never: ["reddit.com"] };
-	expect(siteRuleRefusal("https://old.reddit.com/r/x", never)).toMatch(
-		/old\.reddit\.com is on the sites the owner never/,
-	);
+	expect(siteRuleRefusal("https://old.reddit.com/r/x", never)).toEqual({
+		said: expect.stringMatching(/^The owner never lets you open this site\. Tell the owner/),
+		about: "The site: old.reddit.com",
+	});
 	expect(siteRuleRefusal("https://notreddit.com/", never)).toBeUndefined();
 	const only = { only: ["trainline.com", "nationalrail.co.uk"], never: ["ads.trainline.com"] };
 	expect(siteRuleRefusal("https://www.trainline.com/", only)).toBeUndefined();
 	expect(siteRuleRefusal("https://ojp.nationalrail.co.uk/x", only)).toBeUndefined();
-	expect(siteRuleRefusal("https://google.com/", only)).toMatch(
-		/only trainline\.com, nationalrail\.co\.uk; google\.com is not/,
-	);
-	expect(siteRuleRefusal("https://ads.trainline.com/", only)).toMatch(/never/);
-	expect(siteRuleRefusal("https://x.com/", { only: [] })).toMatch(/does not let you open any site/);
-	expect(siteRuleRefusal("https://google.com/", only)).toMatch(/Tell the owner which site you need/);
+	expect(siteRuleRefusal("https://google.com/", only)).toEqual({
+		said: expect.stringMatching(
+			/only trainline\.com, nationalrail\.co\.uk; this site is not one of them\. Tell the owner/,
+		),
+		about: "The site: google.com",
+	});
+	expect(siteRuleRefusal("https://ads.trainline.com/", only)?.said).toMatch(/never/);
+	expect(siteRuleRefusal("https://x.com/", { only: [] })?.said).toMatch(/does not let you open any site/);
 });
 
 it("refuses a web read that a redirect lands on a refused site, before its text reaches the bot", async () => {
@@ -39,7 +42,7 @@ it("refuses a web read that a redirect lands on a refused site, before its text 
 			: new Response("<title>Secret</title><p>secret text</p>", {
 					headers: { "content-type": "text/html" },
 				})) as unknown as typeof fetch;
-	const checkSite = async (url: string) => siteRuleRefusal(url, { never: ["example.org"] }) as string | undefined;
+	const checkSite = async (url: string) => siteRuleRefusal(url, { never: ["example.org"] });
 	const tool = webTools(async () => {}, false, { transport, checkSite } as never).find(
 		(candidate) => candidate.name === "web_fetch",
 	)!;
@@ -47,8 +50,12 @@ it("refuses a web read that a redirect lands on a refused site, before its text 
 		{ url: "https://example.com/abc" } as never,
 		undefined as never,
 		undefined as never,
-	)) as { output: { text?: string }[]; isError?: boolean };
+	)) as { output: { text?: string }[]; isError?: boolean; details?: unknown };
 	expect(result.isError).toBe(true);
-	expect(result.output[0]!.text).toMatch(/www\.example\.org is on the sites the owner never/);
+	expect(result.output.map(({ text }) => text)).toEqual([
+		expect.stringMatching(/^The owner never lets you open this site\./),
+		"The site: www.example.org",
+	]);
+	expect(result.details).toMatchObject({ ownWords: { first: 1, last: 0 } });
 	expect(JSON.stringify(result)).not.toContain("secret text");
 });

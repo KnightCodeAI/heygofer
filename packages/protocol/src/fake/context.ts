@@ -27,6 +27,8 @@ import {
 	POINTER_PATH,
 	TOUR_STEP_MS,
 	WANTS_COMPUTER,
+	WANTS_LOGIN,
+	WANTS_PAGE,
 	WANTS_SIGN_IN,
 	defined,
 } from "./support.ts";
@@ -132,6 +134,17 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 						200 + index * TOUR_STEP_MS,
 					),
 				);
+			if (!running && WANTS_PAGE.test(prompt))
+				hub.postCard(botId, { type: "page", pageId: "roadmap", title: "Roadmap", version: 1 });
+			if (!running && WANTS_LOGIN.test(prompt))
+				hub.postCard(botId, {
+					type: "secret-request",
+					name: "example.com",
+					origin: "https://example.com",
+					kind: "login",
+					state: "open",
+					saved: [{ id: "v-example", name: "Work account" }],
+				});
 			if (!running && tour && WANTS_SIGN_IN.test(prompt)) {
 				const reason = "Sign in to example.com";
 				const entryId = hub.postCard(botId, { type: "takeover", reason, state: "requested" });

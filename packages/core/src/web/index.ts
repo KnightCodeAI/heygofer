@@ -20,4 +20,4 @@ export {
 	neverConnected,
 } from "./guarded-fetch.ts";
 export { fenceSafe, fenceSource } from "./outside-fence.ts";
-export { ownWords, withOwnWords } from "./own-words.ts";
+export { brief, ownWords, type Refused, refusedWith, withOwnWords } from "./own-words.ts";
