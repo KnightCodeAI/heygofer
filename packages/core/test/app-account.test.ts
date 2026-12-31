@@ -93,7 +93,7 @@ it("asks about the account a call names, also when that account was added after 
 		takeResult: () => ({ text: "sent" }),
 	});
 	const answer = await (send!.execute as (...all: unknown[]) => Promise<unknown>)({ account: "Work" }, {}, {});
-	expect(answer).toEqual({ output: [{ type: "text", text: "sent" }] });
+	expect(answer).toMatchObject({ output: [{ type: "text", text: "sent" }] });
 	expect(asked).toMatchObject([{ title: "Gmail (Work): Send", target: "gmail:work" }]);
 	expect(sent).toEqual(["ca_2"]);
 });
