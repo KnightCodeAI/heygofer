@@ -253,12 +253,8 @@ test.describe("the message box and the chat", () => {
 		await page.goto("/bots/reviewer");
 		const room = () => page.locator(".kb-transcript__inner").evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
 		await expect.poll(room).toBe(120);
-		await message(page).evaluate((field) => {
-			const clipboardData = new DataTransfer();
-			clipboardData.setData("text/plain", "long ".repeat(1_000));
-			field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-		});
-		await expect.poll(room).toBeGreaterThan(150);
+		await page.getByRole("button", { name: "Reply" }).last().click();
+		await expect.poll(room).toBeGreaterThan(130);
 		await page.getByRole("button", { name: "Voice call", exact: true }).click();
 		await expect(message(page)).toHaveCount(0);
 		await expect.poll(room).toBe(120);
