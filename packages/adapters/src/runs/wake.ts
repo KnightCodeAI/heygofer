@@ -15,6 +15,7 @@ import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygo
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
+import type { BotMessage } from "@heygofer/core/groups";
 import type { RoutineRunSpec } from "@heygofer/core/routines";
 import type { Sql } from "@heygofer/ports";
 import type pg from "pg";
@@ -37,6 +38,7 @@ export type BotInput =
 			handover?: string;
 			typed?: true;
 			spoke?: { text: string; answered: string };
+			chain?: { hop: number; intent: BotMessage["intent"] };
 	  }
 	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
@@ -405,7 +407,12 @@ export function inputHooks(pool: pg.Pool, fanout: Pick<Fanout, "subscribe">, hoo
 				taking = taking
 					.then(async () => {
 						if (closed) return;
-						await takeInputs(pool, bot, hooks);
+						const kept = bot.begin?.();
+						try {
+							await takeInputs(pool, bot, hooks);
+						} finally {
+							if (kept) bot.end?.();
+						}
 						failures = 0;
 						clearTimeout(again);
 						bot.harness.resume();

@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type Harness, InboxDoc, LiveDoc } from "@knightcode/durable";
 import { markFromOthers, OTHERS_KEY, RUN_KEY } from "../bots/actions.ts";
 import { COMPUTER_ALLOWED_KEY } from "../bots/bot-computer.ts";
-import { laneBusy, submissionsOf } from "../bots/lane.ts";
+import { runningBeside, submissionsOf } from "../bots/lane.ts";
 import type { RunningBot } from "../runs/runner.ts";
 import type { BotInput } from "../runs/wake.ts";
 
@@ -30,7 +30,7 @@ export async function noteWhoSpeaks(
 ): Promise<void> {
 	const { running, queued } = await openInputs(harness);
 	await database.account(accountId, async (sql) => {
-		if (!running && queued.length === 0 && !(await laneBusy(sql, botId)))
+		if (!running && queued.length === 0 && !(await runningBeside(sql, botId)))
 			await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
 		for (const source of sources) await markFromOthers(sql, accountId, botId, source);
 	});

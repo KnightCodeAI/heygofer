@@ -17,6 +17,8 @@ import type pg from "pg";
 import type { InputHooks } from "./wake.ts";
 
 const context: Context = BACKGROUND_CONTEXT;
+const SETTLE_MS = 10_000;
+const SETTLE_POLL_MS = 50;
 
 export type BotHarnessOptions = Omit<HarnessOptions, "onWake">;
 
@@ -25,6 +27,8 @@ export interface RunningBot {
 	readonly accountId: string;
 	readonly harness: Harness;
 	readonly lease: HeldLease;
+	begin?(): boolean;
+	end?(): void;
 }
 
 export interface SleepClock {
@@ -68,6 +72,7 @@ export interface BotRunnerOptions {
 	onWake?(bot: RunningBot, wake: Wake): void | Promise<void>;
 	leaseTtlMs?: number;
 	idleMs?: number;
+	settleMs?: number;
 	inputHooks?: InputHooks;
 }
 
@@ -88,6 +93,7 @@ interface OpenBot extends RunningBot {
 	touch(): void;
 	begin(): boolean;
 	end(): void;
+	settled(deadline: number): Promise<void>;
 	close(): void;
 }
 
@@ -167,6 +173,10 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 					working--;
 					touch();
 				},
+				async settled(deadline) {
+					while (working > 0 && !closed && Date.now() < deadline)
+						await new Promise<void>((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+				},
 				close: () => finish(),
 			};
 			lease.signal.addEventListener("abort", () => finish(), { once: true });
@@ -208,7 +218,7 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 		async wake(botId, accountId, work) {
 			let bot: OpenBot;
 			for (;;) {
-				if (draining) {
+				if (draining && !open.has(botId)) {
 					await publish(options.pool, { topic: topics.botWork(botId) });
 					return { where: "elsewhere" };
 				}
@@ -234,7 +244,14 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 		async drain() {
 			draining = true;
 			const bots = await Promise.allSettled(open.values());
-			for (const bot of bots) if (bot.status === "fulfilled") bot.value.close();
+			const deadline = Date.now() + (options.settleMs ?? SETTLE_MS);
+			await Promise.all(
+				bots.map(async (bot) => {
+					if (bot.status !== "fulfilled") return;
+					await bot.value.settled(deadline);
+					bot.value.close();
+				}),
+			);
 			await Promise.allSettled(bots.map((bot) => (bot.status === "fulfilled" ? bot.value.done : undefined)));
 		},
 	};

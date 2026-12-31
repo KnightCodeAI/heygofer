@@ -34,6 +34,7 @@ import {
 	type BotRunner,
 	type RunningBot,
 	takeInputs,
+	wakeBot,
 	wakeRun,
 } from "../src/runs/index.ts";
 import { queueInput } from "../src/runs/wake.ts";
@@ -255,6 +256,53 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await expect.poll(() => stored(pool, "end-2"), { timeout: 10_000 }).toBe(0);
 		expect(openAtTheEnd).toEqual(["ending"]);
 		await expect.poll(() => runner.running(), { timeout: 10_000 }).toEqual([]);
+	}, 30_000);
+
+	it("keeps a bot open while it takes a stored input, however long that needs, and says nothing failed", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("late but there")])]);
+		const { pool, runner } = await startProcess(world, {
+			idleMs: 200,
+			withInputs: true,
+			hooks: { beforeSubmit: () => new Promise((resolve) => setTimeout(resolve, 1_500)) },
+		});
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		await runner.wake("recalling", ACCOUNT);
+		await inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "recalling", { requestId: "rc-1", content: "hi" }));
+		await publish(pool, { topic: topics.botWork("recalling") });
+		await expect.poll(() => stored(pool, "rc-1"), { timeout: 10_000 }).toBe(0);
+		expect(logged.mock.calls).toEqual([]);
+		logged.mockRestore();
+		await expect.poll(() => runner.running(), { timeout: 10_000 }).toEqual([]);
+	}, 30_000);
+
+	it("works through the end of a turn before a shutdown closes the bot, and takes what waited", async () => {
+		const world = botWorld();
+		world.faux.setResponses([fauxAssistantMessage([fauxText("done")]), fauxAssistantMessage([fauxText("next")])]);
+		let ran = false;
+		let ending = false;
+		let answered = false;
+		const { pool, runner } = await startProcess(world, {
+			idleMs: 60_000,
+			withInputs: true,
+			hooks: { waits: async (_bot, input) => input.requestId === "sd-2" && !answered },
+			woken: async (wake) => {
+				if (wake.active) ran = true;
+				if (wake.active || !ran || answered) return;
+				ending = true;
+				await new Promise((resolve) => setTimeout(resolve, 1_500));
+				answered = true;
+				wakeBot(pool, runner, ACCOUNT, "shutting");
+			},
+		});
+		await wakeRun(pool, runner, ACCOUNT, "shutting", { requestId: "sd-1", content: "first" });
+		await expect.poll(() => ending, { timeout: 10_000 }).toBe(true);
+		await inAccount(pool, ACCOUNT, (db) =>
+			queueInput(db, ACCOUNT, "shutting", { requestId: "sd-2", content: "from another chat" }),
+		);
+		await runner.drain();
+		expect(await stored(pool, "sd-2")).toBe(0);
+		expect(runner.running()).toEqual([]);
 	}, 30_000);
 
 	it("stops only the run a Stop was meant for, when two passes over the stored inputs overlap", async () => {
