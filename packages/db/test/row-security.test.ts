@@ -7,6 +7,7 @@ import {
 	loginIsBound,
 	migrationFolders,
 	migrationsAtHead,
+	waitForMigrations,
 } from "../src/index.ts";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "../src/testing/postgres.ts";
 
@@ -109,6 +110,25 @@ describe.skipIf(!testServerUrl)("row-level security", () => {
 	it("reports the migrations at head to the runtime login", async () => {
 		expect(await migrationsAtHead(runtime, migrationFolders(databasePackageDir({})))).toBe(true);
 		expect(await migrationsAtHead(runtime, [...migrationFolders(databasePackageDir({})), "9999_not_yet"])).toBe(false);
+	});
+
+	it("waits until the last migration is there, and says so once", async () => {
+		const folders = migrationFolders(databasePackageDir({}));
+		const owner = new pg.Pool({ connectionString: database.ownerUrl, max: 1 });
+		const said: string[] = [];
+		await waitForMigrations(runtime, folders, () => said.push("waits"));
+		expect(said).toEqual([]);
+		const last = folders.at(-1)!;
+		const finished = (at: string) =>
+			owner.query(`UPDATE _prisma_migrations SET finished_at = ${at} WHERE migration_name = $1`, [last]);
+		await finished("NULL");
+		let done = false;
+		const waited = waitForMigrations(runtime, folders, () => said.push("waits"), 20).then(() => (done = true));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect([done, said]).toEqual([false, ["waits"]]);
+		await finished("now()");
+		await waited;
+		await owner.end();
 	});
 
 	it("tells a bound runtime login from the owner", async () => {
