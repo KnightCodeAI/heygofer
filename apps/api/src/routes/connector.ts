@@ -122,7 +122,9 @@ export const CONNECTOR_HANDLERS: Handlers = {
 		const call = (typeof action === "object" && action !== null ? action : {}) as { name?: unknown; arguments?: unknown };
 		const name = typeof call.name === "string" ? call.name : "";
 		const args = typeof call.arguments === "object" && call.arguments !== null && !Array.isArray(call.arguments) ? (call.arguments as Record<string, unknown>) : {};
-		if (!name || !(await connectorsOf(deps, principal).mcpPanelMayCall(card.appId, name)))
+		const connectors = connectorsOf(deps, principal);
+		if (name && (await connectors.mcpPermission(card.appId, name)) === undefined) throw new HttpError(400, "connector", `${card.appId} needs to be connected first.`);
+		if (!name || !(await connectors.mcpPanelMayCall(card.appId, name)))
 			throw new HttpError(400, "panel", `The panel may not call ${name || "that tool"}.`);
 		const result = await gate(
 			deps.gateContext(principal, botId),

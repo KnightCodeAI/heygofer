@@ -1482,15 +1482,29 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const blocked = await action({ name: "refresh_weather", arguments: { city: "Agra" } });
 		expect([blocked.status, await blocked.text()]).toEqual([403, expect.stringContaining("One of your Block rules covers this")]);
 
-		const block = { type: "button", id: "b1", label: "Refresh", action: { kind: "connector", appId: "weather", tool: "show_weather", args: { account: "Work" } } };
+		const buttons = [{}, { account: "Work" }].map((args, at) => ({ type: "button", id: `b${at}`, label: "Refresh", action: { kind: "connector", appId: "weather", tool: "show_weather", args } }));
 		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 1 });
-		const page = await scopedDatabase(pool).account(accountId, (sql) => new PageStore(sql, accountId).create(bot.id, "Weather", [block as never], bot.id));
+		const page = await scopedDatabase(pool).account(accountId, (sql) => new PageStore(sql, accountId).create(bot.id, "Weather", buttons as never, bot.id));
 		await pool.end();
-		const press = () => client.post(`/api/pages/${page.id}/buttons/b1`, {});
+		const press = (id = "b0") => client.post(`/api/pages/${page.id}/buttons/${id}`, {});
 		expect((await press()).status).toBe(200);
+		const refuses = async (pressed: Promise<Response>, words: string) => {
+			const answer = await pressed;
+			expect([answer.status, await answer.text()]).toEqual([400, expect.stringContaining(words)]);
+		};
+		const allowed = (tool: string) => client.patch("/api/connections/weather", { permissions: { tools: { show_weather: tool }, reads: "auto", writes: "auto" } });
+		await allowed("blocked");
+		await refuses(press(), "show_weather is blocked in this app's permissions.");
+		await allowed("auto");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: [] });
+		await refuses(press(), "This bot has no access to weather.");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["weather"] });
+		await client.patch("/api/settings/approvals", { block: [] });
 		await client.delete("/api/connections/weather");
-		const gone = await press();
-		expect([gone.status, await gone.text()]).toEqual([400, expect.stringContaining("weather needs to be connected first.")]);
+		for (const id of ["b0", "b1"]) await refuses(press(id), "weather needs to be connected first.");
+		await refuses(action({ name: "refresh_weather", arguments: { city: "Goa" } }), "weather needs to be connected first.");
+		expect((await client.delete("/api/servers/weather")).status).toBe(200);
+		await refuses(press(), "This bot has no access to weather.");
 	}, 60_000);
 
 	it("revokes the account's Composio connections when it is deleted, and removes its panels", async () => {

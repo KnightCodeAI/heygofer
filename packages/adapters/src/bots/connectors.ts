@@ -381,15 +381,19 @@ export async function appActionTarget(
 ): Promise<string> {
 	const { appId, tool, args } = action;
 	const current = accountConnectors(connectors, kek, accountId);
+	const appIds = async () => (await readSettings(connectors, accountId, botId)).appIds ?? [];
 	if (await current.servers().config(appId)) {
-		if (await current.mcpPermission(appId, tool)) return appId;
-		throw new Error(`${appId} needs to be connected first.`);
+		if (!(await appIds()).includes(appId)) throw new Error(`This bot has no access to ${appId}.`);
+		const permission = await current.mcpPermission(appId, tool);
+		if (!permission) throw new Error(`${appId} needs to be connected first.`);
+		if (permission === "blocked") throw new Error(`${tool} is blocked in this app's permissions.`);
+		return appId;
 	}
 	return appToolTarget(appId, tool, args, {
 		provider: connectors.integration,
 		connectors: current,
 		accountId,
-		appIds: async () => (await readSettings(connectors, accountId, botId)).appIds ?? [],
+		appIds,
 	});
 }
 

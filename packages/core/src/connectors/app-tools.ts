@@ -154,8 +154,7 @@ export async function appToolTarget(
 	args: Record<string, unknown>,
 	context: AppToolContext,
 ): Promise<string> {
-	const account = accountOf(asStored(args));
-	return account ? accountTarget(appId, (await resolveTool(appId, tool, context, account)).account) : appId;
+	return accountTarget(appId, (await resolveTool(appId, tool, context, accountOf(asStored(args)))).account);
 }
 
 export async function executeAppTool(

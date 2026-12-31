@@ -162,6 +162,17 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		await client.patch("/api/settings/approvals", { block: [] });
 		const nobody = await client.post(`/api/pages/${code.id}/buttons/page`, { action: { ...send, args: { account: "School" } }, label: "Send" });
 		expect([nobody.status, await nobody.text()]).toEqual([400, expect.stringContaining('No gmail account is named')]);
+		const refuses = async (words: string) => {
+			const pressed = await client.post(`/api/pages/${code.id}/buttons/page`, { action: send, label: "Send" });
+			expect([pressed.status, await pressed.text()]).toEqual([400, expect.stringContaining(words)]);
+		};
+		await client.patch("/api/connections/gmail", { permissions: { tools: { GMAIL_SEND_EMAIL: "blocked" }, reads: "auto", writes: "auto" } });
+		await refuses("GMAIL_SEND_EMAIL is blocked in this app's permissions.");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: [] });
+		await refuses("This bot has no access to gmail.");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
+		await client.delete("/api/connections/gmail");
+		await refuses("gmail needs to be connected first.");
 		expect((await client.post(`/api/pages/${page.id}/buttons/w1`, {})).status).toBe(404);
 		const other = await json<{ id: string }>(await client.post("/api/bots", { name: "Other" }));
 		const theirs = await json<Routine>(await client.post("/api/routines", { botId: other.id, name: "Theirs", prompt: "x", triggers: [], grant, active: true }));
