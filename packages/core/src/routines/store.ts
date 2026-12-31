@@ -150,7 +150,8 @@ export const overWithSchedule = (routine: Pick<Routine, "endsAt" | "triggers" | 
 
 export const END_DATE_PASSED = "Its end date passed";
 export const TIME_PASSED = "Its time has passed";
-const noTimeLeft = (endsAt: number | null | undefined) => (endsAt == null ? TIME_PASSED : END_DATE_PASSED);
+const noTimeLeft = ({ triggers }: Pick<Routine, "triggers">) =>
+	isReminder(triggers) && nextScheduledAt(triggers, routineNow()) === undefined ? TIME_PASSED : END_DATE_PASSED;
 
 const cleanUntil = (until: string | null | undefined) => until?.trim().slice(0, 500) || null;
 
@@ -245,7 +246,7 @@ export class RoutineStore {
 				color,
 				input.chain ? JSON.stringify(input.chain) : null,
 				input.watch ? jsonbText(input.watch) : null,
-				over ? noTimeLeft(input.endsAt) : null,
+				over ? noTimeLeft(planned) : null,
 			],
 		);
 		return (await this.get(id))!;
@@ -273,9 +274,9 @@ export class RoutineStore {
 		};
 		const over = next.active && nextAt === undefined && overWithSchedule(planned);
 		const reopened = patch.active === true || ("endsAt" in patch && (endsAt === null || endsAt > routineNow()));
-		const why = hasReminded({ ...current, triggers: next.triggers }) ? null : TIME_PASSED;
+		const why = hasReminded({ ...current, triggers: next.triggers }) ? null : noTimeLeft(planned);
 		const ended = over
-			? endsAt === null
+			? isReminder(planned.triggers)
 				? (current.ended ?? why)
 				: END_DATE_PASSED
 			: reopened
@@ -400,7 +401,7 @@ export class RoutineStore {
 		if (!overWithSchedule(routine)) return "idle";
 		await this.#sql.query(
 			"UPDATE routines SET active = false, ended = COALESCE($1, ended), updated_at = updated_at + 1 WHERE id = $2",
-			[ran && routine.endsAt === undefined ? null : noTimeLeft(routine.endsAt), routine.id],
+			[ran && isReminder(routine.triggers) ? null : noTimeLeft(routine), routine.id],
 		);
 		return "over";
 	}

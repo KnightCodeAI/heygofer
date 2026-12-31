@@ -1189,6 +1189,61 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(notes).toContain('Routine "Brief" was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.');
 	}, 60_000);
 
+	it("says that a scheduled run was missed also when a retry or an event ends the routine before the alarm gets to it", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Overtaken");
+		const add = (name: string, triggers: object[]) => create(client, bot.id, { name, prompt: "Say hi.", triggers, grant: noGrant, endsAt: jan(6, 12) } as never);
+		const retried = await add("Retried", [daily]);
+		const mailed = await add("Mailed", [daily, { kind: "webhook" }]);
+		now = jan(5, 9, 1);
+		await fireDue(routines, accountId, bot.id);
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, 'failed-1', $2, $3, 1, $4, $5)", [retried.id, accountId, bot.id, jan(5, 9, 5), JSON.stringify({ firedAt: now, title: "x", startedBy: "routine", lateMs: 0 })]);
+		now = jan(6, 13);
+		const stale = await readRoutine(client, mailed.id);
+		const event = { firedAt: now, title: "Webhook", startedBy: "webhook" as const, lateMs: 0, event: { kind: "webhook" as const, title: "Webhook", text: "hi", routeKey: "", fields: {} } };
+		const twice = [await fireRoutine(routines, accountId, stale, event), await fireRoutine(routines, accountId, stale, event)];
+		expect(twice.map((fired) => fired.ran)).toEqual([false, false]);
+		await fireDue(routines, accountId, bot.id);
+		const missed = "was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.";
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("was due")).sort()).toEqual([`Routine "Mailed" ${missed}`, `Routine "Retried" ${missed}`]);
+	}, 60_000);
+
+	it("says that a reminder with an end date is done once it ran, and not that its end date passed", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Dated");
+		const add = (name: string) => create(client, bot.id, { name, prompt: "Say hi.", triggers: [{ kind: "schedule", at: jan(5, 9), timeZone: "UTC" }], grant: noGrant, endsAt: jan(5, 23) } as never);
+		const [ran, paused] = [await add("Ran"), await add("Paused")];
+		await client.patch(`/api/routines/${paused.id}`, { active: false });
+		now = jan(5, 9, 1);
+		await fireDue(routines, accountId, bot.id);
+		const state = ({ active, ended }: Routine) => [active, ended];
+		expect(state(await readRoutine(client, ran.id))).toEqual([false, undefined]);
+		const turnOn = async (id: string) => state((await (await client.patch(`/api/routines/${id}`, { active: true })).json()) as Routine);
+		expect([await turnOn(ran.id), await turnOn(paused.id)]).toEqual([[false, undefined], [false, "Its time has passed"]]);
+	}, 60_000);
+
+	it("tells open lists when a run starts and when it ends, in the chat and beside it", async () => {
+		const { client, bot, accountId } = await owner("Listed");
+		const make = (name: string) => create(client, bot.id, { name, prompt: `${name} now.`, triggers: [], grant: noGrant });
+		const [inChat, beside] = [await make("Inchat"), await make("Aside")];
+		await answering("Listed", [{ tool: "set_status", args: { status: "Working" }, delayMs: 8_000 }, "Slow."]);
+		await harness.models.script({ forText: { 'Routine "Aside" is running now': { text: "Aside done.", delayMs: 30_000 } } });
+		const listed = async () => (await harness.database.query<{ n: number }>("SELECT count(*)::int AS n FROM account_events WHERE account_id = $1 AND event::text LIKE '%routines%'", [accountId])).rows[0]!.n;
+		const status = async (id: string) => (await runsOf(client, id))[0]?.status;
+		const before = await listed();
+		await client.post(`/api/routines/${inChat.id}/test`, {});
+		await expect.poll(() => status(inChat.id), { timeout: 10_000 }).toBe("running");
+		await expect.poll(async () => (await listed()) - before, { timeout: 3_000 }).toBe(2);
+		await client.post(`/api/routines/${beside.id}/test`, {});
+		await expect.poll(() => status(beside.id), { timeout: 10_000 }).toBe("running");
+		await expect.poll(async () => (await listed()) - before, { timeout: 3_000 }).toBe(4);
+		await client.post(`/api/runs/${(await runsOf(client, beside.id))[0]!.id}/stop`, {});
+		await expect.poll(() => status(beside.id), { timeout: 10_000 }).toBe("stopped");
+		await expect.poll(async () => (await listed()) - before, { timeout: 3_000 }).toBe(5);
+	}, 60_000);
+
 	it("tells a late run that it is the last one when its end date comes before the next time from now", async () => {
 		let now = jan(5, 8);
 		setRoutineClock(() => now);

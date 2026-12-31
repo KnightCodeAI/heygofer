@@ -194,11 +194,14 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
 	let behind = false;
 	let heldByTurn = false;
+	const calledOff = new Set<string>();
 	for (const { row, input } of [...after, ...waiting]) {
+		if (calledOff.has(row.id)) continue;
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
 			const { run } = input;
 			if (run !== undefined && !input.queued && (await hooks?.stopRun?.(bot, run, input.why))) {
+				calledOff.add(run);
 				taken++;
 				await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
 				continue;
