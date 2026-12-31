@@ -25,15 +25,16 @@ export interface MailFile {
 
 export interface KeptMail extends StoredMail {
 	started: boolean;
+	known: boolean;
 	references: string[];
 }
 
 export async function mailKept(sql: Sql, botId: string, messageId: string): Promise<KeptMail | undefined> {
-	const { rows } = await sql.query<Row & { started: boolean; refs: string }>(
-		"SELECT id, sender, subject, text, received_at, files, started, refs FROM bot_mail WHERE bot_id = $1 AND message_id = $2",
+	const { rows } = await sql.query<Row & { started: boolean; known: boolean; refs: string }>(
+		"SELECT id, sender, subject, text, received_at, files, started, known, refs FROM bot_mail WHERE bot_id = $1 AND message_id = $2",
 		[botId, messageId],
 	);
-	return rows[0] && { ...asMail(rows[0]), started: rows[0].started, references: refsOf(rows[0]) };
+	return rows[0] && { ...asMail(rows[0]), started: rows[0].started, known: rows[0].known, references: refsOf(rows[0]) };
 }
 
 export const INBOX_DAILY_LIMIT = 500;
@@ -51,7 +52,7 @@ export async function keepMail(
 		references?: string[];
 		files?: MailFile[];
 		started: boolean;
-		inPlaceOfStrangers?: boolean;
+		known: boolean;
 	},
 	now = Date.now(),
 ): Promise<string | undefined> {
@@ -74,11 +75,11 @@ export async function keepMail(
 		if (Number(rows[0]?.n ?? 0) >= INBOX_DAILY_LIMIT) return undefined;
 	}
 	const { rows } = await sql.query<{ id: string }>(
-		`INSERT INTO bot_mail (id, account_id, bot_id, sender, subject, text, message_id, refs, started, received_at, files)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+		`INSERT INTO bot_mail (id, account_id, bot_id, sender, subject, text, message_id, refs, started, received_at, files, known)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
 		 ON CONFLICT (bot_id, message_id) DO UPDATE SET sender = excluded.sender, subject = excluded.subject, text = excluded.text,
-			refs = excluded.refs, files = excluded.files, received_at = excluded.received_at, started = true
-		 WHERE excluded.started AND (NOT bot_mail.started OR $12) RETURNING id`,
+			refs = excluded.refs, files = excluded.files, received_at = excluded.received_at, started = true, known = excluded.known
+		 WHERE excluded.started AND (NOT bot_mail.started OR (excluded.known AND NOT bot_mail.known)) RETURNING id`,
 		[
 			`mail_${crypto.randomUUID()}`,
 			accountId,
@@ -91,7 +92,7 @@ export async function keepMail(
 			mail.started,
 			now,
 			jsonbText(mail.files ?? []),
-			mail.inPlaceOfStrangers ?? false,
+			mail.known,
 		],
 	);
 	return rows[0]?.id ?? (await kept());

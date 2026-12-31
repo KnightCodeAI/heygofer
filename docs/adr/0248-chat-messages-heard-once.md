@@ -61,6 +61,10 @@ without its type, or not at all.
   is that a stranger's copy which a routine takes first hides a known sender's mail to that bot: the bot does not hear
   it, but its inbox then holds the known sender's mail in place of the stranger's. It does not hide one to another bot:
   a route that a stranger's copy picked is not settled, so the known sender's copy picks its own bot.
+- Whether a kept mail came from a known sender is stored with it (`known`) when it is kept, not asked later. An answer
+  to a stranger makes them a known sender, and their copy would then count as a known sender's and keep the real mail
+  out of the inbox. The statement that stores a mail decides by that column which of two mails stays. A mail from before
+  the column counts as a known sender's, so nothing takes its place once it was taken up.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
   server that stops waits up to 20 seconds for such messages, and for Discord's.

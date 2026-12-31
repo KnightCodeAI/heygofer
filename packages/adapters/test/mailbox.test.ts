@@ -399,11 +399,39 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		await forget(id);
 	});
 
+	it("keeps a known sender's mail readable also when the bot has answered the stranger who sent its Message-ID", async () => {
+		woken.length = 0;
+		const eve = "eve@else.com";
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		const send = (from: string, body: string) =>
+			receiveMail(
+				{ ...routing(), mailRoutines: async () => 1 },
+				{ from, to: "box+mb@bots.example", raw: raw(from, "Rent", body, id) },
+			);
+		await send(eve, "nothing to see");
+		await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, eve));
+		await send(OWNER, "pay the rent");
+		await send(eve, "nothing to see");
+		expect(woken).toEqual([]);
+		const { rows } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT sender, text, known FROM bot_mail WHERE message_id = $1", [id]),
+		);
+		expect(rows).toEqual([{ sender: OWNER, text: "pay the rent", known: true }]);
+		await forget(id);
+	});
+
 	it("keeps the known sender's mail when a stranger's with its Message-ID is stored in the same moment", async () => {
 		const id = `<${crypto.randomUUID()}@example.com>`;
-		const keep = (from: string, started: boolean, held?: Promise<void>) =>
+		const keep = (from: string, known: boolean, held?: Promise<void>) =>
 			db.account(ACCOUNT, async (sql) => {
-				const kept = await keepMail(sql, ACCOUNT, "mb", { from, subject: "s", text: "t", messageId: id, started });
+				const kept = await keepMail(sql, ACCOUNT, "mb", {
+					from,
+					subject: "s",
+					text: "t",
+					messageId: id,
+					started: known,
+					known,
+				});
 				await held;
 				return kept;
 			});
@@ -594,6 +622,7 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 				subject: "Long",
 				text: "x".repeat(25_000),
 				started: false,
+				known: false,
 			}),
 		);
 		const first = JSON.parse((await call("mb", "read_email", { id })).text);
@@ -604,7 +633,7 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		expect(rest.nextTextOffset).toBeUndefined();
 		const text = "\u0939\u093f\n".repeat(8_000);
 		const hindi = await db.account(ACCOUNT, (sql) =>
-			keepMail(sql, ACCOUNT, "mb", { from: "h@else.com", subject: "Hindi", text, started: false }),
+			keepMail(sql, ACCOUNT, "mb", { from: "h@else.com", subject: "Hindi", text, started: false, known: false }),
 		);
 		const parts = [];
 		for (let offset: number | undefined = 0; offset !== undefined;) {
@@ -671,7 +700,7 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		await owner.end();
 		const kept = (started: boolean) =>
 			db.account(ACCOUNT, (sql) =>
-				keepMail(sql, ACCOUNT, "flood", { from: "y@else.com", subject: "s", text: "t", started }),
+				keepMail(sql, ACCOUNT, "flood", { from: "y@else.com", subject: "s", text: "t", started, known: started }),
 			);
 		expect(await kept(false)).toBeUndefined();
 		expect(await kept(true)).toMatch(/^mail_/);

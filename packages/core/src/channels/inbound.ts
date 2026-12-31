@@ -212,12 +212,7 @@ export async function receiveMail(
 	];
 	const known = await database.account(accountId, (sql) => mayStartBot(sql, accountId, from));
 	const pickedByStranger = known && routedBefore?.settled === false;
-	const ofStranger =
-		pickedByStranger ||
-		(known &&
-			kept?.started === true &&
-			kept.from !== from &&
-			!(await database.account(accountId, (sql) => mayStartBot(sql, accountId, kept.from))));
+	const ofStranger = pickedByStranger || (known && kept?.known === false);
 	if (kept && reached && ((kept.started && !ofStranger) || !known || kept.from === from)) {
 		if (kept.started && known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
 			await routing.toBot(...heardBy(reached, kept), { outside: true });
@@ -276,7 +271,7 @@ export async function receiveMail(
 			references,
 			files,
 			started,
-			inPlaceOfStrangers: ofStranger,
+			known,
 		}),
 	);
 	await routing
