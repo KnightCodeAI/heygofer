@@ -1231,7 +1231,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			release.resolve();
 			const sends = async () =>
 				(await harness.database.query<{ state: string; error: string }>("SELECT state, error FROM actions WHERE account_id = $1", [accountId])).rows;
-			await expect.poll(sends, { timeout: 10_000 }).toEqual([{ state: "failed", error: "The run was stopped, so this was not sent to the app." }]);
+			await expect.poll(sends, { timeout: 10_000 }).toEqual([{ state: "failed", error: "The run was stopped or interrupted, so this was not sent to the app." }]);
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
 			const { executed } = (await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { arguments: { to?: string } }[] };
 			expect(executed.filter((call) => call.arguments.to === `halted-${nth}@example.com`)).toEqual([]);
