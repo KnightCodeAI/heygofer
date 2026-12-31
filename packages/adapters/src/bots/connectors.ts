@@ -321,7 +321,7 @@ export function connectorAdapter(
 			const current = account();
 			const appIds = async () => (await readSettings(connectors, accountId, botId)).appIds ?? [];
 			let result: string;
-			if ((await current.mcpPermission(appId, name)) !== undefined) {
+			if (await current.servers().config(appId)) {
 				if (!(await appIds()).includes(appId)) return failed(new Error(`This bot has no access to ${appId}.`));
 				if (stopped?.aborted) return failed(new Error(STOPPED_UNSENT));
 				const called = await current.mcpCall(appId, name, args, approval).catch((error: unknown) => ({ error }));
@@ -381,7 +381,10 @@ export async function appActionTarget(
 ): Promise<string> {
 	const { appId, tool, args } = action;
 	const current = accountConnectors(connectors, kek, accountId);
-	if ((await current.mcpPermission(appId, tool)) !== undefined) return appId;
+	if (await current.servers().config(appId)) {
+		if (await current.mcpPermission(appId, tool)) return appId;
+		throw new Error(`${appId} needs to be connected first.`);
+	}
 	return appToolTarget(appId, tool, args, {
 		provider: connectors.integration,
 		connectors: current,

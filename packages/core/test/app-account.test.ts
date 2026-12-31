@@ -1,6 +1,7 @@
 import type { IntegrationProvider } from "@heygofer/ports";
 import { expect, it } from "vitest";
 import type { ActionIntent } from "../src/actions/actions.ts";
+import { pinFiles } from "../src/connectors/app-files.ts";
 import { appToolTarget, appTools, executeAppTool } from "../src/connectors/app-tools.ts";
 
 const ACCOUNTS = [
@@ -48,6 +49,26 @@ it("runs an app action only on the account it was checked for", async () => {
 	await send({ account: "Work" }, await appToolTarget("gmail", TOOL.slug, { account: "Work" }, context));
 	await send({}, await appToolTarget("gmail", TOOL.slug, {}, context));
 	expect(sent).toEqual(["ca_2", "ca_1"]);
+});
+
+it("does not hand the account's field to the app with a call that sends a file", async () => {
+	const { context } = sender();
+	const file = { id: "f1", name: "a.pdf", mime: "application/pdf", bytes: new TextEncoder().encode("a") };
+	const schema = { type: "object", properties: { file: { type: "object", file_uploadable: true } } };
+	const sent: unknown[] = [];
+	const withFiles = {
+		...context,
+		readFile: async () => file,
+		provider: {
+			...context.provider,
+			tool: async () => ({ ...TOOL, input_parameters: schema }),
+			upload: async () => ({ s3key: "key-1" }),
+			execute: async (_tool: string, call: { args: unknown }) => void sent.push(call.args),
+		} as unknown as IntegrationProvider,
+	};
+	const args = (await pinFiles(schema, { account: "Work", file: { file: "f1" } }, withFiles.readFile)) as never;
+	await executeAppTool("gmail", TOOL.slug, args, "gmail:work", "approved", withFiles);
+	expect(sent).toEqual([{ file: { s3key: "key-1" } }]);
 });
 
 it("asks about an app action on the account it runs on, however the bot spells the account's field", async () => {

@@ -21,10 +21,11 @@ it.each([
 		rows: text.includes("bot_settings") ? [{ value: { appIds: ["issues"] } }] : [],
 	});
 	const database = { account: (_id: string, use: (sql: unknown) => unknown) => Promise.resolve(use({ query })) };
-	vi.spyOn(AccountConnectors.prototype, "mcpPermission").mockImplementation(async () => {
+	const config = async () => {
 		if (stops) stop.abort();
-		return "auto";
-	});
+		return { url: "https://issues.example/mcp" };
+	};
+	vi.spyOn(AccountConnectors.prototype, "servers").mockReturnValue({ config } as never);
 	const call = vi.spyOn(AccountConnectors.prototype, "mcpCall").mockResolvedValue({ text: "opened", isError: false });
 	const adapter = connectorAdapter(
 		{ database } as unknown as ConnectorsConfig,

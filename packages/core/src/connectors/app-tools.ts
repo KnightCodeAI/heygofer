@@ -182,9 +182,9 @@ export async function executeAppTool(
 	if (hasFileSlots(schema)) {
 		const { provider } = resolved;
 		if (!context.readFile || !provider.upload) {
-			if (await givesFiles(schema, args)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
+			if (await givesFiles(schema, input)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
 		} else
-			input = await uploadFiles(schema, args, context.readFile, async (file) => {
+			input = await uploadFiles(schema, input, context.readFile, async (file) => {
 				refuseAfterStop(context.signal);
 				return provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes });
 			});
