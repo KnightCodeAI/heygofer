@@ -59,6 +59,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"adder",
 			"sites",
 			"reviewed",
+			"comeback",
 			"reviewer",
 			"ender",
 			"forgetter",
@@ -404,6 +405,24 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		for (const name of ["fair", "seat"])
 			expect(await inBot("reviewed", (notes) => notes.bringBack(name, now))).toMatchObject({ pending: true });
 		expect((await reviews()).sort()).toEqual(["note:reviewed:fair", "note:reviewed:market", "note:reviewed:seat"]);
+	});
+
+	it("shows a review that comes back with the new words, as new and unread", async () => {
+		const save = (description: string) =>
+			writeNote("comeback", { name: "fair", description, body: description, outside: true });
+		const inbox = <T>(work: (store: Inbox) => Promise<T>) =>
+			db.account(ACCOUNT, (sql) => work(new Inbox(sql, ACCOUNT)));
+		const review = async () => (await inbox((store) => store.list())).find((item) => item.botId === "comeback");
+		await save("fair is Saturday");
+		const first = (await review())!;
+		await inbox((store) => store.mark(first.id, { read: true }));
+		await db.account(ACCOUNT, (sql) => sql.query("UPDATE notes SET ends_on = '2020-01-01' WHERE bot_id = 'comeback'"));
+		expect(await review()).toBeUndefined();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await save("fair moved to Sunday");
+		const again = (await review())!;
+		expect(again).toMatchObject({ title: expect.stringContaining("fair moved to Sunday"), read: false });
+		expect(again.createdAt).toBeGreaterThan(first.createdAt);
 	});
 
 	it("keeps a correction that is being saved while a note is brought back or the day's tidying starts", async () => {

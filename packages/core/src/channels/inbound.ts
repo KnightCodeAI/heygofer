@@ -275,6 +275,8 @@ export async function receiveMail(
 		.mailArrived?.(bot.botId)
 		.catch((error: unknown) => console.error("mail arrived: a waiting read_email answers at its deadline", error));
 	if (!started || byRoutine) return true;
+	const first = messageId ? await database.account(accountId, (sql) => mailKept(sql, botId, messageId)) : undefined;
+	if (first?.started && first.from !== from) return true;
 	await routing.toBot(...heardBy(botId, { text, subject, references, files }), { outside: true });
 	return true;
 }

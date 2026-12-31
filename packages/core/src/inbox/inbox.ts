@@ -109,8 +109,8 @@ export class Inbox {
 		const now = Date.now();
 		await this.#closeExpired(now);
 		const { rows } = await this.#sql.query<ItemRow & { settled: boolean }>(
-			`SELECT item.*, entry_id LIKE 'note:%' AND NOT EXISTS (
-			   SELECT 1 FROM notes WHERE item.entry_id = 'note:' || notes.bot_id || ':' || notes.name AND notes.bot_id = item.bot_id
+			`SELECT item.*, NOT done AND entry_id LIKE 'note:%' AND NOT EXISTS (
+			   SELECT 1 FROM notes WHERE notes.bot_id = item.bot_id AND notes.name = substr(item.entry_id, length('note:' || item.bot_id) + 2)
 			   AND pending AND archived_at IS NULL AND (ends_on IS NULL OR ends_on >= $1)) AS settled
 			 FROM inbox_items item ${options.includeDone ? "" : "WHERE NOT done"} ORDER BY pinned DESC, created_at DESC`,
 			[lastDayEverywhere(now)],
