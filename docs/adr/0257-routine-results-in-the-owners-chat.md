@@ -33,8 +33,10 @@ that it waited for a yes, or that it was paused.
    check the wind?", or a routine's "Shall I book it?"). So `channel_links.yes_for` names the card that a bare "yes"
    answers. Showing a card sets it. Words of the owner or of any bot there clear it, except the words of the turn that
    asked, which bots often write beside a card. With it cleared, the owner is asked "Is that for …?", which sets it
-   again, so the next "yes" counts. A command such as /status, or a tap, changes nothing. Comparing times instead took
-   the bot's words of the same turn for something else, or missed those of other turns.
+   again, so the next "yes" counts. A command such as /status changes nothing. The answer to one of two cards clears it:
+   the bot goes on in a new turn, and its words there may ask something else. Comparing times instead took the bot's
+   words of the same turn for something else, or missed those of other turns.
+   A "no" may start a longer reply ("No, send it to Eve instead"): the card is declined, and the bot gets the words.
 6. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
    overnight the owner may have given that chat to another bot, linked another app, or turned the switch off. A card or
    a notice that something stopped is sent at once, as its push notification is.

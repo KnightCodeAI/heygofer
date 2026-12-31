@@ -7,6 +7,7 @@ import { hostEntries, patchCard } from "../threads/host-entries.ts";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
 import { forgetCardTurns } from "./card-turns.ts";
 import { extractCharts } from "./chart-svg.ts";
+import { otherWordsCame } from "./owners-chat.ts";
 import { type AnsweringChat, type AskedChat, type ChannelLink, type InboundMessage, isOwnersChat } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
@@ -244,6 +245,7 @@ export async function replyAfterCard(
 				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
 			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, JSON.stringify(ended)],
 		);
+	for (const { link } of answered) if (link && isOwnersChat(link)) await otherWordsCame(sql, link);
 	if (answered.length < waiting.length) return "others wait";
 	await forgetCardTurns(sql, botId, ended);
 	return "answered";

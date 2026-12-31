@@ -141,13 +141,15 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		expect((await client.post(`/api/routines/${routine.id}/test`, {})).status).toBe(200);
 		await ended(client, routine, 2);
 		expect(((await (await client.patch("/api/account", { routinesInChat: false })).json()) as { routinesInChat?: boolean }).routinesInChat).toBe(false);
-		await script("Hush", ["The price fell."]);
+		await script("Hush", ["The price fell.", "Still here."]);
 		await run(accountId, routine);
 		await ended(client, routine, 3);
+		await write(chat, "Are you there?");
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toBe("Still here.");
 		await client.patch("/api/account", { routinesInChat: true });
 		await script("Hush", ["The price rose."]);
 		await run(accountId, routine);
-		await expect.poll(async () => (await texts(chat)).slice(1), { timeout: 30_000 }).toEqual(["The price rose."]);
+		await expect.poll(async () => (await texts(chat)).slice(1), { timeout: 30_000 }).toEqual(["Still here.", "The price rose."]);
 	}, 90_000);
 
 	it("sends the report of a routine that ran beside the chat, and answers the owner's own message as before", async () => {
@@ -337,6 +339,23 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Declined: Email eve@noomi\.example/);
 		await idle(bot.id);
 		expect([await pending(client, bot.id), (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, await asked()]).toEqual([0, 0, heard]);
+	}, 120_000);
+
+	it("asks what a typed yes is for when the bot wrote about another card that was just answered", async () => {
+		const { client, bot } = await owner("Xandra");
+		const chat = await linked(client);
+		await script("Xandra", [{ calls: [mailTo("dana@xandra.example"), mailTo("bob@xandra.example")] }, "", "Dana has her mail. Shall I also book the flight?", "The mail to Bob is out."]);
+		await write(chat, "Mail both");
+		const danas = await card(chat, "dana@xandra.example");
+		await card(chat, "bob@xandra.example");
+		await idle(bot.id);
+		await press(chat, danas.buttons[0]!.callback_data);
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toContain("book the flight?");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Is that for "Email bob@xandra\.example/);
+		expect(mailed).not.toContain("bob@xandra.example");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("The mail to Bob is out.");
 	}, 120_000);
 
 	it("asks what a typed yes is for when a bot spoke after the card, and takes the next yes", async () => {
