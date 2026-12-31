@@ -13,6 +13,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { type ChatBots, chatBots } from "./chat-bots.ts";
 import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, stepScreen } from "./cursor.ts";
 import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
 import { TypedTexts } from "./typed.ts";
@@ -48,6 +49,7 @@ export class BotsStore {
 	private readonly saves = new Map<string, Promise<unknown>>();
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
+	private inChats: ChatBots = new Map();
 
 	constructor(api: ApiClient, socket: ThreadSocket) {
 		this.api = api;
@@ -65,6 +67,11 @@ export class BotsStore {
 				} else hiddenAt = undefined;
 			});
 		}
+	}
+
+	chatBots(bots: readonly Bot[]): ChatBots {
+		this.inChats = chatBots(this.inChats, bots);
+		return this.inChats;
 	}
 
 	refreshAll(): void {
@@ -331,6 +338,12 @@ export function useResource<T>(key: string | null, loader: (api: ApiClient) => P
 
 export function useBots(): Resource<BotList> {
 	return useResource(BOTS, (api) => api.listBots({}));
+}
+
+export function useChatBots(): ChatBots {
+	const store = useStore();
+	const { data } = useBots();
+	return useMemo(() => store.chatBots(data?.bots ?? []), [store, data]);
 }
 
 export function useBot(id: string | undefined): Bot | undefined {

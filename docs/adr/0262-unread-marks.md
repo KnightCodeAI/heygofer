@@ -18,6 +18,8 @@ who looked away could not see which of them had answered.
 - The browser clears it, because only the browser knows that a chat is on a screen: the chat is open, the tab is
   visible, and on a phone no pane covers it. The server sends the change to every other screen.
 - The screen that shows the chat never draws that chat's mark, so no mark flashes up at each answer.
+- The messages of a chat get their bots without the mark (`chatBots` in `packages/ui/src/client/chat-bots.ts`), so a
+  mark that goes up or down draws no message of a long chat again.
 - A clear that fails, or was not heard back because the connection was not up yet, is made good: the browser asks
   again after ten seconds, and reads the list again when its own copy still shows a mark.
 - "Mark unread" on the open chat stays until the owner leaves that chat and comes back to it.

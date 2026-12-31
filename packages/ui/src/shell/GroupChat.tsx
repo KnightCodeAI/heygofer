@@ -3,15 +3,14 @@ import { ChevronRight } from "../primitives/icons/index.ts";
 import { useMemo } from "react";
 import { Thread } from "../features/chat/Thread.tsx";
 import { navigate } from "../framework/routes.ts";
-import { useBots, useConversation } from "../client/store.ts";
+import { useChatBots, useConversation } from "../client/store.ts";
 import { GroupAvatar } from "../features/groups/GroupAvatar.tsx";
 import { GroupWorking } from "../features/groups/TurnIndicator.tsx";
 
 export function GroupChat({ group, paneOpen }: { group: Group; paneOpen: boolean }) {
 	const target = useMemo(() => ({ groupId: group.id }), [group.id]);
 	const view = useConversation(target);
-	const { data } = useBots();
-	const bots = useMemo(() => new Map((data?.bots ?? []).map((b) => [b.id, b])), [data]);
+	const bots = useChatBots();
 	const members = group.memberIds.map((id) => bots.get(id)).filter((b) => b !== undefined);
 	return (
 		<>

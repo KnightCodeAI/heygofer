@@ -1,6 +1,6 @@
 import { useMoment } from "../framework/hooks.ts";
 import { deskKey } from "../client/drafts.ts";
-import { useBots, useConversation, useUploading } from "../client/store.ts";
+import { useChatBots, useConversation, useUploading } from "../client/store.ts";
 import { Thread } from "../features/chat/Thread.tsx";
 import { ExchangeHeader, ExchangeSheet } from "../features/chat/Exchange.tsx";
 import { PinnedMenu } from "../features/chat/PinnedMenu.tsx";
@@ -17,7 +17,9 @@ export interface ChatViewProps {
 	paneOpen: boolean;
 }
 
-export function ChatView({ bot, paneOpen }: ChatViewProps) {
+export function ChatView({ bot: listed, paneOpen }: ChatViewProps) {
+	const bots = useChatBots();
+	const bot = bots.get(listed.id) ?? listed;
 	const target = useMemo(() => ({ botId: bot.id }), [bot.id]);
 	const view = useConversation(target);
 	const [isTyping, onType] = useMoment();
@@ -45,8 +47,6 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 			},
 		};
 	}, [view]);
-	const { data: botList } = useBots();
-	const bots = useMemo(() => new Map((botList?.bots ?? []).map((b) => [b.id, b])), [botList]);
 	const [quietPill, setQuietPill] = useState<string | undefined>(undefined);
 	const quiet = exchange || routine ? bot.id : quietPill === bot.id ? quietPill : undefined;
 	if (quiet !== quietPill) setQuietPill(quiet);

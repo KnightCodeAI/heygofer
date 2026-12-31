@@ -5,6 +5,7 @@ import {
 	BOTS,
 	INBOX,
 	useBots,
+	useChatBots,
 	usePending,
 	useResource,
 	useSetupStep,
@@ -107,7 +108,7 @@ export function Thread({
 		[store, botId],
 	);
 	const { data } = useBots();
-	const bots = useMemo(() => new Map((data?.bots ?? []).map((b) => [b.id, b])), [data]);
+	const bots = useChatBots();
 	const self = botId ? bots.get(botId) : undefined;
 	const mentions = useMentions(botId);
 	const { data: skillList } = useResource(`skills:${botId ?? "all"}`, (api) => api.listSkills({ botId }));
