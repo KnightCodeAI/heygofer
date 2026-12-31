@@ -680,3 +680,7 @@
 	white-space: nowrap;
 	text-overflow: ellipsis;
 }
+.kb-page-activity--status .kb-page-activity__text {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}

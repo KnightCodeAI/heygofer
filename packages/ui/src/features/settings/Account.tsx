@@ -18,6 +18,7 @@ import { type Prefs, setPref, usePref } from "../../framework/prefs.ts";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useTakenParam } from "../../framework/routes.ts";
 import { signOut } from "../../client/sign-out.ts";
+import { UnsentMessages } from "../../client/unsent.ts";
 import { importAccount, readAccountExport } from "./account-import.ts";
 import { DevicePush } from "./DevicePush.tsx";
 import { SignedInDevices } from "./Devices.tsx";
@@ -105,7 +106,10 @@ export function Account() {
 	const leave = async () => {
 		setLeaving(true);
 		try {
-			await (desktop ? desktop.signOut() : signOut());
+			if (desktop) {
+				await desktop.signOut();
+				new UnsentMessages().forget();
+			} else await signOut();
 		} catch (cause) {
 			setLeaving(false);
 			toast({

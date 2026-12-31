@@ -53,6 +53,7 @@ export class BotsStore {
 		this.api = api;
 		this.socket = socket;
 		socket.onEvent((event) => this.applyEvent(event));
+		socket.onKept?.((message, delivered) => void this.desks.restore(message, delivered));
 		socket.onReady?.((resumed) => resumed && this.refreshAll());
 		if (typeof document !== "undefined") {
 			let hiddenAt: number | undefined;

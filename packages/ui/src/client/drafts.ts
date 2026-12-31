@@ -1,5 +1,6 @@
 import type { Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
+import type { UnsentMessage } from "./unsent.ts";
 
 export interface ChatDraft {
 	text: string;
@@ -90,6 +91,24 @@ export class ChatDesks {
 			return await work();
 		} finally {
 			change((now) => now.filter((one) => one !== names));
+		}
+	}
+
+	async restore({ frame, at }: UnsentMessage, delivered: Promise<void> | undefined): Promise<void> {
+		const key = deskKey(frame as ThreadTarget, frame.routineId);
+		const { requestId: id, text } = frame;
+		const draft: ChatDraft = { text, files: [] };
+		if (!delivered) return this.putBack(key, draft);
+		this.sent(id, key, draft);
+		if (text) this.pending(key, (rows) => [...rows, { id, text, at }]);
+		try {
+			await delivered;
+			this.pending(key, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
+		} catch (error) {
+			this.refused(id);
+			this.pending(key, (rows) => rows.filter((row) => row.id !== id));
+			this.putBack(key, draft);
+			throw error;
 		}
 	}
 
