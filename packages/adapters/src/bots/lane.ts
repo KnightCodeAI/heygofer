@@ -62,20 +62,32 @@ export async function turnInputs(harness: Harness): Promise<string[]> {
 }
 
 export async function routineRunIn(
-	sql: Sql,
+	database: Database,
+	harness: Harness | undefined,
+	accountId: string,
 	botId: string,
 	conversationId: string,
-	chat: string | undefined,
 ): Promise<RoutineRunHere | undefined> {
-	const beside = await runningBeside(sql, botId);
+	const { beside, pending } = await database.account(accountId, async (sql) => ({
+		beside: await runningBeside(sql, botId),
+		pending: await pendingRoutine(sql, botId),
+	}));
 	if (beside?.conversationId === conversationId)
 		return { requestId: beside.requestId, routineId: beside.routineId, test: beside.test === true, lane: "alongside" };
-	if (chat !== undefined && conversationId !== chat) return undefined;
-	const pending = await pendingRoutine(sql, botId);
 	if (!pending?.submission) return undefined;
+	if (harness) {
+		if (conversationId !== String((await harness.root(BACKGROUND_CONTEXT)).id)) return undefined;
+		const turn = await turnInputs(harness);
+		const record = turn.length > 0 ? await routineRecord(harness, pending) : undefined;
+		if (record && !turn.includes(String(record.id))) return undefined;
+	}
 	const { requestId, routineId } = pending;
 	return { requestId, routineId, test: pending.run?.test === true, lane: "chat" };
 }
+
+export const runIsOpen = async (sql: Sql, botId: string, requestId: string): Promise<boolean> =>
+	(await runningBeside(sql, botId))?.requestId === requestId ||
+	(await pendingRoutine(sql, botId))?.requestId === requestId;
 
 export async function callingRoutine(
 	database: Database,
@@ -84,9 +96,7 @@ export async function callingRoutine(
 	botId: string,
 ): Promise<RoutineRunHere | undefined> {
 	const lane = await callingLane(harness);
-	if (lane === undefined) return undefined;
-	const chat = String((await harness.root(BACKGROUND_CONTEXT)).id);
-	return database.account(accountId, (sql) => routineRunIn(sql, botId, lane, chat));
+	return lane === undefined ? undefined : routineRunIn(database, harness, accountId, botId, lane);
 }
 
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({

@@ -17,6 +17,9 @@ Each write to a connected app or MCP server during a run is noted per tool, and 
 after a write that worked stays. This differs from reads, where one that worked outweighs all others of its app: a
 second mail that failed is not made good by the first.
 
+A write counts to a routine in the chat only while the routine's own turn runs (`routineRunIn`). The next turn can begin
+before the end of that run is worked through, and its writes and cards are not the routine's.
+
 - A run that says nothing is a failed run with the reasons, and the chat and a notification say so, as in 0251.
 - A run that ends with a report stays "Done", because the bot may have done the work another way and the owner can
   read what it says. The reason stands under it in the run history.
