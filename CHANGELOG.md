@@ -10,6 +10,7 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 - `ENCRYPTION_KEY` can be changed, with the old one as `PREVIOUS_ENCRYPTION_KEY`: `infra/README.md`, "Change the
   encryption key".
+- Bots' computers show Chinese, Japanese and Korean text. Before, pages and pictures had empty boxes in its place.
 
 ### Changed
 
