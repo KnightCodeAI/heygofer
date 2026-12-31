@@ -27,6 +27,27 @@ describe("models are always the user's choice", () => {
 	});
 });
 
+describe("notes", () => {
+	it("keeps a note waiting for its review when it is brought back", async () => {
+		const seed = defaultSeed();
+		const botId = seed.bots[0]!.id;
+		const note = {
+			name: "fair",
+			description: "The fair",
+			type: "fact" as const,
+			body: "In May",
+			outside: true,
+			shared: false,
+		};
+		seed.notes[botId] = [{ ...note, updatedAt: 1, pending: true, letGo: { at: 2, reason: "forgotten" } }];
+		const { api } = client(createFakeBackend(seed));
+		await api.bringBackNote({ botId, name: "fair" });
+		const { notes } = await api.listNotes({ botId });
+		expect(notes).toMatchObject([{ name: "fair", pending: true }]);
+		expect(notes[0]!.letGo).toBeUndefined();
+	});
+});
+
 describe("webhooks", () => {
 	it("shows the secret URL once and stores only the hook id", async () => {
 		const { api } = client();

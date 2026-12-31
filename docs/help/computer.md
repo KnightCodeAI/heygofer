@@ -17,6 +17,9 @@ back when it wakes.
   Teach a task records you doing a task so the bot can write it up as a skill.
 - If the computer cannot start or the screen disconnects, use Try again in the
   preview. If no computer time is available, check Settings → Billing first.
+- If the preview says that the last save can't be read, the computer can't
+  start. Reset computer goes back to the newest save that can be read, or
+  starts empty when there is none. Work since that save is lost.
 - Settings → AI providers → Model for using the computer: while a bot works
   the screen, it runs on that model (one that reads screenshots well), then goes
   back to its own. Without one, each bot uses its own model throughout.

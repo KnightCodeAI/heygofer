@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import type { Bot, ConversationView } from "@heygofer/protocol";
 import { useMemo, useRef } from "react";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
@@ -20,6 +20,7 @@ export interface TranscriptProps {
 	scrollerRef?: RefObject<HTMLDivElement | null>;
 	onAtBottom?: (atBottom: boolean) => void;
 	intro?: ReactNode;
+	composerBody?: number;
 }
 
 export interface ScrollSeen {
@@ -28,13 +29,42 @@ export interface ScrollSeen {
 	height: number;
 }
 
-export function stayPinned(seen: ScrollSeen, scrollTop: number, clientHeight: number): boolean {
+export function stayPinned(seen: ScrollSeen, scrollTop: number, clientHeight: number, scrollHeight: number): boolean {
 	if (scrollTop === seen.top) return seen.pinned;
-	if (scrollTop < seen.top) return false;
+	if (scrollTop < seen.top) return seen.pinned && scrollHeight - scrollTop - clientHeight <= 1;
 	return seen.height - scrollTop - clientHeight < 40;
 }
 
 const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+
+const FIELDS = "input, textarea";
+
+interface Standing extends ScrollSeen {
+	viewEnd: number;
+}
+
+function standing(el: HTMLElement, pinned: boolean): Standing {
+	const viewEnd = el.clientHeight - parseFloat(getComputedStyle(el).scrollPaddingBottom);
+	return { pinned, top: el.scrollTop, height: el.scrollHeight, viewEnd };
+}
+
+function fieldInView(el: HTMLElement, matching: string, viewEnd: number): Element | undefined {
+	const active = document.activeElement;
+	if (!active || !el.contains(active) || !active.matches(matching)) return undefined;
+	const box = active.getBoundingClientRect();
+	const { top } = el.getBoundingClientRect();
+	const start = top + parseFloat(getComputedStyle(el).scrollPaddingTop);
+	const end = top + viewEnd;
+	const shown = Math.min(box.bottom, end) - Math.max(box.top, start);
+	const whole = Math.min(box.height, end - start);
+	return shown >= (active.matches("iframe") ? whole / 2 : whole - 1) ? active : undefined;
+}
+
+function toEnd(el: HTMLElement, field: Element | undefined): Standing {
+	el.scrollTop = el.scrollHeight;
+	field?.scrollIntoView({ block: "nearest" });
+	return standing(el, !field || atBottom(el));
+}
 
 export function Transcript({
 	view,
@@ -47,10 +77,11 @@ export function Transcript({
 	scrollerRef,
 	onAtBottom,
 	intro,
+	composerBody,
 }: TranscriptProps) {
 	const ownScroller = useRef<HTMLDivElement>(null);
 	const scroller = scrollerRef ?? ownScroller;
-	const seen = useRef<ScrollSeen>({ pinned: true, top: 0, height: 0 });
+	const seen = useRef<Standing>({ pinned: true, top: 0, height: 0, viewEnd: 0 });
 	const focused = useRef<string | null | undefined>(undefined);
 	const rows = useMemo(() => layoutEntries(view?.entries ?? []), [view?.entries]);
 	const texts = useMemo(
@@ -70,6 +101,11 @@ export function Transcript({
 		}
 		return older;
 	}, [view?.entries]);
+	const follow = (el: HTMLElement, matching: string) => {
+		const field = fieldInView(el, matching, seen.current.viewEnd);
+		seen.current = toEnd(el, field);
+		if (field) onAtBottom?.(seen.current.pinned);
+	};
 	useLayoutMeasure(
 		scroller,
 		(el) => {
@@ -79,20 +115,18 @@ export function Transcript({
 					focused.current = focus;
 					target.setAttribute("data-highlighted", "");
 					target.scrollIntoView({ block: "center" });
-					seen.current = { pinned: false, top: el.scrollTop, height: el.scrollHeight };
+					seen.current = standing(el, false);
 					return;
 				}
 			}
-			const pinned = stayPinned(seen.current, el.scrollTop, el.clientHeight);
-			if (pinned) el.scrollTop = el.scrollHeight;
-			seen.current = { pinned, top: el.scrollTop, height: el.scrollHeight };
+			if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight)) follow(el, FIELDS);
+			else seen.current = standing(el, false);
 		},
-		[view],
+		[view, composerBody],
 	);
 	useResizeObserver(scroller, ({ target: el }) => {
-		if (!stayPinned(seen.current, el.scrollTop, el.clientHeight)) return;
-		el.scrollTop = el.scrollHeight;
-		seen.current = { pinned: true, top: el.scrollTop, height: el.scrollHeight };
+		if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight))
+			follow(el as HTMLElement, `${FIELDS}, iframe`);
 	});
 	return (
 		<div
@@ -101,9 +135,11 @@ export function Transcript({
 			role="log"
 			aria-label="Conversation transcript"
 			data-ref="transcript"
+			{...(composerBody ? { style: { "--kb-composer-body": `${composerBody}px` } as CSSProperties } : {})}
 			onScroll={(event) => {
 				const el = event.currentTarget;
-				seen.current = { pinned: atBottom(el), top: el.scrollTop, height: el.scrollHeight };
+				const unmoved = el.scrollTop === seen.current.top && seen.current.pinned;
+				seen.current = standing(el, unmoved || atBottom(el));
 				onAtBottom?.(seen.current.pinned);
 			}}
 		>
