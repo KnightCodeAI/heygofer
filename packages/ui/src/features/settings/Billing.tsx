@@ -25,7 +25,10 @@ export function cancelWords(billing: Pick<BillingState, "plan" | "renewsAt" | "t
 	return `${until}, and nothing more is charged. Then your routines and your bots' computer stop. Your bots and their chats stay, and you can subscribe again at any time.`;
 }
 
-const dollars = (typed: string) => Number(typed.trim().replace(/[$,\s]/g, "") || Number.NaN);
+const dollars = (typed: string) => {
+	const amount = typed.replace(/[$\s]/g, "");
+	return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?$/.test(amount) ? Number(amount.replaceAll(",", "")) : Number.NaN;
+};
 
 export function autoTopUpProblem(threshold: string, amount: string): string | undefined {
 	const balance = dollars(threshold);
@@ -81,7 +84,13 @@ export function Billing() {
 				setThreshold((typed) => (typed === threshold ? undefined : typed));
 				setRefill((typed) => (typed === refill ? undefined : typed));
 			})
-			.catch(() => toast({ text: "Automatic top-up did not change", detail: "Try again.", tone: "error" }));
+			.catch((error: unknown) =>
+				toast({
+					text: "Automatic top-up did not change",
+					detail: error instanceof Error && error.message ? error.message : "Try again.",
+					tone: "error",
+				}),
+			);
 	};
 	const leaveAuto = useLeave<HTMLInputElement>(() => {
 		if (threshold === undefined && refill === undefined) return;

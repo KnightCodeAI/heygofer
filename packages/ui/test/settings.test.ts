@@ -44,6 +44,9 @@ describe("settings", () => {
 		expect(autoTopUpProblem("0", "15")).toMatch(/balance/);
 		expect(autoTopUpProblem("5", "2")).toMatch(/smallest top-up/);
 		expect(autoTopUpProblem("5", "ten")).toMatch(/smallest top-up/);
+		expect(autoTopUpProblem("7.50", "1,250.5")).toBeUndefined();
+		expect(autoTopUpProblem("7,50", "15")).toMatch(/balance/);
+		expect(autoTopUpProblem("5", "20,00")).toMatch(/smallest top-up/);
 	});
 	it("makes anchors and lists open onboarding steps", () => {
 		expect(anchorOf("Model for new bots")).toBe("model-for-new-bots");

@@ -23,7 +23,7 @@ export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => 
 		<div className="kb-page-stage" role="dialog" aria-label={page?.title ?? "Page"} data-ref="page-stage">
 			<header className="kb-page-stage__bar">
 				<IconButton label="Back to chat" icon={<X size={16} />} onClick={onClose} />
-				{page && <PageTitle page={page} />}
+				{page && <PageTitle key={page.id} page={page} />}
 				{page ? <ShareButton page={page} /> : <span />}
 			</header>
 			{isGone(error) ? (
@@ -49,40 +49,52 @@ export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => 
 
 function PageTitle({ page }: { page: Page }) {
 	const store = useStore();
-	const [editing, setEditing] = useState(false);
-	const [value, setValue] = useState(page.title);
-	const save = async () => {
-		setEditing(false);
+	const [edit, setEdit] = useState<{ from: string; value: string }>();
+	const [refused, setRefused] = useState<string>();
+	const save = async ({ from, value }: { from: string; value: string }) => {
+		setEdit(undefined);
+		setRefused(undefined);
 		const title = value.trim();
-		if (!title || title === page.title) return setValue(page.title);
-		const next = await store.api.updatePage({ id: page.id, baseVersion: page.version, title });
-		store.set(`page:${page.id}`, () => next);
+		if (!title || title === from) return;
+		let version = 0;
+		try {
+			await store.save<Page>(
+				`page:${page.id}`,
+				(now) => ({ ...now, title, version: Math.max(now.version, version) }),
+				async (_, { version: baseVersion }) => {
+					({ version } = await store.api.updatePage({ id: page.id, baseVersion, title }));
+				},
+			);
+		} catch (error) {
+			setRefused(title);
+			throw error;
+		}
 		store.reload("pages");
 	};
 	const leave = useLeave<HTMLInputElement>(() => {
-		if (editing) void save();
+		if (edit) void save(edit);
 	});
-	if (editing)
+	if (edit)
 		return (
 			<span className="kb-page-stage__title">
 				<span aria-hidden="true">{page.icon ?? "📄"}</span>
 				<input
 					className="kb-page-stage__title-input"
 					aria-label="Page title"
-					value={value}
+					value={edit.value}
 					autoFocus
 					onFocus={(event) => {
 						leave.onFocus(event);
 						event.currentTarget.select();
 					}}
-					onChange={(event) => setValue(event.target.value)}
+					onChange={(event) => setEdit({ ...edit, value: event.target.value })}
 					onBlur={leave.onBlur}
 					onKeyDown={(event) => {
 						if (event.key === "Enter") event.currentTarget.blur();
 						if (event.key === "Escape") {
 							event.preventDefault();
-							setValue(page.title);
-							setEditing(false);
+							setRefused(undefined);
+							setEdit(undefined);
 						}
 					}}
 				/>
@@ -93,10 +105,7 @@ function PageTitle({ page }: { page: Page }) {
 			type="button"
 			className="kb-page-stage__title"
 			aria-label={`${page.title}, rename`}
-			onClick={() => {
-				setValue(page.title);
-				setEditing(true);
-			}}
+			onClick={() => setEdit({ from: page.title, value: refused ?? page.title })}
 		>
 			<span aria-hidden="true">{page.icon ?? "📄"}</span>
 			<span className="kb-page-stage__title-text">{page.title}</span>

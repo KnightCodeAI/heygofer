@@ -159,6 +159,76 @@ test.describe("what was typed", () => {
 		await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Renamed by the bot");
 	});
 
+	test("a page's new title stays while it is being saved, and when the field is opened again", async ({ page }) => {
+		await page.goto("/bots/reviewer?page=weekly&slow=updatePage:1500");
+		const rename = page.getByRole("button", { name: /, rename$/ });
+		const field = page.getByRole("textbox", { name: "Page title" });
+		await rename.click();
+		await field.fill("Report of the week");
+		await field.press("Enter");
+		await expect(rename).toHaveText(/Report of the week/, { timeout: 1_000 });
+		await rename.click();
+		await expect(field).toHaveValue("Report of the week");
+		await field.fill("Report of March");
+		await field.press("Enter");
+		await go(page, "/bots/reviewer");
+		await page.waitForTimeout(3_500);
+		await go(page, "/bots/reviewer?page=weekly");
+		await expect(rename).toHaveText(/Report of March/);
+	});
+
+	test("a page's new title that is refused is in the field when it is opened again", async ({ page }) => {
+		await page.goto("/bots/reviewer?page=weekly&refuse=updatePage:409:1");
+		const rename = page.getByRole("button", { name: /, rename$/ });
+		const field = page.getByRole("textbox", { name: "Page title" });
+		await rename.click();
+		await field.fill("Report of the week");
+		await field.press("Enter");
+		await expect(toast(page).first()).toBeVisible();
+		await expect(rename).toHaveText(/Weekly report/);
+		await rename.click();
+		await expect(field).toHaveValue("Report of the week");
+		await field.press("Enter");
+		await expect(rename).toHaveText(/Report of the week/);
+	});
+
+	test("a title nobody typed in, or typed on another page, is written on no page", async ({ page }) => {
+		await page.goto("/bots/chief/library?page=roadmap");
+		const rename = page.getByRole("button", { name: /, rename$/ });
+		const field = page.getByRole("textbox", { name: "Page title" });
+		await expect(rename).toHaveText(/Roadmap/);
+		await go(page, "/bots/chief/library?page=weekly");
+		await rename.click();
+		await field.fill("Report of the week");
+		await go(page, "/bots/chief/library?page=roadmap");
+		await page.keyboard.press("Enter");
+		await expect(rename).toHaveText(/Roadmap/);
+		await go(page, "/bots/chief/library?page=weekly");
+		await expect(rename).toHaveText(/Report of the week/);
+		await rename.click();
+		await page.evaluate(() => {
+			const answer = Response.json.bind(Response);
+			Response.json = (body, init) => {
+				if ((body as { id?: string } | null)?.id !== "weekly") return answer(body, init);
+				Response.json = answer;
+				return answer(Object.assign(body as object, { title: "Renamed by the bot" }), init);
+			};
+			let seen = "hidden";
+			Object.defineProperty(document, "visibilityState", { get: () => seen, configurable: true });
+			document.dispatchEvent(new Event("visibilitychange"));
+			const now = Date.now.bind(Date);
+			Date.now = () => now() + 3_600_000;
+			seen = "visible";
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		await expect(page.getByRole("dialog", { name: "Renamed by the bot" })).toBeVisible();
+		await expect(field).toHaveValue("Report of the week");
+		await field.press("Enter");
+		await expect(rename).toHaveText(/Renamed by the bot/);
+		await page.waitForTimeout(500);
+		await expect(rename).toHaveText(/Renamed by the bot/);
+	});
+
 	for (const [form, path, field] of [
 		["a new vault item", "/settings/vault", "Name"],
 		["a new server", "/connectors", "Server address"],
