@@ -13,7 +13,12 @@ export interface SupervisorOptions {
 	bridgePort?: number;
 }
 
-export function createSupervisor(options: SupervisorOptions): http.Server {
+interface Supervising extends SupervisorOptions {
+	joined: Set<string>;
+}
+
+export function createSupervisor(settings: SupervisorOptions): http.Server {
+	const options: Supervising = { ...settings, joined: new Set() };
 	const bridgePort = options.bridgePort ?? 8080;
 	const server = http.createServer((request, response) => {
 		void serve(options, bridgePort, request, response).catch((error: unknown) => {
@@ -30,7 +35,7 @@ export function createSupervisor(options: SupervisorOptions): http.Server {
 const ROUTE = /^\/computers\/([^/]+)(?:\/bridge(\/.*))?$/;
 
 async function serve(
-	options: SupervisorOptions,
+	options: Supervising,
 	bridgePort: number,
 	request: http.IncomingMessage,
 	response: http.ServerResponse,
@@ -60,7 +65,7 @@ async function serve(
 	}
 }
 
-function authorized(options: SupervisorOptions, request: http.IncomingMessage): boolean {
+function authorized(options: Supervising, request: http.IncomingMessage): boolean {
 	const given = Buffer.from(request.headers.authorization ?? "");
 	const expected = Buffer.from(`Bearer ${options.token}`);
 	return given.length === expected.length && timingSafeEqual(given, expected);
@@ -85,7 +90,7 @@ function environmentOf(body: unknown): string[] {
 	});
 }
 
-async function start(options: SupervisorOptions, id: string, computer: string, env: string[]): Promise<void> {
+async function start(options: Supervising, id: string, computer: string, env: string[]): Promise<void> {
 	const { engine } = options;
 	const existing = await engine.call("GET", `/containers/${id}/json`);
 	if (existing.status === 200 && (existing.body as { State?: { Running?: boolean } }).State?.Running) return;
@@ -117,7 +122,7 @@ async function start(options: SupervisorOptions, id: string, computer: string, e
 	expectStatus(await engine.call("POST", `/containers/${id}/start`), "starting the computer", 204, 304);
 }
 
-async function ensureNetwork(options: SupervisorOptions, id: string, computer: string): Promise<void> {
+async function ensureNetwork(options: Supervising, id: string, computer: string): Promise<void> {
 	const { engine } = options;
 	if ((await engine.call("GET", `/networks/${id}`)).status === 404) {
 		const created = await engine.call("POST", "/networks/create", {
@@ -128,21 +133,27 @@ async function ensureNetwork(options: SupervisorOptions, id: string, computer: s
 		});
 		expectStatus(created, "creating the computer's network", 201, 409);
 	}
-	const joined = await engine.call("POST", `/networks/${id}/connect`, { Container: options.self });
+	await join(options, id);
+}
+
+async function join(options: Supervising, id: string): Promise<void> {
+	const joined = await options.engine.call("POST", `/networks/${id}/connect`, { Container: options.self });
 	const already = /already exists|already attached/i.test(
 		(joined.body as { message?: string } | undefined)?.message ?? "",
 	);
 	if (!already) expectStatus(joined, "joining the computer's network", 200);
+	options.joined.add(id);
 }
 
-async function remove(options: SupervisorOptions, id: string): Promise<void> {
+async function remove(options: Supervising, id: string): Promise<void> {
 	const { engine } = options;
+	options.joined.delete(id);
 	expectStatus(await engine.call("DELETE", `/containers/${id}?force=true`), "removing the computer", 204, 404);
 	await engine.call("POST", `/networks/${id}/disconnect`, { Container: options.self, Force: true });
 	expectStatus(await engine.call("DELETE", `/networks/${id}`), "removing the computer's network", 204, 404);
 }
 
-async function bridgeAddress(options: SupervisorOptions, id: string): Promise<string | undefined> {
+async function bridgeAddress(options: Supervising, id: string): Promise<string | undefined> {
 	const inspected = await options.engine.call("GET", `/containers/${id}/json`);
 	if (inspected.status === 404) return undefined;
 	expectStatus(inspected, "looking up the computer", 200);
@@ -151,7 +162,9 @@ async function bridgeAddress(options: SupervisorOptions, id: string): Promise<st
 		NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> };
 	};
 	if (!container.State?.Running) return undefined;
-	return container.NetworkSettings?.Networks?.[id]?.IPAddress || undefined;
+	const address = container.NetworkSettings?.Networks?.[id]?.IPAddress || undefined;
+	if (address && !options.joined.has(id)) await join(options, id);
+	return address;
 }
 
 const DROPPED = new Set(["authorization", "host", "connection", "keep-alive", "transfer-encoding", "upgrade"]);
@@ -176,7 +189,7 @@ function proxy(
 }
 
 async function upgrade(
-	options: SupervisorOptions,
+	options: Supervising,
 	bridgePort: number,
 	request: http.IncomingMessage,
 	socket: Duplex,

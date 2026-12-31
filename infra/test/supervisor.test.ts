@@ -34,16 +34,7 @@ beforeAll(async () => {
 		bridgeHeaders.push(request.headers);
 		socket.on("message", (data) => socket.send(`echo:${data.toString()}`));
 	});
-	supervisor = await listen(
-		createSupervisor({
-			engine: dockerEngine(`http://127.0.0.1:${port(engine)}`),
-			token: TOKEN,
-			image: "knightcode-computer:test",
-			self: "supervisor-self",
-			limits: { cpus: 2, memoryMb: 6144, pids: 4096 },
-			bridgePort: port(bridge),
-		}),
-	);
+	supervisor = await listen(supervisorWith(engine, bridge));
 	supervisorUrl = `http://127.0.0.1:${port(supervisor)}`;
 });
 
@@ -61,9 +52,19 @@ beforeEach(() => {
 	inspection = 200;
 });
 
-const provider = (token = TOKEN) =>
+const supervisorWith = (engine: http.Server, bridge: http.Server) =>
+	createSupervisor({
+		engine: dockerEngine(`http://127.0.0.1:${port(engine)}`),
+		token: TOKEN,
+		image: "knightcode-computer:test",
+		self: "supervisor-self",
+		limits: { cpus: 2, memoryMb: 6144, pids: 4096 },
+		bridgePort: port(bridge),
+	});
+
+const provider = (token = TOKEN, url = supervisorUrl) =>
 	new DockerComputerProvider({
-		supervisorUrl,
+		supervisorUrl: url,
 		supervisorToken: token,
 		computer: COMPUTER,
 		bridgeToken: async () => BRIDGE_TOKEN,
@@ -113,6 +114,22 @@ describe("starting and stopping a computer", () => {
 		await expect(provider().reconnect(COMPUTER)).rejects.toThrow("supervisor is unavailable (500)");
 		inspection = 200;
 		expect(await provider().reconnect(COMPUTER)).toBe(true);
+	});
+
+	it("reaches a computer that stayed awake while the supervisor was replaced, as an upgrade does", async () => {
+		await provider().provision(COMPUTER);
+		engineState.networks.get(ID)!.delete("supervisor-self");
+		const replaced = await listen(supervisorWith(engine, bridge));
+		try {
+			const url = `http://127.0.0.1:${port(replaced)}`;
+			expect(await provider(TOKEN, url).reconnect(COMPUTER)).toBe(true);
+			expect([...engineState.networks.get(ID)!]).toEqual(["supervisor-self"]);
+			engineState.calls.length = 0;
+			expect(await provider(TOKEN, url).reconnect(COMPUTER)).toBe(true);
+			expect(engineState.calls.filter((call) => call.endsWith("/connect"))).toEqual([]);
+		} finally {
+			await new Promise((resolve) => replaced.close(resolve));
+		}
 	});
 
 	it("has no snapshots, so a wake restores the save's archive", async () => {
@@ -224,7 +241,8 @@ function fakeEngine(request: http.IncomingMessage, response: http.ServerResponse
 }
 
 function fakeBridge(request: http.IncomingMessage, response: http.ServerResponse): void {
-	const ok = request.url === "/health" && bridgeHealthy && request.headers["x-bridge-token"] === BRIDGE_TOKEN;
+	const joined = engineState.networks.get(ID)?.has("supervisor-self");
+	const ok = joined && request.url === "/health" && bridgeHealthy && request.headers["x-bridge-token"] === BRIDGE_TOKEN;
 	response.writeHead(ok ? 200 : 503);
 	response.end();
 }

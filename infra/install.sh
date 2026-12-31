@@ -99,9 +99,9 @@ else
 	set_key S3_SECRET_ACCESS_KEY "$(hex 24)"
 	set_key COMPUTER_SUPERVISOR_TOKEN "$(hex 24)"
 	set_key INBOUND_MAIL_SECRET "$(hex 32)"
-	if [ "$docker_computers" = true ]; then set_key COMPUTER_PROVIDER docker; fi
 	echo "Wrote $env_file. Copy ENCRYPTION_KEY somewhere safe: without it no file or secret can be read again."
 fi
+[ "$docker_computers" = false ] || set_key COMPUTER_PROVIDER docker
 if [ "$prepare_only" = true ]; then
 	echo "Edit $env_file (compose/.env.example explains each setting), then run $here/install.sh again to start."
 	exit 0
