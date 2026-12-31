@@ -168,6 +168,7 @@ function Editor({
 }) {
 	const store = useStore();
 	const toast = useToast();
+	const [requestId] = useState(() => crypto.randomUUID());
 	const skill = useViewParam("skill");
 	const start = formOf(routine, bot, skill);
 	const [name, setName] = useState(start.name);
@@ -198,7 +199,6 @@ function Editor({
 	const shownColor =
 		color ?? freeRoutineColor((everyRoutine?.routines ?? []).filter((r) => r.id !== routine?.id).map((r) => r.color));
 	const [busy, setBusy] = useState(false);
-	const [requestId] = useState(() => crypto.randomUUID());
 	const [deleting, setDeleting] = useState(false);
 	const [today] = useState(() => dayOf(Date.now()));
 	const [version, setVersion] = useState(routine?.updatedAt);
