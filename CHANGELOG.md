@@ -27,10 +27,11 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 - Stop `api` and `worker` before you upgrade, and start both on this release: a bot's chats now each get an answer of
   their own, and an older process does not know which waiting messages came from somebody else, so it could act on a
-  stranger's as if it were yours. `install.sh` stops them itself. In a panel, stop both services. On Kubernetes,
-  `kubectl scale deployment --all --replicas=0` in the namespace, then apply. On Railway, remove both services' running
-  deployments, then deploy. To go back to an older release, stop `api`, wait until `SELECT count(*) FROM bot_inputs`
-  says 0, stop `worker`, and start both on the older one.
+  stranger's as if it were yours. `install.sh` stops them itself. In a panel, stop both services. On Kubernetes, scale
+  both to 0 and wait until the old pods are gone before you apply; `infra/README.md` has the commands. On Railway,
+  remove both services' running deployments, and deploy when they have stopped. To go back to an older release, stop
+  both, run `DELETE FROM bot_inputs WHERE input::json->>'outside' IS NOT NULL` as the database's owner, and start both
+  on the older one. This drops the messages from other people that no bot has read yet.
 
 ### Security
 
