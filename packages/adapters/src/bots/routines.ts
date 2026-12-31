@@ -705,7 +705,7 @@ export async function routineInputAdmitted(
 					submission: submissionId,
 				} satisfies PendingRoutine),
 			);
-		else if ("typed" in input && input.typed)
+		else if ("spoke" in input && input.spoke)
 			await sql.query(
 				"UPDATE bot_meta SET value = jsonb_set(value::jsonb, '{typed}', coalesce(value::jsonb->'typed', '[]') || to_jsonb($3::text))::text WHERE bot_id = $1 AND key = $2 AND value <> ''",
 				[bot.botId, ROUTINE_INPUT, submissionId],

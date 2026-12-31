@@ -132,6 +132,27 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		socket.ws.close();
 	}, 90_000);
 
+	it("keeps an answer to what the owner wrote there during a routine's turn from the report, the next routine and the bot it hands to", async () => {
+		const { client, bot, accountId } = await owner("Inboxer");
+		const reader = (await (await client.post("/api/bots", { name: "Reader" })).json()) as { id: string };
+		const chat = await linked(client);
+		const made = async (name: string, chain: object) =>
+			(await (await client.post("/api/routines", { botId: bot.id, active: true, name, prompt: "Do it.", triggers: [], grant: noGrant, chain })).json()) as Routine;
+		const routine = await made("Mail watch", { handTo: { botId: reader.id } });
+		const next = await made("After mail", { after: [routine.id] });
+		const runs = async (one: Routine) => ((await (await client.post("/api/runs", { routineId: one.id })).json()) as { runs: Run[] }).runs;
+		const report = async () => (await harness.database.query<{ report: string | null }>("SELECT report FROM routine_runs WHERE routine_id = $1 ORDER BY fired_at", [routine.id])).rows.map((row) => row.report);
+		const handed = async () => (await harness.database.query("SELECT 1 FROM bot_requests WHERE bot_id = $1", [reader.id])).rowCount;
+		const working = async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value;
+		await script("Inboxer", [{ tool: "set_status", args: { status: "Reading the inbox" }, delayMs: 4_000 }, "A dentist appointment at 3."]);
+		await run(accountId, routine);
+		await expect.poll(working, { timeout: 15_000 }).toBe("working");
+		await write(chat, "What is on at 3?");
+		await ended(client, routine, 1);
+		await expect.poll(async () => (await texts(chat)).filter((text) => text.includes("dentist")), { timeout: 20_000 }).toEqual([expect.stringMatching(/^(Inboxer: )?A dentist appointment at 3\.$/)]);
+		expect([await report(), await handed(), await runs(next)]).toEqual([[null], 0, []]);
+	}, 90_000);
+
 	it("says there what a routine could not send, in the chat and beside it, and not that all is quiet", async () => {
 		const { client, bot, accountId } = await owner("Postie");
 		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
