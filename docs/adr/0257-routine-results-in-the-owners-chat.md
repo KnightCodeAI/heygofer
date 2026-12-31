@@ -28,6 +28,8 @@ that it waited for a yes, or that it was paused.
    same answer, it is not sent there twice.
 7. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat is stored under the
    card (`routine-card:<card>`), not under the run, because the run has ended by then.
+8. A card of a run beside the chat keeps the outside marks as a card of the chat's own turn does (ADR 0255). The turn
+   after the yes is a turn of the chat, and it goes on with what the run had read.
 
 The switch is one for the account, on unless turned off, next to the linked chats it is about.
 

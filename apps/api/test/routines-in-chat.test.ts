@@ -149,6 +149,33 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM channel_replies WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
 	}, 90_000);
 
+	it("carries on after a card of a run beside the chat under the mark of what that run had read", async () => {
+		const { client, bot, accountId } = await owner("Reader");
+		const chat = await linked(client);
+		const routine = await routineOf(client, bot.id, "Page watch");
+		await script("Reader", [{ tool: "set_status", args: { status: "Working" } }, { text: "Finished the long job.", delayMs: 8_000 }, "", "All good here.", "The mail is out."]);
+		await harness.models.script({ forText: { 'Routine "Page watch" is running now': { ...asks, delayMs: 3_000 } } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: "r-reader-1" });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		await run(accountId, routine);
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine'", [bot.id])).rowCount, { timeout: 10_000 }).toBe(1);
+		await harness.database.query("INSERT INTO provenance (account_id, bot_id, run_id, source, marked_at) VALUES ($1, $2, 'current-run', 'web', 1)", [accountId, bot.id]);
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toMatch(/^Email dana@example\.com/);
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: Finished the long job.");
+		await ended(client, routine, 1);
+		const marks = async () => (await harness.database.query<{ source: string }>("SELECT source FROM provenance WHERE bot_id = $1 AND run_id = 'current-run'", [bot.id])).rows;
+		socket.send({ type: "submit", botId: bot.id, text: "All well?", requestId: "r-reader-2" });
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: All good here.");
+		expect(await marks()).toEqual([]);
+		await write(chat, "yes");
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toBe("The mail is out.");
+		expect(await marks()).toEqual([{ source: "web" }]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("lets the chat go when the owner declines a routine's card in the app", async () => {
 		const { client, bot, accountId } = await owner("Decliner");
 		const chat = await linked(client);

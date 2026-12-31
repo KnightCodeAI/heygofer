@@ -278,11 +278,9 @@ export async function noteCard(
 	const routine = harness && (await callingRoutine(config.database, harness, accountId, botId));
 	if (asking.length === 0 && !routine) return [];
 	return config.database.account(accountId, async (sql) => {
-		if (asking.length) {
-			await cardAsked(sql, botId, asking, cards);
-			for (const card of cards)
-				for (const key of [RUN_KEY, OTHERS_KEY]) await inherit(sql, accountId, botId, key, asAsked(key, card));
-		}
+		if (asking.length) await cardAsked(sql, botId, asking, cards);
+		for (const card of cards)
+			for (const key of [RUN_KEY, OTHERS_KEY]) await inherit(sql, accountId, botId, key, asAsked(key, card));
 		const chats: AskedChat[] = asking.length ? await waitingChats(sql, botId, asking) : [];
 		const link = routine && !routine.test ? await ownersChat(sql, accountId, botId) : undefined;
 		if (!link || chats.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
