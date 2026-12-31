@@ -18,8 +18,8 @@ user and root, and new outbound TCP connections rate-limited per process. It cov
 it is a guard, not a sandbox. For Docker computers a host firewall drops new connections to private, shared and
 link-local addresses, to the host and to mail ports, so a static binary that bypasses the guard is still held.
 A reboot removes that firewall, so the installer has systemd set it whenever Docker starts, and starts no Docker
-computers when it cannot be set. It refuses port 9 of the host in a way of its own, which is how the supervisor sees from
-a computer's network whether it is in place, and logs an error when not.
+computers when it cannot be set. It refuses port 9 of the host in a way of its own, which is how the supervisor sees
+from a computer's network whether it is in place, and logs an error when not.
 
 ## Consequences
 

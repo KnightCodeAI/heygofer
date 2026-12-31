@@ -57,8 +57,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   Push keys: after `--prepare-only`, and on servers that went from 0.1.0 to 0.1.1. On those servers run
   `chmod 600 heygofer/compose/.env` once. It does no harm on the others.
 - With Docker computers, a reboot removed the firewall that keeps bots' computers away from your server and network, and
-  nothing said so. Run `sh heygofer/install.sh --docker-computers` once after this upgrade: systemd then sets it whenever
-  Docker starts. Without systemd, run `sudo sh heygofer/computer-firewall.sh` after each reboot; `infra/README.md`,
+  nothing said so. Run `sh heygofer/install.sh --docker-computers` once after this upgrade: systemd then sets it
+  whenever Docker starts. Without systemd, run `sudo sh heygofer/computer-firewall.sh` after each reboot; `infra/README.md`,
   "Computers".
 
 ### Fixed
@@ -75,8 +75,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   "client version 1.43 is too old".
 - With Docker computers, an upgrade no longer cuts bots off from a computer that is awake. Before, a bot waited two
   minutes for it and was told that the computer is unavailable.
-- `install.sh` runs nothing when its download breaks off, changes no setting when the disk is full, and works in a folder
-  with a space in its name and with settings in quotes. If `curl … | sh` ever stopped half-way, run it once more.
+- `install.sh` runs nothing when its download breaks off, changes no setting when the disk is full, and works in a
+  folder with a space in its name and with settings in quotes. If `curl … | sh` ever stopped half-way, run it once more.
 
 ## [0.1.1] - 2026-12-18
 
