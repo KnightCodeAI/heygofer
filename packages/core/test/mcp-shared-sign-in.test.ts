@@ -8,6 +8,16 @@ const lost = () => Object.assign(new Error("the database did not answer"), { nam
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const METADATA = {
+	issuer: ORIGIN,
+	authorization_endpoint: `${ORIGIN}/authorize`,
+	token_endpoint: `${ORIGIN}/token`,
+	revocation_endpoint: `${ORIGIN}/revoke`,
+	registration_endpoint: `${ORIGIN}/register`,
+	response_types_supported: ["code"],
+	code_challenge_methods_supported: ["S256"],
+};
+
 type Step = (count: number) => Promise<void> | void;
 
 function world(name: string) {
@@ -27,6 +37,8 @@ function world(name: string) {
 	const world = {
 		renewals: [] as string[],
 		revoked: [] as string[],
+		revokedBy: {} as Record<string, string | null>,
+		registered: 0,
 		revocation: 200,
 		deleted: false,
 		full: false,
@@ -41,9 +53,30 @@ function world(name: string) {
 		beforeTokens: (() => undefined) as Step,
 		answer: undefined as ((method: string) => Response | Promise<Response> | undefined) | undefined,
 		count,
+		firstSignIn: () => {
+			const { tokens: _none, ...started } = oauth;
+			kept.key = JSON.stringify({ oauth: started });
+		},
+		signedInElsewhere: () => {
+			const { oauthState: _spent, ...finished } = oauth;
+			kept.key = JSON.stringify({ oauth: finished, signIn: "two", finished: "state-1" });
+		},
 		signInAgain: () => {
 			kept.key = JSON.stringify({ ...(JSON.parse(kept.key) as object), signIn: "two" });
 		},
+		storeOther: (signIn: string, refresh: string) => {
+			const tokens = { access_token: `${refresh}-access`, token_type: "Bearer", refresh_token: refresh };
+			kept.key = JSON.stringify({ oauth: { ...oauth, tokens }, signIn });
+		},
+		sick: () => {
+			Object.assign((docs["mcp-servers"] as { mine: object }).mine, { health: { status: "error", checkedAt: 1 } });
+		},
+		discover: () => {
+			const discovery = { authorizationServerUrl: ORIGIN, authorizationServerMetadata: METADATA };
+			kept.key = JSON.stringify({ oauth: { ...oauth, discovery }, signIn: "one" });
+		},
+		keep: (secret: object) => void (kept.key = JSON.stringify(secret)),
+		stored: () => JSON.parse(kept.key) as object,
 		tokens: () => (JSON.parse(kept.key) as { oauth: { tokens?: { refresh_token: string } } }).oauth.tokens,
 		health: () => (docs["mcp-servers"] as { mine: { health?: ServerHealth } }).mine.health,
 	};
@@ -51,15 +84,7 @@ function world(name: string) {
 	const fetch = async (url: URL, init: RequestInit): Promise<Response> => {
 		if (url.pathname.startsWith("/.well-known/oauth-protected-resource"))
 			return json({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
-		if (url.pathname.startsWith("/.well-known/"))
-			return json({
-				issuer: ORIGIN,
-				authorization_endpoint: `${ORIGIN}/authorize`,
-				token_endpoint: `${ORIGIN}/token`,
-				revocation_endpoint: `${ORIGIN}/revoke`,
-				response_types_supported: ["code"],
-				code_challenge_methods_supported: ["S256"],
-			});
+		if (url.pathname.startsWith("/.well-known/")) return json(METADATA);
 		if (url.pathname === "/token") {
 			const sent = new URLSearchParams(String(init.body)).get("refresh_token") ?? "";
 			world.renewals.push(sent);
@@ -68,8 +93,14 @@ function world(name: string) {
 			if (refused) return refused;
 			return json({ access_token: accepted, token_type: "Bearer", refresh_token: world.refresh });
 		}
+		if (url.pathname === "/register") {
+			world.registered++;
+			return json({ client_id: "client-9", redirect_uris: [] }, 201);
+		}
 		if (url.pathname === "/revoke") {
-			world.revoked.push(new URLSearchParams(String(init.body)).get("token") ?? "");
+			const sent = new URLSearchParams(String(init.body));
+			world.revoked.push(sent.get("token") ?? "");
+			world.revokedBy[sent.get("token") ?? ""] = sent.get("client_id");
 			return new Response(null, { status: world.revocation });
 		}
 		if (init.method !== "POST") return new Response(null, { status: 405 });
@@ -262,7 +293,155 @@ it("leaves the stored sign-in working when new tokens that share one with it can
 		};
 		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
 		expect([app.renewals.length, app.revoked]).toEqual([1, []]);
+		expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]);
+		warned.mockClear();
 	}
+});
+
+it("ends every token it knows when new ones cannot be stored because the account was deleted", async () => {
+	const app = world("shared-deleted");
+	Object.assign(app, { deleted: true, refresh: "refresh-1" });
+	app.beforeWrite = () => {
+		if (app.renewals.length > 0) throw lost();
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
+	expect(new Set(app.revoked)).toEqual(new Set(["access-1", "refresh-1", "access-2"]));
+});
+
+it("stays disconnected when Disconnect is pressed while a reconnect waits for its tokens, and ends those", async () => {
+	for (const refresh of ["refresh-1", "refresh-2"]) {
+		const app = world(`disconnected-${refresh}`);
+		app.refresh = refresh;
+		app.beforeTokens = async () => {
+			await (
+				await app.servers.signOut("mine")
+			).ended;
+		};
+		await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This app was disconnected");
+		expect(app.stored()).toEqual({});
+		expect(new Set(app.revoked)).toEqual(new Set(["access-1", "refresh-1", "access-2", refresh]));
+	}
+});
+
+it("says that the app was disconnected when that happened before the code was exchanged", async () => {
+	const app = world("disconnected-early");
+	app.beforeRead = async (read) => {
+		if (read === 1) await app.servers.signOut("mine");
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This app was disconnected");
+	expect(app.renewals).toEqual([]);
+});
+
+it("finishes a second sign-in that was started while the first one waited for its tokens", async () => {
+	const app = world("two-tabs");
+	app.firstSignIn();
+	let second: string | undefined;
+	app.beforeTokens = async (count) => {
+		if (count === 1) second = await app.servers.startSignIn("mine");
+	};
+	expect(await app.servers.finishSignIn("state-1", "code-1")).toBe("mine");
+	const state = new URL(second!).searchParams.get("state")!;
+	app.refresh = "refresh-3";
+	expect(await app.servers.finishSignIn(state, "code-2")).toBe("mine");
+	expect([app.tokens()?.refresh_token, app.revoked]).toEqual(["refresh-3", []]);
+});
+
+it("ends what a sign-in without an id renews when the owner disconnected and pressed Connect again meanwhile", async () => {
+	for (const ask of ["check", "startSignIn"] as const) {
+		const app = world(`old-sign-in-${ask}`);
+		app.discover();
+		const { oauth } = app.stored() as { oauth: object };
+		app.keep({ oauth });
+		app.beforeTokens = async () => {
+			await app.servers.signOut("mine");
+			expect(await app.servers.startSignIn("mine")).toContain("/authorize");
+		};
+		const asked = app.servers[ask]("mine");
+		if (ask === "startSignIn") await expect(asked).rejects.toThrow("This app was disconnected");
+		await asked.catch(() => undefined);
+		expect([app.renewals, app.tokens()]).toEqual([["refresh-1"], undefined]);
+		expect(app.revoked).toEqual(expect.arrayContaining(["refresh-1", "access-2", "refresh-2"]));
+	}
+});
+
+it("ends late tokens as the client they were given to, also when a new Connect registered another one", async () => {
+	for (const ask of ["check", "startSignIn", "finishSignIn"] as const) {
+		const app = world(`late-client-${ask}`);
+		app.discover();
+		app.beforeTokens = async () => {
+			await app.servers.signOut("mine");
+			expect(await app.servers.startSignIn("mine")).toContain("client_id=client-9");
+		};
+		const asked = ask === "finishSignIn" ? app.servers.finishSignIn("state-1", "code-1") : app.servers[ask]("mine");
+		if (ask !== "check") await expect(asked).rejects.toThrow("This app was disconnected");
+		await asked.catch(() => undefined);
+		expect(app.revokedBy).toEqual({
+			"access-1": "client-1",
+			"refresh-1": "client-1",
+			"access-2": "client-1",
+			"refresh-2": "client-1",
+		});
+	}
+});
+
+it("keeps tokens that another tab stored while a sign-in is started", async () => {
+	const app = world("started-beside");
+	app.firstSignIn();
+	app.beforeWrite = (write) => {
+		if (write === 2) app.signedInElsewhere();
+	};
+	expect(await app.servers.startSignIn("mine")).toContain("/authorize");
+	expect(app.tokens()?.refresh_token).toBe("refresh-1");
+});
+
+it("stays disconnected when Disconnect is pressed while Connect renews the stored sign-in", async () => {
+	const app = world("connect-renews");
+	app.beforeTokens = async () => {
+		await (
+			await app.servers.signOut("mine")
+		).ended;
+	};
+	await expect(app.servers.startSignIn("mine")).rejects.toThrow("This app was disconnected");
+	expect(app.stored()).toEqual({});
+	expect(app.revoked).toEqual(expect.arrayContaining(["access-2", "refresh-2"]));
+});
+
+it("compares new tokens that cannot be stored with the ones a renewal has stored meanwhile", async () => {
+	const app = world("renewed-then-failed");
+	app.beforeTokens = () => app.store("access-2");
+	app.beforeWrite = () => {
+		if (app.renewals.length > 0) throw lost();
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("the database did not answer");
+	expect([app.renewals.length, app.revoked]).toEqual([1, []]);
+});
+
+it("leaves a newer sign-in alone that shares its refresh token with a renewal that came too late", async () => {
+	const app = world("late-renewal");
+	app.refresh = "refresh-1";
+	app.discover();
+	app.beforeTokens = () => {
+		app.store("access-9");
+		app.signInAgain();
+	};
+	await app.servers.check("mine");
+	expect(app.revoked).toEqual([]);
+	expect(warnings()).toEqual([expect.stringContaining("app mine (mcp.example) may still list HeyGofer")]);
+});
+
+it("keeps a renewal's tokens when the reconnect that ran beside it fails", async () => {
+	const app = world("renewed-beside");
+	const exchanging = Promise.withResolvers<void>();
+	app.beforeTokens = async (count) => {
+		if (count === 1) return exchanging.promise;
+		exchanging.resolve();
+		expect((await renewing).status).toBe("ok");
+		app.answer = (asked) => (asked === "tokens" ? json({ error: "server_error" }, 500) : undefined);
+	};
+	const renewing = app.servers.check("mine");
+	await expect.poll(() => app.renewals).toEqual(["refresh-1"]);
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow();
+	expect([app.tokens()?.refresh_token, app.revoked]).toEqual(["refresh-2", []]);
 });
 
 it("names the service in the log when it keeps a sign-in that ended while it was renewed", async () => {
@@ -281,4 +460,111 @@ it("leaves the tokens a renewal stored meanwhile alone when a reconnect fails", 
 	app.answer = (asked) => (asked === "tokens" ? json({ error: "server_error" }, 500) : undefined);
 	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow();
 	expect([app.count.writes > 0, app.renewals.length, app.revoked]).toEqual([true, 1, []]);
+});
+
+it("stores what Connect renewed under the sign-in whose tokens it used, when another tab finished one meanwhile", async () => {
+	const app = world("connect-beside-callback");
+	app.beforeRead = (read) => {
+		if (read === 2) app.storeOther("two", "refresh-b");
+	};
+	expect(await app.servers.startSignIn("mine")).toBeUndefined();
+	expect(app.renewals).toEqual(["refresh-b"]);
+	expect(app.stored()).toMatchObject({ signIn: "two", oauth: { tokens: { refresh_token: "refresh-2" } } });
+	expect(app.revoked).toEqual([]);
+});
+
+it("ends the tokens Connect renewed when they cannot be stored", async () => {
+	const app = world("connect-not-stored");
+	app.beforeWrite = () => {
+		if (app.renewals.length > 0) throw lost();
+	};
+	await expect(app.servers.startSignIn("mine")).rejects.toThrow("the database did not answer");
+	expect([...app.revoked].sort()).toEqual(["access-2", "refresh-2"]);
+});
+
+it("keeps the tokens another process renewed while a renewal looks the service up", async () => {
+	const app = world("renewed-elsewhere");
+	app.beforeWrite = (write) => {
+		if (write === 1) app.storeOther("one", "refresh-9");
+	};
+	expect((await app.servers.check("mine")).status).toBe("ok");
+	expect([app.renewals, app.tokens()?.refresh_token]).toEqual([["refresh-9"], "refresh-2"]);
+});
+
+it("ends nothing when a renewal finds a new sign-in before it has any new tokens", async () => {
+	const app = world("replaced-early");
+	app.beforeWrite = (write) => {
+		if (write === 1) app.storeOther("two", "refresh-b");
+	};
+	await app.servers.check("mine");
+	expect([app.renewals, app.revoked, app.tokens()?.refresh_token]).toEqual([[], [], "refresh-b"]);
+});
+
+it("keeps the old sign-in when the service does not know the client of a reconnect any more", async () => {
+	const app = world("client-gone");
+	app.answer = (asked) => (asked === "tokens" ? json({ error: "invalid_client" }, 401) : undefined);
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow();
+	expect([app.tokens()?.refresh_token, app.revoked]).toEqual(["refresh-1", []]);
+});
+
+it("registers no new client at the service when Disconnect came before a renewal", async () => {
+	const app = world("disconnected-renewal");
+	app.beforeRead = async () => {
+		if (app.asked !== 1) return;
+		app.beforeRead = () => undefined;
+		await app.servers.signOut("mine");
+	};
+	await app.servers.check("mine");
+	expect([app.asked, app.registered, app.stored()]).toEqual([1, 0, {}]);
+});
+
+it("leaves the health of an app alone that was disconnected while a bot called it", async () => {
+	const app = world("called-beside");
+	app.accept("access-1");
+	app.sick();
+	const signOut = () =>
+		app.servers.signOut("mine").then(() => json({ jsonrpc: "2.0", id: 2, result: { content: [] } }));
+	app.answer = (asked) => (asked === "tools/call" ? signOut() : undefined);
+	await app.servers.call("mine", "whoami", {});
+	expect(app.health()).toBeUndefined();
+});
+
+it("keeps the tokens another process stored just before a refused renewal drops the spent ones", async () => {
+	for (const [signIn, ask] of [
+		["one", "check"],
+		["two", "startSignIn"],
+	] as const) {
+		const app = world(`refused-beside-${ask}`);
+		app.answer = (asked) =>
+			asked === "tokens" && app.renewals.at(-1) === "refresh-1" ? json({ error: "invalid_grant" }, 400) : undefined;
+		app.beforeWrite = () => {
+			if (app.renewals.length === 1 && app.tokens()?.refresh_token === "refresh-1") app.storeOther(signIn, "refresh-9");
+		};
+		await app.servers[ask]("mine");
+		expect([app.renewals, app.tokens()?.refresh_token]).toEqual([["refresh-1", "refresh-9"], "refresh-2"]);
+	}
+});
+
+it("lets the owner finish a sign-in when a bot called the app while they were at the service", async () => {
+	const app = world("called-while-away");
+	const { tokens, ...oauth } = (app.stored() as { oauth: { tokens: { refresh_token?: string } } }).oauth;
+	app.keep({ oauth: { ...oauth, tokens: { ...tokens, refresh_token: undefined } }, signIn: "one" });
+	const url = new URL((await app.servers.startSignIn("mine"))!);
+	expect((await app.servers.check("mine")).status).toBe("signin");
+	const { codeVerifier } = (app.stored() as { oauth: { codeVerifier: string } }).oauth;
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
+	expect(url.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
+	expect(await app.servers.finishSignIn(url.searchParams.get("state")!, "code-1")).toBe("mine");
+});
+
+it("stores what Connect renewed when the database fails once", async () => {
+	const app = world("connect-one-failure");
+	let failed = false;
+	app.beforeWrite = () => {
+		if (app.renewals.length === 0 || failed) return;
+		failed = true;
+		throw lost();
+	};
+	expect(await app.servers.startSignIn("mine")).toBeUndefined();
+	expect([failed, app.tokens()?.refresh_token, app.revoked]).toEqual([true, "refresh-2", []]);
 });

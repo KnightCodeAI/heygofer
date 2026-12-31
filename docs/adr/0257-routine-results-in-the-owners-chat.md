@@ -23,15 +23,20 @@ that it waited for a yes, or that it was paused.
    day holds the chat no longer: an approval has expired by then, and a row that lost its answer must end some time. For
    the same reason an ordinary answer counts as talking there, but only for the bot the owner wrote to last.
 4. A button carries the id of its card and the number of the choice (`<choice>:<card>`, `taps.ts`), so a tap answers
-   that card, whichever bot has the chat, and an ended card says so. Names are for typed answers: every card in a shared
-   chat asks for "Cleo, yes", in the text and on the buttons. A bare "yes" while two bots wait, and a tap on a button
-   from before this, get the question which bot is meant. It could approve a card the owner was not looking at.
-5. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
+   that card, whichever bot has the chat, and an ended card says so and tells the bot nothing. Names are for typed
+   answers: every card in a shared chat asks for "Cleo, yes", in the text and on the buttons. A yes or no button from
+   before this does nothing.
+5. A typed yes or no approves something only when nothing else can be meant, because it can send a mail or spend money.
+   The card must have been shown in this chat: a card that stands only in the app is not what the owner answers here.
+   When two bots wait, the owner is asked which one. When one bot has two cards here, questions count too, the owner is
+   asked to use the buttons. When the owner wrote something after the card, a bare "yes" may be for the bot's later
+   words ("Shall I also check the wind?"), so it asks for "Cleo, yes".
+6. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
    overnight the owner may have given that chat to another bot, linked another app, or turned the switch off. A card or
    a notice that something stopped is sent at once, as its push notification is.
-6. Nothing is sent for a quiet run or a Test. When the owner's own message joined the run and its chat already got the
+7. Nothing is sent for a quiet run or a Test. When the owner's own message joined the run and its chat already got the
    same answer, it is not sent there twice.
-7. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat is stored under the
+8. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat is stored under the
    card (`routine-card:<card>`), not under the run, because the run has ended by then.
 
 The switch is one for the account, on unless turned off, next to the linked chats it is about.

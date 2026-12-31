@@ -222,12 +222,15 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		expect(mailed).not.toContain(dana);
 	}, 120_000);
 
-	it("asks which bot a bare yes is for when two wait, typed or on a button from before buttons named their card", async () => {
+	it("asks which bot a bare yes is for when two wait, and that a button from before buttons named their card no longer works", async () => {
 		const { client, chat, bob, dana, ada, cleo } = await twoCards("Edda", "Greta");
-		for (const say of [write, press]) {
+		for (const [say, said] of [
+			[write, /^Which bot is that for\? Start with its name, such as "(Edda, yes" or "Greta|Greta, yes" or "Edda), yes"\.$/],
+			[press, /^That button no longer works\. Type yes or no, or answer in HeyGofer\.$/],
+		] as const) {
 			const before = (await texts(chat)).length;
 			await say(chat, "Yes");
-			await expect.poll(async () => (await texts(chat)).slice(before), { timeout: 20_000 }).toEqual([expect.stringMatching(/^Which bot is that for\? Start with its name, such as "(Edda, yes" or "Greta|Greta, yes" or "Edda), yes"\.$/)]);
+			await expect.poll(async () => (await texts(chat)).slice(before), { timeout: 20_000 }).toEqual([expect.stringMatching(said)]);
 		}
 		await client.post(`/api/bots/${ada}/pause`, {});
 		await write(chat, "yes");
@@ -237,6 +240,75 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await write(chat, "Edda, yes");
 		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toBe("Edda: The mail to Bob is out.");
 		expect(mailed.filter((to) => to === bob || to === dana)).toEqual([bob]);
+	}, 120_000);
+
+	const question = (text: string) => ({ tool: "ask_owner", args: { question: text, choices: ["Yes", "No"] } });
+	const answersOf = async (botId: string) =>
+		(await harness.database.query("SELECT entry->'card'->>'answer' AS answer FROM host_entries WHERE bot_id = $1 AND entry->'card'->>'type' = 'question'", [botId])).rows.map((row) => row.answer as unknown);
+	const last = async (chat: number) => (await texts(chat)).at(-1);
+
+	it("takes a typed yes for an approval only when nothing else in the chat could be meant", async () => {
+		const { client, bot } = await owner("Solo");
+		const chat = await linked(client);
+		await script("Solo", [mailTo("bob@solo.example"), "", "It will be sunny. Shall I also check the wind?"]);
+		await write(chat, "Mail Bob");
+		await card(chat, "bob@solo.example");
+		await write(chat, "What is the weather?");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toContain("the wind?");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Is that for "Email bob@solo\.example.*"\? Then reply "Solo, yes"\.$/);
+		await script("Solo", [question("Shall I water the plants?"), "", "Done."]);
+		await write(chat, "And look after the plants");
+		const plants = await card(chat, "water the plants");
+		for (const say of ["yes", "Solo, yes"]) {
+			const before = (await texts(chat)).length;
+			await write(chat, say);
+			await expect.poll(async () => (await texts(chat)).slice(before), { timeout: 20_000 }).toEqual([expect.stringMatching(/^2 cards from Solo wait for you here\. Tap the button on the one you mean, or answer in HeyGofer: http/)]);
+		}
+		expect([await answersOf(bot.id), await pending(client, bot.id), mailed.includes("bob@solo.example")]).toEqual([[null], 1, false]);
+		await press(chat, plants.buttons[1]!.callback_data);
+		await expect.poll(() => answersOf(bot.id), { timeout: 20_000 }).toEqual(["No"]);
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("Done.");
+		await write(chat, "Solo, yes");
+		await expect.poll(() => mailed.includes("bob@solo.example"), { timeout: 20_000 }).toBe(true);
+	}, 120_000);
+
+	it("does not take a typed yes for a card that was only shown in the app", async () => {
+		const { client, bot } = await owner("Appy");
+		const chat = await linked(client);
+		await script("Appy", [mailTo("bob@appy.example"), "", "It will be sunny. Shall I also check the wind?", "It is calm."]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Mail Bob", requestId: "r-appy" });
+		await expect.poll(() => pending(client, bot.id), { timeout: 20_000 }).toBe(1);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 20_000 }).toBe(false);
+		await write(chat, "What is the weather?");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toContain("the wind?");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("It is calm.");
+		expect([await pending(client, bot.id), mailed.includes("bob@appy.example")]).toEqual([1, false]);
+		socket.ws.close();
+	}, 120_000);
+
+	it("says that a question has ended when it was answered elsewhere while the tap was on its way, and tells the bot nothing", async () => {
+		const { client, bot } = await owner("Gapp");
+		const chat = await linked(client);
+		await script("Gapp", [question("Send the file?"), "", "SAW IT"]);
+		await write(chat, "Look at the file");
+		const asked = await card(chat, "Send the file?");
+		const holder = new pg.Client({ connectionString: harness.database.ownerUrl });
+		await holder.connect();
+		await holder.query("BEGIN");
+		await holder.query("UPDATE host_entries SET entry = jsonb_set(entry, '{card,answer}', '\"No\"') WHERE bot_id = $1 AND entry->'card'->>'type' = 'question'", [bot.id]);
+		const pressing = press(chat, asked.buttons[0]!.callback_data);
+		await expect.poll(async () => (await harness.database.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")).rows[0]?.n, { timeout: 20_000 }).toBeGreaterThan(0);
+		await holder.query("COMMIT");
+		await holder.end();
+		await pressing;
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toBe("That card was already answered or has expired.");
+		expect(await answersOf(bot.id)).toEqual(["No"]);
+		expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rows).toEqual([]);
 	}, 120_000);
 
 	it("leaves the chat to a bot whose card waits there when another bot's routine only reports, and answers only the question that was tapped", async () => {

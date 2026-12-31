@@ -610,7 +610,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await expect.poll(async () => (await sent()).find((m) => m.text.startsWith("Email dana@example.com")), { timeout: 20_000 }).toBeDefined();
 		const approval = (await sent()).find((m) => m.text.startsWith("Email dana@example.com"))!;
 		expect(approval.reply_markup?.inline_keyboard.flat().map((button) => button.text)).toEqual(["Yes", "No"]);
-		expect((await tap("Yes", 900_002)).status).toBe(200);
+		expect((await tap(approval.reply_markup!.inline_keyboard.flat()[0]!.callback_data, 900_002)).status).toBe(200);
 		await expect.poll(async () => (await sent()).map((m) => m.text), { timeout: 30_000 }).toEqual(expect.arrayContaining([expect.stringMatching(/^Allowed: Email dana@example\.com/)]));
 		await postTelegramUpdate(front, 571, "Plan a call");
 		await expect.poll(async () => (await sent()).find((m) => m.text.startsWith("Which day? / What time?")), { timeout: 20_000 }).toBeDefined();

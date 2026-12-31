@@ -11,6 +11,7 @@ import {
 	forgetCardTurns,
 	BOT_TURNS_MAX,
 	CARD_ENDED,
+	OLD_BUTTON,
 	type CardChoices,
 	botTurn,
 	type ChannelCommand,
@@ -46,7 +47,7 @@ import {
 	replyAfterCard,
 	replyDone,
 	tappedCard,
-	unclearAnswer,
+	typedAnswer,
 	waitingChats,
 	waitingNotice,
 	withoutName,
@@ -78,7 +79,7 @@ const context = BACKGROUND_CONTEXT;
 export interface BotChannelsConfig {
 	senders: ChannelSenders;
 	appOrigin: string;
-	approvals?: (link: ChannelLink, decision: "allow" | "deny", card?: string) => Promise<string | undefined>;
+	approvals?: (link: ChannelLink, decision: "allow" | "deny", card: string) => Promise<string>;
 	questions?: (link: ChannelLink, answered: readonly string[]) => Promise<void>;
 	mailDomain?: string;
 	files?: ChannelFilesConfig;
@@ -149,9 +150,12 @@ async function takeMessage(
 	const answers = !options.outside && !inbound.forwarded && !inbound.shared;
 	const inOwnChat =
 		!options.outside && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api";
-	const name = await database.account(accountId, async (sql) => {
+	const { name, typed } = await database.account(accountId, async (sql) => {
+		const { name } = await new SettingsStore(sql, accountId, botId).read();
+		const where = `${commands?.appOrigin ?? ""}/bots/${encodeURIComponent(botId)}`;
+		const typed = answers && inOwnChat && !tap ? await typedAnswer(sql, link, inbound.text, name, where) : undefined;
 		if (inOwnChat) await noteHeard(sql, link);
-		return (await new SettingsStore(sql, accountId, botId).read()).name;
+		return { name, typed };
 	});
 	const command = commands && answers && inbound.channel !== "email" ? channelCommand(inbound.text) : undefined;
 	if (command) {
@@ -161,31 +165,22 @@ async function takeMessage(
 			.catch((error: unknown) => console.error(`bot ${botId}: command`, error));
 		return;
 	}
-	const asked = tap
-		? tapped?.words
-			? undefined
-			: CARD_ENDED
-		: answers && inOwnChat
-			? await database.account(accountId, (sql) => unclearAnswer(sql, link, inbound, name))
-			: undefined;
-	if (commands && asked) {
+	const say = async (text: string) => {
+		await commands?.senders[link.channel]
+			.send({ ...link, routed: false }, { text })
+			.catch((error: unknown) => console.error(`bot ${botId}: answer to a card`, error));
+	};
+	if (heard.tap === "bare" && inOwnChat && approvalReply(withoutName(inbound.text, name))) return say(OLD_BUTTON);
+	if (tap && !tapped?.words) return say(CARD_ENDED);
+	if (typed?.said) return say(typed.said);
+	const decision = tapped?.kind === "approval" && answers && inOwnChat ? approvalReply(inbound.text) : typed?.decision;
+	const card = tap?.card ?? typed?.card;
+	if (decision && card && commands?.approvals) {
+		const text = await commands.approvals(link, decision, card);
 		await commands.senders[link.channel]
-			.send({ ...link, routed: false }, { text: asked })
-			.catch((error: unknown) => console.error(`bot ${botId}: whose answer`, error));
+			.send(link, { text })
+			.catch((error: unknown) => console.error(`bot ${botId}: approval reply`, error));
 		return;
-	}
-	const decision =
-		commands?.approvals && answers && inOwnChat && tapped?.kind !== "question"
-			? (approvalReply(inbound.text) ?? approvalReply(withoutName(inbound.text, name)))
-			: undefined;
-	if (decision) {
-		const said = await commands!.approvals!(link, decision, tap?.card);
-		if (said !== undefined) {
-			await commands!.senders[link.channel]
-				.send(link, { text: said })
-				.catch((error: unknown) => console.error(`bot ${botId}: approval reply`, error));
-			return;
-		}
 	}
 	const resting = await database.account(accountId, (sql) => restingText(sql, accountId, botId));
 	if (resting !== undefined) {
@@ -239,7 +234,12 @@ async function takeMessage(
 	if (looping !== "answer") return;
 	const settles =
 		answers && inOwnChat && commands?.questions
-			? { words: withoutName(inbound.text, name), card: tap?.card, answered: commands.questions }
+			? {
+					words: withoutName(inbound.text, name),
+					tapped: tap !== undefined,
+					cards: tap ? [tap.card] : (typed?.questions ?? []),
+					answered: commands.questions,
+				}
 			: undefined;
 	const rules =
 		link.mode === "direct"
@@ -247,7 +247,16 @@ async function takeMessage(
 			: await database.account(accountId, (sql) =>
 					channelRules(sql, accountId, `${link.channel}:${link.externalChat}`),
 				);
-	await hearMessage(pool, database, runner, link, inbound, { ...options, rules, settles }, commands?.files);
+	const taken = await hearMessage(
+		pool,
+		database,
+		runner,
+		link,
+		inbound,
+		{ ...options, rules, settles },
+		commands?.files,
+	);
+	if (taken === "card ended") await say(CARD_ENDED);
 }
 
 async function hearMessage(
@@ -265,10 +274,11 @@ async function hearMessage(
 	}: Hearing & {
 		rules: string | undefined;
 		settles:
-			{ words: string; card: string | undefined; answered: NonNullable<BotChannelsConfig["questions"]> } | undefined;
+			| { words: string; tapped: boolean; cards: string[]; answered: NonNullable<BotChannelsConfig["questions"]> }
+			| undefined;
 	},
 	files: ChannelFilesConfig | undefined,
-): Promise<void> {
+): Promise<"card ended" | undefined> {
 	const { accountId, botId } = link;
 	const hear = async (attachments: InboundAttachment[], room?: number) => {
 		const { heard, kept } = files
@@ -307,11 +317,13 @@ async function hearMessage(
 	};
 	const answers = await database.account(accountId, async (sql) => {
 		if (!(await heard(sql))) return [];
-		const cards = settles ? await answerQuestions(sql, botId, settles.words, settles.card) : [];
+		const cards = settles ? await answerQuestions(sql, botId, settles.words, settles.cards) : [];
+		if (settles?.tapped && !cards.length) return undefined;
 		await recordChannelReply(sql, accountId, requestId, link, inbound);
 		await queueInput(sql, accountId, botId, cards.length ? { ...input, answers: cards } : input);
 		return cards;
 	});
+	if (!answers) return "card ended";
 	await settles
 		?.answered(link, answers)
 		.catch((error: unknown) => console.error(`bot ${botId}: answered questions`, error));

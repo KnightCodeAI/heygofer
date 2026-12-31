@@ -1,20 +1,66 @@
 import { type AuthProvider, McpTimeoutError } from "@knightcode/mcp";
-import { adaptOAuthProvider, McpOAuthProvider, type McpOAuthStateStore } from "@knightcode/mcp/oauth";
+import {
+	adaptOAuthProvider,
+	McpOAuthProvider,
+	type McpOAuthProviderOptions,
+	type McpOAuthState,
+	type McpOAuthStateStore,
+} from "@knightcode/mcp/oauth";
 import { fromDatabase, patiently, streamFailed } from "./mcp-failures.ts";
+import { type ServerSecret, withStoredTokens } from "./mcp-secrets.ts";
 
 export class RotationSafeProvider extends McpOAuthProvider {
 	#seen: string | undefined;
+	#issuedBy: McpOAuthState;
+	readonly #registers: boolean;
 	storingTokens = false;
-	issued: Parameters<McpOAuthProvider["saveTokens"]>[0] | undefined;
+	droppingTokens = false;
+	issued: McpOAuthState | undefined;
+
+	constructor(options: McpOAuthProviderOptions) {
+		super(options);
+		this.#issuedBy = { serverUrl: String(options.serverUrl) };
+		this.#registers = !options.clientId;
+	}
+
+	get spent(): string | undefined {
+		return this.#seen;
+	}
+
+	merged(state: McpOAuthState, stored: ServerSecret): McpOAuthState {
+		const refresh = stored.oauth?.tokens?.refresh_token;
+		const replaced = refresh !== undefined && refresh !== this.#seen;
+		return this.storingTokens || (this.droppingTokens && !replaced) ? state : withStoredTokens(state, stored);
+	}
 
 	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
 		this.storingTokens = true;
-		this.issued = tokens;
+		this.issued = { ...this.#issuedBy, tokens };
 		try {
 			await super.saveTokens(tokens);
 		} finally {
 			this.storingTokens = false;
 		}
+	}
+
+	#usesClient(clientInformation: McpOAuthState["clientInformation"]): void {
+		if (this.#registers && clientInformation) this.#issuedBy = { ...this.#issuedBy, clientInformation };
+	}
+
+	override async clientInformation() {
+		const client = await super.clientInformation();
+		this.#usesClient(client);
+		return client;
+	}
+
+	override async saveClientInformation(client: NonNullable<McpOAuthState["clientInformation"]>): Promise<void> {
+		this.#usesClient(client);
+		await super.saveClientInformation(client);
+	}
+
+	override async saveDiscoveryState(discovery: NonNullable<McpOAuthState["discovery"]>): Promise<void> {
+		this.#issuedBy = { ...this.#issuedBy, discovery };
+		await super.saveDiscoveryState(discovery);
 	}
 
 	override async tokens() {
@@ -32,7 +78,12 @@ export class RotationSafeProvider extends McpOAuthProvider {
 			const stored = await super.tokens();
 			if (stored?.refresh_token !== undefined && stored.refresh_token !== this.#seen) return;
 		}
-		await super.invalidateCredentials(kind);
+		this.droppingTokens = kind === "all" || kind === "tokens";
+		try {
+			await super.invalidateCredentials(kind);
+		} finally {
+			this.droppingTokens = false;
+		}
 	}
 }
 
@@ -42,7 +93,10 @@ export interface ConnectionSignIn extends AuthProvider {
 
 export interface RenewalParts {
 	provider(store: McpOAuthStateStore): RotationSafeProvider;
-	store: McpOAuthStateStore;
+	store: {
+		load(provider: RotationSafeProvider): Promise<McpOAuthState | undefined>;
+		save(state: McpOAuthState, provider: RotationSafeProvider): Promise<void>;
+	};
 }
 
 type Told = (error: unknown) => void;
@@ -69,8 +123,8 @@ export class SharedRenewal {
 			}
 		};
 		const provider = this.#parts.provider({
-			load: () => stored(async () => this.#parts.store.load()),
-			save: (state) => stored(async () => this.#parts.store.save(state)),
+			load: () => stored(async () => this.#parts.store.load(provider)),
+			save: (state) => stored(async () => this.#parts.store.save(state, provider)),
 		});
 		const opened = {
 			auth: { ...adaptOAuthProvider(provider), token: () => provider.accessToken() },
