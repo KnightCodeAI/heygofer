@@ -1,6 +1,7 @@
 import { type ActionRecord, actionsTool, recentActions, type WriteAdapter } from "@heygofer/core/actions";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, ApprovalSettings, SecurityEvent } from "@heygofer/protocol";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
@@ -162,6 +163,40 @@ describe.skipIf(!testServerUrl)("approvals", () => {
 		expect(((await (await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).json()) as { result: string }).result).toBe("ok");
 		await expect.poll(card, { timeout: 10_000 }).toMatchObject({ card: { approval: { state: "allowed" } } });
 		socket.ws.close();
+	}, 60_000);
+
+	it.each([
+		["is just opening", "Opener", "LOCK TABLE bot_frames IN SHARE MODE", true],
+		["is just closing", "Closer", "SELECT 1 FROM leases WHERE key = 'bot:' || $1 FOR UPDATE", false],
+	])("shows the answer on the card when it is given while the bot %s", async (_when, name, hold, opening) => {
+		const { api, base } = await harness.start({ idleMs: 500, adapters: new Map([["email.send", mail]]) });
+		const { client, bot, accountId } = await accountWithBot(base, name);
+		await harness.models.script({ reset: true, forBot: { [name]: [{ tool: "send_email", args: { to: "lee@example.com", subject: name, body: name } }] } });
+		const socket = await uiSocket(base, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const holder = new pg.Client({ connectionString: harness.database.runtimeUrl });
+		await holder.connect();
+		const { pid } = (await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!;
+		const waiting = async () => (await harness.database.query("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).rowCount;
+		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "approval");
+		try {
+			socket.send({ type: "submit", botId: bot.id, text: "Mail Lee", requestId: `r-${name}` });
+			await expect.poll(card, { timeout: 20_000 }).toMatchObject({ card: { approval: { state: "pending" } } });
+			if (opening) await expect.poll(() => api.runner.running(), { timeout: 20_000 }).toEqual([]);
+			await holder.query("BEGIN");
+			await holder.query(hold, opening ? [] : [bot.id]);
+			const opened = opening ? api.runner.wake(bot.id, accountId) : undefined;
+			await expect.poll(waiting, { timeout: 20_000 }).toBeGreaterThan(0);
+			const [approval] = await approvalsOf(client, bot.id);
+			expect(((await (await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).json()) as { result: string }).result).toBe("ok");
+			await holder.query("COMMIT");
+			await opened;
+			await expect.poll(card, { timeout: 10_000 }).toMatchObject({ card: { approval: { state: "allowed" } } });
+		} finally {
+			await holder.end();
+			socket.ws.close();
+		}
 	}, 60_000);
 
 	it("answers 'what if' from the real policy: asks, runs under Always allow, refused under Block, and runs nothing", async () => {

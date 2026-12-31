@@ -126,7 +126,7 @@ export function botNudges(config: BotNudgesConfig, accountId: string, botId: str
 		},
 		changed: async (delivered) => {
 			await cardsChanged(pool, botId);
-			if (!delivered && !config.runner().held(botId))
+			if (!delivered)
 				void config
 					.runner()
 					.wake(botId, accountId)
