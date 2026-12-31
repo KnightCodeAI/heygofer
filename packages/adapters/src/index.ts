@@ -8,6 +8,7 @@ export * from "./network/public-fetch.ts";
 export * from "./vault/index.ts";
 export { type Channels, type ChannelSettings, channelSettingsFrom, openChannels } from "./channels/settings.ts";
 export { slackFields } from "./channels/slack-fields.ts";
+export type { SlackLearned } from "./providers/messaging/slack/index.ts";
 export { holdDiscordGateway } from "./channels/discord-gateway.ts";
 export { transcribeFile } from "./voice/transcribe.ts";
 export { chartPng, replyWithCharts } from "./channels/charts.ts";

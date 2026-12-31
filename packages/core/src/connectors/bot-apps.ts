@@ -1,6 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { lit, obj, opt, str, union } from "@knightcode/schema";
 import { type Gate, gateResult } from "../actions/action-tools.ts";
+import { ownWords } from "../web/own-words.ts";
 import type { AccountConnectors } from "./account.ts";
 
 export interface AppsView {
@@ -67,10 +68,7 @@ export function useAppTool(deps: {
 		deferred: true,
 		parameters: obj({ app: str() }),
 		execute: async ({ app }) => {
-			const say = (value: string, isError = false) => ({
-				output: [{ type: "text" as const, text: value }],
-				...(isError ? { isError } : {}),
-			});
+			const say = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 			const view = await deps.view();
 			const wanted = app.trim().toLowerCase();
 			const match = (entry: { id: string; name: string }) =>
@@ -99,9 +97,8 @@ export function useAppTool(deps: {
 							.map((entry) => `${entry.name} (${entry.description.slice(0, 80)})`)
 							.join("; ")}. Call use_app with the exact name of the one that fits to offer it to the owner.`,
 					);
-				return say(
+				return ownWords(
 					`${app} is not connected to the owner's account and the catalog has nothing by that name. Tell them; they can add their own server in Connect apps.`,
-					true,
 				);
 			}
 			const result = await deps.gate(
@@ -133,11 +130,7 @@ export function addServerTool(deps: { gate: Gate }): ToolRegistration {
 		}),
 		execute: async ({ name, url, auth }) => {
 			const host = URL.canParse(url.trim()) ? new URL(url.trim()).host : undefined;
-			if (!host)
-				return {
-					output: [{ type: "text" as const, text: "The server's address must be a full https:// URL." }],
-					isError: true,
-				};
+			if (!host) return ownWords("The server's address must be a full https:// URL.");
 			const result = await deps.gate(
 				{
 					tool: ADD_SERVER_ACTION,

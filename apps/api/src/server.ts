@@ -12,6 +12,7 @@ import {
 	type BotRoutinesConfig,
 	dispatchEvent,
 	slackFields,
+	type SlackLearned,
 	type BotRunner,
 	cardsChanged,
 	channelToBot,
@@ -337,7 +338,10 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			billingRoutes: { stripe: composition.stripe, appOrigin: composition.appOrigin, jobs: composition.jobs },
 			routines: {
 				dispatch: (event, perAccount) => dispatchEvent(routines, event, perAccount),
-				slackFields: (event) => (accountId) => slackFields({ database, slack: channels.slack }, event, accountId),
+				slackFields: (event) => {
+					const learned: SlackLearned = new Map();
+					return (accountId) => slackFields({ database, slack: channels.slack }, event, accountId, learned);
+				},
 				...(composition.events.githubApp ? { github: { webhookSecret: composition.events.githubApp.webhookSecret, appId: composition.events.githubApp.appId } } : {}),
 				...(composition.events.appEventsSecret ? { appEventsSecret: composition.events.appEventsSecret } : {}),
 				connectors: (accountId) => accountConnectors(connectors, composition.kek, accountId),

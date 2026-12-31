@@ -2,6 +2,7 @@ import { defineTool } from "@knightcode/durable";
 import { obj, str } from "@knightcode/schema";
 import { type FetchPolicy, guardedFetch } from "./guarded-fetch.ts";
 import { decodeEntities, htmlToText } from "./html-text.ts";
+import { ownWords } from "./own-words.ts";
 
 export interface WebAccess {
 	transport?: FetchPolicy["fetch"];
@@ -209,15 +210,17 @@ export async function webSearch(query: string, access: WebAccess = {}): Promise<
 			}),
 			signal: AbortSignal.timeout(TIMEOUT_MS),
 		});
-	} catch (error) {
-		throw new SearchUnavailable(error instanceof Error ? error.message : String(error));
+	} catch {
+		throw new SearchUnavailable("the search service could not be reached");
 	}
 	if (response.status === 429) throw new SearchUnavailable("too many searches; try again in a minute");
 	if (!response.ok) throw new SearchUnavailable(`the search service answered ${response.status}`);
 	const result = rpcResult(await readCapped(response));
 	const answer = result?.content?.map((block) => block.text ?? "").join("\n") ?? "";
 	if (!result || result.isError)
-		throw new SearchUnavailable(answer.slice(0, 200) || "the search service sent no results");
+		throw new SearchUnavailable(
+			result?.isError ? "the search service reported an error" : "the search service sent no results",
+		);
 	return parseExa(answer).slice(0, 8);
 }
 
@@ -240,8 +243,8 @@ export const webTools = (entered: () => Promise<void> = async () => {}, computer
 		return image ? { output: [...shown.output, { type: "image" as const, ...image }] } : shown;
 	};
 	const searchFailed = async (error: unknown) =>
-		error instanceof SearchUnavailable && computer
-			? { output: [{ type: "text" as const, text: SEARCH_UNAVAILABLE_WITH_COMPUTER }], isError: true }
+		error instanceof SearchUnavailable
+			? ownWords(computer ? SEARCH_UNAVAILABLE_WITH_COMPUTER : error.message)
 			: failure(error);
 	const searches = new Map<string, { at: number; results: ReturnType<typeof webSearch> }>();
 	const search = (query: string) => {
@@ -272,11 +275,11 @@ export const webTools = (entered: () => Promise<void> = async () => {}, computer
 			parameters: obj({ url: str() }),
 			execute: async ({ url }) => {
 				const refused = await access.checkSite?.(url);
-				if (refused) return failure(refused);
+				if (refused) return ownWords(refused);
 				return webFetch(url, access).then(async (page) => {
 					const host = (address: string) => URL.parse(address)?.hostname;
 					const landed = host(page.url) !== host(url) ? await access.checkSite?.(page.url) : undefined;
-					return landed ? failure(landed) : fetched(page);
+					return landed ? ownWords(landed) : fetched(page);
 				}, failure);
 			},
 		}),

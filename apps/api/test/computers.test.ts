@@ -198,14 +198,14 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		await acquire(computer, "b1");
 		const act = () => computerBrowser(config, computer, "b1", { action: "act", ref: "1", do: "click" });
 		await setComputerControl(config, computer, "b1", true);
-		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL });
+		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL, own: true });
 		expect((await computerBrowser(config, computer, "b1", { action: "snapshot" })).error).toBeUndefined();
 		now += CONTROL_IDLE_MS - 5_000;
 		await controlCheckIn(config, computer, "b1");
 		now += CONTROL_IDLE_MS - 5_000;
-		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL });
+		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL, own: true });
 		now += CONTROL_IDLE_MS;
-		expect(await act()).toEqual({ error: CONTROL_RETURNED });
+		expect(await act()).toEqual({ error: CONTROL_RETURNED, own: true });
 		expect((await computerClientState(config, computer)).screens).toContainEqual({ botId: "b1", controller: "bot" });
 		expect((await act()).error).toBeUndefined();
 	}, 60_000);
@@ -268,6 +268,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		await setComputerControl(config, computer, bot.id, true);
 		expect(await computerBrowser(config, computer, bot.id, { action: "act", ref: "1", do: "click" })).toEqual({
 			error: OWNER_HAS_CONTROL,
+			own: true,
 		});
 		expect((await handBack()).status).toBe(200);
 		await expect.poll(replies, { timeout: 30_000 }).toEqual(["assistant: ok"]);
