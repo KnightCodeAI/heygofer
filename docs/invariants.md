@@ -161,11 +161,12 @@ as in `?key=a:secret:b&page=2`. The next parameter is found after `&amp;` and
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
 quoting, and `'password': "it's"` counts too. A value that was cut off ends at the first of these: the end of the
-string around it, the next label, a quote that opens another string, `...` with a space or a quote after it, the end of
-its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are. So does
-a key joined to more letters or to `_`, such as `my_password` or `tokens`, and the key `PWD`, which is a folder in a
-list of environment variables. After a hyphen, a dot or a space the label counts: `X-Api-Key`, and also `max-token` and
-`forgot-password`.
+string around it, the next label, a quote that opens another string, `...` or `…` with a space, line break or quote
+after it, the end of its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay
+as they are. So does a key joined to more letters or to `_`, such as `my_password` or `tokens`, and the key `PWD`, which
+is a folder in a list of environment variables. After a hyphen, a dot or a space the label counts: `X-Api-Key`, and also
+`max-token` and `forgot-password`. At most 32 open strings are remembered, the outermost and the latest 31: a page full
+of stray quotes would otherwise take seconds to read.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 

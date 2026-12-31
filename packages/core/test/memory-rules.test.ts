@@ -298,7 +298,7 @@ it("keeps the lines between the two ends of a private key too far apart to be on
 	expect(redactSecrets(log)).toBe(log.replace(/sk-ant-x+/g, "[redacted]"));
 });
 
-it("cuts secrets from 250,000 characters made to be slow in under ten seconds", () => {
+it("cuts secrets from 250,000 characters made to be slow in under five seconds", () => {
 	for (const unit of [
 		"a-",
 		"eyJ-",
@@ -316,12 +316,14 @@ it("cuts secrets from 250,000 characters made to be slow in under ten seconds", 
 		"'token': 'x...",
 		"password='b'c;",
 		"?key=\\",
+		"\\'token':",
+		'pwd:"\\"\\\'',
 	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
 			const start = performance.now();
 			redactSecrets(once + text);
-			expect(performance.now() - start, once + unit).toBeLessThan(10_000);
+			expect(performance.now() - start, once + unit).toBeLessThan(5_000);
 		}
 	}
 	const deeper = Array.from({ length: 1_414 }, (_, depth) => {

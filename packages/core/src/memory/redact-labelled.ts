@@ -31,6 +31,7 @@ type Mark = '"' | "'";
 type Written = { backslash: number } & Record<Mark, number>;
 type OpenString = { mark: Mark; escapes: number; inside: Written };
 
+const OPEN_MAX = 32;
 const OUTSIDE: Written = { backslash: 1, '"': 0, "'": 0 };
 
 function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
@@ -118,7 +119,9 @@ class OpenStrings {
 			if (deeper >= 0) this.#open.length = deeper;
 		}
 		const opened = this.opened(mark, escapes);
-		if (opened) this.#open.push(opened);
+		if (!opened) return;
+		if (this.#open.length === OPEN_MAX) this.#open.splice(1, 1);
+		this.#open.push(opened);
 	}
 }
 
