@@ -1,7 +1,7 @@
 # 0205. The computer supervisor pins an old Engine API, strips raw sockets and its own token, and leaves computers running
 
 - Status: accepted
-- Code: `infra/src/supervisor/engine.ts` (`API_VERSION`), `infra/src/supervisor/supervisor.ts` (`start`, `join`,
+- Code: `infra/src/supervisor/engine.ts` (`WRITTEN_FOR`), `infra/src/supervisor/supervisor.ts` (`start`, `join`,
   `DROPPED`), `infra/src/supervisor/main.ts` (signal handlers)
 
 ## Context
@@ -12,8 +12,9 @@ or safe to change, but each guards a property nothing tests end to end against a
 
 ## Decision
 
-- Engine API calls are pinned to `v1.43`, the oldest version with every endpoint used (Docker 24). Pinning the newest
-  version would refuse older daemons on self-hosted servers.
+- Engine API calls use `1.43`, the oldest version with every endpoint used (Docker 24), unless Docker's `/version` says
+  that it accepts only newer ones; then they use the oldest it accepts. Docker 29 refuses everything before 1.44, so the
+  fixed pin of before could start no computer there. Pinning the newest version would refuse older daemons.
 - Containers drop `NET_RAW` (and `MKNOD`). The image's egress guard (netguard) only sees `connect()`; a raw socket
   would send packets around it to private ranges and mail ports.
 - The proxy drops `authorization` (with the hop-by-hop headers) before forwarding to the bridge. The supervisor's
@@ -27,6 +28,7 @@ or safe to change, but each guards a property nothing tests end to end against a
 
 ## Consequences
 
-Older Docker hosts work; a new endpoint needing a later API version must raise the pin deliberately. Re-adding
+Older and newer Docker hosts work; a new endpoint needing a later API version must raise `WRITTEN_FOR` deliberately. A
+later Docker may drop something that `1.43` had, so try a new major version of Docker with a real computer. Re-adding
 `NET_RAW` or forwarding `authorization` silently breaks the egress guard or leaks the supervisor token into an
 untrusted computer. Adding container cleanup on shutdown would end every running computer at each deploy.
