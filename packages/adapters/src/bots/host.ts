@@ -456,9 +456,16 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
 				.then(() => {
-					const said = routine ? routine.report : reply;
+					const said = routine ? (routine.toOwner ?? routine.report) : reply;
 					return said && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
+						? notifyOwner(
+								actions,
+								accountId,
+								botId,
+								"finish",
+								said,
+								routine && !routine.toOwner ? "routines" : "replies",
+							)
 						: undefined;
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))

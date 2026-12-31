@@ -24,7 +24,7 @@ import { isOutside } from "@heygofer/core/approvals";
 import { meta, setMeta } from "@heygofer/core/bots";
 import { ROUTINE_RUN_ENTRY, withoutRoomNotes } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
-import type { Note } from "@heygofer/protocol";
+import type { ModelRef, Note } from "@heygofer/protocol";
 import {
 	AssistantEntry,
 	type Conversation,
@@ -79,6 +79,17 @@ export function memoryAgent(
 	};
 }
 
+function helperFrom(
+	config: BotMemoryConfig,
+	accountId: string,
+	botId: string,
+	model: ModelRef,
+	kind: CallKind,
+): Helper | undefined {
+	const models = countedModels(config, accountId, botId, kind);
+	return models.getModel(model.provider, model.modelId) && modelHelper(models, model);
+}
+
 export async function helperOf(
 	config: BotMemoryConfig,
 	accountId: string,
@@ -86,20 +97,18 @@ export async function helperOf(
 	kind: CallKind = { helper: true },
 ): Promise<Helper | undefined> {
 	const model = await config.database.account(accountId, (sql) => botModel(sql, botId));
-	return model ? modelHelper(countedModels(config, accountId, botId, kind), model) : undefined;
+	return model && helperFrom(config, accountId, botId, model, kind);
 }
 
 export async function accountHelper(config: BotMemoryConfig, accountId: string): Promise<Helper | undefined> {
-	const found = await config.database.account(accountId, async (sql) => {
+	return config.database.account(accountId, async (sql) => {
 		for (const botId of await accountBotIds(sql)) {
 			const model = await botModel(sql, botId);
-			if (model) return { botId, model };
+			const helper = model && helperFrom(config, accountId, botId, model, { helper: true, routineId: null });
+			if (helper) return helper;
 		}
 		return undefined;
 	});
-	return found
-		? modelHelper(countedModels(config, accountId, found.botId, { helper: true, routineId: null }), found.model)
-		: undefined;
 }
 
 const RECALL_MS = 15_000;

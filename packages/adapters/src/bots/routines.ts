@@ -59,6 +59,7 @@ import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts"
 import { noteWhoSpeaks } from "../channels/turn-chats.ts";
 import { cardsChanged, markFromOthers } from "./actions.ts";
 import {
+	answersOwner,
 	answerText,
 	claimBeside,
 	limitsAdmitted,
@@ -700,6 +701,11 @@ export async function routineInputAdmitted(
 					submission: submissionId,
 				} satisfies PendingRoutine),
 			);
+		else if ("typed" in input && input.typed)
+			await sql.query(
+				"UPDATE bot_meta SET value = jsonb_set(value::jsonb, '{typed}', coalesce(value::jsonb->'typed', '[]') || to_jsonb($3::text))::text WHERE bot_id = $1 AND key = $2 AND value <> ''",
+				[bot.botId, ROUTINE_INPUT, submissionId],
+			);
 	});
 }
 
@@ -814,7 +820,7 @@ export async function tellGaveUp(
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-): Promise<{ routineId: string; report: string } | undefined> {
+): Promise<{ routineId: string; report: string; toOwner?: string } | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -828,7 +834,9 @@ export async function routineOutcome(
 	const failed = reason !== undefined && !stopped && reason !== "nothing_to_answer";
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
-	const report = record ? await answerText(harness, record) : "";
+	const answer = record ? await answerText(harness, record) : "";
+	const toOwner = answer !== "" && (await answersOwner(harness, record!, pending.typed ?? []));
+	const report = toOwner ? "" : answer;
 	let said = "";
 	let gaveUp: GaveUp | undefined;
 	let chained: ChainFollowUp | undefined;
@@ -889,7 +897,7 @@ export async function routineOutcome(
 		await cardsChanged(config.pool, botId);
 		await notifyOwner(config, accountId, botId, "input", unread, "routines");
 	}
-	const outcome = { routineId: pending.routineId, report: said };
+	const outcome = { routineId: pending.routineId, report: said, ...(toOwner ? { toOwner: answer } : {}) };
 	if (!failed) return outcome;
 	await cardsChanged(config.pool, botId);
 	if (gaveUp) await tellGaveUp(config, accountId, botId, gaveUp);

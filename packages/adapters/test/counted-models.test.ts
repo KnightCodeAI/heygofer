@@ -9,6 +9,7 @@ import type { MutableModels } from "@knightcode/ai";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { counted, countUsage } from "../src/bots/counted-models.ts";
+import { accountHelper, helperOf } from "../src/bots/memory.ts";
 
 const ACCOUNT = "acct-counted";
 const reply = (input: number, total: number) => ({
@@ -40,6 +41,18 @@ describe.skipIf(!testServerUrl)("model calls beside a run", () => {
 	afterAll(async () => {
 		await pool?.end();
 		await database?.drop();
+	});
+
+	it("are skipped for a bot whose model the server does not have, such as one on the owner's computer", async () => {
+		const config = { database: db, kek, models: { devModel: { url: "http://127.0.0.1:9/v1", ids: ["fake-model"] } } };
+		const use = (provider: string, modelId: string) =>
+			db.account(ACCOUNT, (sql) => setMeta(sql, ACCOUNT, "b1", "model", JSON.stringify({ provider, modelId })));
+		await use("local-1", "llama");
+		expect(await helperOf(config, ACCOUNT, "b1")).toBeUndefined();
+		expect(await accountHelper(config, ACCOUNT)).toBeUndefined();
+		await use("fake", "fake-model");
+		expect(await helperOf(config, ACCOUNT, "b1")).toBeTypeOf("function");
+		expect(await accountHelper(config, ACCOUNT)).toBeTypeOf("function");
 	});
 
 	it("cost and count toward the caps, but are no runs; a streamed reply is left to the run that made it", async () => {

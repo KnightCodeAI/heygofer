@@ -5,6 +5,7 @@ import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
 import { RoutineStore, myRoutinesTool, routineInput, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
 import { hostEntries } from "@heygofer/core/threads";
+import { setPreviewsAllowed } from "@heygofer/core/inbox";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, ConversationView, Routine, Run } from "@heygofer/protocol";
@@ -194,6 +195,40 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sweep).toHaveLength(1);
 		expect(sweep[0]!.recent).not.toContain("What is two plus two?");
 		expect(asked.filter((request) => request.user.includes("What is two plus two?"))).toHaveLength(1);
+		socket.ws.close();
+	}, 90_000);
+
+	it("takes an answer to a message the owner typed during a routine's turn as theirs, not as the routine's report", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 58);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Joined");
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await scopedDatabase(pool).account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const routine = await create(client, bot.id, { name: "Mail check", prompt: "Check the inbox.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant });
+		const next = await create(client, bot.id, { name: "After mail", prompt: "Go on.", triggers: [], grant: noGrant, chain: { after: [routine.id] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const pushed = async () => (await harness.database.query("SELECT topic, body FROM held_pushes WHERE account_id = $1 AND kind = 'finish' ORDER BY body", [accountId])).rows;
+
+		await answering("Joined", [{ tool: "set_status", args: { status: "Reading the inbox" }, delayMs: 4_000 }, "A dentist appointment at 3."]);
+		now = Date.UTC(2026, 0, 5, 11, 0, 10);
+		await fireDue(routines, accountId, bot.id);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 15_000 }).toBe(true);
+		socket.send({ type: "submit", botId: bot.id, text: "What is on at 3?", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
+		expect(socket.messages(bot.id)).toEqual(["user: What is on at 3?", "assistant: A dentist appointment at 3."]);
+		await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ topic: "replies", body: "A dentist appointment at 3." }]);
+		const reports = async () => (await harness.database.query<{ report: string | null }>("SELECT report FROM routine_runs WHERE routine_id = $1 ORDER BY fired_at", [routine.id])).rows.map((row) => row.report);
+		expect(await reports()).toEqual([null]);
+		expect(await runsOf(client, next.id)).toEqual([]);
+
+		await answering("Joined", ["Two new mails.", "Went on."]);
+		now = Date.UTC(2026, 0, 6, 11, 0, 10);
+		await fireDue(routines, accountId, bot.id);
+		await expect.poll(async () => (await runsOf(client, next.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
+		expect(await reports()).toEqual([null, "Two new mails."]);
+		expect(await pushed()).toContainEqual({ topic: "routines", body: "Two new mails." });
 		socket.ws.close();
 	}, 90_000);
 

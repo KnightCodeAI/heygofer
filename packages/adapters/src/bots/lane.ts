@@ -100,6 +100,19 @@ export async function answerText(harness: Harness, ended: SubmissionRecord): Pro
 	return isQuiet(text) ? "" : text;
 }
 
+export async function answersOwner(
+	harness: Harness,
+	record: SubmissionRecord,
+	typed: readonly string[],
+): Promise<boolean> {
+	if (record.status !== "done" || !("answer" in record)) return false;
+	for (const id of typed) {
+		const joined = await (await harness.submission(id as never, BACKGROUND_CONTEXT))?.status(BACKGROUND_CONTEXT);
+		if (joined?.status === "done" && "answer" in joined && joined.answer === record.answer) return true;
+	}
+	return false;
+}
+
 export const lockSettling = (sql: Sql, requestId: string) =>
 	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`settle:${requestId}`]);
 
@@ -272,6 +285,7 @@ export type PendingRoutine = {
 	carriedOn?: string;
 	routineId: string;
 	run: RoutineRunSpec;
+	typed?: string[];
 };
 
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
