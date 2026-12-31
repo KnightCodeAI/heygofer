@@ -8,7 +8,7 @@ import {
 	RotateCcw,
 	Wrench,
 } from "../../primitives/icons/index.ts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Textarea } from "../../primitives/Input.tsx";
@@ -34,6 +34,7 @@ export function Maintenance({
 	const scope = bot.privateComputer ? { botId: bot.id } : {};
 	const [script, setScript] = useState<string>();
 	const [signIns, setSignIns] = useState<SignIn[]>();
+	const more = useRef<HTMLButtonElement>(null);
 	const busy = computer?.status === "maintenance";
 	const run = async (action: Action, giveUpSaves = false) => {
 		const next = await store.api.runMaintenance({ action, ...(giveUpSaves ? { giveUpSaves } : {}), ...scope });
@@ -46,6 +47,7 @@ export function Maintenance({
 				align="end"
 				trigger={
 					<button
+						ref={more}
 						type="button"
 						className="kb-screen__tool"
 						aria-label="More computer actions"
@@ -82,38 +84,62 @@ export function Maintenance({
 				</MenuItem>
 			</Menu>
 			{confirmReset && (
-				<Dialog
-					open
-					onOpenChange={(open) => !open && setConfirmReset(false)}
-					title="Reset computer?"
-					width={420}
-					footer={
-						<>
-							<Button variant="secondary" onClick={() => setConfirmReset(false)}>
-								Cancel
-							</Button>
-							<Button
-								variant="primary"
-								onClick={() => {
-									setConfirmReset(false);
-									void run("reset", computer?.saveUnreadable);
-								}}
-							>
-								Reset
-							</Button>
-						</>
-					}
-				>
-					<p className="kb-dialog__body kb-dialog__text">
-						{computer?.saveUnreadable
-							? "The computer goes back to the newest save that can be read, or starts empty when there is none. Work since that save is lost."
-							: `The computer goes back to its last save${computer?.lastSavedAt ? ` (${formatDay(computer.lastSavedAt)} ${formatTime(computer.lastSavedAt)})` : ""}. Anything changed since then is lost.`}
-					</p>
-				</Dialog>
+				<ResetComputer
+					computer={computer}
+					focusAfter={() => document.querySelector<HTMLElement>(".kb-computer-full") ?? more.current}
+					onReset={() => void run("reset", computer?.saveUnreadable)}
+					onClose={() => setConfirmReset(false)}
+				/>
 			)}
 			{script !== undefined && <SetupScript initial={script} onClose={() => setScript(undefined)} />}
 			{signIns !== undefined && <SignedIn bot={bot} initial={signIns} onClose={() => setSignIns(undefined)} />}
 		</>
+	);
+}
+
+function ResetComputer({
+	computer,
+	focusAfter,
+	onReset,
+	onClose,
+}: {
+	computer: ComputerState | undefined;
+	focusAfter: () => HTMLElement | null;
+	onReset: () => void;
+	onClose: () => void;
+}) {
+	const pressed = useRef(false);
+	return (
+		<Dialog
+			open
+			onOpenChange={(open) => !open && onClose()}
+			title="Reset computer?"
+			width={420}
+			focusNext={() => (pressed.current ? focusAfter() : undefined)}
+			footer={
+				<>
+					<Button variant="secondary" onClick={onClose}>
+						Cancel
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => {
+							pressed.current = true;
+							onClose();
+							onReset();
+						}}
+					>
+						Reset
+					</Button>
+				</>
+			}
+		>
+			<p className="kb-dialog__body kb-dialog__text">
+				{computer?.saveUnreadable
+					? "The computer goes back to the newest save that can be read, or starts empty when there is none. Work since that save is lost."
+					: `The computer goes back to its last save${computer?.lastSavedAt ? ` (${formatDay(computer.lastSavedAt)} ${formatTime(computer.lastSavedAt)})` : ""}. Anything changed since then is lost.`}
+			</p>
+		</Dialog>
 	);
 }
 

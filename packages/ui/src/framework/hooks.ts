@@ -85,9 +85,11 @@ export function usePointerMoved(): () => boolean {
 		},
 		{ capture: true },
 	);
-	useEventListener(pageWindow, "blur", () => {
+	const forget = () => {
 		last.current = undefined;
-	});
+	};
+	useEventListener(pageWindow, "blur", forget);
+	useEventListener(pageWindow, "focus", forget);
 	return () => last.current?.moved === true;
 }
 

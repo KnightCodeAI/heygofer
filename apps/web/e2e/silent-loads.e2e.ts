@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { defaultSeed } from "@heygofer/protocol";
 import { expect, REAL, test } from "./fixtures.ts";
 
 const refuse = (path: string, route: string, status = 500) =>
@@ -274,3 +275,26 @@ test.describe("closing a dialog goes back to where it was opened", () => {
 		await expect(page).toHaveURL(/\/groups\/launch$/);
 	});
 });
+
+for (const { where, path, holder } of [
+	{ where: "preview", path: "/bots/reviewer/computer", holder: { name: "More computer actions" } },
+	{ where: "full screen", path: "/bots/reviewer/computer?full=1", holder: undefined },
+])
+	test(`the keyboard is on a control after "Reset computer" in the ${where}`, async ({ page }) => {
+		test.skip(REAL, "the fake backend's seed loading");
+		const seed = defaultSeed();
+		seed.computer.status = "sleeping";
+		seed.computer.saveUnreadable = true;
+		await page.route("**/__seed/unreadable-save.json", (route) => route.fulfill({ json: seed }));
+		await page.goto(`${path}${path.includes("?") ? "&" : "?"}seed=unreadable-save`);
+		const reset = page.getByRole("button", { name: "Reset computer" });
+		await reset.click();
+		const ask = page.getByRole("dialog", { name: "Reset computer?" });
+		await ask.getByRole("button", { name: "Cancel" }).click();
+		await expect(reset).toBeFocused();
+		await reset.click();
+		await ask.getByRole("button", { name: "Reset", exact: true }).click();
+		await expect(ask).toHaveCount(0);
+		await expect(reset).toHaveCount(0);
+		await expect(holder ? page.getByRole("button", holder) : page.getByRole("dialog")).toBeFocused();
+	});
