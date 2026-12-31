@@ -165,6 +165,19 @@ describe("browser_run", () => {
 		expect(result.output[0]!.text).toContain(doubt);
 	});
 
+	it("says which page calls may have happened, by number and kind, without what the bot typed", async () => {
+		const doubt = "The step may have happened: look at the page before doing it again.";
+		const { execute } = tools((name) =>
+			name === "browser_act" ? { ...ownWords(doubt), text: doubt, isError: true } : { text: PAGE },
+		);
+		const result = await execute(`
+			await page.open("https://shop.example/cart");
+			try { await page.click("12"); } catch {}
+			try { await page.type("13", "my secret words"); } catch {}
+		`);
+		expect(result.output[0]!.text).toBe(`Page call 2 (click), call 3 (type): ${doubt}`);
+	});
+
 	it("holds the step limit", async () => {
 		const { calls, execute } = tools();
 		const result = await execute(`for (;;) await page.view();`);

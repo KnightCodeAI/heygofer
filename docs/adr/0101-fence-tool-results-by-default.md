@@ -22,7 +22,8 @@ The product's own words stand outside the fence, and only the code that writes t
 `withOwnWords` (`packages/core/src/web/own-words.ts`) put them in parts of their own at the start or end of a result and
 count those parts in the result's `details`, which no outside text reaches; the hook reads the count and removes it. The
 computer check, the guard, block rules, the repeat guard, a purchase that waits for the owner, a gated action's reply,
-which browser step failed or may have happened, and the line that says how to read on (ADR 0137) are written this way.
+which browser step failed or may have happened, that a command or click on the owner's computer may have happened when no
+answer came, and the line that says how to read on (ADR 0137) are written this way.
 Own words never quote outside ones: a button's name, a dialog's text, a page's address or site, the reason a check gave
 (a model wrote it after reading outside text), an app tool's name and a service's error go inside the fence or are left
 out. A check answers with both apart (`Refused`: `said` and `about`). What the bot itself named is left out too, or cut

@@ -130,7 +130,9 @@ describe("our own refusals and the pages beside them", () => {
 				close: async () => {},
 			}),
 		);
-		expect((await read(program)).ours).toBe("The step may have happened: look at the page before doing it again.");
+		expect((await read(program)).ours).toBe(
+			"Page call 1 (click): The step may have happened: look at the page before doing it again.",
+		);
 		const saved = { id: "1", label: "shop", steps: [{ kind: "act", do: "click", target: "page" }], placeholders: [] };
 		acts = 1;
 		const replay = savedStepsTool(
@@ -161,7 +163,9 @@ describe("our own refusals and the pages beside them", () => {
 			{ settleMs: 5 },
 		);
 		const ran = await read(program);
-		expect(ran.ours).toMatch(/^The program ended while a page call was still running, so that call may have happened/);
+		expect(ran.ours).toBe(
+			"The program ended while call 1 (click) was still running, so it may have happened: look at the page before doing it again.",
+		);
 		expect(ran.outside).toContain(`page.click(${PAGE}) is still running`);
 	});
 
@@ -243,7 +247,7 @@ describe("our own refusals and the pages beside them", () => {
 				}),
 			);
 		const ran = await read(program(navigate));
-		expect(ran.ours).toBe(REFUSED.said);
+		expect(ran.ours).toBe(`Page call 1 (open): ${REFUSED.said}`);
 		expect(ran.outside).toContain(PAGE);
 		const waiting = guardComputerTool(navigate, async () => ({ text: ASKED, asked: true }));
 		const waits = await read(program(waiting));

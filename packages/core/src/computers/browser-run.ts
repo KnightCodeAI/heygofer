@@ -38,10 +38,11 @@ type ToolResult = {
 	details?: unknown;
 };
 
-const STILL_RUNNING =
-	"The program ended while a page call was still running, so that call may have happened: look at the page before doing it again.";
+const stillRunning = (calls: readonly string[]) =>
+	`The program ended while ${calls.join(" and ")} ${calls.length === 1 ? "was" : "were"} still running, so ${calls.length === 1 ? "it" : "they"} may have happened: look at the page before doing it again.`;
 
 type InFlight = {
+	call: string;
 	label: string;
 	done: Promise<void>;
 	outcome?: { kind: "ok"; text: string } | { kind: "error"; message: string } | { kind: "waits" };
@@ -100,7 +101,8 @@ export function browserRunTool(
 			let latest = "";
 			let waits: ToolResult | undefined;
 			let programEnded = false;
-			const refusals = new Set<string>();
+			const refusals = new Map<string, string[]>();
+			const refusedCalls = () => [...refusals].map(([said, calls]) => `Page ${calls.join(", ")}: ${said}`);
 			const stop = new AbortController();
 			const inFlight = new Set<InFlight>();
 			const step = async (label: string, name: keyof BrowserRunTools, args: Record<string, unknown>) => {
@@ -111,7 +113,8 @@ export function browserRunTool(
 				if (!tool) throw new Error(`${name} is not available to you now.`);
 				const raw = (async () =>
 					(tool.execute as (args: unknown, ...rest: unknown[]) => Promise<ToolResult>)(args, undefined, undefined))();
-				const entry: InFlight = { label, done: Promise.resolve() };
+				const call = `call ${steps} (${label.slice("page.".length, label.indexOf("("))})`;
+				const entry: InFlight = { call, label, done: Promise.resolve() };
 				entry.done = raw.then(
 					(got) => {
 						const result = got ?? {};
@@ -124,7 +127,8 @@ export function browserRunTool(
 							return;
 						}
 						const { before, after } = splitOwnWords(result);
-						if (result.isError) for (const said of [before, after]) if (said) refusals.add(said);
+						if (result.isError)
+							for (const said of [before, after]) if (said) refusals.set(said, [...(refusals.get(said) ?? []), call]);
 						const text = textOf(result);
 						if (result.isError) entry.outcome = { kind: "error", message: text || "The step failed." };
 						else {
@@ -203,8 +207,9 @@ export function browserRunTool(
 				const pending = [...inFlight];
 				if (pending.length > 0) await settleInFlight(pending, settleMs);
 				const note = pendingNote(pending);
-				const unknown = pending.some((entry) => !entry.outcome);
-				const pageLabel = unknown ? "Last seen page:" : "The page now:";
+				const unknown = pending.filter((entry) => !entry.outcome).map((entry) => entry.call);
+				const doubt = unknown.length > 0 ? stillRunning(unknown) : "";
+				const pageLabel = doubt ? "Last seen page:" : "The page now:";
 				if (waits) {
 					const { before, outside } = splitOwnWords(waits);
 					const told = `${Math.max(0, steps - 1)} page calls ran before this one.`;
@@ -218,13 +223,13 @@ export function browserRunTool(
 					return {
 						...withOwnWords(
 							{ output: extra ? [{ type: "text" as const, text: cut(extra) }] : [] },
-							{ before: [told, ...refusals, before, unknown && STILL_RUNNING].filter(Boolean).join("\n") },
+							{ before: [told, ...refusedCalls(), before, doubt].filter(Boolean).join("\n") },
 						),
 						control: END_TURN,
 					};
 				}
-				if (unknown) refusals.add(STILL_RUNNING);
-				const refused = refusals.size ? { before: [...refusals].join("\n") } : {};
+				const ours = [...refusedCalls(), doubt].filter(Boolean).join("\n");
+				const refused = ours ? { before: ours } : {};
 				const said = result.output.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n");
 				const head = `Ran ${steps} page call${steps === 1 ? "" : "s"}.`;
 				if (!result.ok) {
