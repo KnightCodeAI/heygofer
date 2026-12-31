@@ -11,10 +11,12 @@ export function ManagedBots({ bot }: { bot: Bot }) {
 	const { data: all } = useBots();
 	const managed = new Set((data?.bots ?? []).map((b) => b.id));
 	const others = (all?.bots ?? []).filter((b) => b.id !== bot.id && !b.archived);
-	const set = (id: string, on: boolean) => {
-		const next = on ? [...managed, id] : [...managed].filter((m) => m !== id);
-		void store.api.setManagedBots({ botId: bot.id, botIds: next }).then(() => store.reload(key));
-	};
+	const set = (one: Bot, on: boolean) =>
+		void store.save<{ bots: Bot[] }>(
+			key,
+			({ bots }) => ({ bots: [...bots.filter((b) => b.id !== one.id), ...(on ? [one] : [])] }),
+			({ bots }) => store.api.setManagedBots({ botId: bot.id, botIds: bots.map((b) => b.id) }),
+		);
 	return (
 		<div className="kb-settings__field" role="group" aria-label="Manages">
 			<p className="kb-settings__hint">
@@ -23,7 +25,11 @@ export function ManagedBots({ bot }: { bot: Bot }) {
 			{!data && <NotLoaded error={error} onRetry={reload} what="the bots it manages" />}
 			{(data ? others : []).map((other) => (
 				<label key={other.id} className="kb-recipe__check kb-member">
-					<Checkbox checked={managed.has(other.id)} onCheckedChange={(checked) => set(other.id, checked)} />
+					<Checkbox
+						checked={managed.has(other.id)}
+						disabled={!data}
+						onCheckedChange={(checked) => set(other, checked)}
+					/>
 					<span className="kb-member__avatar" data-avatar-box="">
 						<BotAvatar bot={other} size={20} pointerArea=".kb-member" />
 					</span>

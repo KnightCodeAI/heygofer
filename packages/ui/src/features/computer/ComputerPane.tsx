@@ -35,7 +35,7 @@ import { delay } from "../../framework/time.ts";
 export type Stage =
 	| { kind: "asleep" }
 	| { kind: "starting"; label: string }
-	| { kind: "unreachable"; title: string; outOfTime?: boolean }
+	| { kind: "unreachable"; title: string; outOfTime?: boolean; saveUnreadable?: boolean }
 	| { kind: "live" };
 
 const JOB_LABELS: Record<NonNullable<ComputerState["job"]>["action"], string> = {
@@ -44,6 +44,8 @@ const JOB_LABELS: Record<NonNullable<ComputerState["job"]>["action"], string> = 
 	recover: "Recovering",
 	reset: "Resetting",
 };
+
+const SAVE_UNREADABLE = "The last save can't be read";
 
 export function failureTitle(failure: ScreenFailure | undefined): string {
 	switch (failure?.reason) {
@@ -67,6 +69,7 @@ export function previewStage(
 	if (!computer && stateFailed) return { kind: "unreachable", title: "Can't reach the screen" };
 	if (computer?.job) return { kind: "starting", label: `${computer.job.step ?? JOB_LABELS[computer.job.action]}…` };
 	if (computer?.status === "saving") return { kind: "starting", label: "Saving…" };
+	if (computer?.saveUnreadable) return { kind: "unreachable", title: SAVE_UNREADABLE, saveUnreadable: true };
 	if (screen.failure)
 		return {
 			kind: "unreachable",
@@ -97,6 +100,7 @@ export function ComputerPane({ bot }: { bot: Bot }) {
 	const recordingHere = recordingOf(computer, bot.id);
 	const [dock, setDock] = useState<Dock>();
 	const [woken, setWoken] = useState(false);
+	const [confirmReset, setConfirmReset] = useState(false);
 	const controlling = computer?.screens.some((s) => s.botId === bot.id && s.controller === "user") ?? false;
 	const step = useLive<ScreenStep>(screenStepKey(bot.id));
 	const { data: inbox } = useResource(INBOX, (api) => api.listInbox({}));
@@ -169,6 +173,7 @@ export function ComputerPane({ bot }: { bot: Bot }) {
 						shape={bot.avatar.shape}
 						computer={computer}
 						onRetry={() => (setWoken(true), computer ? state.retry() : reloadState())}
+						onReset={() => setConfirmReset(true)}
 					/>
 				)}
 				{stage.kind === "live" && (
@@ -264,7 +269,7 @@ export function ComputerPane({ bot }: { bot: Bot }) {
 				>
 					<ListChecks size={14} strokeWidth={1.75} />
 				</button>
-				<Maintenance computer={computer} bot={bot} />
+				<Maintenance computer={computer} bot={bot} confirmReset={confirmReset} setConfirmReset={setConfirmReset} />
 			</div>
 			{dock === "terminal" && (
 				<TerminalDock
@@ -363,11 +368,13 @@ function PreviewStage({
 	shape,
 	computer,
 	onRetry,
+	onReset,
 }: {
 	stage: Exclude<Stage, { kind: "live" }>;
 	shape: AvatarShape;
 	computer: ComputerState | undefined;
 	onRetry: () => void;
+	onReset: () => void;
 }) {
 	const theme = useResolvedTheme();
 	const state = stage.kind === "asleep" ? "sleeping" : computer?.job ? "progress" : "idle";
@@ -392,14 +399,22 @@ function PreviewStage({
 			</span>
 			<span className="kb-stage__words">
 				<span key={stage.kind} className="kb-stage__lines">
-					<StageLines stage={stage} onRetry={onRetry} />
+					<StageLines stage={stage} onRetry={onRetry} onReset={onReset} />
 				</span>
 			</span>
 		</div>
 	);
 }
 
-function StageLines({ stage, onRetry }: { stage: Exclude<Stage, { kind: "live" }>; onRetry: () => void }) {
+function StageLines({
+	stage,
+	onRetry,
+	onReset,
+}: {
+	stage: Exclude<Stage, { kind: "live" }>;
+	onRetry: () => void;
+	onReset: () => void;
+}) {
 	if (stage.kind === "starting")
 		return (
 			<span className="kb-stage__title">
@@ -422,6 +437,11 @@ function StageLines({ stage, onRetry }: { stage: Exclude<Stage, { kind: "live" }
 							onClick={() => navigate({ name: "settings", section: "billing" })}
 						>
 							Get more time
+						</button>
+					)}
+					{stage.saveUnreadable && (
+						<button type="button" className="kb-stage__retry" onClick={onReset}>
+							Reset computer
 						</button>
 					)}
 					<button type="button" className="kb-stage__retry" onClick={onRetry}>
@@ -521,15 +541,17 @@ function FullView({
 		? { message: `${job.step ?? JOB_LABELS[job.action]}…`, isBusy: true }
 		: status === "saving"
 			? { message: "Saving…", isBusy: true }
-			: asleep && screen.failure
-				? { message: "Computer is asleep", isBusy: false, action: "Wake computer" }
-				: screen.failure || status === "error"
-					? { message: `Can't reach ${bot.name}'s screen`, isBusy: false }
-					: status === "restoring"
-						? { message: "Setting up the computer", isBusy: true }
-						: status === "starting" || (!hasScreen && status !== "awake")
-							? { message: "Starting desktop", isBusy: true }
-							: undefined;
+			: computer?.saveUnreadable
+				? { message: SAVE_UNREADABLE, isBusy: false }
+				: asleep && screen.failure
+					? { message: "Computer is asleep", isBusy: false, action: "Wake computer" }
+					: screen.failure || status === "error"
+						? { message: `Can't reach ${bot.name}'s screen`, isBusy: false }
+						: status === "restoring"
+							? { message: "Setting up the computer", isBusy: true }
+							: status === "starting" || (!hasScreen && status !== "awake")
+								? { message: "Starting desktop", isBusy: true }
+								: undefined;
 	const live = line === undefined;
 	const teaching = recording ?? (armed && live && !handoff ? "armed" : undefined);
 	const canPoint = live && !hasControl && !teaching && !screen.loading;

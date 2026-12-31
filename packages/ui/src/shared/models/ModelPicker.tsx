@@ -52,12 +52,16 @@ export function useFavoriteModels(): {
 		error: undefined,
 		reload,
 		toggle: (model) => {
-			const next = toggleFavorite(data.favoriteModels ?? [], model);
-			store.set<Account>("account", (account) => account && { ...account, favoriteModels: next });
-			store.api.updateAccount({ favoriteModels: next }).catch(() => {
-				store.reload("account");
-				toast({ text: "Favorites were not saved", tone: "error" });
-			});
+			const starred = (list: readonly Ref[]) => list.some((other) => modelKey(other) === modelKey(model));
+			const was = starred(data.favoriteModels ?? []);
+			const change = (list: Ref[]) => (starred(list) === was ? toggleFavorite(list, model) : list);
+			store
+				.save<Account>(
+					"account",
+					(account) => ({ ...account, favoriteModels: change(account.favoriteModels ?? []) }),
+					({ favoriteModels }) => store.api.updateAccount({ favoriteModels }),
+				)
+				.catch(() => toast({ text: "Favorites were not saved", tone: "error" }));
 		},
 	};
 }
