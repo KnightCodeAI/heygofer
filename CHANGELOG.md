@@ -36,7 +36,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
     the commands.
   - To go back to an older release, stop both, run
     `DELETE FROM bot_inputs WHERE input LIKE '%"outside":"%'` as the database's owner, and start both on the older one.
-    This drops the messages from other people that no bot has read yet.
+    This drops what no bot has read yet and does not come from the owner: messages from other people and other bots,
+    forwarded messages, and what a routine or automatic preparation hands to the chat.
 
 ### Security
 
