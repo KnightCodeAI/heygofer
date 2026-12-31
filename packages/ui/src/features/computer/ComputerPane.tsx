@@ -304,6 +304,7 @@ export function ComputerPane({ bot }: { bot: Bot }) {
 							recording={recordingHere}
 							onSlot={setFullSlot}
 							onRetry={retry}
+							onReset={() => setConfirmReset(true)}
 							onTake={() => void setControl(store, bot.id, true)}
 							onStop={() => void setControl(store, bot.id, false)}
 							onStopBot={() => store.socket.stop({ botId: bot.id })}
@@ -491,6 +492,7 @@ function FullView({
 	recording,
 	onSlot,
 	onRetry,
+	onReset,
 	onTake,
 	onStop,
 	onStopBot,
@@ -513,6 +515,7 @@ function FullView({
 	recording: Recording | undefined;
 	onSlot: (element: HTMLDivElement | null) => void;
 	onRetry: () => void;
+	onReset: () => void;
 	onTake: () => void;
 	onStop: () => void;
 	onStopBot: () => void;
@@ -624,6 +627,7 @@ function FullView({
 										action={line.action}
 										shape={bot.avatar.shape}
 										onRetry={onRetry}
+										onReset={line.message === SAVE_UNREADABLE ? onReset : undefined}
 									/>
 								) : (
 									screen.loading && (
@@ -796,12 +800,14 @@ function FullPlaceholder({
 	action = "Retry",
 	shape,
 	onRetry,
+	onReset,
 }: {
 	message: string;
 	isBusy: boolean;
 	action?: string | undefined;
 	shape: AvatarShape;
 	onRetry: () => void;
+	onReset?: (() => void) | undefined;
 }) {
 	return (
 		<div className="kb-computer-full__placeholder">
@@ -812,6 +818,11 @@ function FullPlaceholder({
 					<span className="kb-computer-full__message" role="alert">
 						{message}
 					</span>
+					{onReset && (
+						<button type="button" className="kb-computer-full__retry" onClick={onReset}>
+							Reset computer
+						</button>
+					)}
 					<button type="button" className="kb-computer-full__retry" onClick={onRetry}>
 						{action}
 					</button>

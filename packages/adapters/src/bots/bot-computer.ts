@@ -60,13 +60,11 @@ import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
 	type BotComputersConfig,
-	computerBrowser,
-	computerDesktop,
-	computerFillLogin,
 	heartbeatHold,
 	openComputerTransport,
 	releaseHold,
 } from "./computers.ts";
+import { computerBrowser, computerDesktop, computerFillLogin } from "../computers/screen-actions.ts";
 import { resolveInboxItem } from "./inbox.ts";
 
 export const COMPUTER_ALLOWED_KEY = "current-run:computer";

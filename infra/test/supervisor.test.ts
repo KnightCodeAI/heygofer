@@ -18,6 +18,7 @@ const engineState = {
 	calls: [] as string[],
 };
 let bridgeHealthy = true;
+let inspection = 200;
 const bridgeHeaders: http.IncomingHttpHeaders[] = [];
 
 let engine: http.Server;
@@ -57,6 +58,7 @@ beforeEach(() => {
 	engineState.calls.length = 0;
 	bridgeHeaders.length = 0;
 	bridgeHealthy = true;
+	inspection = 200;
 });
 
 const provider = (token = TOKEN) =>
@@ -103,6 +105,14 @@ describe("starting and stopping a computer", () => {
 		expect(engineState.containers.has(ID)).toBe(false);
 		expect(engineState.networks.has(ID)).toBe(false);
 		expect(await provider().reconnect(COMPUTER)).toBe(false);
+	});
+
+	it("does not call a computer gone when Docker fails to look it up", async () => {
+		await provider().provision(COMPUTER);
+		inspection = 500;
+		await expect(provider().reconnect(COMPUTER)).rejects.toThrow("supervisor is unavailable (500)");
+		inspection = 200;
+		expect(await provider().reconnect(COMPUTER)).toBe(true);
 	});
 
 	it("has no snapshots, so a wake restores the save's archive", async () => {
@@ -174,6 +184,7 @@ function fakeEngine(request: http.IncomingMessage, response: http.ServerResponse
 		}
 		if ((match = /^\/containers\/([^/]+)\/json$/.exec(path))) {
 			const container = engineState.containers.get(match[1]!);
+			if (inspection !== 200) return answer(inspection, { message: "the daemon is busy" });
 			if (!container) return answer(404, { message: "No such container" });
 			return answer(200, {
 				State: { Running: container.running },

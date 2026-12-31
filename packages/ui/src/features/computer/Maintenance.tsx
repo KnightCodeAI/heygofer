@@ -35,8 +35,8 @@ export function Maintenance({
 	const [script, setScript] = useState<string>();
 	const [signIns, setSignIns] = useState<SignIn[]>();
 	const busy = computer?.status === "maintenance";
-	const run = async (action: Action) => {
-		const next = await store.api.runMaintenance({ action, ...scope });
+	const run = async (action: Action, giveUpSaves = false) => {
+		const next = await store.api.runMaintenance({ action, ...(giveUpSaves ? { giveUpSaves } : {}), ...scope });
 		store.set<ComputerState>(computerKey(bot), (current) => (current?.job ? current : next));
 	};
 	return (
@@ -96,7 +96,7 @@ export function Maintenance({
 								variant="primary"
 								onClick={() => {
 									setConfirmReset(false);
-									void run("reset");
+									void run("reset", computer?.saveUnreadable);
 								}}
 							>
 								Reset

@@ -3,7 +3,8 @@ import { addCard } from "@heygofer/core/threads";
 import { parseComputerName } from "@heygofer/core/computers";
 import type { SkillDraft } from "@heygofer/protocol";
 import { type BotActionsConfig, cardsChanged } from "./actions.ts";
-import { type BotComputersConfig, computerBrowser, computerDesktop } from "./computers.ts";
+import { type BotComputersConfig } from "./computers.ts";
+import { computerBrowser, computerDesktop } from "../computers/screen-actions.ts";
 import { type BotMemoryConfig, helperOf } from "./memory.ts";
 
 export async function stopTeaching(
