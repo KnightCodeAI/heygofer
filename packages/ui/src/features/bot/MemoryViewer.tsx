@@ -59,8 +59,9 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 				detail: "It changed since you opened it. Read the new text first.",
 				tone: "error",
 			});
+		} finally {
+			store.reload(key);
 		}
-		store.reload(key);
 	};
 	const bringBack = async (name: string) => {
 		await store.api.bringBackNote({ botId: bot.id, name });

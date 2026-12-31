@@ -310,9 +310,11 @@ function Editor({
 	const testRun = async (id: string) => {
 		if (testing) return;
 		setTesting(true);
+		const edited = dirty;
+		let saved = false;
 		try {
-			const edited = dirty;
 			if (edited && !(await save(undefined, true))) return;
+			saved = edited;
 			await store.api.testRoutine({ id });
 			store.reload(runsKey);
 			toast({
@@ -322,6 +324,9 @@ function Editor({
 				bot,
 				mood: "working",
 			});
+		} catch (error) {
+			if (!saved || !(error instanceof ApiError) || error.status === 401) throw error;
+			toast({ text: "Saved, but the test run did not start", detail: error.message, tone: "error" });
 		} finally {
 			setTesting(false);
 		}

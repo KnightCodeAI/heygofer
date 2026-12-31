@@ -220,7 +220,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && (typed ? setLeaving(true) : onClose())}
+			onOpenChange={(open) => !open && !saving && (typed ? setLeaving(true) : onClose())}
 			title="New vault item"
 			width={480}
 			footer={

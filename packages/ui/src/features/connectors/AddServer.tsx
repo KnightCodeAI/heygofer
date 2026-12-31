@@ -134,7 +134,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && (typed ? setLeaving(true) : onClose())}
+			onOpenChange={(open) => !open && !saving && (typed ? setLeaving(true) : onClose())}
 			title="Add your own server"
 			width={480}
 			dataRef="add-server"

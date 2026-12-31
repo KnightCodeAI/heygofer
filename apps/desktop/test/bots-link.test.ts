@@ -779,8 +779,9 @@ test("the app is signed out when neither file can be removed, and access stays o
 		await expect(bots.signOut()).rejects.toThrow("could sign you in again");
 		expect(bots.status().signedIn).toBe(false);
 		held.name = undefined;
+		writeFileSync(join(dir!, "bots-session.new"), "left by a crash");
 		await bots.signOut();
-		expect(existsSync(join(dir!, "bots-session"))).toBe(false);
+		for (const file of ["bots-session", "bots-session.new"]) expect(existsSync(join(dir!, file))).toBe(false);
 		rmSync(setting, { recursive: true });
 		writeFileSync(setting, saved);
 		await signIn();

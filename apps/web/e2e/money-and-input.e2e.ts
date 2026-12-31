@@ -181,6 +181,29 @@ test.describe("what was typed", () => {
 			await expect(box).toHaveCount(0);
 		});
 
+	test("Escape does not offer to throw away an item that is being saved", async ({ page }) => {
+		await page.goto("/settings/vault?new=env&slow=putVault:1500");
+		const form = page.getByRole("dialog", { name: "New vault item" });
+		await form.getByRole("textbox", { name: "Name", exact: true }).fill("DEPLOY_REGION");
+		await form.getByLabel("Value").fill("eu-west");
+		await form.getByRole("button", { name: "Save" }).click();
+		await expect(form.getByRole("button", { name: "Saving…" })).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(form.getByRole("button", { name: "Saving…" })).toBeVisible();
+		await expect(page.getByRole("dialog", { name: "Discard your changes?" })).toHaveCount(0);
+		await expect(form).toHaveCount(0);
+		await expect(page.getByText("DEPLOY_REGION", { exact: true })).toBeVisible();
+	});
+
+	test("says that the edits were saved when only the test run fails", async ({ page }) => {
+		await page.goto("/bots/reviewer/routines/rt-ci?refuse=testRoutine:500");
+		const sheet = page.getByRole("dialog", { name: "Nightly CI digest" });
+		await sheet.getByRole("textbox", { name: "What to do" }).fill("Only list the failures.");
+		await sheet.getByRole("button", { name: "Save and test run" }).click();
+		await expect(toast(page).first()).toContainText("Saved, but the test run did not start");
+		await expect(sheet.getByRole("button", { name: "Test run", exact: true })).toBeEnabled();
+	});
+
 	test("a test run saves the edits first, and says so", async ({ page }) => {
 		await page.goto("/bots/reviewer/routines/rt-ci");
 		const sheet = page.getByRole("dialog", { name: "Nightly CI digest" });
