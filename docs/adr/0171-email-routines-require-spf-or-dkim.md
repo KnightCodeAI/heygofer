@@ -63,6 +63,7 @@ for the envelope sender, also when there is no SPF record. The one real field we
 starts with a folded line can add words to the end of the field. Without any SPF result the field proves nothing about
 the domain. But if Cloudflare ever left one of its results out, a sender could write that one, and prove any address. A
 test in `mail-sender.test.ts` shows both. In the same way a signature rests on Cloudflare writing its own `dkim=` first,
-and naming the selector.
+naming the selector, and always writing one DMARC result, `none` included. That result must come after the signature.
+Written before it, the sender's `;` could end the results before SPF early and hide the end of the attacker's name.
 
 Another receiving server in front of the hook needs its own name here, or no mail is proven.
