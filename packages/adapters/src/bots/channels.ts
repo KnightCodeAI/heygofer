@@ -5,7 +5,9 @@ import { expireApprovals } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
+	answerQuestions,
 	cardsEnded,
+	forgetCardTurns,
 	BOT_TURNS_MAX,
 	botTurn,
 	type ChannelCommand,
@@ -67,7 +69,7 @@ export interface BotChannelsConfig {
 	senders: ChannelSenders;
 	appOrigin: string;
 	approvals?: (link: ChannelLink, decision: "allow" | "deny") => Promise<string | undefined>;
-	questions?: (link: ChannelLink, text: string) => Promise<void>;
+	questions?: (link: ChannelLink, answered: readonly string[]) => Promise<void>;
 	mailDomain?: string;
 	files?: ChannelFilesConfig;
 	voiceNotes?: FileStore;
@@ -205,15 +207,17 @@ async function takeMessage(
 		wakeBot(pool, runner, accountId, botId);
 	}
 	if (looping !== "answer") return;
-	if (answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api")
-		await commands?.questions?.(link, inbound.text);
+	const answered =
+		answers && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api"
+			? commands?.questions
+			: undefined;
 	const rules =
 		link.mode === "direct"
 			? undefined
 			: await database.account(accountId, (sql) =>
 					channelRules(sql, accountId, `${link.channel}:${link.externalChat}`),
 				);
-	await hearMessage(pool, database, runner, link, inbound, { ...options, rules }, commands?.files);
+	await hearMessage(pool, database, runner, link, inbound, { ...options, rules, answered }, commands?.files);
 }
 
 async function hearMessage(
@@ -222,7 +226,13 @@ async function hearMessage(
 	runner: BotRunner,
 	link: ChannelLink,
 	inbound: InboundMessage,
-	{ outside, rules, requestId, heard }: Hearing & { rules: string | undefined },
+	{
+		outside,
+		rules,
+		requestId,
+		heard,
+		answered,
+	}: Hearing & { rules: string | undefined; answered: BotChannelsConfig["questions"] },
 	files: ChannelFilesConfig | undefined,
 ): Promise<void> {
 	const { accountId, botId } = link;
@@ -261,11 +271,14 @@ async function hearMessage(
 		...(said.text.trim() && !outside ? { recall: recallText(said.text) } : {}),
 		content: files && own.ids.length && !outside ? await files.content(accountId, botId, text, own.ids) : text,
 	};
-	await database.account(accountId, async (sql) => {
-		if (!(await heard(sql))) return;
+	const answers = await database.account(accountId, async (sql) => {
+		if (!(await heard(sql))) return [];
+		const cards = answered ? await answerQuestions(sql, botId, inbound.text) : [];
 		await recordChannelReply(sql, accountId, requestId, link, inbound);
-		await queueInput(sql, accountId, botId, input);
+		await queueInput(sql, accountId, botId, cards.length ? { ...input, answers: cards } : input);
+		return cards;
 	});
+	await answered?.(link, answers).catch((error: unknown) => console.error(`bot ${botId}: answered questions`, error));
 	wakeBot(pool, runner, accountId, botId);
 }
 
@@ -355,6 +368,7 @@ export async function channelInputAdmitted(
 		await replyAdmitted(sql, bot.botId, input.requestId, submissionId);
 		const task = /^channel:api:([^:]+):/.exec(input.requestId)?.[1];
 		if (task) await apiTaskStarted(sql, task);
+		if (input.answers) await forgetCardTurns(sql, bot.botId, input.answers);
 		if (input.afterCard && (await replyAfterCard(sql, bot.botId, input.afterCard, submissionId)) === "others wait")
 			await queueInput(
 				sql,

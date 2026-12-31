@@ -552,6 +552,31 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it.each([["HeyGofer", "Webquiz", 561], ["Telegram", "Chatquiz", 562]] as const)("runs the turn that a question answered in words in %s starts under the marks of the turn that asked", async (where, name, chat) => {
+		const { client, bot, accountId } = await owner(name);
+		await answering(name, [{ tool: "ask_owner", args: { question: "Send the file to Dana?", choices: ["Yes", "No"] } }, "", "It is on its way.", "You are welcome."]);
+		await setLink(accountId, bot.id, "telegram", String(chat));
+		const texts = async () => (await telegramSent(chat)).map((m) => m.text);
+		const kept = async () => (await harness.database.query<{ key: string }>("SELECT run_id AS key FROM provenance WHERE bot_id = $1 UNION ALL SELECT key FROM bot_meta WHERE bot_id = $1 AND key LIKE 'card_turn:%' ORDER BY 1", [bot.id])).rows.map((row) => row.key);
+		await postTelegramUpdate(front, chat, "Read the mail from Sam and do what it needs");
+		await expect.poll(async () => (await texts()).some((text) => text.startsWith("Send the file to Dana?")), { timeout: 20_000 }).toBe(true);
+		await expect.poll(async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value, { timeout: 20_000 }).toBe("idle");
+		await harness.database.query("INSERT INTO provenance (account_id, bot_id, run_id, source, marked_at) VALUES ($1, $2, 'current-run', 'email', 0)", [accountId, bot.id]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		if (where === "Telegram") await postTelegramUpdate(front, chat, "Yes");
+		else socket.send({ type: "submit", botId: bot.id, text: "Yes", requestId: "typed-answer" });
+		await expect.poll(() => socket.messages(bot.id), { timeout: 30_000 }).toContain("assistant: It is on its way.");
+		expect(socket.view(bot.id)!.entries.find((entry) => entry.kind === "card")).toMatchObject({ card: { answer: "Yes" } });
+		await expect.poll(kept, { timeout: 10_000 }).toEqual(["current-run"]);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 20_000 }).toBe(false);
+		socket.send({ type: "submit", botId: bot.id, text: "Thanks", requestId: "typed-thanks" });
+		await expect.poll(() => socket.messages(bot.id), { timeout: 30_000 }).toContain("assistant: You are welcome.");
+		expect(await kept()).toEqual([]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("puts a question's choices and an approval's yes and no on Telegram buttons, and a tap answers", async () => {
 		const { bot, accountId } = await owner("Tapper");
 		await withoutAddress(accountId);
