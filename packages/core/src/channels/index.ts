@@ -23,6 +23,7 @@ export {
 export {
 	type AnsweringChat,
 	type AskedChat,
+	type CardChoices,
 	type ChannelDelivery,
 	type ChannelId,
 	type ChannelLink,
@@ -96,7 +97,8 @@ export {
 	saveCardTurn,
 } from "./card-turns.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
-export { noteAnswered, noteHeard, noteSpokeUp, ownersChat } from "./owners-chat.ts";
+export { CARD_ENDED, noteAnswered, noteHeard, noteSpokeUp, ownersChat, unclearAnswer } from "./owners-chat.ts";
+export { readTap, tapData, tappedCard, YES_OR_NO } from "./taps.ts";
 export {
 	channelInputText,
 	channelRequestId,

@@ -46,7 +46,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 	});
 
 	const sent = async (chat: number) =>
-		((await (await fetch(`${telegram.url}/test/sent`)).json()) as { chat_id: string | number; text: string; reply_markup?: { inline_keyboard: { text: string }[][] } }[]).flatMap((message) => (String(message.chat_id) === String(chat) ? [{ ...message, text: message.text.replace(/<\/?b>/g, "") }] : []));
+		((await (await fetch(`${telegram.url}/test/sent`)).json()) as { chat_id: string | number; text: string; reply_markup?: { inline_keyboard: { text: string; callback_data: string }[][] } }[]).flatMap((message) => (String(message.chat_id) === String(chat) ? [{ ...message, text: message.text.replace(/<\/?b>/g, "") }] : []));
 	const texts = async (chat: number) => (await sent(chat)).map((message) => message.text);
 	const write = async (chat: number, text: string, base = front) =>
 		expect(
@@ -58,6 +58,39 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 				})
 			).status,
 		).toBe(200);
+	const press = async (chat: number, data: string) =>
+		expect(
+			(
+				await fetch(`${front}/hooks/telegram`, {
+					method: "POST",
+					headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": TELEGRAM_TEST_SECRET },
+					body: JSON.stringify({ update_id: 1, callback_query: { id: "cb", from: { id: chat }, data, message: { message_id: Math.floor(Math.random() * 1e6), chat: { id: chat, type: "private" } } } }),
+				})
+			).status,
+		).toBe(200);
+	const card = async (chat: number, about: string) => {
+		await expect.poll(async () => (await texts(chat)).join("\n---\n"), { timeout: 30_000 }).toContain(about);
+		const found = (await sent(chat)).find((message) => message.text.includes(about) && message.reply_markup)!;
+		return { text: found.text, buttons: found.reply_markup!.inline_keyboard.flat() };
+	};
+	const mailTo = (to: string) => ({ tool: "send_email", args: { to, subject: "Hi", body: "hello" } });
+	const pending = async (client: Browser, botId: string) => ((await (await client.post("/api/approvals", { botId })).json()) as { approvals: Approval[] }).approvals.filter((one) => one.state === "pending").length;
+	const quietChat = (accountId: string) => harness.database.query("UPDATE channel_links SET last_routed_at = 1 WHERE account_id = $1", [accountId]);
+	const twoCards = async (first: string, second: string) => {
+		const { client, bot: ada, accountId } = await owner(first);
+		const cleo = (await (await client.post("/api/bots", { name: second })).json()) as { id: string };
+		const chat = await linked(client);
+		const [bob, dana] = [`bob@${first.toLowerCase()}.example`, `dana@${first.toLowerCase()}.example`];
+		await script(first, [mailTo(bob), "", "The mail to Bob is out."]);
+		await write(chat, `${first}, mail Bob`);
+		const adas = await card(chat, bob);
+		await expect.poll(async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [ada.id])).rows[0]?.value, { timeout: 20_000 }).toBe("idle");
+		await quietChat(accountId);
+		await script(second, [mailTo(dana), "", "The mail to Dana is out."]);
+		await run(accountId, await routineOf(client, cleo.id, "Weekly mail"));
+		const cleos = await card(chat, dana);
+		return { client, accountId, chat, bob, dana, adas, cleos, ada: ada.id, cleo: cleo.id };
+	};
 	const script = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const owner = async (name: string, others: string[] = [], base = front) => {
 		const made = await accountWithBot(base, name);
@@ -172,6 +205,62 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM channel_replies WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
 	}, 90_000);
 
+	it("answers with a tap only the card the button stands on, also when another bot's card came after it", async () => {
+		const { client, chat, bob, dana, adas, cleos, cleo } = await twoCards("Ada", "Nadia");
+		expect(adas.text).toMatch(/^Ada: [\s\S]*\nReply "Ada, yes" or "Ada, no" here/);
+		expect([adas, cleos].map((one) => one.buttons.map((button) => button.text))).toEqual([["Ada, Yes", "Ada, No"], ["Nadia, Yes", "Nadia, No"]]);
+		await press(chat, adas.buttons[0]!.callback_data);
+		await expect.poll(async () => (await texts(chat)).slice(-2), { timeout: 30_000 }).toEqual([expect.stringMatching(/^Ada: Allowed: /), "Ada: The mail to Bob is out."]);
+		expect(mailed.filter((to) => to === bob || to === dana)).toEqual([bob]);
+		expect(await pending(client, cleo)).toBe(1);
+		await press(chat, adas.buttons[0]!.callback_data);
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 20_000 }).toBe("That card was already answered or has expired.");
+		expect(await pending(client, cleo)).toBe(1);
+		await press(chat, cleos.buttons[1]!.callback_data);
+		await expect.poll(async () => (await texts(chat)).some((text) => text.startsWith("Nadia: Declined: ")), { timeout: 30_000 }).toBe(true);
+		expect(await pending(client, cleo)).toBe(0);
+		expect(mailed).not.toContain(dana);
+	}, 120_000);
+
+	it("asks which bot a bare yes is for when two wait, typed or on a button from before buttons named their card", async () => {
+		const { client, chat, bob, dana, ada, cleo } = await twoCards("Edda", "Greta");
+		for (const say of [write, press]) {
+			const before = (await texts(chat)).length;
+			await say(chat, "Yes");
+			await expect.poll(async () => (await texts(chat)).slice(before), { timeout: 20_000 }).toEqual([expect.stringMatching(/^Which bot is that for\? Start with its name, such as "(Edda, yes" or "Greta|Greta, yes" or "Edda), yes"\.$/)]);
+		}
+		await client.post(`/api/bots/${ada}/pause`, {});
+		await write(chat, "yes");
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 20_000 }).toMatch(/^Which bot is that for\? /);
+		expect([await pending(client, ada), await pending(client, cleo)]).toEqual([1, 1]);
+		await client.post(`/api/bots/${ada}/resume`, {});
+		await write(chat, "Edda, yes");
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toBe("Edda: The mail to Bob is out.");
+		expect(mailed.filter((to) => to === bob || to === dana)).toEqual([bob]);
+	}, 120_000);
+
+	it("leaves the chat to a bot whose card waits there when another bot's routine only reports, and answers only the question that was tapped", async () => {
+		const { client, bot: ivo, accountId } = await owner("Ivo");
+		const juno = (await (await client.post("/api/bots", { name: "Juno" })).json()) as { id: string };
+		const chat = await linked(client);
+		const question = (text: string) => ({ tool: "ask_owner", args: { question: text, choices: ["Yes", "No"] } });
+		await script("Juno", [question("Water the plants?"), ""]);
+		await write(chat, "Juno, look after the plants");
+		await card(chat, "Water the plants?");
+		await script("Ivo", [question("Send the file?"), "", "The file is out."]);
+		await write(chat, "Ivo, send the file");
+		const ivos = await card(chat, "Send the file?");
+		await quietChat(accountId);
+		await script("Juno", ["The parcel is here."]);
+		await run(accountId, await routineOf(client, juno.id, "Parcel watch"));
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toBe("Juno: The parcel is here.");
+		expect((await harness.database.query("SELECT last_bot_id FROM channel_links WHERE external_chat = $1", [String(chat)])).rows).toEqual([{ last_bot_id: ivo.id }]);
+		await press(chat, ivos.buttons[0]!.callback_data);
+		await expect.poll(async () => (await texts(chat)).at(-1), { timeout: 30_000 }).toBe("Ivo: The file is out.");
+		const answers = async (botId: string) => (await harness.database.query("SELECT entry->'card'->>'answer' AS answer FROM host_entries WHERE bot_id = $1 AND entry->'card'->>'type' = 'question'", [botId])).rows;
+		expect([await answers(ivo.id), await answers(juno.id)]).toEqual([[{ answer: "Yes" }], [{ answer: null }]]);
+	}, 120_000);
+
 	it("lets the chat go when the owner declines a routine's card in the app", async () => {
 		const { client, bot, accountId } = await owner("Decliner");
 		const chat = await linked(client);
@@ -233,7 +322,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		expect([await picked(), await picked(now + 60_000)]).toEqual(["whatsapp", "telegram"]);
 	}, 60_000);
 
-	it("gives a routine's bot the chat only when nobody else is talking there or owes an answer", async () => {
+	it("gives a routine's bot the chat only when nobody else is talking there or got its answer in the last day", async () => {
 		const { client, bot, accountId } = await owner("Speaker");
 		const other = (await (await client.post("/api/bots", { name: "Talker" })).json()) as { id: string };
 		const chat = `speaker:${bot.id}`;
@@ -244,9 +333,15 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 			await scopedDatabase(pool).account(accountId, (sql) => note(sql, link(botId), at));
 			return (await harness.database.query<{ last_bot_id: string }>("SELECT last_bot_id FROM channel_links WHERE external_chat = $1", [chat])).rows[0]!.last_bot_id;
 		};
-		await harness.database.query("INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at) VALUES ('owed', $1, $2, $3, 1)", [accountId, other.id, JSON.stringify(link(other.id))]);
-		expect(await holder(noteSpokeUp, bot.id)).toBe(other.id);
-		await harness.database.query("DELETE FROM channel_replies WHERE request_id = 'owed'");
+		const day = 24 * 3_600_000;
+		for (const parked of [false, true]) {
+			await harness.database.query("INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at, parked) VALUES ('owed', $1, $2, $3, $4, $5)", [accountId, other.id, JSON.stringify(link(other.id)), now - day + 60_000, parked]);
+			expect(await holder(noteSpokeUp, bot.id)).toBe(other.id);
+			await harness.database.query("UPDATE channel_replies SET created_at = $1 WHERE request_id = 'owed'", [now - day - 60_000]);
+			expect(await holder(noteSpokeUp, bot.id)).toBe(bot.id);
+			await harness.database.query("DELETE FROM channel_replies WHERE request_id = 'owed'");
+			await harness.database.query("UPDATE channel_links SET last_bot_id = $1, last_routed_at = $2 WHERE external_chat = $3", [other.id, now - 10 * 60_000, chat]);
+		}
 		expect(await holder(noteAnswered, other.id)).toBe(other.id);
 		expect(await holder(noteSpokeUp, bot.id, now + 60_000)).toBe(other.id);
 		expect(await holder(noteSpokeUp, bot.id, now + 3 * 60_000)).toBe(bot.id);

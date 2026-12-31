@@ -10,6 +10,8 @@ import {
 	cardsEnded,
 	forgetCardTurns,
 	BOT_TURNS_MAX,
+	CARD_ENDED,
+	type CardChoices,
 	botTurn,
 	type ChannelCommand,
 	channelCommand,
@@ -43,6 +45,8 @@ import {
 	replyAdmitted,
 	replyAfterCard,
 	replyDone,
+	tappedCard,
+	unclearAnswer,
 	waitingChats,
 	waitingNotice,
 	withoutName,
@@ -74,7 +78,7 @@ const context = BACKGROUND_CONTEXT;
 export interface BotChannelsConfig {
 	senders: ChannelSenders;
 	appOrigin: string;
-	approvals?: (link: ChannelLink, decision: "allow" | "deny") => Promise<string | undefined>;
+	approvals?: (link: ChannelLink, decision: "allow" | "deny", card?: string) => Promise<string | undefined>;
 	questions?: (link: ChannelLink, answered: readonly string[]) => Promise<void>;
 	mailDomain?: string;
 	files?: ChannelFilesConfig;
@@ -134,11 +138,14 @@ async function takeMessage(
 	database: Database,
 	runner: BotRunner,
 	link: ChannelLink,
-	inbound: InboundMessage,
+	heard: InboundMessage,
 	options: Hearing,
 	commands: HeardWith | undefined,
 ): Promise<void> {
 	const { accountId, botId } = link;
+	const tap = heard.tap === "bare" ? undefined : heard.tap;
+	const tapped = tap && (await database.account(accountId, (sql) => tappedCard(sql, tap)));
+	const inbound = tapped?.words ? { ...heard, text: tapped.words } : heard;
 	const answers = !options.outside && !inbound.forwarded && !inbound.shared;
 	const inOwnChat =
 		!options.outside && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api";
@@ -154,12 +161,25 @@ async function takeMessage(
 			.catch((error: unknown) => console.error(`bot ${botId}: command`, error));
 		return;
 	}
+	const asked = tap
+		? tapped?.words
+			? undefined
+			: CARD_ENDED
+		: answers && inOwnChat
+			? await database.account(accountId, (sql) => unclearAnswer(sql, link, inbound, name))
+			: undefined;
+	if (commands && asked) {
+		await commands.senders[link.channel]
+			.send({ ...link, routed: false }, { text: asked })
+			.catch((error: unknown) => console.error(`bot ${botId}: whose answer`, error));
+		return;
+	}
 	const decision =
-		commands?.approvals && answers && inOwnChat
+		commands?.approvals && answers && inOwnChat && tapped?.kind !== "question"
 			? (approvalReply(inbound.text) ?? approvalReply(withoutName(inbound.text, name)))
 			: undefined;
 	if (decision) {
-		const said = await commands!.approvals!(link, decision);
+		const said = await commands!.approvals!(link, decision, tap?.card);
 		if (said !== undefined) {
 			await commands!.senders[link.channel]
 				.send(link, { text: said })
@@ -219,7 +239,7 @@ async function takeMessage(
 	if (looping !== "answer") return;
 	const settles =
 		answers && inOwnChat && commands?.questions
-			? { words: withoutName(inbound.text, name), answered: commands.questions }
+			? { words: withoutName(inbound.text, name), card: tap?.card, answered: commands.questions }
 			: undefined;
 	const rules =
 		link.mode === "direct"
@@ -244,7 +264,8 @@ async function hearMessage(
 		settles,
 	}: Hearing & {
 		rules: string | undefined;
-		settles: { words: string; answered: NonNullable<BotChannelsConfig["questions"]> } | undefined;
+		settles:
+			{ words: string; card: string | undefined; answered: NonNullable<BotChannelsConfig["questions"]> } | undefined;
 	},
 	files: ChannelFilesConfig | undefined,
 ): Promise<void> {
@@ -286,7 +307,7 @@ async function hearMessage(
 	};
 	const answers = await database.account(accountId, async (sql) => {
 		if (!(await heard(sql))) return [];
-		const cards = settles ? await answerQuestions(sql, botId, settles.words) : [];
+		const cards = settles ? await answerQuestions(sql, botId, settles.words, settles.card) : [];
 		await recordChannelReply(sql, accountId, requestId, link, inbound);
 		await queueInput(sql, accountId, botId, cards.length ? { ...input, answers: cards } : input);
 		return cards;
@@ -635,7 +656,7 @@ export async function tellWaitingChats(
 	chats: readonly AskedChat[],
 	title: string,
 	typed: boolean | "approval" = false,
-	choices: readonly string[] = [],
+	choices?: CardChoices,
 ): Promise<void> {
 	const where = `${config.appOrigin}/bots/${encodeURIComponent(botId)}`;
 	for (const link of chats)
@@ -643,8 +664,13 @@ export async function tellWaitingChats(
 			.send(link, {
 				text: waitingNotice(link, title, where, typed),
 				purpose: "waiting",
-				...(choices.length && link.mode === "direct"
-					? { choices: choices.map((choice) => (link.called ? `${link.called}, ${choice}` : choice)) }
+				...(choices && link.mode === "direct"
+					? {
+							choices: {
+								card: choices.card,
+								words: choices.words.map((word) => (link.called ? `${link.called}, ${word}` : word)),
+							},
+						}
 					: {}),
 			})
 			.catch((error: unknown) => console.error(`bot ${botId}: waiting notice`, error));

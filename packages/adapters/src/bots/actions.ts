@@ -18,12 +18,14 @@ import type { PostFiles } from "@heygofer/core/files";
 import {
 	type AskedChat,
 	cardAsked,
+	type ChannelLink,
 	forgetCardTurns,
 	noteSpokeUp,
 	ownersChat,
 	routineAsked,
 	waitingChats,
 	waitingOnCard,
+	YES_OR_NO,
 } from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
@@ -262,7 +264,7 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 					asking,
 					title,
 					purchase ? false : "approval",
-					purchase ? [] : ["Yes", "No"],
+					purchase ? undefined : { card: approval.id, words: YES_OR_NO },
 				);
 		},
 	};
@@ -285,14 +287,16 @@ export async function noteCard(
 		await keepForCards(sql, accountId, botId, cards, asking.length > 0 ? await chainOf(sql, botId) : undefined);
 		if (asking.length === 0 && !routine) return [];
 		if (asking.length) await cardAsked(sql, botId, asking, cards);
-		const chats: AskedChat[] = asking.length ? await waitingChats(sql, botId, asking) : [];
+		const { name } = await new SettingsStore(sql, accountId, botId).read();
+		const named = (chat: ChannelLink): AskedChat =>
+			chat.routed && chat.mode === "direct" ? { ...chat, called: name } : chat;
+		const chats = asking.length ? (await waitingChats(sql, botId, asking)).map(named) : [];
 		const link = routine && !routine.test ? await ownersChat(sql, accountId, botId) : undefined;
 		if (!link || chats.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
 			return chats;
 		if (!(await routineAsked(sql, link, cards))) return chats;
-		if (!link.routed) return [...chats, link];
-		await noteSpokeUp(sql, link);
-		return [...chats, { ...link, called: (await new SettingsStore(sql, accountId, botId).read()).name }];
+		if (link.routed) await noteSpokeUp(sql, link);
+		return [...chats, named(link)];
 	});
 }
 

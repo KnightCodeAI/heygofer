@@ -151,7 +151,15 @@ export async function ownerWaits(
 	await needsYouChanged(actions, accountId, [botId]);
 	await cardsChanged(actions.pool, botId);
 	await notifyOwner(actions, accountId, botId, "input", title);
-	if (actions.channels) await tellWaitingChats(actions.channels, botId, asking, title, typed, choices);
+	if (actions.channels)
+		await tellWaitingChats(
+			actions.channels,
+			botId,
+			asking,
+			title,
+			typed,
+			choices.length ? { card: entryId, words: choices } : undefined,
+		);
 }
 
 async function holdForTakeover(

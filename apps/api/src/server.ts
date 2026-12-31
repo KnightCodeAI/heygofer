@@ -56,7 +56,7 @@ import { jobKeys } from "@heygofer/ports";
 import { framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createApp } from "./app.ts";
 import { holdDiscordGateway, questionsAnswered } from "@heygofer/adapters";
-import { type ChatAppRouting, type RouteJudge, setChannelTitle, spendSlackCode } from "@heygofer/core/channels";
+import { CARD_ENDED, type ChatAppRouting, type RouteJudge, setChannelTitle, spendSlackCode } from "@heygofer/core/channels";
 import { modelHelper } from "@heygofer/core/memory";
 import { botFrame, botModelChanged, type BotWork, channelFiles } from "./bot-frames.ts";
 import { askDuringCall } from "./live-ask.ts";
@@ -103,7 +103,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			channelToBot(pool, database, runner, link, inbound, options, {
 				senders: channels.senders,
 				appOrigin: composition.appOrigin,
-				approvals: (link, decision) => answerFromChat(link.accountId, link.botId, decision),
+				approvals: (link, decision, card) => answerFromChat(link.accountId, link.botId, decision, card),
 				questions: (link, answered) => questionsAnswered(work.cards, link.accountId, link.botId, answered),
 				files: channelFiles(work, composition.transcribeUrl),
 			}),
@@ -170,9 +170,9 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		...push,
 		devVaultOrigins: composition.devVaultOrigins,
 	};
-	const answerFromChat = async (accountId: string, botId: string, decision: "allow" | "deny"): Promise<string | undefined> => {
-		const pending = await database.account(accountId, (sql) => botApprovals(sql, botId, "pending"));
-		if (pending.length === 0) return undefined;
+	const answerFromChat = async (accountId: string, botId: string, decision: "allow" | "deny", card?: string): Promise<string | undefined> => {
+		const pending = (await database.account(accountId, (sql) => botApprovals(sql, botId, "pending"))).filter((one) => !card || one.id === card);
+		if (pending.length === 0) return card && CARD_ENDED;
 		const where = `${composition.appOrigin}/bots/${encodeURIComponent(botId)}`;
 		if (pending.length > 1) return `${pending.length} cards wait for you; answer them in HeyGofer: ${where}`;
 		const approval = pending[0]!;
@@ -373,7 +373,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 						channelToBot(pool, database, runner, link, inbound, options, {
 							senders: channels.senders,
 							appOrigin: composition.appOrigin,
-							approvals: (link, decision) => answerFromChat(link.accountId, link.botId, decision),
+							approvals: (link, decision, card) => answerFromChat(link.accountId, link.botId, decision, card),
 				questions: (link, answered) => questionsAnswered(work.cards, link.accountId, link.botId, answered),
 							files: channelFiles(work, composition.transcribeUrl),
 						}),
