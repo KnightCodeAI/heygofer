@@ -1,6 +1,6 @@
 import { type AssistantMessage, createAssistantMessageEventStream, type MutableModels } from "@knightcode/ai";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FIRST_OUTPUT_MS, quickToAnswer } from "../src/bots/quick-to-answer.ts";
+import { FIRST_OUTPUT_MS, quickToAnswer, silenced } from "../src/bots/quick-to-answer.ts";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -38,11 +38,13 @@ it("ends a silent request as an error when the run switches to a backup", async 
 			return "switch";
 		},
 	});
-	const done = read(models.streamSimple(model as never, {} as never, {}) as never);
+	const stream = models.streamSimple(model as never, {} as never, {});
+	const done = read(stream as never);
 	await vi.advanceTimersByTimeAsync(FIRST_OUTPUT_MS + 10);
 	expect(await done).toEqual(["start", "error"]);
 	expect(asked).toEqual([FIRST_OUTPUT_MS]);
 	expect(aborted.value).toBe(true);
+	expect(silenced.has(await stream.result())).toBe(true);
 });
 
 it("keeps waiting when there is no backup, and leaves a model that answered in time alone", async () => {
