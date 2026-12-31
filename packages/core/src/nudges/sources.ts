@@ -153,7 +153,7 @@ function clean(value: unknown, depth = 0): unknown {
 	);
 }
 
-function bounded(data: Record<string, unknown>, budget: number): Record<string, unknown> {
+export function bounded(data: Record<string, unknown>, budget: number): Record<string, unknown> {
 	const json = JSON.stringify(data);
 	if (json.length <= budget) return data;
 	return { truncated: true, preview: json.slice(0, Math.max(0, budget - 100)) };

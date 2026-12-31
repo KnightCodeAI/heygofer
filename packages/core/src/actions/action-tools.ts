@@ -2,6 +2,7 @@ import { defineTool } from "@knightcode/durable";
 import { num, obj, opt, str } from "@knightcode/schema";
 import type { ActionIntent, ActionState } from "./actions.ts";
 import { APPROVAL_WAITING } from "../threads/model-reply.ts";
+import { ownWords } from "../web/own-words.ts";
 
 export type GateResult =
 	| { decision: "refuse"; reason: string }
@@ -13,16 +14,9 @@ export type Gate = (
 	options?: { alwaysAsk?: boolean | "app"; reason?: string },
 ) => Promise<GateResult>;
 
-const text = (value: string, isError = false) => ({
-	output: [{ type: "text" as const, text: value }],
-	...(isError ? { isError } : {}),
-});
-
 const DONE = "Done.";
 const QUEUED = "Queued for delivery.";
 const FAILED = "Not done: it failed. Do not say it was done. Your chat with the owner gets a message with the reason.";
-
-export const OWN_GATE_REPLIES: readonly string[] = [APPROVAL_WAITING, DONE, QUEUED];
 
 export function gateMessage(result: GateResult): { text: string; isError: boolean } {
 	switch (result.decision) {
@@ -55,7 +49,7 @@ export const END_TURN = { terminate: true } as const;
 
 export function gateResult(result: GateResult) {
 	const message = gateMessage(result);
-	return { ...text(message.text, message.isError), ...(result.decision === "ask" ? { control: END_TURN } : {}) };
+	return { ...ownWords(message.text, message.isError), ...(result.decision === "ask" ? { control: END_TURN } : {}) };
 }
 
 export function githubCommentTool(gate: Gate) {

@@ -29,7 +29,8 @@ delivery job, a retry after a crash). Two failure traces:
 - A delivery job that throws before it could settle the action runs again after 2 minutes, then twice as long each time,
   at most 4 hours. After 13 throws, about a day, it gives up: the action is stored as failed (or unknown, when a send
   had begun) and the bot tells the owner. Counting alone gave up after 48 minutes and told nobody. While the last send
-  may still be running, the job looks again after 2 minutes, and gives up then.
+  may still be running, the job looks again every 2 minutes, sends nothing more, and gives up when that send's claim has
+  run out.
 - No transaction is held open across a send.
 
 Rejected: send-then-record (duplicates after a crash) and a transaction or row lock spanning the network call (holds

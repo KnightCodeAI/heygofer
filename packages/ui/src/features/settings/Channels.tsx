@@ -12,6 +12,7 @@ import { Select } from "../../primitives/Select.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { useBots, useResource, useStore } from "../../client/store.ts";
+import { useLeave } from "../../framework/hooks.ts";
 import { ChatApps } from "./ChatApps.tsx";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 const CHANNEL_NAMES: Record<ChannelLink["channel"], string> = {
@@ -332,6 +333,11 @@ function LinkRow({
 }) {
 	const store = useStore();
 	const [rules, setRules] = useState(link.rules ?? "");
+	const leaveRules = useLeave<HTMLInputElement>((gone) => {
+		const links = store.peek<{ links: ChannelLink[] }>("channels")?.links ?? [];
+		if (gone && !links.some((other) => other.id === link.id)) return;
+		if (rules !== (link.rules ?? "")) void store.api.updateChannelLink({ id: link.id, rules }).then(onChange);
+	});
 	const channel = CHANNEL_NAMES[link.channel];
 	const choices =
 		link.botId && !bots.some((bot) => bot.id === link.botId)
@@ -387,9 +393,7 @@ function LinkRow({
 					placeholder="Room rules in plain words (optional)"
 					value={rules}
 					onChange={(e) => setRules(e.target.value)}
-					onBlur={() =>
-						rules !== (link.rules ?? "") && void store.api.updateChannelLink({ id: link.id, rules }).then(onChange)
-					}
+					{...leaveRules}
 				/>
 			)}
 		</div>

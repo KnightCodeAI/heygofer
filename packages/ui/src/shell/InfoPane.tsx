@@ -14,7 +14,7 @@ import { RoutineList } from "../features/routines/RoutineList.tsx";
 import { BOTS, type BotList, useBots, useStore } from "../client/store.ts";
 import { PaneAdvanced } from "./PaneAdvanced.tsx";
 import { navigate, type PaneView } from "../framework/routes.ts";
-import { useDerivedState } from "../framework/hooks.ts";
+import { useDerivedState, useLeave } from "../framework/hooks.ts";
 
 export interface InfoPaneProps {
 	bot: Bot | undefined;
@@ -126,6 +126,7 @@ function PaneHead({ bot }: { bot: Bot }) {
 			toast({ text: "Name not changed", detail: error.message, tone: "warning", bot });
 		}
 	};
+	const leave = useLeave<HTMLInputElement>(() => void save());
 	return (
 		<div>
 			<div className="kb-pane__head">
@@ -146,7 +147,7 @@ function PaneHead({ bot }: { bot: Bot }) {
 					placeholder="Name"
 					value={name}
 					onChange={(event) => setName(event.target.value)}
-					onBlur={() => void save()}
+					{...leave}
 					onKeyDown={(event) => {
 						if (event.key === "Enter") event.currentTarget.blur();
 						if (event.key === "Escape") setName(bot.name);

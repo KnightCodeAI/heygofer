@@ -15,7 +15,7 @@ import { ConnectorPermissions } from "./ConnectorPermissions.tsx";
 import { USAGE_NOTE_MAX, UsageNote } from "./UsageNote.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
-import { useEventListener, useDerivedState, pageWindow } from "../../framework/hooks.ts";
+import { useEventListener, useDerivedState, useLeave, pageWindow } from "../../framework/hooks.ts";
 
 function StillAllowed({ name, done, onClose }: { name: string; done: string; onClose: () => void }) {
 	return (
@@ -293,6 +293,11 @@ const age = (at: number) => {
 function Connected({ entry, onChange }: { entry: CatalogEntry; onChange: () => void }) {
 	const store = useStore();
 	const [note, setNote] = useDerivedState(entry.usageNote ?? "");
+	const leaveNote = useLeave<HTMLTextAreaElement>((gone) => {
+		if (gone && !store.peek<CatalogEntry>(`catalog:${entry.id}`)?.connection) return;
+		if (note !== (entry.usageNote ?? "") && note.length <= USAGE_NOTE_MAX)
+			void store.api.updateConnection({ appId: entry.id, usageNote: note }).then(onChange);
+	});
 	const [removing, setRemoving] = useState<{ id: string; name: string }>();
 	const { data } = useResource("skills:all", (api) => api.listSkills({}));
 	const skills = (data?.skills ?? []).filter((s) => s.appId === entry.id);
@@ -302,14 +307,7 @@ function Connected({ entry, onChange }: { entry: CatalogEntry; onChange: () => v
 		<>
 			<section className="kb-settings__field">
 				<div className="kb-settings__label">Usage note</div>
-				<UsageNote
-					value={note}
-					onChange={setNote}
-					onBlur={() => {
-						if (note !== (entry.usageNote ?? "") && note.length <= USAGE_NOTE_MAX)
-							void store.api.updateConnection({ appId: entry.id, usageNote: note }).then(onChange);
-					}}
-				/>
+				<UsageNote value={note} onChange={setNote} {...leaveNote} />
 			</section>
 			{!entry.health && !entry.custom && <AppAccounts entry={entry} onChange={onChange} />}
 			<section className="kb-settings__field">
@@ -317,7 +315,15 @@ function Connected({ entry, onChange }: { entry: CatalogEntry; onChange: () => v
 				<ConnectorPermissions
 					value={entry.permissions}
 					tools={entry.tools}
-					onChange={(permissions) => void store.api.updateConnection({ appId: entry.id, permissions }).then(onChange)}
+					onChange={(change) =>
+						void store
+							.save<CatalogEntry>(
+								`catalog:${entry.id}`,
+								(now) => ({ ...now, permissions: change(now.permissions) }),
+								({ permissions }) => store.api.updateConnection({ appId: entry.id, permissions }),
+							)
+							.then(onChange)
+					}
 				/>
 			</section>
 			{skills.length > 0 && (

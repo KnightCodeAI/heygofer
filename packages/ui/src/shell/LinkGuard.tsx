@@ -6,6 +6,7 @@ import { Checkbox } from "../primitives/Checkbox.tsx";
 import { Dialog } from "../primitives/Dialog.tsx";
 import { IconButton } from "../primitives/IconButton.tsx";
 import { useEventListener, useMoment, pageDocument } from "../framework/hooks.ts";
+import { useCopy } from "../primitives/use-copy.ts";
 
 export function outsideLink(target: EventTarget | null, origin: string): URL | undefined {
 	const anchor = target instanceof Element ? target.closest("a[href]") : null;
@@ -47,6 +48,7 @@ export function LinkGuard() {
 function LinkGuardDialog({ url, onClose }: { url: URL; onClose: () => void }) {
 	const [stopAsking, setStopAsking] = useState(false);
 	const [copied, tick] = useMoment(1500);
+	const copyText = useCopy();
 	const warnings = linkWarnings(url);
 	const userinfo = url.username && `${url.username}${url.password && `:${url.password}`}@`;
 	const rest = `${url.port && `:${url.port}`}${url.pathname}${url.search}${url.hash}`;
@@ -105,7 +107,7 @@ function LinkGuardDialog({ url, onClose }: { url: URL; onClose: () => void }) {
 						variant="ghost"
 						size={28}
 						icon={copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.75} />}
-						onClick={() => void navigator.clipboard.writeText(url.href).then(tick)}
+						onClick={() => void copyText(url.href).then((done) => done && tick())}
 					/>
 				</div>
 				{warnings.length > 0 && (

@@ -1,5 +1,6 @@
 import type { Database, Sql } from "@heygofer/ports";
 import type { SnapshotHandle } from "./provider.ts";
+import { UnreadableSave } from "./workspace.ts";
 
 export interface Lease {
 	generation: number;
@@ -121,6 +122,26 @@ export class SaveCoordinator {
 				...(row.completed_at !== null ? { completedAt: Number(row.completed_at) } : {}),
 			}
 		);
+	}
+
+	async giveUpUnreadable(open: (generation: number) => AsyncIterable<Uint8Array>): Promise<void> {
+		for (let latest = await this.latestCompleted(); latest; latest = await this.latestCompleted()) {
+			const { generation } = latest;
+			try {
+				const pieces = open(generation)[Symbol.asyncIterator]();
+				while (!(await pieces.next()).done);
+				return;
+			} catch (error) {
+				if (!(error instanceof UnreadableSave)) throw error;
+				console.error(`computer ${this.#computer}: save ${generation} given up, since it can't be read`, error);
+			}
+			await this.#sql((sql) =>
+				sql.query("UPDATE computer_saves SET state = 'failed' WHERE computer = $1 AND generation = $2", [
+					this.#computer,
+					generation,
+				]),
+			);
+		}
 	}
 
 	async recordSnapshot(handle: SnapshotHandle): Promise<void> {

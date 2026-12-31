@@ -23,7 +23,7 @@ import { DevicePush } from "./DevicePush.tsx";
 import { SignedInDevices } from "./Devices.tsx";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { playReplySound } from "../../framework/reply-sound.ts";
-import { useDerivedState } from "../../framework/hooks.ts";
+import { useDerivedState, useLeave } from "../../framework/hooks.ts";
 
 const ZONES = [
 	"UTC",
@@ -78,6 +78,7 @@ export function Account() {
 	const linkTried = useTakenParam("link", signIn !== undefined);
 	const update = (patch: Parameters<typeof store.api.updateAccount>[0]) =>
 		void store.api.updateAccount(patch).then(() => store.reload("account"));
+	const leaveName = useLeave<HTMLInputElement>(() => name.trim() && update({ name: name.trim() }));
 	const zone = account ? (account.timeZone ?? "UTC") : "";
 	const zones = !zone || ZONES.includes(zone) ? ZONES : [zone, ...ZONES];
 	const exportData = async () => {
@@ -180,7 +181,7 @@ export function Account() {
 									disabled={!account}
 									onChange={(e) => setName(e.target.value)}
 									onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-									onBlur={() => name.trim() && update({ name: name.trim() })}
+									{...leaveName}
 								/>
 							)}
 							<span className="kb-account-card__meta">
