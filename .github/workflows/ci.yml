@@ -449,9 +449,9 @@ jobs:
         if: always()
         run: node .agents/skills/verify-heygofer/scripts/drive.ts stop || true
 
-      - name: Check where a sign-in goes on to, and that a refused call is said
+      - name: Check sign-in, refused calls, drafts, menus, and where the keyboard goes after a dialog
         working-directory: apps/web
-        run: bunx playwright test e2e/signin.e2e.ts e2e/refused.e2e.ts e2e/drafts.e2e.ts e2e/first-question.e2e.ts e2e/menu-press.e2e.ts --project ui
+        run: bunx playwright test e2e/signin.e2e.ts e2e/refused.e2e.ts e2e/drafts.e2e.ts e2e/first-question.e2e.ts e2e/menu-press.e2e.ts e2e/press-once.e2e.ts --project ui
 
       - name: Check the chat above a phone's keyboard
         working-directory: apps/web
@@ -462,7 +462,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verify-driver
-          path: .verify/
+          path: |
+            .verify/
+            apps/web/test-results/
           include-hidden-files: true
           retention-days: 7
 
