@@ -10,7 +10,7 @@ import { Select } from "../../primitives/Select.tsx";
 import { navigate, useViewParam } from "../../framework/routes.ts";
 import { useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
-import { Confirm } from "../../primitives/Confirm.tsx";
+import { Confirm, DiscardChanges } from "../../primitives/Confirm.tsx";
 
 const KINDS: { value: VaultItem["kind"] | "all"; label: string }[] = [
 	{ value: "all", label: "All" },
@@ -179,6 +179,10 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 	const [problem, setProblem] = useState<string>();
 	const needsOrigin = kind !== "env";
 	const login = kind === "login";
+	const [leaving, setLeaving] = useState(false);
+	const typed = Boolean(
+		name.trim() || value || header.trim() || (needsOrigin && origin.trim()) || fields.some((field) => field.value),
+	);
 	const names = fields.map((field) => field.name.trim().toLowerCase());
 	const fieldsValid = fields.every((field) => field.name.trim() && field.value) && new Set(names).size === names.length;
 	const valid =
@@ -213,7 +217,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && (typed ? setLeaving(true) : onClose())}
 			title="New vault item"
 			width={480}
 			footer={
@@ -336,6 +340,11 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 					</p>
 				)}
 			</div>
+			{leaving && (
+				<DiscardChanges onDiscard={onClose} onClose={() => setLeaving(false)}>
+					What you typed has not been saved to your vault.
+				</DiscardChanges>
+			)}
 		</Dialog>
 	);
 }

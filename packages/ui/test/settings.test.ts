@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openItems } from "../src/features/onboarding/Checklist.tsx";
 import { previewAction } from "../src/features/settings/Approvals.tsx";
-import { validTopUp } from "../src/features/settings/Billing.tsx";
+import { autoTopUpProblem, validTopUp } from "../src/features/settings/Billing.tsx";
 import { anchorOf } from "../src/primitives/settings-parts.tsx";
 import { deviceHint } from "../src/features/settings/Devices.tsx";
 
@@ -37,6 +37,13 @@ describe("settings", () => {
 		expect(validTopUp(4.99)).toBe(false);
 		expect(validTopUp(5)).toBe(true);
 		expect(validTopUp(Number.NaN)).toBe(false);
+	});
+	it("says which automatic top-up amount cannot be used, and takes a dollar sign", () => {
+		expect(autoTopUpProblem("5", "$1,000")).toBeUndefined();
+		expect(autoTopUpProblem("", "15")).toMatch(/balance/);
+		expect(autoTopUpProblem("0", "15")).toMatch(/balance/);
+		expect(autoTopUpProblem("5", "2")).toMatch(/smallest top-up/);
+		expect(autoTopUpProblem("5", "ten")).toMatch(/smallest top-up/);
 	});
 	it("makes anchors and lists open onboarding steps", () => {
 		expect(anchorOf("Model for new bots")).toBe("model-for-new-bots");
