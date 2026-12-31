@@ -79,13 +79,21 @@ function withoutCards(text: string): string {
 }
 
 function without(text: string, keeps: KeepsValue): string {
-	const shown = (before: string, value: string, after = "") =>
-		`${before}${keeps(value, 0, value.length) ? value : REDACTED}${after}`;
 	const pass = (from: string) =>
 		withoutCards(
-			TOKENS.reduce((out, token) => out.replace(token, REDACTED), from)
-				.replace(QUERY, (all: string, name: string) => shown(name, all.slice(name.length)))
-				.replace(URL_LOGIN, (all: string, user: string) => shown(user, all.slice(user.length, -1), "@")),
+			TOKENS.reduce(
+				(out, token) =>
+					out.replace(token, (all: string, at: number, whole: string) =>
+						keeps(whole, at, at + all.length) ? all : REDACTED,
+					),
+				from,
+			)
+				.replace(QUERY, (all: string, name: string, at: number, whole: string) =>
+					keeps(whole, at + name.length, at + all.length) ? all : `${name}${REDACTED}`,
+				)
+				.replace(URL_LOGIN, (all: string, user: string, at: number, whole: string) =>
+					keeps(whole, at + user.length, at + all.length - 1) ? all : `${user}${REDACTED}@`,
+				),
 		);
 	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
 	return withoutLabelled(once === text ? once : pass(once), keeps);

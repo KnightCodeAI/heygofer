@@ -1,19 +1,25 @@
 export const REDACTED = "[redacted]";
 
 export const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|(?:\\x1b|\\\\u001[bB])\\[[0-?]{0,64}[ -/]{0,4}[@-~])";
-const PLAIN_KEYS =
-	"primary|foreign|public|publishable|unique|composite|natural|surrogate|candidate|partition|sort|range|hash|row|column|item|map|dict|json|cache|lookup|group|order|index|object|(?<!azure_)storage|file|idempotency|dedupe|routing|registry|translation|message|locale|config|settings?|feature|(?<!search_)query|state|lock|(?<!inngest_)event|job|issue|project|parent|route|theme|status|flag|max";
-const PLAIN_TOKENS =
-	"next|prev|previous|page|pagination|continuation|cursor|sync|start|end|first|last|max|per|bos|eos|sep|cls|pad|unk|mask|stop|special";
-const COMPOUND = "passwd|passcode|api[_ -]?key|access[_ -]?key|client[_ -]?secret|secret[_-]key[_-]base";
+const NEVER_SECRET = {
+	key: "primary|foreign|public|publishable|unique|composite|natural|surrogate|candidate|partition|sort|range|row|column|cache|lookup|idempotency|dedupe|translation|locale|flag|shift|ctrl|control|alt|enter|shortcut",
+	token:
+		"next|prev|previous|pagination|continuation|cursor|bos|eos|sep|cls|pad|unk|mask|special|max|per|input|output|prompt|completion|cached|total",
+};
+const PLAIN_ALONE = {
+	key: "storage|local_storage|session_storage|hash|item|map|dict|json|group|order|index|object|file|routing|registry|message|config|settings?|feature|query|state|lock|event|job|issue|project|parent|route|theme|status|max|meta",
+	token: "page|next_page|prev_page|previous_page|sync|start|end|first|last|stop",
+};
+const NAME_START = `(?:(?<![a-z0-9_])_{0,2}|${ESCAPED_BREAK})`;
+const unlessPlain = (last: "key" | "token") =>
+	`(?<!(?:(?<![a-z0-9])|${ESCAPED_BREAK})(?:${NEVER_SECRET[last]})_|${NAME_START}(?:${PLAIN_ALONE[last]})_)${last}`;
+const COMPOUND =
+	"passwd|passcode|api[_ -]?key|access[_ -]?key|client[_ -]?secret|secret[_-]key[_-]base|pgpassword|mysql_pwd";
 const NUMBERED = "(?:_?\\d{1,2})?";
-const NOT_AFTER = (words: string) => `(?<!(?:(?<![a-z0-9])|${ESCAPED_BREAK})(?:${words})_)`;
-const FLAGS = "has|is|needs|requires?";
 const LAST_PART = [
-	`(?<=_)(?:${NOT_AFTER(FLAGS)}(?:password|secret|${COMPOUND})`,
-	`${NOT_AFTER(`${FLAGS}|${PLAIN_TOKENS}`)}(?<!(?:[?&]|&amp;|\\\\u0026)access_)token`,
-	`(?<=[a-z0-9]_{1,2})${NOT_AFTER(PLAIN_KEYS)}key)`,
-].join("|");
+	`(?<=_)(?=pass|secret|token|key|api|access|client|pgpass|mysql)(?<!${NAME_START}(?:has|is|needs|requires?)_\\w{0,64})`,
+	`(?:password|secret|${COMPOUND}|${unlessPlain("token")}|(?<=[a-z0-9]_{1,2})${unlessPlain("key")})`,
+].join("");
 const KEY_LABEL = `(?:password|secret|token|${COMPOUND})`;
 const PREFIXED_LABEL = `(?:(?:[\\w.-]{0,64}[.-])?(?:${KEY_LABEL}|pwd)|[\\w.-]{0,64}${LAST_PART})${NUMBERED}\\s*[:=]`;
 export const BREAK_AND_LABEL = `\\\\+(?:(?:[bfnrt]|u[0-9a-f]{4})(?:${KEY_LABEL}|pwd)${NUMBERED}\\s*[:=]|(?:[nr]|u000[ad])${PREFIXED_LABEL})`;
@@ -34,6 +40,13 @@ const NOT_IN_WORD = /(?:^|[^\p{L}\p{N}]|\\[bfnrt]|\\u[0-9a-fA-F]{4})[bfru]{0,2}$
 const IN_WORD = /[\p{L}\p{N}]/u;
 const ENDS = /^(?:[\s,:;&>)\]}"'\\|]|$)/;
 const VALUE_QUOTE = /(\\*)(["'])/y;
+const IN_LINK = /(?:[?&]|&amp;|\\u0026)[\w.-]{0,64}$/i;
+const AND = "(?:&(?:amp;)?|\\\\+u0026)";
+const PARAMETER = `${AND}[\\w.%[\\]-]{1,64}=[^&\\s"'<>\\\\]*`;
+const START_OF_NAME = `${AND}[\\w.%[\\]-]{0,64}$`;
+const NEXT_PARAMETER = new RegExp(`${PARAMETER}|${START_OF_NAME}`, "i");
+const ONLY_PARAMETERS = new RegExp(`^(?:${PARAMETER})+(?:$|\\\\*["'](?:$|>))`, "i");
+const PARAMETERS_TO_LABEL = new RegExp(`^(?:${PARAMETER})*(?:${START_OF_NAME})?$`, "i");
 const NUMBER = /\d[^\s,}\]"'\\]*(?=[\r\n]|\s*(?:[,}\]"'\\]|$))/y;
 const WORD = `(?!${LABEL_START}|${BREAK_AND_LABEL})(?:[^\\s"'\\\\]|'(?=[\\p{L}\\p{N}])|\\\\+(?!["'\\\\]))`;
 const WORD_AFTER_STRING = new RegExp(
@@ -223,6 +236,14 @@ function unquotedEnd(text: string, start: number, strings: OpenStrings): number 
 	return at;
 }
 
+function withoutParameters(text: string, start: number, end: number): number {
+	const value = text.slice(start, end);
+	const next = value.search(NEXT_PARAMETER);
+	if (next < 0) return end;
+	const pattern = IN_WORD.test(text[end] ?? "") ? PARAMETERS_TO_LABEL : ONLY_PARAMETERS;
+	return pattern.test(value.slice(next)) ? start + next : end;
+}
+
 function labelBefore(text: string, from: number, quote: number, next: number): number | undefined {
 	if (ENDS.test(text.slice(next, next + 1))) return undefined;
 	const near = Math.max(from, quote - 64);
@@ -282,7 +303,10 @@ function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }
 		else if (!empty) {
 			while (next < spaced.length && spaced[next]! <= start) next++;
 			const until = spaced[next] ?? text.length;
-			end = Math.min(until, Math.max(pairEnd(text, start, strings) ?? start, unquotedEnd(text, start, strings)));
+			const inLink = match[0].endsWith("=") && IN_LINK.test(text.slice(Math.max(0, match.index - 72), match.index));
+			const plainEnd = unquotedEnd(text, start, strings);
+			const alone = inLink ? withoutParameters(text, start, plainEnd) : plainEnd;
+			end = Math.min(until, Math.max(pairEnd(text, start, strings) ?? start, alone));
 			if (start >= runsTo) runsTo = Math.min(until, start + matchAt(/\S*/y, text, start)![0].length);
 		}
 		const word = end === start && strings.double ? matchAt(WORD_AFTER_STRING, text, start) : null;
