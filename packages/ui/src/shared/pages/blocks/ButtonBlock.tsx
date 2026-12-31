@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "../../../primitives/Button.tsx";
 import { useToast } from "../../../primitives/Toast.tsx";
 import { useBot, useStore } from "../../../client/store.ts";
+import { notStarted } from "../not-started.ts";
 
 export function ButtonBlock({
 	block,
@@ -27,8 +28,8 @@ export function ButtonBlock({
 					? { text: "That needs your approval first", detail: "It is in the bot's chat.", tone: "warning" }
 					: { text: "Started", tone: "success" },
 			);
-		} catch {
-			toast({ text: "That did not start", detail: "Ask the bot about it in the chat.", tone: "error", bot });
+		} catch (error) {
+			toast({ ...notStarted(error), bot });
 		} finally {
 			setBusy(false);
 		}

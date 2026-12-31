@@ -26,6 +26,7 @@ import {
 	ownerPresence,
 	createBotRunner,
 	accountConnectors,
+	appActionTarget,
 	gateContext,
 	inputHooks,
 	openChannels,
@@ -296,6 +297,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			connectorRoutes: {
 				connectors: (accountId) => accountConnectors(connectors, composition.kek, accountId),
 				toolsChanged: (botId) => toolsChanged(pool, botId),
+				actionTarget: (accountId, botId, action) => appActionTarget(connectors, composition.kek, accountId, botId, action),
 				sandboxOrigin,
 			},
 			signIns: {
