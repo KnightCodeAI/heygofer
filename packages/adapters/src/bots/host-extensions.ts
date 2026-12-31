@@ -460,15 +460,16 @@ export function hostExtensions(ctx: HostContext) {
 						.account(accountId, (sql) => setMeta(sql, accountId, botId, "progress_at", String(Date.now())))
 						.catch((error: unknown) => console.error(`bot ${botId}: stuck guard`, error));
 				}
-				const line = progressLine(message);
+				const progress = progressLine(message);
 				const channels = config.channels;
 				const entry = hosted.get(botId);
 				const harness = config.runner().held(botId)?.harness;
 				const inChat = harness && conversationId === entry?.root;
-				if (line && channels && inChat && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
+				if (progress && channels && inChat && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
 					progressAt.set(botId, Date.now());
-					void turnInputs(harness)
-						.then((turn) => sendProgress(database, channels, accountId, botId, turn, line))
+					const whole = progress.whole ? { saidAt: message.timestamp, told: entry.told } : undefined;
+					entry.telling = turnInputs(harness)
+						.then((turn) => sendProgress(database, channels, accountId, botId, turn, progress.line, whole))
 						.then(() => entry.typing?.again())
 						.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
 				}

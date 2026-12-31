@@ -237,6 +237,8 @@ export interface Hosted {
 	runsEnded?: number;
 	updatesFor?: string;
 	recentAcks: string[];
+	told: Set<string>;
+	telling: Promise<void>;
 }
 
 export const maskCache = new Map<string, { at: number; values: Promise<readonly string[]>; last: readonly string[] }>();

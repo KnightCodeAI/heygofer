@@ -277,6 +277,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				counted: new WeakSet(),
 				view: () => live.view,
 				recentAcks: [],
+				told: new Set(),
+				telling: Promise.resolve(),
 			};
 			hosted.set(botId, entry);
 			let wholeAt = 0;
@@ -420,8 +422,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					return false;
 				})
 				.then(async (continued) => {
+					await entry?.telling;
 					if (channels)
-						await deliverReplies(database, channels, config.jobs, bot, delivered)
+						await deliverReplies(database, channels, config.jobs, bot, delivered, entry?.told)
 							.then((undelivered) => (undelivered ? cardsChanged(pool, botId) : undefined))
 							.catch((error: unknown) => console.error(`bot ${botId}: chat replies`, error));
 					return continued;

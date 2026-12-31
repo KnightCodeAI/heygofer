@@ -5,6 +5,7 @@ import { expireApprovals } from "@heygofer/core/approvals";
 import { isDeleted } from "@heygofer/core/auth";
 import {
 	approvalReply,
+	isOnlyNo,
 	type AskedChat,
 	answerQuestions,
 	cardsEnded,
@@ -181,7 +182,8 @@ async function takeMessage(
 		await commands.senders[link.channel]
 			.send(link, { text })
 			.catch((error: unknown) => console.error(`bot ${botId}: approval reply`, error));
-		return;
+		const saysMore = !tap && (!isOnlyNo(withoutName(inbound.text, name)) || inbound.attachments?.length);
+		if (decision === "allow" || !saysMore) return;
 	}
 	const resting = await database.account(accountId, async (sql) => {
 		if (inOwnChat) await otherWordsCame(sql, link);
@@ -437,6 +439,7 @@ export async function deliverReplies(
 	jobs: Pick<JobAdder, "add">,
 	bot: RunningBot,
 	delivered = new Set<string>(),
+	told: ReadonlySet<string> = new Set(),
 ): Promise<boolean> {
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, async (sql) => {
@@ -455,7 +458,8 @@ export async function deliverReplies(
 			record?.status === "done" && (record.type === "input" || record.type === "continue")
 				? (await root.entries({ minEntryId: record.answer, maxEntryId: record.answer }, 1, undefined, context)).items[0]
 				: undefined;
-		const message = answer?.model?.[0] as { content?: { type: string; text?: string }[] } | undefined;
+		const message = answer?.model?.[0] as
+			{ content?: { type: string; text?: string }[]; timestamp?: number } | undefined;
 		const text = (message?.content ?? [])
 			.filter((block) => block.type === "text")
 			.map((block) => block.text)
@@ -509,10 +513,16 @@ export async function deliverReplies(
 			}
 			continue;
 		}
+		const alreadyTold = message?.timestamp !== undefined && told.has(toldKey(row.link, message.timestamp));
+		if (alreadyTold && audio.length === 0) {
+			if (row.link.routed && row.link.mode === "direct")
+				await database.account(accountId, (sql) => noteAnswered(sql, row.link));
+			continue;
+		}
 		const reply: OutgoingReply = {
 			requestId: row.requestId,
 			link: row.link,
-			text: quiet ? "" : text,
+			text: quiet || alreadyTold ? "" : text,
 			...(row.replyTo ? { replyTo: row.replyTo } : {}),
 			...(row.references ? { references: row.references } : {}),
 			...(row.subject ? { subject: row.subject } : {}),
@@ -522,7 +532,7 @@ export async function deliverReplies(
 		};
 		if (await sendReply(database, config, jobs, bot, reply, audio)) undelivered = true;
 	}
-	return (again && (await deliverReplies(database, config, jobs, bot, delivered))) || undelivered;
+	return (again && (await deliverReplies(database, config, jobs, bot, delivered, told))) || undelivered;
 }
 
 const REPLY_SENDS_MAX = 5;
@@ -698,6 +708,8 @@ export async function tellWaitingChats(
 			.catch((error: unknown) => console.error(`bot ${botId}: waiting notice`, error));
 }
 
+const toldKey = (link: ChannelLink, saidAt: number) => `${link.channel}:${link.externalChat}:${saidAt}`;
+
 export async function sendProgress(
 	database: Database,
 	config: BotChannelsConfig,
@@ -705,12 +717,16 @@ export async function sendProgress(
 	botId: string,
 	turn: readonly string[],
 	line: string,
+	whole?: { saidAt: number; told: Set<string> },
 ): Promise<void> {
-	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId, turn)))
-		if (link.mode !== "listen")
-			await config.senders[link.channel]
-				.send(link, { text: line, purpose: "progress" })
-				.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
+	for (const link of await database.account(accountId, (sql) => waitingChats(sql, botId, turn))) {
+		if (link.mode === "listen") continue;
+		const sent = await config.senders[link.channel]
+			.send(link, { text: line, purpose: "progress" })
+			.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
+		if (sent?.ok && whole && link.channel !== "email" && link.channel !== "api")
+			whole.told.add(toldKey(link, whole.saidAt));
+	}
 }
 
 export function emailWriteAdapter(
