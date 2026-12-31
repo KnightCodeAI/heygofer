@@ -21,6 +21,7 @@ export {
 	usageText,
 } from "./commands.ts";
 export {
+	type AnsweringChat,
 	type ChannelDelivery,
 	type ChannelId,
 	type ChannelLink,
@@ -91,7 +92,8 @@ export {
 	CHANNEL_TITLES,
 	chatMessages,
 	failedReplyText,
-	moveReplies,
+	runsWaitedOn,
+	waitOnRunInstead,
 	pendingReplies,
 	voiceNotesAnswering,
 	progressLine,
@@ -102,8 +104,11 @@ export {
 	cardAsked,
 	cardsEnded,
 	moveToCardRun,
+	readerOfInput,
+	readersOf,
 	waitingOnCard,
 	type WaitingReply,
+	answeringChats,
 	waitingChats,
 	waitingNotice,
 } from "./replies.ts";

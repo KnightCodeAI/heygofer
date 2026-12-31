@@ -926,6 +926,9 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(api.calls.at(-1)).toEqual({ method: "GET", url: "/api/items?q=red", auth: "Bearer oa-token", body: "" });
 		const long = await turn(client, bot.id, "List every item", "items-api_listItems", { q: "every" });
 		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
+		const huge = await turn(client, bot.id, "List the huge one", "items-api_listItems", { q: "huge" });
+		const [, length, id] = /cut at character 15\d+ of (\d+)\. To read on, call read_result with id "([^"]+)"/.exec(huge.result) ?? [];
+		expect((await turn(client, bot.id, "And its end", "read_result", { id, offset: Number(length) - 100 })).result).toContain("(the answer was longer than 5 MB; only its first 5 MB were read.)");
 		const write = await turn(client, bot.id, "Add a blue item", "items-api_createItem", { body: { name: "blue" } }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "items-api.createItem" } } } });
 		expect(api.calls.some((call) => call.method === "POST")).toBe(false);
@@ -1680,7 +1683,7 @@ async function startOpenApi() {
 				return;
 			}
 			calls.push({ method: request.method ?? "", url: request.url ?? "", auth, body });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : "red apple"] }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : request.url?.endsWith("q=huge") ? "\u6bcf".repeat(1_800_000) : "red apple"] }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

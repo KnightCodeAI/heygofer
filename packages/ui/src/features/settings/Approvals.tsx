@@ -5,7 +5,7 @@ import { ModelPicker, useModels } from "../../shared/models/ModelPicker.tsx";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
-import { useBots, useResource, useStore } from "../../client/store.ts";
+import { useBots, useResource, useStore, useTyped } from "../../client/store.ts";
 import {
 	NotLoaded,
 	SettingsCard,
@@ -39,16 +39,26 @@ export function previewAction(
 	return `Asks first, since it changes something.${also}`;
 }
 
+const SETTINGS = "approval-settings";
+
 export function Approvals() {
 	const store = useStore();
-	const { data, error, reload } = useResource("approval-settings", (api) => api.getApprovalSettings({}));
+	const { data, error, reload } = useResource(SETTINGS, (api) => api.getApprovalSettings({}));
 	const models = useModels();
 	const bots = useBots().data?.bots ?? [];
 	const botName = (id: string) => bots.find((bot) => bot.id === id)?.name ?? "one bot";
 	const [preview, setPreview] = useState("");
-	const [rules, setRules] = useState<string>();
-	const save = (patch: Partial<ApprovalSettings>) =>
-		void store.api.updateApprovalSettings(patch).then(() => store.reload("approval-settings"));
+	const [rules, setRules, settleRules] = useTyped(
+		"approval-rules",
+		data?.rules ?? "",
+		store.confirmed<ApprovalSettings>(SETTINGS)?.rules ?? "",
+	);
+	const save = (patch: (now: ApprovalSettings) => Partial<ApprovalSettings>) =>
+		store.save<ApprovalSettings>(
+			SETTINGS,
+			(now) => ({ ...now, ...patch(now) }),
+			(_, now) => store.api.updateApprovalSettings(patch(now)),
+		);
 	if (!data) return <NotLoaded error={error} onRetry={reload} />;
 	return (
 		<>
@@ -63,7 +73,7 @@ export function Approvals() {
 								label="Auto-Review"
 								dataRef="toggle"
 								checked={data.mode === "auto"}
-								onCheckedChange={(on) => save({ mode: on ? "auto" : "ask" })}
+								onCheckedChange={(on) => void save(() => ({ mode: on ? "auto" : "ask" }))}
 							/>
 						}
 					/>
@@ -80,10 +90,10 @@ export function Approvals() {
 					placeholder={
 						"Always ask before emailing anyone outside my company.\nNever spend more than $50 without asking."
 					}
-					value={rules ?? data.rules ?? ""}
+					value={rules}
 					saved={data.rules ?? ""}
 					onChange={setRules}
-					onSave={() => save({ rules: (rules ?? "").trim() })}
+					onSave={() => void save(() => ({ rules: rules.trim() })).then(() => settleRules(rules))}
 					saveLabel="Save rules"
 				/>
 			</SettingsSection>
@@ -93,7 +103,7 @@ export function Approvals() {
 				list="allow"
 				rules={data.allow}
 				botName={botName}
-				onChange={(allow) => save({ allow })}
+				onChange={(change) => save((now) => ({ allow: change(now.allow) }))}
 			/>
 			<RuleList
 				title="Always ask"
@@ -101,7 +111,7 @@ export function Approvals() {
 				list="ask"
 				rules={data.ask ?? []}
 				botName={botName}
-				onChange={(ask) => save({ ask })}
+				onChange={(change) => save((now) => ({ ask: change(now.ask ?? []) }))}
 			/>
 			<RuleList
 				title="Block"
@@ -109,7 +119,7 @@ export function Approvals() {
 				list="block"
 				rules={data.block}
 				botName={botName}
-				onChange={(block) => save({ block })}
+				onChange={(change) => save((now) => ({ block: change(now.block) }))}
 			/>
 			<SettingsSection title="More">
 				<SettingsCard>
@@ -121,7 +131,7 @@ export function Approvals() {
 								<ModelPicker
 									label="Reviewer model"
 									value={data.reviewer ?? null}
-									onChange={(m) => m && save({ reviewer: m })}
+									onChange={(m) => m && void save(() => ({ reviewer: m }))}
 								/>
 							}
 						/>
@@ -151,7 +161,7 @@ export function Approvals() {
 							<Toggle
 								label="Never ask"
 								checked={data.mode === "never"}
-								onCheckedChange={(on) => save({ mode: on ? "never" : "ask" })}
+								onCheckedChange={(on) => void save(() => ({ mode: on ? "never" : "ask" }))}
 							/>
 						}
 					/>
@@ -231,18 +241,23 @@ function RuleList({
 	list: "allow" | "ask" | "block";
 	rules: Rule[];
 	botName: (id: string) => string;
-	onChange: (rules: Rule[]) => void;
+	onChange: (change: (rules: Rule[]) => Rule[]) => Promise<void>;
 }) {
-	const [adding, setAdding] = useState(false);
+	const [adding, setAdding] = useState<"asked" | "refused">();
 	const [value, setValue] = useState("");
 	const replay = useReplay(list, adding ? value : "", botName);
 	const add = () => {
 		const trimmed = value.trim();
 		if (!trimmed) return;
 		const kind = /^https?:\/\//.test(trimmed) ? "site" : "tool";
-		onChange([...rules, { id: `rule-${Date.now()}`, kind, value: trimmed }]);
 		setValue("");
-		setAdding(false);
+		setAdding(undefined);
+		const rule: Rule = { id: `rule-${Date.now()}`, kind, value: trimmed };
+		onChange((now) => [...now.filter((other) => other.id !== rule.id), rule]).catch((error: unknown) => {
+			setValue((typed) => typed || trimmed);
+			setAdding((open) => open ?? "refused");
+			throw error;
+		});
 	};
 	return (
 		<SettingsSection
@@ -255,7 +270,7 @@ function RuleList({
 					className="kb-set-add"
 					data-ref="add-rule"
 					aria-label={`Add rule to ${title}`}
-					onClick={() => setAdding(true)}
+					onClick={() => setAdding("asked")}
 				>
 					<Plus size={12} /> Add rule
 				</Button>
@@ -274,7 +289,7 @@ function RuleList({
 									type="button"
 									className="kb-hover-actions__button"
 									aria-label={`Remove ${ruleText(rule)}`}
-									onClick={() => onChange(rules.filter((r) => r.id !== rule.id))}
+									onClick={() => void onChange((now) => now.filter((r) => r.id !== rule.id))}
 								>
 									<X size={14} />
 								</button>
@@ -290,7 +305,7 @@ function RuleList({
 							}}
 						>
 							<Input
-								autoFocus
+								autoFocus={adding === "asked"}
 								aria-label={`New ${title} rule`}
 								placeholder="A tool name, or a site starting with https://"
 								value={value}

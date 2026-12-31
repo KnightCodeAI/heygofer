@@ -9,7 +9,10 @@ export async function countRun(sql: Sql, accountId: string, botId: string): Prom
 	);
 }
 
-type Plan = { delete: string[]; merge: { name: string; description: string; body: string; from: string[] }[] };
+type Plan = {
+	delete: { name: string; newer: string }[];
+	merge: { name: string; description: string; body: string; from: string[] }[];
+};
 
 const texts = (value: unknown): string[] =>
 	Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -32,7 +35,11 @@ function parsePlan(reply: string): Plan {
 		const description = typeof merge.description === "string" ? merge.description : name;
 		plan.merge.push({ name, description, body: merge.body, from: texts(merge.from) });
 	}
-	return { ...plan, delete: texts(given.delete) };
+	for (const item of Array.isArray(given.delete) ? (given.delete as unknown[]) : []) {
+		const { name, newer } = (item ?? {}) as Record<string, unknown>;
+		if (typeof name === "string" && typeof newer === "string") plan.delete.push({ name, newer });
+	}
+	return plan;
 }
 
 export async function dream(
@@ -64,7 +71,7 @@ export async function dream(
 		}
 		const seen = new Map<string, StoredNote>();
 		for (const note of await store.active(now)) {
-			const key = note.body.trim().toLowerCase();
+			const key = `${note.site ?? ""}\n${note.body.trim().toLowerCase()}`;
 			if (seen.has(key)) {
 				await store.letGo(note.name, "duplicate", now);
 				deleted.push(note.name);
@@ -76,9 +83,15 @@ export async function dream(
 		const plan = parsePlan(
 			await bot.helper(
 				"You tidy a bot's notes. Merge notes that say the same thing, and delete notes a newer note contradicts. Keep " +
-					'everything else. Reply with JSON: {"delete": [names], "merge": [{"name", "description", "body", "from": [names]}]}.',
+					"everything else. A note that is only for one website says nothing about another website, so neither merge nor " +
+					"delete it because of a note for another one. For each note to delete, name the newer note that contradicts it: the notes " +
+					"are listed newest first. " +
+					'Reply with JSON: {"delete": [{"name", "newer"}], "merge": [{"name", "description", "body", "from": [names]}]}.',
 				notes
-					.map((note) => `## ${note.name} (${isoDay(note.updatedAt)}): ${note.description}\n${note.body}`)
+					.map(
+						(note) =>
+							`## ${note.name}${note.site ? `, only for ${note.site}` : ""} (${isoDay(note.updatedAt)}): ${note.description}\n${note.body}`,
+					)
 					.join("\n\n"),
 			),
 		);
@@ -96,6 +109,7 @@ export async function dream(
 				if (from.length === 0) continue;
 				const sources = (await Promise.all(from.map(asRead))).filter((note) => note !== undefined);
 				if (sources.length < from.length || (!from.includes(merge.name) && (await store.get(merge.name)))) continue;
+				if (new Set(sources.flatMap((note) => note.site ?? [])).size > 1) continue;
 				const newest = Math.max(...sources.map((note) => note.updatedAt));
 				for (const name of from) if (name !== merge.name) await store.letGo(name, "merged", now);
 				await store.write(
@@ -104,11 +118,14 @@ export async function dream(
 				);
 				merged.push(merge.name);
 			}
-			for (const name of plan.delete)
-				if (unchanged && (await asRead(name))) {
-					await store.letGo(name, "contradicted", now);
-					deleted.push(name);
-				}
+			const shown = new Map(notes.map((note) => [note.name, note]));
+			for (const { name, newer } of plan.delete) {
+				const [old, by] = [shown.get(name), shown.get(newer)];
+				if (!unchanged || !old || !by || by.updatedAt <= old.updatedAt || !(await asRead(name))) continue;
+				if (by.site && old.site !== by.site) continue;
+				await store.letGo(name, "contradicted", now);
+				deleted.push(name);
+			}
 		});
 	}
 	await inBot(async (store, sql) => {

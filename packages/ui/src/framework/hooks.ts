@@ -1,5 +1,6 @@
 import {
 	type Dispatch,
+	type FocusEvent,
 	useCallback,
 	type RefObject,
 	type SetStateAction,
@@ -40,6 +41,54 @@ export function useEventListener<E extends Event = Event>(
 		element.addEventListener(type, listener, { capture, passive, once });
 		return () => element.removeEventListener(type, listener, { capture });
 	}, [target, type, capture, passive, once, latest]);
+}
+
+export function useLeave<E extends HTMLElement>(
+	onLeave: (gone: boolean) => void,
+): { onFocus: (event: FocusEvent<E>) => void; onBlur: () => void } {
+	const latest = useLatest(onLeave);
+	const focused = useRef<E>(null);
+	useLayoutEffect(
+		() => () => {
+			const element = focused.current;
+			queueMicrotask(() => element && !element.isConnected && latest.current(true));
+		},
+		[latest],
+	);
+	return {
+		onFocus: (event) => {
+			focused.current = event.currentTarget;
+		},
+		onBlur: () => {
+			focused.current = null;
+			onLeave(false);
+		},
+	};
+}
+
+export function usePointerMoved(): () => boolean {
+	const last = useRef<{ x: number; y: number; moved: boolean }>(undefined);
+	useEventListener<MouseEvent>(
+		pageWindow,
+		"mousemove",
+		({ clientX: x, clientY: y }) => {
+			const from = last.current;
+			last.current = { x, y, moved: from !== undefined && (from.x !== x || from.y !== y) };
+		},
+		{ capture: true },
+	);
+	useEventListener<MouseEvent>(
+		pageWindow,
+		"mouseover",
+		({ target }) => {
+			if (target instanceof HTMLIFrameElement) last.current = undefined;
+		},
+		{ capture: true },
+	);
+	useEventListener(pageWindow, "blur", () => {
+		last.current = undefined;
+	});
+	return () => last.current?.moved === true;
 }
 
 export function useInterval(callback: () => void, ms: number | null): void {

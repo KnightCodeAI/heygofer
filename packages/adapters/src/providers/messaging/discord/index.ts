@@ -157,6 +157,18 @@ export function discord(config: DiscordConfig, database: Database) {
 				return { ok: false, error: "the voice note did not get through", retryable: true };
 			return { ok: true, ...(first ? { messageId: first } : {}) };
 		},
+		typing: {
+			everyMs: 8_000,
+			open: async ({ link }) => {
+				const channel = await channelOf(link.externalChat);
+				return (signal) =>
+					fetch(`${api}/channels/${channel}/typing`, {
+						method: "POST",
+						headers: { authorization: headers.authorization },
+						signal,
+					});
+			},
+		},
 	};
 
 	const inbound = (message: DiscordMessage): ChatAppMessage | undefined => {

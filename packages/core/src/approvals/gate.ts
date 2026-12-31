@@ -15,6 +15,7 @@ import {
 	approvedSince,
 	dispatch,
 	getAction,
+	giveUp,
 	markApproved,
 	recordAction,
 	type WriteAdapter,
@@ -61,7 +62,7 @@ export interface GateContext {
 	waiting(title: string, approval: Approval, actionId: string): Promise<void>;
 	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
 	told?(): void;
-	queueDelivery?(actionId: string, failures?: number): Promise<void>;
+	queueDelivery?(actionId: string, failures?: number, backOff?: boolean): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 }
 
@@ -424,6 +425,25 @@ export async function deliverAction(
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
 	return state;
+}
+
+export async function giveUpDelivery(
+	context: GateContext,
+	actionId: string,
+	failures: number,
+	error?: unknown,
+): Promise<void> {
+	const { told, sending } = await context.database.account(context.accountId, async (sql) => {
+		const ended = await giveUp(
+			sql,
+			actionId,
+			error === undefined ? undefined : error instanceof Error ? error.message : String(error),
+		);
+		if (ended) return { told: (await context.tell?.(sql, ended)) ?? false, sending: false };
+		return { told: false, sending: (await getAction(sql, actionId))?.state === "unknown" };
+	});
+	if (told) context.told?.();
+	await (sending ? context.queueDelivery?.(actionId, failures) : context.settled?.(actionId));
 }
 
 export function siteChecker(

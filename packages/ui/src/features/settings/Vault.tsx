@@ -9,7 +9,7 @@ import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { navigate, useViewParam } from "../../framework/routes.ts";
 import { useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
 
 const KINDS: { value: VaultItem["kind"] | "all"; label: string }[] = [
@@ -47,7 +47,7 @@ const NEW_KINDS: { value: VaultItem["kind"]; label: string; icon: ReactNode }[] 
 
 export function Vault() {
 	const store = useStore();
-	const { data } = useResource("vault", (api) => api.listVault({}));
+	const { data, error, reload } = useResource("vault", (api) => api.listVault({}));
 	const [kind, setKind] = useState<VaultItem["kind"] | "all">("all");
 	const [query, setQuery] = useState("");
 	const [deleting, setDeleting] = useState<VaultItem>();
@@ -77,7 +77,7 @@ export function Vault() {
 							onClick={() => setKind(k.value)}
 						>
 							<span className="kb-vault__tab-label">{k.label}</span>
-							<span className="kb-vault__tab-count">{count(k.value)}</span>
+							{data && <span className="kb-vault__tab-count">{count(k.value)}</span>}
 						</button>
 					))}
 				</div>
@@ -93,7 +93,9 @@ export function Vault() {
 					/>
 				</label>
 			</div>
-			{shown.length === 0 ? (
+			{!data ? (
+				<NotLoaded error={error} onRetry={reload} />
+			) : shown.length === 0 ? (
 				<p className="kb-set-section__hint kb-vault__empty">
 					{items.length === 0 ? "Nothing saved yet. Bots ask for a credential when they need one." : "No items match."}
 				</p>
@@ -175,6 +177,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		{ name: "password", value: "" },
 	]);
 	const [problem, setProblem] = useState<string>();
+	const [saving, setSaving] = useState(false);
 	const needsOrigin = kind !== "env";
 	const login = kind === "login";
 	const names = fields.map((field) => field.name.trim().toLowerCase());
@@ -186,6 +189,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		(kind !== "api" || injection !== "header" || header.trim());
 	const save = async () => {
 		setProblem(undefined);
+		setSaving(true);
 		try {
 			await store.api.putVault({
 				kind,
@@ -199,6 +203,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 			});
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "Could not save.");
+			setSaving(false);
 			return;
 		}
 		setValue("");
@@ -219,8 +224,8 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 					<Button variant="secondary" onClick={onClose}>
 						Cancel
 					</Button>
-					<Button variant="primary" disabled={!valid} onClick={() => void save()}>
-						Save
+					<Button variant="primary" disabled={!valid || saving} onClick={() => void save()}>
+						{saving ? "Saving…" : "Save"}
 					</Button>
 				</>
 			}

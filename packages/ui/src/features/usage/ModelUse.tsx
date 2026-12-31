@@ -6,7 +6,7 @@ import { Users } from "../../primitives/icons/index.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
-import { SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { BOTS, type BotList, useResource, useStore } from "../../client/store.ts";
 import { around, capPeriod, paceOf } from "./pace.ts";
 import { PaceMark } from "./PaceMark.tsx";
@@ -66,19 +66,27 @@ export function ModelUse({
 }: {
 	bots: readonly Bot[];
 	archived: readonly Bot[];
-	rows: UsageRow[];
+	rows: UsageRow[] | undefined;
 }) {
 	const store = useStore();
-	const { data: account } = useResource("account", (api) => api.getAccount({}));
-	const { data: states } = useResource("usage-caps", (api) => api.usageCaps({}));
+	const {
+		data: account,
+		error: accountError,
+		reload: reloadAccount,
+	} = useResource("account", (api) => api.getAccount({}));
+	const {
+		data: states,
+		error: statesError,
+		reload: reloadStates,
+	} = useResource("usage-caps", (api) => api.usageCaps({}));
 	const { data: routines } = useResource("routines:all", (api) => api.listRoutines({}));
 	const [editing, setEditing] = useState<string>();
-	if (!account) return null;
+	if (!account) return <NotLoaded error={accountError} onRetry={reloadAccount} what="your caps" />;
 	const caps: Caps = account.usageCaps ?? {};
 
 	const totals = new Map<string, Totals>();
 	const all: Totals = { runs: 0, tokens: 0, cost: 0 };
-	for (const row of rows) {
+	for (const row of rows ?? []) {
 		const total = totals.get(row.botId) ?? { runs: 0, tokens: 0, cost: 0 };
 		const tokens = row.inputTokens + row.outputTokens;
 		total.runs += row.runs;
@@ -131,6 +139,7 @@ export function ModelUse({
 							key={key}
 							who={w}
 							totals={w.kind === "account" ? all : totals.get(w.kind === "bot" ? w.bot.id : w.id)}
+							known={rows !== undefined}
 							limits={limits}
 							states={statesOf(w)}
 							open={editing === key}
@@ -143,6 +152,7 @@ export function ModelUse({
 					);
 				})}
 			</div>
+			{!states && <NotLoaded error={statesError} onRetry={reloadStates} what="how much of each cap is used" />}
 			<div className="kb-set-card">
 				<div className="kb-set-row">
 					<div className="kb-set-row__copy">
@@ -171,8 +181,9 @@ export function ModelUse({
 				<Button
 					variant="subtle"
 					size="sm"
-					disabled={rows.length === 0}
+					disabled={!rows?.length}
 					onClick={() => {
+						if (!rows) return;
 						const names = new Map([...bots, ...archived].map((bot) => [bot.id, bot.name]));
 						downloadCsv(
 							`usage-${new Date().toISOString().slice(0, 10)}.csv`,
@@ -194,6 +205,7 @@ export function ModelUse({
 function UseRow({
 	who,
 	totals,
+	known,
 	limits,
 	states,
 	open,
@@ -203,6 +215,7 @@ function UseRow({
 }: {
 	who: Who;
 	totals: Totals | undefined;
+	known: boolean;
 	limits: CapLimits | undefined;
 	states: CapState[];
 	open: boolean;
@@ -257,8 +270,10 @@ function UseRow({
 								<span aria-hidden> · </span>
 								{runs(totals.runs)}
 							</>
-						) : (
+						) : known ? (
 							"No model use in the last 30 days"
+						) : (
+							"Model use did not load"
 						)}
 					</span>
 				</div>

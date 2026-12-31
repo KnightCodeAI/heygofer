@@ -1,14 +1,28 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { int, map, obj, oneOf, opt, str, unknown } from "@knightcode/schema";
 import { toldFailure } from "../connectors/index.ts";
+import { fitsFenced, RESULT_ROOM } from "../web/output-size.ts";
+import { ownWords } from "../web/own-words.ts";
 import type { NudgeEngine } from "./engine.ts";
+import { bounded } from "./sources.ts";
 
-const text = (value: string, isError = false) => ({
-	output: [{ type: "text" as const, text: value }],
-	...(isError ? { isError } : {}),
-});
+const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 const json = (value: unknown) => text(JSON.stringify(value));
-const failed = (error: unknown) => text(toldFailure("a preparation tool", error), true);
+const failed = (error: unknown) => ({ ...text(toldFailure("a preparation tool", error)), isError: true });
+
+type Read = Awaited<ReturnType<NudgeEngine["read"]>>;
+
+function shownRead(read: Read): string {
+	const fitted = (budget: number): string => {
+		const each = Math.floor(budget / Math.max(1, read.records.length));
+		const shown = JSON.stringify({
+			...read,
+			records: read.records.map((record) => ({ ...record, data: bounded(record.data, each) })),
+		});
+		return fitsFenced(shown) || budget < 1_000 ? shown : fitted(budget / 2);
+	};
+	return fitted(RESULT_ROOM.bytes);
+}
 
 export interface ObserverToolDeps {
 	engine: NudgeEngine;
@@ -17,11 +31,11 @@ export interface ObserverToolDeps {
 }
 
 export function observerTools(deps: ObserverToolDeps): ToolRegistration[] {
-	const inCheck = async <T>(work: (check: { id: string; policy: string }) => Promise<T>) => {
+	const inCheck = async (work: (check: { id: string; policy: string }) => Promise<string>) => {
 		const check = await deps.check();
-		if (!check) return text("No preparation check is running.", true);
+		if (!check) return ownWords("No preparation check is running.");
 		try {
-			return json(await work(check));
+			return text(await work(check));
 		} catch (error) {
 			return failed(error);
 		}
@@ -33,10 +47,12 @@ export function observerTools(deps: ObserverToolDeps): ToolRegistration[] {
 				"Read one of your sources, read-only. input is {sourceId} for the next page of recent records, {sourceId,ids} for exact records, or for a source with tools:true {sourceId,query} to find its read tools and then {sourceId,tool,args} to run one.",
 			parameters: obj({ input: map(unknown()) }),
 			execute: (args, _api, context) =>
-				inCheck((check) =>
-					deps.engine.read(check.id, args.input, context.abortSignal ?? new AbortController().signal, {
-						expectedPolicy: check.policy,
-					}),
+				inCheck(async (check) =>
+					shownRead(
+						await deps.engine.read(check.id, args.input, context.abortSignal ?? new AbortController().signal, {
+							expectedPolicy: check.policy,
+						}),
+					),
 				),
 		}) as ToolRegistration,
 		defineTool({
@@ -45,8 +61,15 @@ export function observerTools(deps: ObserverToolDeps): ToolRegistration[] {
 				"Save, resolve, list or read prepared work. input.action save takes matterKey, primary {sourceId,id}, category, title, summary (the nudge, in the language of ownerWrites; with firstNudge given, it also says once that you will keep flagging things like this and the owner can stop you), benefit, delayCost, draft (the complete result), unknowns[], sources [{sourceId,id,version}], impact low|medium|high, delivery private|offer, evidence strong|uncertain, deadline (ISO or null), nextCheck (ISO or null), materialChange none|deadline_advanced|condition_changed|new_option. resolve takes id and sources; read takes id; list takes nothing.",
 			parameters: obj({ input: map(unknown()) }),
 			execute: (args, _api, context) =>
-				inCheck((check) =>
-					deps.engine.save(check.id, args.input, check.policy, context.abortSignal ?? new AbortController().signal),
+				inCheck(async (check) =>
+					JSON.stringify(
+						await deps.engine.save(
+							check.id,
+							args.input,
+							check.policy,
+							context.abortSignal ?? new AbortController().signal,
+						),
+					),
 				),
 		}) as ToolRegistration,
 		defineTool({
@@ -55,7 +78,7 @@ export function observerTools(deps: ObserverToolDeps): ToolRegistration[] {
 				"Start separate work in your chat with your normal tools, only for work notificationRule explicitly asks for (an outside action, question, approval, sign-in or long wait). Without such a rule, save the matter instead: the owner asks for any step. key is stable per source record and change: the same key never starts it twice. brief holds the checked facts and prepared work. Every outward step of it waits for the owner's approval.",
 			parameters: obj({ key: str({ minLength: 1, maxLength: 200 }), brief: str({ minLength: 1, maxLength: 8000 }) }),
 			execute: async (args) => {
-				if (!(await deps.check())) return text("No preparation check is running.", true);
+				if (!(await deps.check())) return ownWords("No preparation check is running.");
 				const started = await deps.startTask(args.key, args.brief);
 				return text(
 					started === "started"
@@ -88,11 +111,11 @@ function watchRuleTool(
 			try {
 				const current = await rule.read();
 				if (args.action === "read") return text(current.trim() || "No standing instruction yet.");
-				if (!args.text) return text(`${args.action} needs text.`, true);
+				if (!args.text) return ownWords(`${args.action} needs text.`);
 				if (!(await ownerStarted()))
-					return text("Only a run started by the owner's own message, before any outside text, can change it.", true);
+					return ownWords("Only a run started by the owner's own message, before any outside text, can change it.");
 				const next = changeRule(current, args.action, args.text);
-				if (next === undefined) return text("The instruction would be too long: remove a line first.", true);
+				if (next === undefined) return ownWords("The instruction would be too long: remove a line first.");
 				if (next === current.trim()) return text(args.action === "add" ? "Already there." : "No line holds that text.");
 				await rule.write(next);
 				return text(`Saved. The standing instruction is now:\n${next || "(empty)"}`);
@@ -154,10 +177,10 @@ export function preparedTools(deps: PreparedToolDeps): ToolRegistration[] {
 			}),
 			execute: async (args) => {
 				if (!(await deps.ownerStarted()))
-					return text("Only a run started by the owner's own message can change prepared work.", true);
+					return ownWords("Only a run started by the owner's own message can change prepared work.");
 				try {
 					if (args.action === "snooze") {
-						if (args.minutes === undefined) return text("snooze needs minutes.", true);
+						if (args.minutes === undefined) return ownWords("snooze needs minutes.");
 						return json(await deps.engine.control(args.id, { action: "snooze", minutes: args.minutes }));
 					}
 					return json(await deps.engine.control(args.id, { action: args.action }));

@@ -11,6 +11,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Textarea } from "../../primitives/Input.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { useCopy } from "../../primitives/use-copy.ts";
 import { navigate } from "../../framework/routes.ts";
 import { BOTS, useStore } from "../../client/store.ts";
 import {
@@ -133,10 +134,12 @@ export function ImportAgent({ tabs, onCancel }: { tabs: ReactNode; onCancel: () 
 			setProblem(cause instanceof Error ? cause.message : "This is not a recipe.");
 		}
 	};
+	const copyText = useCopy();
+	const [blocked, setBlocked] = useState(false);
 	const copy = async () => {
-		await navigator.clipboard?.writeText(COPY_PROMPT).catch(() => undefined);
+		if (await copyText(COPY_PROMPT)) tick();
+		else setBlocked(true);
 		setOwn(true);
-		tick();
 	};
 	const addTeam = async () => {
 		if (!team || teamBots.length === 0) return;
@@ -231,6 +234,15 @@ export function ImportAgent({ tabs, onCancel }: { tabs: ReactNode; onCancel: () 
 						}}
 					/>
 				</div>
+				{blocked && (
+					<Textarea
+						aria-label="Prompt"
+						readOnly
+						rows={4}
+						value={COPY_PROMPT}
+						onFocus={(event) => event.currentTarget.select()}
+					/>
+				)}
 				<Textarea
 					aria-label="Paste"
 					placeholder="Paste the answer, a recipe or a team file"

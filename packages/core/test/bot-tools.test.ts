@@ -129,6 +129,10 @@ it("reads one plain sentence that ends in PASS as staying quiet, and never a hea
 		"```\nPASS\n```",
 		"### Status: green.\nPASS",
 		"- All 3 suites green.\nPASS",
+		"1. All 3 suites green.\nPASS",
+		"2) All 3 suites green.\nPASS",
+		"• All 3 suites green.\nPASS",
+		"__All 12 tests passed.__\n\nPASS",
 		"**All 12 tests passed.**\n\nPASS",
 		`${"Every suite ran. ".repeat(20)}PASS`,
 		"You need a boarding PASS",
@@ -184,7 +188,7 @@ it("an unavailable search points the bot at pages it knows first, and asks the o
 			id: 1,
 			result: { isError: true, content: [{ type: "text", text: "quota exceeded" }] },
 		})) as unknown as typeof fetch;
-	await expect(webSearch("x", { fetch: refused })).rejects.toThrow(/quota exceeded/);
+	await expect(webSearch("x", { fetch: refused })).rejects.toThrow(/\(the search service reported an error\)/);
 });
 
 it("decodes the charset the page declares, drops HTML comments and never cuts a surrogate pair", () => {

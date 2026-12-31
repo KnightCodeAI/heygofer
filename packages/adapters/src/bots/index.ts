@@ -3,6 +3,7 @@ export {
 	adapterFor,
 	type BotActionsConfig,
 	cardsChanged,
+	DELIVERY_FAILURES_MAX,
 	gateContext,
 	markFromOthers,
 	OTHERS_KEY,
@@ -58,6 +59,7 @@ export {
 	NUDGE_ENTRY,
 	preparationChanged,
 	preparedView,
+	resumeObserverCheck,
 	runNudges,
 } from "./nudges.ts";
 export {

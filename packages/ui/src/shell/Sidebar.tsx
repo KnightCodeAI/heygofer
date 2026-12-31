@@ -48,6 +48,8 @@ import { GroupAvatar } from "../features/groups/GroupAvatar.tsx";
 import { AppTile } from "../primitives/browser.tsx";
 import { greetingLine } from "../features/chat/BotIntro.tsx";
 import { IconButton } from "../primitives/IconButton.tsx";
+import { openOnlyByKeyboard } from "../framework/document.ts";
+import { NotLoaded } from "../primitives/settings-parts.tsx";
 import { useLayer } from "../framework/layer.tsx";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../primitives/Menu.tsx";
 import { usePlatform } from "../framework/platform.ts";
@@ -98,9 +100,11 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 	const store = useStore();
 	const toast = useToast();
 	const [showArchived, setShowArchived] = useState(false);
-	const { data: archived } = useResource(showArchived ? ARCHIVED_BOTS : null, (api) =>
-		api.listBots({ archived: true }),
-	);
+	const {
+		data: archived,
+		error: archivedError,
+		reload: reloadArchived,
+	} = useResource(showArchived ? ARCHIVED_BOTS : null, (api) => api.listBots({ archived: true }));
 	const layout = useSidebarLayout();
 	const phone = useIsPhone();
 	const collapsed = layout.collapsed && !phone;
@@ -285,6 +289,14 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 							),
 						)}
 						{loose.map(row)}
+						{showArchived && !collapsed && !archived && (
+							<div className="kb-sidebar__note">
+								<NotLoaded error={archivedError} onRetry={reloadArchived} what="your archived bots" />
+							</div>
+						)}
+						{showArchived && !collapsed && archived?.bots.length === 0 && (
+							<p className="kb-settings__hint kb-sidebar__note">Bots you archive show up here.</p>
+						)}
 					</div>
 				</ScrollList>
 			</RailTips>
@@ -495,13 +507,16 @@ function RailItem({ item, from, ctx }: { item: Item; from: DropArea; ctx: ItemCo
 	const active = item.id === ctx.activeId;
 	const state = useLiveState(isGroup(item) ? undefined : item, active);
 	const [menu, setMenu] = useState(false);
+	const [card, setCard] = useState(false);
+	const link = useRef<HTMLAnchorElement>(null);
 	const layer = useLayer();
 	const preview = isGroup(item) ? item.preview && previewLine(item.preview) : item.preview || item.purpose;
 	return (
 		<div className="kb-rail-item-wrap" {...dragAttrs(item, ctx)}>
-			<TooltipPrimitive.Root>
-				<TooltipPrimitive.Trigger asChild>
+			<TooltipPrimitive.Root open={card} onOpenChange={setCard}>
+				<TooltipPrimitive.Trigger asChild onFocus={openOnlyByKeyboard}>
 					<a
+						ref={link}
 						className="kb-rail-item"
 						aria-label={item.name}
 						data-ref="sidebar-row"
@@ -539,7 +554,14 @@ function RailItem({ item, from, ctx }: { item: Item; from: DropArea; ctx: ItemCo
 					onOpenChange={setMenu}
 					side="right"
 					align="start"
-					trigger={<span className="kb-rail-item__anchor" aria-hidden />}
+					trigger={
+						<span
+							className="kb-rail-item__anchor"
+							aria-hidden
+							tabIndex={-1}
+							onFocus={() => link.current?.focus({ preventScroll: true })}
+						/>
+					}
 				/>
 			)}
 		</div>

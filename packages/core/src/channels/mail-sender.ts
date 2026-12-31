@@ -8,12 +8,14 @@ interface Check {
 	of: Map<string, string>;
 }
 
-const ASIDE = /"(?:\\.|[^"\\])*"|\([^()]*\)/g;
+const ASIDE = /"(?:\\[^]|[^"\\])*(?:"|(\\?$))|\([^()]*\)/g;
 const READ_MAX = 8_192;
 
 const withoutAsides = (value: string): string | undefined => {
 	if (value.length > READ_MAX) return undefined;
-	const bare = value.replace(ASIDE, (aside) => (aside.startsWith("(") ? " " : ""));
+	const bare = value.replace(ASIDE, (aside: string, unclosed?: string) =>
+		unclosed !== undefined ? aside : aside.startsWith("(") ? " " : "",
+	);
 	return /["()\\]/.test(bare) ? undefined : bare;
 };
 
@@ -25,7 +27,7 @@ const oddLineEnd = (raw: string): boolean => {
 const standsAlone = ({ 0: aside, index, input }: RegExpExecArray): boolean => {
 	const [before = "", after = ";"] = [input[index - 1], input[index + aside.length]];
 	const placed = aside.startsWith('"') ? before === "=" : /\s/.test(before);
-	return placed && /[\s;]/.test(after) && !aside.includes(";");
+	return placed && /[\s;]/.test(after) && !/;|\s(?:header|policy|smtp)\.[a-z0-9_-]+=/i.test(aside);
 };
 
 function receiverChecks(field: string): Check[] {
@@ -35,7 +37,7 @@ function receiverChecks(field: string): Check[] {
 	if (server?.trim().split(/\s/)[0] !== RECEIVER) return [];
 	const checks: Check[] = [];
 	for (const result of results) {
-		const [first, ...properties] = result.trim().split(/\s+/);
+		const [first, ...properties] = result.split(/[ \t]+/).filter(Boolean);
 		if (!first) continue;
 		const outcome = /^([a-z0-9-]+)=([a-z]+)$/.exec(first);
 		const named = properties.map((property) => /^([a-z]+\.[a-z0-9_-]+)=(\S*)$/.exec(property));
@@ -45,6 +47,14 @@ function receiverChecks(field: string): Check[] {
 	}
 	return checks;
 }
+
+const SIGNATURE_WORD = /^header\.(?:[dis]=.*|a=[a-z0-9-]+|b=[a-z0-9+/=]*)$/;
+
+const signedBy = (domain: string, of: Map<string, string>): boolean =>
+	of.get("header.d") === domain &&
+	`.${(of.get("header.i") ?? domain).split("@").at(-1)}`.endsWith(`.${domain}`) &&
+	!/@.*@/.test(of.get("header.i") ?? "") &&
+	[...of].every((property) => SIGNATURE_WORD.test(property.join("=")));
 
 const ADDRESS = String.raw`([^\s<>,:;@]+@[a-z0-9.-]+)`;
 const NAMED_FROM = new RegExp(`^[^<>,:;]*<\\s*${ADDRESS}\\s*>$`, "i");
@@ -63,15 +73,19 @@ export function provenSender(raw: string, envelope: string): string | undefined 
 	const checks = receiverChecks(headers.get("authentication-results") ?? "");
 	const spfAt = checks.findIndex((check) => check.method === "spf");
 	const beforeSpf = checks.slice(0, Math.max(spfAt, 0));
-	const signed = beforeSpf.some(
-		({ method, result, of }) => method === "dkim" && result === "pass" && of.get("header.d") === domain,
-	);
+	const [signature, second] = beforeSpf.filter((check) => check.method === "dkim");
+	const signed =
+		!second &&
+		signature?.result === "pass" &&
+		signedBy(domain, signature.of) &&
+		beforeSpf.every(({ method, of }) => ["dkim", "dmarc"].includes(method) || (method === "arc" && of.size === 0));
 	const dmarc = checks.filter((check) => check.method === "dmarc");
 	const byDomain =
 		dmarc.length === 1 &&
 		beforeSpf.includes(dmarc[0]!) &&
 		dmarc[0]!.of.get("header.from") === domain &&
-		(dmarc[0]!.result === "pass" || (dmarc[0]!.result === "none" && signed));
+		(dmarc[0]!.result === "pass" ||
+			(dmarc[0]!.result === "none" && signed && beforeSpf.indexOf(dmarc[0]!) > beforeSpf.indexOf(signature!)));
 	const spf = checks.filter((check) => check.method === "spf" && check.of.has("smtp.mailfrom"));
 	const byAddress =
 		spf.length === 1 && spf[0]!.result === "pass" && spf[0]!.of.get("smtp.mailfrom") === from && envelope === from;

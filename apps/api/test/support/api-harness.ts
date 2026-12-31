@@ -41,6 +41,7 @@ export interface ApiHarness {
 		imessageAnswerMs?: number;
 		modelUrl?: string;
 		vision?: boolean;
+		modelCost?: { input: number; output: number };
 		devVaultOrigins?: string[];
 		adapters?: ReadonlyMap<string, WriteAdapter>;
 		connectors?: Partial<ConnectorSettings>;
@@ -112,7 +113,7 @@ export async function openApiHarness(): Promise<ApiHarness> {
 				appOrigin: origin,
 				desktopOrigin: "app://desktop",
 				oauth: { appOrigin: origin, github: GITHUB, google: { clientId: "", clientSecret: "" }, emulateGithubUrl: github.url, ...(options.signups ? { signups: options.signups } : {}), ...(options.oauthFetch ? { fetch: options.oauthFetch } : {}) },
-				models: { devModel: { url: options.modelUrl ?? models.url, ids: FAKE_MODELS, ...(options.vision ? { vision: true } : {}) } },
+				models: { devModel: { url: options.modelUrl ?? models.url, ids: FAKE_MODELS, ...(options.vision ? { vision: true } : {}), ...(options.modelCost ? { cost: options.modelCost } : {}) } },
 				storage,
 				kek,
 				devRoutes: true,
