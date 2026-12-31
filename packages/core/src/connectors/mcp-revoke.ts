@@ -8,6 +8,16 @@ const METHODS = ["client_secret_basic", "client_secret_post", "none"];
 
 export type SignInEnd = "none" | "ended" | "kept";
 
+export function sharedTokens(given: McpOAuthState, stored: McpOAuthState | undefined): "none" | "one" | "all" {
+	if (!given.tokens || !stored?.tokens) return "none";
+	if (given.clientInformation?.client_id !== stored.clientInformation?.client_id) return "none";
+	const access = given.tokens.access_token === stored.tokens.access_token;
+	if (given.tokens.refresh_token === stored.tokens.refresh_token && access) return "all";
+	return access || (given.tokens.refresh_token && given.tokens.refresh_token === stored.tokens.refresh_token)
+		? "one"
+		: "none";
+}
+
 interface Client {
 	id: string;
 	secret?: string;

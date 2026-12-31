@@ -3,9 +3,10 @@ import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
 import { toldFailure } from "./mcp-failures.ts";
 import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
+import { cleanSchema } from "./clean-schema.ts";
+import type { ServerTool } from "./mcp-servers.ts";
 import { resultOutput, type ShownResult } from "./long-results.ts";
 import { ownWords } from "../web/own-words.ts";
-import { cleanSchema, type ServerTool } from "./mcp-servers.ts";
 
 export interface McpToolDeps {
 	servers(): Promise<{ appId: string; name: string; usageNote?: string; tools: ServerTool[] }[]>;
