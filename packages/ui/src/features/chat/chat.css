@@ -1661,6 +1661,10 @@
 	font-size: var(--kb-font-size-md);
 	line-height: var(--kb-line-height-md);
 }
+.kb-entry--user .kb-bubble__quote {
+	border-inline-start-color: currentColor;
+	color: inherit;
+}
 
 .kb-typing {
 	display: inline-flex;
