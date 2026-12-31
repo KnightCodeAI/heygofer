@@ -115,7 +115,9 @@ export function desktopLink(
 					? { ok: false, own: true, error: LATE }
 					: answer.kind !== "screen-result"
 						? { ok: false, own: true, error: "The desktop app answered something else." }
-						: answer.result;
+						: answer.result.ok
+							? answer.result
+							: { ok: false, error: answer.result.error };
 		yield JSON.stringify(result);
 	}
 

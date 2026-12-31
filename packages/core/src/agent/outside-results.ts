@@ -1,7 +1,15 @@
 import { fenceSafe } from "../web/outside-fence.ts";
 import { TOOL_SEARCH_TOOL_NAME } from "@knightcode/durable/tool-search";
 import type { ToolExecutionResult, ToolHookCall } from "@knightcode/durable";
-import { endOfHead, endOfPart, FENCED_ROOM, fitsFenced, type Room, startOfTail } from "../web/output-size.ts";
+import {
+	endOfHead,
+	endOfPart,
+	FENCED_ROOM,
+	fitsFenced,
+	RESULT_ROOM,
+	type Room,
+	startOfTail,
+} from "../web/output-size.ts";
 import { splitOwnWords } from "../web/own-words.ts";
 
 const FENCE = "~~~";
@@ -109,18 +117,26 @@ function shortened(parts: readonly Part[], room: Room, keepEnd: boolean): Part[]
 	return shown;
 }
 
-function wholeLines(call: ToolHookCall, text: string, room: Room): { text: string; told: string } | undefined {
+function wholeLines(
+	call: ToolHookCall,
+	text: string,
+	room: Room,
+	goesOn: boolean,
+): { text: string; told?: string } | undefined {
 	if (fitsFenced(text, room)) return undefined;
+	const unended = text.slice(0, -1);
+	if (!goesOn && text.endsWith("\n") && fitsFenced(unended, room)) return { text: unended };
 	const { path, offset } = call.arguments as { path?: unknown; offset?: unknown };
 	const first = Math.max(1, Math.floor(Number(offset) || 1));
 	const end = endOfPart(text, room);
 	const cut = text.lastIndexOf("\n", end);
 	if (cut < 0) {
 		const shown = text.slice(0, end);
+		const next = Buffer.byteLength(shown) + 1;
 		const quoted = `'${String(path).replaceAll("'", "'\\''")}'`;
 		return {
 			text: shown,
-			told: `Line ${first} is too long to show whole; showing its first ${Buffer.byteLength(shown)} bytes. For the rest of it use bash: sed -n '${first}p' ${quoted} | tail -c +${Buffer.byteLength(shown) + 1}. For the lines after it use offset=${first + 1}.`,
+			told: `Line ${first} is too long to show whole; showing its first ${next - 1} bytes. For the rest of it use bash, ${RESULT_ROOM.bytes} bytes at a time: sed -n '${first}p' ${quoted} | tail -c +${next} | head -c ${RESULT_ROOM.bytes}, then the same with +${next + RESULT_ROOM.bytes}, and so on. For the lines after it use offset=${first + 1}.`,
 		};
 	}
 	const shown = text.slice(0, cut);
@@ -146,18 +162,15 @@ export function fenceOutsideResult(call: ToolHookCall, marked: ToolExecutionResu
 		return { ...result, output: [textPart(open), ...shortened(outside, room, false), textPart(close)] };
 	const body = outside.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 	const fenced = (text: string) => [textPart(`${open}\n${text}\n${close}`)];
-	const lines = call.name === "read" ? wholeLines(call, body, room) : undefined;
+	const told = result.diagnostics ?? [];
+	const others = told.filter(({ code, message }) => code !== "truncated" && !NAMES_OFFSET.test(message));
+	const lines = call.name === "read" ? wholeLines(call, body, room, others.length < told.length) : undefined;
 	if (lines)
 		return {
 			...result,
 			output: fenced(fenceSafe(lines.text)),
-			diagnostics: [
-				...(result.diagnostics ?? []).filter(
-					({ code, message }) => code !== "truncated" && !NAMES_OFFSET.test(message),
-				),
-				{ severity: "info", code: "truncated", message: lines.told },
-			],
+			...(lines.told ? { diagnostics: [...others, { severity: "info", code: "truncated", message: lines.told }] } : {}),
 		};
-	const [told] = shortened([textPart(body)], room, call.name === SHELL);
-	return { ...result, output: fenced(told?.type === "text" ? told.text : "") };
+	const [shown] = shortened([textPart(body)], room, call.name === SHELL);
+	return { ...result, output: fenced(shown?.type === "text" ? shown.text : "") };
 }

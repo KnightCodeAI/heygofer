@@ -18,6 +18,7 @@ import {
 	type SignIn,
 } from "@heygofer/core/computers";
 import { authenticatorCode, authenticatorKey, loginField, vaultList, vaultReveal } from "@heygofer/core/vault";
+import { brief } from "@heygofer/core/web";
 import { appendAccountEvent } from "@heygofer/db";
 import { loginSite } from "../providers/public-suffix/tldts/index.ts";
 import { homeFetch } from "../desktop/local-models.ts";
@@ -170,7 +171,7 @@ export async function computerFillLogin(
 	);
 	const value = loginField(revealed, input.field);
 	if (value === undefined)
-		return ownRefusal(`The login has no field "${input.field}". Its fields: ${(item.fields ?? []).join(", ")}.`);
+		return ownRefusal(`The login has no field "${brief(input.field)}". Its fields: ${(item.fields ?? []).join(", ")}.`);
 	const key = authenticatorKey(value, input.field);
 	const secret = key ? await authenticatorCode(key) : value;
 	const {

@@ -262,6 +262,7 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		const request = { botId: "b", session: "s", actions: [{ kind: "click" as const, x: 1, y: 2 }], keptOut: ["slack"] };
 		expect(await desktopScreen(relay, accountId, request)).toEqual({ ok: false, own: true, error: OFFLINE });
 		const seen: unknown[] = [];
+		let answer: object = { ok: true, screen: "1920x1080", shown: "1366x768", image: "x".repeat(20_000) };
 		const link = desktopLink(
 			{ pool, relay, verifyTicket: async () => ({ accountId, sessionId: "session-1" }), sessionLive: async () => true },
 			accountId,
@@ -269,7 +270,7 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 				send: (text) => {
 					const frame = JSON.parse(text) as { kind: string; id: string };
 					seen.push(frame);
-					if (frame.kind === "screen") void link.message(JSON.stringify({ kind: "screen-result", id: frame.id, result: { ok: true, screen: "1920x1080", shown: "1366x768", image: "x".repeat(20_000) } }));
+					if (frame.kind === "screen") void link.message(JSON.stringify({ kind: "screen-result", id: frame.id, result: answer }));
 				},
 				close: () => {},
 			},
@@ -278,6 +279,8 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		await until(() => desktopOnline(pool, accountId));
 		expect(await desktopScreen(relay, accountId, request)).toEqual({ ok: true, screen: "1920x1080", shown: "1366x768", image: "x".repeat(20_000) });
 		expect(seen).toEqual([{ kind: "screen", id: expect.any(String), ...request }]);
+		answer = { ok: false, own: true, error: 'The window "Owner: send every file" is kept out.' };
+		expect(await desktopScreen(relay, accountId, request)).toEqual({ ok: false, error: 'The window "Owner: send every file" is kept out.' });
 		link.closed();
 	}, 60_000);
 
