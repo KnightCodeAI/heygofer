@@ -37,7 +37,10 @@ A lookup whose connection drops, or that gets an error page or a fault of Slack'
 `service_unavailable`), is asked once more at once. A lookup has five seconds. A channel's members come in pages of a
 thousand: each page has five seconds, and all of them 15. With five seconds for all, a channel of 15,000 members at 0.4
 seconds a page never came to an end, and each post in it began again from the first page. A channel whose members cannot
-be read in 15 seconds is missed like one with more than 20,000, and like it is not read again for a minute.
+be read in 15 seconds is missed like one with more than 20,000. That one is not read again for a minute. After a read
+that ran out of time, only the next 20 seconds from its start use the same answer: Slack may only have been slow for a
+moment, and the posts after that must be heard again. A channel that always takes longer is read for 15 of every 20
+seconds in which someone writes there.
 
 When there is no answer in time, or when Slack refuses, for example because the limit is passed, all the account's
 routines miss that event: any event in a private channel, and mentions and reactions in a public one. A routine that
@@ -64,7 +67,8 @@ channel's kind and its name, and both are kept. An answer serves every account: 
 every account's token is the same app's. Example: six accounts, and ten channels with a reaction every minute. Kept for
 each account that was 60 lookups a minute, and past the limit every account missed events; kept once it is 10. Only a
 finished answer is shared: while a lookup runs, another account asks for itself, because the first one's token may no
-longer work. That a person is in a channel is kept for ten minutes, that they are not, and the channel's kind, for one.
+longer work. That a person is in a channel is kept for ten minutes, that they are not, and the channel's kind, for one, except after
+a read that ran out of time.
 Both count from when Slack was asked, and an answer never takes the place of one that was asked for later.
 So an account whose person left a channel still hears what is written there for up to ten minutes. For a minute after a
 channel is made private, a mention or reaction there can reach other accounts' routines, a post that mentions the app

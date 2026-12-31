@@ -201,8 +201,10 @@ describe("a Slack lookup that fails", () => {
 		pages = 0;
 		last = 1;
 		expect(await app.isMember("b", "T1:C2", "U1")).toBe(false);
+		clock.mockReturnValue(now + 19_000);
+		expect(await app.isMember("b", "T1:C2", "U1")).toBe(false);
 		expect(pages).toBe(0);
-		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS);
+		clock.mockReturnValue(now + 20_000);
 		expect(await app.isMember("b", "T1:C2", "U1")).toBe(true);
 	});
 

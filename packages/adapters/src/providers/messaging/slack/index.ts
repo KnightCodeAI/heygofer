@@ -30,6 +30,7 @@ const SLACK_NAMES_HELD = 5_000;
 const MEMBER_PAGES_MAX = 20;
 const LOOKUP_WAIT_MS = 5_000;
 const MEMBERS_WAIT_MS = 15_000;
+const OUT_OF_TIME_TTL_MS = 20_000;
 const LOOKUP_TRIES = 2;
 const EVENT_WAITS = 3;
 const SLACK_FAULTS: ReadonlySet<string | undefined> = new Set(["internal_error", "fatal_error", "service_unavailable"]);
@@ -112,6 +113,7 @@ export function slack(config: SlackConfig) {
 	): Promise<{ found: T | undefined; used: SlackLearned }> => {
 		const used: SlackLearned = new Map();
 		let since = Date.now();
+		let late = false;
 		const token = await config.token(accountId, team);
 		if (!token) return { found: undefined, used };
 		const allPages = question.pages ? AbortSignal.timeout(MEMBERS_WAIT_MS) : undefined;
@@ -126,9 +128,11 @@ export function slack(config: SlackConfig) {
 			}
 			used.set(path, answer);
 			since = Math.min(since, answer.asked);
+			late ||= answer.body === OUT_OF_TIME;
 			return answer.body;
 		});
-		return { found: found === undefined ? undefined : keep(question.key, found, since, question.keepFor(found)), used };
+		if (found === undefined) return { found, used };
+		return { found: keep(question.key, found, since, late ? OUT_OF_TIME_TTL_MS : question.keepFor(found)), used };
 	};
 	const kept = async <T>(
 		accountId: string,
@@ -141,13 +145,18 @@ export function slack(config: SlackConfig) {
 		const joined = Date.now();
 		let since = joined;
 		let known = true;
+		let late = false;
 		const already = await question.look(async (path) => {
 			const answer = settled(learned.get(path));
 			if (answer) since = Math.min(since, answer.asked);
 			else known = false;
+			late ||= answer?.body === OUT_OF_TIME;
 			return answer?.body;
 		});
-		if (known) return already === undefined ? undefined : keep(question.key, already, since, question.keepFor(already));
+		if (known) {
+			if (already === undefined) return undefined;
+			return keep(question.key, already, since, late ? OUT_OF_TIME_TTL_MS : question.keepFor(already));
+		}
 		const own = `${accountId} ${question.key}`;
 		let underway = running.get(own);
 		if (!underway) {
