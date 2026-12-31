@@ -28,9 +28,9 @@ sweep" fires and waits, the owner sends "What is two plus two?" as a follow-up. 
 5. What the owner writes while the routine's turn runs, in the app or in their own direct chat, is noted with the
    routine (`typed` in `routine_input`). When both were settled with the same answer, that answer is the owner's: it is
    no report, so it goes to no widget, no chained routine and no bot or group the routine hands on to, and its
-   notification is one of a reply. A failed read of that run is still told. Example: the routine reads the inbox, the owner asks "What is on at 3?", and the turn ends with "A
-   dentist appointment at 3." In the handover of point 4 the owner's message came first, and the answer stays the
-   routine's report.
+   notification is one of a reply. A failed read of that run is still told. Example: the routine reads the inbox, the
+   owner asks "What is on at 3?", and the turn ends with "A dentist appointment at 3." In the handover of point 4 the
+   owner's message came first, and the answer stays the routine's report.
 
 ## Consequences
 
