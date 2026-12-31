@@ -52,6 +52,8 @@ matched any word of two letters or more, whole words only.
 - At most three searches of messages run at a time in a process, and the others wait their turn. The API and the worker
   have eight database connections each. A bot that searched eight times at once held them all, and nothing else of any
   account got through for up to ten seconds. The five seconds of a search count from its own start, not from the wait.
+  The search on the owner's screen (ADR 0260) takes its turn in the same queue. A search that is stopped while it waits
+  leaves the queue at once.
 - One account runs at most two of the three. A free place goes to the waiting account with the fewest searches running,
   and between equal ones to the one served longest ago. So a bot with many long searches does not hold up the others.
 - From five words on, the positions in the stored word lists are dropped once for the search (`strip`), so that they are

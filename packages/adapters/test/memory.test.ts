@@ -723,6 +723,8 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "Η πλατεία είναι ανοιχτή.", at: 21_000 },
 			{ role: "user", text: "The file is plan_b-final now.", at: 22_000 },
 			{ role: "user", text: "The final name is planXb-final, not plan b.", at: 23_000 },
+			{ role: "user", text: "The box says unitXb-kitten.", at: 23_500 },
+			{ role: "user", text: "The spare is unit_b-kit.", at: 23_600 },
 			{ role: "user", text: "The H\u2082O sensor is in the cellar.", at: 24_000 },
 			{ role: "user", text: "Deployed 5e3b91c to staging.", at: 25_000 },
 		]);
@@ -745,6 +747,8 @@ ${TEXTING_NOTE}`,
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]?.excerpt).toBe(
 				first,
 			);
+		const kits = (await callTool("namesake", "search_history", { query: "unit_b-kit" })) as { hits: Hit[] };
+		expect(kits.hits.map((hit) => hit.excerpt)).toEqual(["The spare is unit_b-kit."]);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");

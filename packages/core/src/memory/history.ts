@@ -8,6 +8,7 @@ import { fenceSafe } from "../web/outside-fence.ts";
 import { ROUTINE_RUN_ENTRY } from "../threads/routine-runs.ts";
 import { askedTerms, lowered, spellings, tsqueryOf, wholeFirst } from "./words.ts";
 import { redactSecrets } from "./redact.ts";
+import { searchInTurn } from "./search-turns.ts";
 
 const context = BACKGROUND_CONTEXT;
 const SEARCH_LIMIT = 10;
@@ -17,8 +18,6 @@ const READ_MAX_CHARS = 2_000;
 const PAGE = 500;
 const TERMS_MAX = 10;
 const SEARCH_MS = 5_000;
-const SEARCHES_AT_ONCE = 3;
-const SEARCHES_OF_ONE_ACCOUNT = 2;
 const STRIP_FROM_WORDS = 5;
 
 export interface HistoryHit {
@@ -75,40 +74,6 @@ const stillFenced = (text: string, part: string) =>
 		: part;
 
 export type StoredChat = Pick<Conversation, "entries">;
-type Searches = { running: number; waiting: (() => void)[] };
-
-const searches = new Map<string, Searches>();
-
-function startNext(): void {
-	const all = [...searches];
-	if (all.reduce((sum, [, { running }]) => sum + running, 0) >= SEARCHES_AT_ONCE) return;
-	const [next] = all
-		.filter(([, { running, waiting }]) => waiting.length > 0 && running < SEARCHES_OF_ONE_ACCOUNT)
-		.sort(([, a], [, b]) => a.running - b.running);
-	if (!next) return;
-	const [accountId, account] = next;
-	searches.delete(accountId);
-	searches.set(accountId, account);
-	account.running++;
-	account.waiting.shift()?.();
-}
-
-async function inTurn<T>(accountId: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-	const account = searches.get(accountId) ?? { running: 0, waiting: [] };
-	searches.set(accountId, account);
-	await new Promise<void>((start) => {
-		account.waiting.push(start);
-		startNext();
-	});
-	try {
-		signal?.throwIfAborted();
-		return await work();
-	} finally {
-		account.running--;
-		if (account.running === 0 && account.waiting.length === 0) searches.delete(accountId);
-		startNext();
-	}
-}
 
 export class HistoryIndex {
 	readonly #database: Database;
@@ -219,7 +184,7 @@ export class HistoryIndex {
 				],
 			);
 		};
-		const { rows } = await inTurn(this.#accountId, () => this.#database.account(this.#accountId, read), signal);
+		const { rows } = await searchInTurn(this.#accountId, () => this.#database.account(this.#accountId, read), signal);
 		const words = terms.flatMap(spellings);
 		const hits = rows.slice(0, SEARCH_LIMIT).map((row) => ({
 			ref: `${this.#botId}:${row.entry}`,

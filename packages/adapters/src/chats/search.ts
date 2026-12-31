@@ -1,5 +1,5 @@
 import { GROUP_EVENT } from "@heygofer/core/groups";
-import { askedTerms, type SearchTerm, spellings } from "@heygofer/core/memory";
+import { askedTerms, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
 import { project, splitAttachments, turnOf, type ViewExtras } from "@heygofer/core/threads";
 import type { Database, Sql } from "@heygofer/ports";
 import { type Entry, previewLine, type SearchHit } from "@heygofer/protocol";
@@ -27,14 +27,15 @@ export async function searchChats(
 		.slice(0, TERMS_MAX);
 	if (terms.length === 0) return { hits: [], more: false, late: false };
 	const late = !(await indexNewMessages(database, accountId));
-	const found = await database.account(accountId, async (sql) => {
+	const read = async (sql: Sql) => {
 		await sql.query(`SET LOCAL statement_timeout = ${SEARCH_MS}`);
 		return {
 			said: await saidToBots(sql, terms, [...names.bots.keys()]),
 			posted: await postedByHost(sql, terms, [...names.bots.keys()]),
 			groups: await saidInGroups(sql, terms, [...names.groups.keys()]),
 		};
-	});
+	};
+	const found = await searchInTurn(accountId, () => database.account(accountId, read));
 	const words = terms.map((term) => new RegExp(beginning(term, "(?<![\\p{L}\\p{N}])"), "v"));
 	const hits: MessageHit[] = [];
 	for (const [botId, rows] of Map.groupBy(found.said, (row) => row.id)) {
