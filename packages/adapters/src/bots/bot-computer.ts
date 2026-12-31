@@ -39,7 +39,7 @@ import { botOutput, SHARE_FILE_MAX, shareFileTool } from "@heygofer/core/files";
 import { loadQuickJSWasm } from "@knightcode/codemode";
 import { InlineCodemodeSandbox } from "@knightcode/codemode/portable";
 import { addHostEntry, ASKED_OWNER, COMPUTER_ALLOWED_NOTE } from "@heygofer/core/threads";
-import { ownWords } from "@heygofer/core/web";
+import { ownWords, type Refused, refusedWith } from "@heygofer/core/web";
 import { AUTHENTICATOR_FIELD, classifyLoginFailure, vaultEnvironment } from "@heygofer/core/vault";
 import { appendAccountEvent } from "@heygofer/db";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
@@ -443,7 +443,7 @@ export function computerUseAdapter(actions: BotActionsConfig, accountId: string,
 
 export function checkedComputerTool(
 	tool: ToolRegistration,
-	check: (tool: string, args: Record<string, unknown>, page?: string) => Promise<string | undefined>,
+	check: (tool: string, args: Record<string, unknown>, page?: string) => Promise<Refused | undefined>,
 	page?: () => string | undefined,
 ): ToolRegistration {
 	const execute = tool.execute as (...args: unknown[]) => unknown;
@@ -451,7 +451,7 @@ export function checkedComputerTool(
 		...tool,
 		execute: (async (...args: unknown[]) => {
 			const refused = await check(tool.name, (args[0] ?? {}) as Record<string, unknown>, page?.());
-			if (refused) return ownWords(refused);
+			if (refused) return refusedWith(refused);
 			return execute(...args);
 		}) as ToolRegistration["execute"],
 	} as ToolRegistration;

@@ -200,10 +200,10 @@ describe("browser_run", () => {
 			timeOut();
 			const result = await running;
 			expect(result.isError).toBe(true);
-			expect(result.output[0]!.text).toContain("page.click(12)");
-			expect(result.output[0]!.text).toContain("still running");
-			expect(result.output[0]!.text).toContain("outcome is unknown");
-			expect(result.output[0]!.text).toContain("Last seen page:");
+			expect(result.output.at(-1)!.text).toContain("page.click(12)");
+			expect(result.output.at(-1)!.text).toContain("still running");
+			expect(result.output.at(-1)!.text).toContain("outcome is unknown");
+			expect(result.output.at(-1)!.text).toContain("Last seen page:");
 		} finally {
 			click.resolve({ text: PAGE });
 		}
@@ -322,10 +322,10 @@ describe("browser_run", () => {
 		const { execute } = tools(() => typing.promise, { settleMs: 30 });
 		const result = await execute(`page.type("11", "secret-password"); return "left early";`);
 		try {
-			expect(result.output[0]!.text).toContain("page.type(11)");
-			expect(result.output[0]!.text).not.toContain("secret-password");
-			expect(result.output[0]!.text).toContain("still running");
-			expect(result.output[0]!.text).toContain("left early");
+			expect(result.output.at(-1)!.text).toContain("page.type(11)");
+			expect(result.output.at(-1)!.text).not.toContain("secret-password");
+			expect(result.output.at(-1)!.text).toContain("still running");
+			expect(result.output.at(-1)!.text).toContain("left early");
 		} finally {
 			typing.resolve({ text: PAGE });
 		}

@@ -5,7 +5,7 @@ import { END_TURN } from "../actions/action-tools.ts";
 import { type FetchPolicy, guardedFetch, neverConnected } from "../web/guarded-fetch.ts";
 import { ASKED_OWNER } from "../threads/model-reply.ts";
 import { classifyApiFailure, secretFailureNote } from "./secret-failure.ts";
-import { ownWords, withOwnWords } from "../web/own-words.ts";
+import { brief, ownWords, withOwnWords } from "../web/own-words.ts";
 
 const RESPONSE_MAX = 20_000;
 export const SCRUBBED = "[secret removed]";
@@ -149,7 +149,8 @@ export function vaultTools(vault: VaultAccess) {
 			}),
 			execute: async (args) => {
 				const item = (await vault.list()).find((candidate) => candidate.name === args.name && candidate.kind === "api");
-				if (!item?.origin) return ownWords(`No API credential named ${args.name}. Ask the owner with request_secret.`);
+				if (!item?.origin)
+					return ownWords(`No API credential named "${brief(args.name)}". Ask the owner with request_secret.`);
 				let url: URL;
 				try {
 					url = new URL(args.url);
@@ -260,7 +261,7 @@ export function vaultTools(vault: VaultAccess) {
 								(candidate) =>
 									candidate.kind === "login" && (candidate.id === args.login || candidate.name === args.login),
 							);
-							if (!item?.origin) return ownWords(`No saved login named ${args.login}.`);
+							if (!item?.origin) return ownWords(`No saved login named "${brief(args.login)}".`);
 							let origin: string;
 							try {
 								origin = new URL(args.site).origin;

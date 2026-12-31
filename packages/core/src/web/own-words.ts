@@ -28,6 +28,13 @@ export function withOwnWords<R extends Result>(result: R, words: { before?: stri
 export const ownWords = (text: string, isError = true) =>
 	withOwnWords({ output: [] as TextPart[], ...(isError ? { isError } : {}) }, { before: text });
 
+export type Refused = { said: string; about?: string };
+
+export const refusedWith = ({ said, about }: Refused) =>
+	about ? withOwnWords({ output: partOf(about), isError: true }, { before: said }) : ownWords(said);
+
+export const brief = (named: string) => named.replace(/\s+/g, " ").trim().slice(0, 80);
+
 export function splitOwnWords<R extends Result>(marked: R) {
 	const parts = (marked.output ?? []) as NonNullable<R["output"]>[number][];
 	const { first, last } = countsOf(marked.details);

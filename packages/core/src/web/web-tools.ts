@@ -2,14 +2,14 @@ import { defineTool } from "@knightcode/durable";
 import { obj, str } from "@knightcode/schema";
 import { type FetchPolicy, guardedFetch } from "./guarded-fetch.ts";
 import { decodeEntities, htmlToText } from "./html-text.ts";
-import { ownWords } from "./own-words.ts";
+import { ownWords, type Refused, refusedWith } from "./own-words.ts";
 
 export interface WebAccess {
 	transport?: FetchPolicy["fetch"];
 	fetch?: typeof fetch;
 	searchKey?: string;
 	resolve?: FetchPolicy["resolve"];
-	checkSite?: ((url: string) => Promise<string | undefined>) & {
+	checkSite?: ((url: string) => Promise<Refused | undefined>) & {
 		trust?(urls: readonly string[]): void;
 	};
 	seesImages?(): Promise<boolean>;
@@ -275,11 +275,11 @@ export const webTools = (entered: () => Promise<void> = async () => {}, computer
 			parameters: obj({ url: str() }),
 			execute: async ({ url }) => {
 				const refused = await access.checkSite?.(url);
-				if (refused) return ownWords(refused);
+				if (refused) return refusedWith(refused);
 				return webFetch(url, access).then(async (page) => {
 					const host = (address: string) => URL.parse(address)?.hostname;
 					const landed = host(page.url) !== host(url) ? await access.checkSite?.(page.url) : undefined;
-					return landed ? ownWords(landed) : fetched(page);
+					return landed ? refusedWith(landed) : fetched(page);
 				}, failure);
 			},
 		}),
