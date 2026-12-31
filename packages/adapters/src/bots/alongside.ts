@@ -351,7 +351,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	if (settled?.type === "input") label ??= await firstStatus(harness, settled.conversationId);
 	if (settled) text = await answerText(harness, settled);
 	const ok = settled?.status === "done";
-	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
+	let stopped = settled?.status === "unanswered" && settled.reason === "aborted";
 	const detail =
 		settled?.type === "input" && !ok && !stopped
 			? (await harness.snapshot(LiveDoc, settled.conversationId, context))?.runFailure?.detail
@@ -364,6 +364,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		await lockSettling(sql, running.requestId);
 		if ((await runningBeside(sql, botId))?.requestId !== running.requestId) return false;
 		const store = new RoutineStore(sql, accountId, botId);
+		stopped ||= !ok && (await store.stopNoted(running.requestId));
 		const verdict = await takeRunVerdict(sql, botId, running.requestId, ok && !text);
 		await settleRunItems(
 			sql,

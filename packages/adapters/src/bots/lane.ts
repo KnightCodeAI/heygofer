@@ -126,12 +126,13 @@ export async function answerText(harness: Harness, ended: SubmissionRecord): Pro
 export async function answersOwner(
 	harness: Harness,
 	record: SubmissionRecord,
-	typed: readonly string[],
+	{ typed = [], carriedOn }: Pick<PendingRoutine, "typed" | "carriedOn">,
 ): Promise<boolean> {
 	if (record.status !== "done" || !("answer" in record)) return false;
 	for (const id of typed) {
 		const joined = await (await harness.submission(id as never, BACKGROUND_CONTEXT))?.status(BACKGROUND_CONTEXT);
 		if (joined?.status === "done" && "answer" in joined && joined.answer === record.answer) return true;
+		if (carriedOn && joined?.status === "unanswered" && MODEL_FAILURES.has(joined.reason)) return true;
 	}
 	return false;
 }
