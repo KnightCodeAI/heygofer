@@ -425,6 +425,7 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		const { client, accountId, bots } = await team(["HopA", "HopB"]);
 		const [a, b] = bots;
 		expect(await receiveBotMessage(messages, accountId, message(b!.id, "HopB", a!.id, 6))).toBe(true);
+		await expect.poll(async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'chain_hop'", [a!.id])).rows[0]?.value, { timeout: 20_000 }).toBe("6");
 		const sent = await messageBot(accountId, a!.id)({ to: "HopB", text: "and you?", intent: "question" });
 		expect(sent.isError).toBe(true);
 		expect(sent.text).toMatch(/6 hops.*tell the owner/s);

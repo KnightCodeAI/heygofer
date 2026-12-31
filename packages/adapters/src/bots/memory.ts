@@ -19,6 +19,7 @@ import {
 	redactSecrets,
 	sharedText,
 } from "@heygofer/core/memory";
+import { isOutside } from "@heygofer/core/approvals";
 import { meta, setMeta } from "@heygofer/core/bots";
 import { ROUTINE_RUN_ENTRY, withoutRoomNotes } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
@@ -32,6 +33,7 @@ import {
 	UserEntry,
 } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
+import { RUN_KEY } from "./actions.ts";
 import type { BotInput } from "../runs/wake.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -125,20 +127,33 @@ export async function recallBeforeInput(
 	}
 }
 
+export interface RunToLearnFrom {
+	outside: boolean;
+	last: EntryId | undefined;
+}
+
+export async function runToLearnFrom(database: Database, bot: RunningBot): Promise<RunToLearnFrom> {
+	const root = await bot.harness.root(context);
+	const [last] = (await root.entries({ order: "descending" }, 1, undefined, context)).items;
+	const outside = await database.account(bot.accountId, (sql) => isOutside(sql, bot.botId, RUN_KEY));
+	return { outside, last: last?.id };
+}
+
 export async function learnFromRun(
 	config: BotMemoryConfig,
 	bot: RunningBot,
-	outside: boolean,
+	{ outside, last }: RunToLearnFrom,
 	check?: NoteCheck,
 ): Promise<void> {
 	const { database } = config;
 	const { accountId, botId } = bot;
+	if (last === undefined) return;
 	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null });
 	if (!helper) return;
 	const root = await bot.harness.root(context);
 	const through = Number((await database.account(accountId, (sql) => meta(sql, botId, "extracted_through"))) ?? -1);
 	const page = await root.entries(
-		{ minEntryId: (through + 1) as EntryId, order: "ascending" },
+		{ minEntryId: (through + 1) as EntryId, maxEntryId: last, order: "ascending" },
 		500,
 		undefined,
 		context,
