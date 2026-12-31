@@ -16,6 +16,7 @@ import { type Gate, githubCommentTool, sendEmailTool } from "../actions/action-t
 import { HELP_DOCS } from "../help/help-docs.ts";
 import { helpTool } from "../help/help-tool.ts";
 import { type WebAccess, webTools } from "../web/web-tools.ts";
+import { ownWords } from "../web/own-words.ts";
 import { fenceOutsideResult } from "./outside-results.ts";
 import { repairToolArguments } from "./argument-repair.ts";
 import { RepeatGuard } from "./repeat-guard.ts";
@@ -138,9 +139,7 @@ function onComputerWhenAsked(tool: ToolRegistration, asked: { computer: boolean 
 	return {
 		...tool,
 		execute: (async (...args: unknown[]) =>
-			asked.computer
-				? { output: [{ type: "text", text: onComputerText(tool.name, args[0]) }], isError: true }
-				: execute(...args)) as ToolRegistration["execute"],
+			asked.computer ? ownWords(onComputerText(tool.name, args[0])) : execute(...args)) as ToolRegistration["execute"],
 	} as ToolRegistration;
 }
 

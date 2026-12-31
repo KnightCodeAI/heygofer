@@ -92,13 +92,13 @@ export function desktopLink(
 		const answer = await ask({ kind: "exec", id: crypto.randomUUID(), botId, session, command });
 		const result: ExecResult =
 			answer === undefined
-				? { ok: false, error: OFFLINE }
+				? { ok: false, own: true, error: OFFLINE }
 				: answer === "late"
-					? { ok: false, error: LATE }
+					? { ok: false, own: true, error: LATE }
 					: answer.kind !== "exec-result"
-						? { ok: false, error: "The desktop app answered something else." }
+						? { ok: false, own: true, error: "The desktop app answered something else." }
 						: answer.refused
-							? { ok: false, error: "The owner declined this command on their computer." }
+							? { ok: false, own: true, error: "The owner declined this command on their computer." }
 							: answer.error
 								? { ok: false, error: answer.error }
 								: { ok: true, output: answer.output ?? "", exitCode: answer.exitCode ?? 0 };
@@ -110,11 +110,11 @@ export function desktopLink(
 		const answer = await ask({ kind: "screen", id: crypto.randomUUID(), botId, session, actions, keptOut });
 		const result: ScreenResult =
 			answer === undefined
-				? { ok: false, error: OFFLINE }
+				? { ok: false, own: true, error: OFFLINE }
 				: answer === "late"
-					? { ok: false, error: LATE }
+					? { ok: false, own: true, error: LATE }
 					: answer.kind !== "screen-result"
-						? { ok: false, error: "The desktop app answered something else." }
+						? { ok: false, own: true, error: "The desktop app answered something else." }
 						: answer.result;
 		yield JSON.stringify(result);
 	}

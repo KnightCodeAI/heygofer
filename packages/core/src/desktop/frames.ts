@@ -16,7 +16,7 @@ export type ScreenAction =
 export type ScreenRequest = { botId: string; session: string; actions: ScreenAction[]; keptOut: string[] };
 
 export type ScreenResult =
-	{ ok: true; screen: string; shown: string; image: string; tree?: string } | { ok: false; error: string };
+	{ ok: true; screen: string; shown: string; image: string; tree?: string } | { ok: false; error: string; own?: true };
 
 export type DesktopFrame =
 	| { kind: "auth"; ticket: string; tls?: boolean }
@@ -28,4 +28,4 @@ export type DesktopFrame =
 	| { kind: "proxy-data"; id: string; data: string }
 	| { kind: "proxy-close"; id: string; reason?: string };
 
-export type ExecResult = { ok: true; output: string; exitCode: number } | { ok: false; error: string };
+export type ExecResult = { ok: true; output: string; exitCode: number } | { ok: false; error: string; own?: true };

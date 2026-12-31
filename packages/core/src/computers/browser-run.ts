@@ -1,6 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { END_TURN } from "../actions/action-tools.ts";
 import { obj, str } from "@knightcode/schema";
+import { splitOwnWords, withOwnWords } from "../web/own-words.ts";
 
 export const BROWSER_RUN_STEPS = 40;
 export const BROWSER_RUN_MS = 120_000;
@@ -30,7 +31,12 @@ export type BrowserRunTools = Partial<
 	Record<"browser_navigate" | "browser_snapshot" | "browser_act" | "browser_page", ToolRegistration>
 >;
 
-type ToolResult = { output?: { type: string; text?: string }[]; isError?: boolean; control?: unknown };
+type ToolResult = {
+	output?: { type: string; text?: string }[];
+	isError?: boolean;
+	control?: unknown;
+	details?: unknown;
+};
 
 type InFlight = {
 	label: string;
@@ -92,6 +98,7 @@ export function browserRunTool(
 			let latest = "";
 			let waits: ToolResult | undefined;
 			let programEnded = false;
+			const refusals = new Set<string>();
 			const stop = new AbortController();
 			const inFlight = new Set<InFlight>();
 			const step = async (label: string, name: keyof BrowserRunTools, args: Record<string, unknown>) => {
@@ -114,6 +121,8 @@ export function browserRunTool(
 							inFlight.delete(entry);
 							return;
 						}
+						const { before } = splitOwnWords(result);
+						if (result.isError && before) refusals.add(before);
 						const text = textOf(result);
 						if (result.isError) entry.outcome = { kind: "error", message: text || "The step failed." };
 						else {
@@ -195,23 +204,29 @@ export function browserRunTool(
 				const unknown = pending.some((entry) => !entry.outcome);
 				const pageLabel = unknown ? "Last seen page:" : "The page now:";
 				if (waits) {
-					const base = `${Math.max(0, steps - 1)} page calls ran before this one.\n${textOf(waits)}`;
+					const { before, outside } = splitOwnWords(waits);
+					const told = `${Math.max(0, steps - 1)} page calls ran before this one.`;
 					const extra = [
+						textOf({ output: outside }),
 						note,
 						pending.some((entry) => entry.outcome?.kind === "ok") && latest ? `${pageLabel}\n${latest}` : "",
 					]
 						.filter(Boolean)
 						.join("\n\n");
 					return {
-						output: [{ type: "text" as const, text: cut(extra ? `${base}\n\n${extra}` : base) }],
+						...withOwnWords(
+							{ output: extra ? [{ type: "text" as const, text: cut(extra) }] : [] },
+							{ before: before ? `${told}\n${before}` : told },
+						),
 						control: END_TURN,
 					};
 				}
+				const refused = refusals.size ? { before: [...refusals].join("\n") } : {};
 				const said = result.output.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n");
 				const head = `Ran ${steps} page call${steps === 1 ? "" : "s"}.`;
 				if (!result.ok) {
 					const failed = `${head} The program stopped: ${result.error.message}${note ? `\n${note}` : ""}${said ? `\nIts log:\n${said}` : ""}${latest ? `\n\n${pageLabel}\n${latest}` : ""}`;
-					return { output: [{ type: "text" as const, text: cut(failed) }], isError: true };
+					return withOwnWords({ output: [{ type: "text" as const, text: cut(failed) }], isError: true }, refused);
 				}
 				const value =
 					result.value === undefined
@@ -227,7 +242,7 @@ export function browserRunTool(
 				]
 					.filter(Boolean)
 					.join("\n\n");
-				return { output: [{ type: "text" as const, text: cut(shown) }] };
+				return withOwnWords({ output: [{ type: "text" as const, text: cut(shown) }] }, refused);
 			} finally {
 				programEnded = true;
 				await box.close();
