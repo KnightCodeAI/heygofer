@@ -595,7 +595,8 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 					? await fireIn(sql, accountId, routine, again, retry.failures, move)
 					: { ran: false };
 			if (fired.ran || fired.noted) count++;
-			else if (fired.tooOften && waits < RATE_WAITS_MAX)
+			if (fired.ran) continue;
+			if (fired.tooOften && waits < RATE_WAITS_MAX)
 				await sql.query("UPDATE routine_retries SET due_at = $3, run = $4 WHERE routine_id = $1 AND request_id = $2", [
 					...row,
 					now + RATE_WAIT_MS,

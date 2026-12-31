@@ -666,7 +666,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 90_000);
 
-	it("holds a bot's routines at its usage cap, says so once, still runs the owner's Test, and fires again once raised", async () => {
+	it("holds a bot's routines at its usage cap, a retry too, says so once, still runs the owner's Test, and fires again once raised", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 30);
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Capped");
@@ -680,7 +680,9 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			expect.objectContaining({ id: `bot:${bot.id}:month:tokens`, used: 1500, reached: false }),
 		]);
 		now += 60 * 60_000;
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, 'before-the-cap', $2, $3, 1, $4, $5)", [routine.id, accountId, bot.id, now, JSON.stringify({ firedAt: now, title: "x", startedBy: "routine", lateMs: 0 })]);
 		await fireDue(routines, accountId, bot.id);
+		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(0);
 		const notes = async () =>
