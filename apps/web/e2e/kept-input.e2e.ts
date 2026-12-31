@@ -56,10 +56,12 @@ test.describe("two quick changes to one list", () => {
 		for (const tool of [first, second, third]) await expect(tool).not.toBeChecked();
 	});
 
-	test("cannot start before the list has loaded", async ({ page }) => {
+	test("cannot start before the list of managed bots has loaded", async ({ page }) => {
 		await page.goto("/bots/analyst/settings?slow=listManagedBots:2000");
 		await page.getByRole("button", { name: /^Bots it manages/ }).click();
-		const boxes = page.getByRole("group", { name: "Manages" }).getByRole("checkbox", { disabled: false });
+		const manages = page.getByRole("group", { name: "Manages" });
+		const boxes = manages.getByRole("checkbox");
+		await expect(manages).toBeVisible();
 		await page.waitForTimeout(500);
 		expect(await boxes.count()).toBe(0);
 		await expect(boxes.first()).toBeVisible();
@@ -100,6 +102,23 @@ test.describe("what was typed", () => {
 		await expect(page.locator("[data-sileo-toast]")).toContainText("Refused for this test.");
 		await expect(box).toHaveValue("Never email my family. Or friends.");
 		await expect(page.getByRole("button", { name: "Save rules" })).toBeEnabled();
+	});
+
+	test("back to the last saved rules while a save is on its way stays", async ({ page }) => {
+		test.skip(REAL, "the fake backend answers late");
+		await page.goto("/settings/approvals?slow=updateApprovalSettings:900");
+		const box = page.getByLabel("Your rules", { exact: true });
+		const before = await box.inputValue();
+		await box.fill("Never email my family.");
+		await page.getByRole("button", { name: "Save rules" }).click();
+		await box.fill(before);
+		await expect(box).toHaveValue(before);
+		await page.waitForTimeout(1_200);
+		await expect(box).toHaveValue(before);
+		await page.getByRole("button", { name: "Save rules" }).click();
+		await expect(page.getByRole("button", { name: "Save rules" })).toBeDisabled();
+		await page.waitForTimeout(1_200);
+		await expect(box).toHaveValue(before);
 	});
 
 	test("in a bot's instructions does not come back over an older version you restored", async ({ page }) => {

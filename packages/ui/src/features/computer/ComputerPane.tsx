@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { useResolvedTheme } from "../../framework/theme.ts";
 import { colors } from "../../framework/tokens/tokens.ts";
+import { useViewFocus } from "../../framework/return-focus.ts";
 import { navigate, useViewParam } from "../../framework/routes.ts";
 import { type ScreenStep, screenStepKey } from "../../client/cursor.ts";
 import { computerKey, INBOX, useLive, useResource, useStore } from "../../client/store.ts";
@@ -528,6 +529,7 @@ function FullView({
 	// An iPhone's keyboard covers the bottom of the window without resizing it: the view ends where the keyboard begins,
 	// so the screen being typed into stays in sight. (Zooming the page is not a keyboard: the scale cancels it out.)
 	const root = useRef<HTMLDivElement>(null);
+	useViewFocus(root);
 	const viewport = pageWindow?.visualViewport ?? null;
 	const fit = (element: HTMLElement) => {
 		if (!viewport) return;
@@ -567,6 +569,7 @@ function FullView({
 			ref={root}
 			className="kb-computer-full"
 			role="dialog"
+			tabIndex={-1}
 			aria-label={`${bot.name}'s ${bot.privateComputer ? "own computer" : "screen"}`}
 		>
 			<div className="kb-computer-full__bar">

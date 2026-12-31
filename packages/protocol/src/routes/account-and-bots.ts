@@ -158,7 +158,16 @@ export const ACCOUNT_ROUTES = [
 		Obj({ ticket: Type.String(), expiresAt: Type.Number() }),
 	),
 	route("getOnboarding", "GET", "/api/onboarding", None, OnboardingSchema),
-	route("getCatchUp", "GET", "/api/catch-up", None, Obj({ catchUp: Type.Union([CatchUpSchema, Type.Null()]) })),
+	route(
+		"getCatchUp",
+		"GET",
+		"/api/catch-up",
+		None,
+		Type.With(Obj({ catchUp: Type.Union([CatchUpSchema, Type.Null()]), until: Type.Number() }), {
+			description: "What happened since the last catch-up marked as seen, up to `until`. Reading it changes nothing.",
+		}),
+	),
+	route("markCatchUpSeen", "POST", "/api/catch-up/seen", Obj({ until: Type.Number() }), Ok),
 	route("search", "POST", "/api/search", Obj({ q: Type.String() }), Obj({ hits: Type.Array(SearchHitSchema) })),
 	route("getPushKey", "GET", "/api/push/key", None, Obj({ publicKey: Type.String() })),
 	route("subscribePush", "POST", "/api/push", Obj({ subscription: Type.Unknown() }), Ok),
