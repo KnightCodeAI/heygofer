@@ -20,19 +20,19 @@ describe.skipIf(!testServerUrl)("channels", () => {
 	let front = "";
 	let other = "";
 	const mail: OutgoingMail[] = [];
+	let channels: NonNullable<Parameters<ApiHarness["start"]>[0]>["channels"];
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
 		telegram = await startTelegram();
-		const channels = {
+		channels = {
 			telegram: { token: TELEGRAM_TEST_TOKEN, webhookSecret: TELEGRAM_TEST_SECRET, apiUrl: telegram.url },
 			slack: { signingSecret: SLACK_SECRET },
 			mail: { send: async (message: OutgoingMail) => void mail.push(message) },
 			inboundMailSecret: MAIL_SECRET,
 		};
-		const transcribeUrl = telegram.url;
-		front = (await harness.start({ idleMs: 30_000, channels, transcribeUrl })).base;
-		other = (await harness.start({ idleMs: 30_000, channels, transcribeUrl })).base;
+		front = (await harness.start({ idleMs: 30_000, channels, transcribeUrl: telegram.url })).base;
+		other = (await harness.start({ idleMs: 30_000, channels, transcribeUrl: telegram.url })).base;
 	}, 180_000);
 
 	afterAll(async () => {
@@ -501,6 +501,24 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await pool.end();
 		expect(chats.map((chat) => chat.externalChat)).toEqual(["5182"]);
 		expect(messages.map((message) => message.link.externalChat)).toEqual(["5182"]);
+	}, 60_000);
+
+	it.each([["Yes.", "Dozer", "5661", "allowed"], ["No.", "Napper", "5662", "denied"]])("shows on the open page that a card was answered with %s in Telegram while the bot slept", async (word, name, chat, state) => {
+		const { base } = await harness.start({ idleMs: 500, channels });
+		const { client, bot, accountId } = await owner(name);
+		await withoutAddress(accountId);
+		await answering(name, [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, ""]);
+		await setLink(accountId, bot.id, "telegram", chat);
+		const socket = await uiSocket(base, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await postTelegramUpdate(base, Number(chat), "Mail Dana");
+		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "approval");
+		await expect.poll(card, { timeout: 20_000 }).toMatchObject({ card: { approval: { state: "pending" } } });
+		await expect.poll(async () => (await telegramSent(Number(chat))).length, { timeout: 20_000 }).toBeGreaterThan(0);
+		await expect.poll(() => harness.processes.some((one) => one.api.runner.running().includes(bot.id)), { timeout: 20_000 }).toBe(false);
+		await postTelegramUpdate(base, Number(chat), word);
+		await expect.poll(card, { timeout: 10_000 }).toMatchObject({ card: { approval: { state } } });
+		socket.ws.close();
 	}, 60_000);
 
 	it("answers the waiting approval with yes or no from the owner's direct chat, never from a room", async () => {

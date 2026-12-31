@@ -183,6 +183,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		if (decision === "deny" && approval.action.tool === "computer.use") await tellBot(accountId, botId, COMPUTER_DENIED_NOTE, `computer-denied:${approval.id}`);
 		await resolveInboxItem({ pool, database, jobs: composition.jobs, ...push }, accountId, { approvalId: approval.id });
 		await cardsChanged(pool, botId);
+		wake(accountId, botId);
 		if (decision === "allow" && result === "ok") return `Allowed: ${approval.action.title}.`;
 		if (decision === "deny" && (result === "ok" || result === "revoked")) return `Declined: ${approval.action.title}.`;
 		return `"${approval.action.title}" was already answered or has expired.`;

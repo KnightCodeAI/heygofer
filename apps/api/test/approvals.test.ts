@@ -166,9 +166,10 @@ describe.skipIf(!testServerUrl)("approvals", () => {
 	}, 60_000);
 
 	it.each([
-		["is just opening", "Opener", "LOCK TABLE bot_frames IN SHARE MODE", true],
-		["is just closing", "Closer", "SELECT 1 FROM leases WHERE key = 'bot:' || $1 FOR UPDATE", false],
-	])("shows the answer on the card when it is given while the bot %s", async (_when, name, hold, opening) => {
+		["is just opening", "Opener", "LOCK TABLE bot_frames IN SHARE MODE", "%", "allow", "ok", "allowed"],
+		["is just closing", "Closer", "SELECT 1 FROM leases WHERE key = 'bot:' || $1 FOR UPDATE", "DELETE FROM leases%", "deny", "revoked", "denied"],
+	])("shows the answer on the card when it is given while the bot %s", async (_when, name, hold, held, decision, result, state) => {
+		const opening = state === "allowed";
 		const { api, base } = await harness.start({ idleMs: 500, adapters: new Map([["email.send", mail]]) });
 		const { client, bot, accountId } = await accountWithBot(base, name);
 		await harness.models.script({ reset: true, forBot: { [name]: [{ tool: "send_email", args: { to: "lee@example.com", subject: name, body: name } }] } });
@@ -178,21 +179,32 @@ describe.skipIf(!testServerUrl)("approvals", () => {
 		const holder = new pg.Client({ connectionString: harness.database.runtimeUrl });
 		await holder.connect();
 		const { pid } = (await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!;
-		const waiting = async () => (await harness.database.query("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).rowCount;
+		const take = async () => {
+			await holder.query("BEGIN");
+			await holder.query(hold, opening ? [] : [bot.id]);
+		};
+		const waiting = async () => {
+			const { rows } = await harness.database.query<{ wanted: boolean }>("SELECT query LIKE $2 AS wanted FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid, held]);
+			const wanted = rows.some((row) => row.wanted);
+			if (rows.length > 0 && !wanted) {
+				await holder.query("COMMIT");
+				await take();
+			}
+			return wanted;
+		};
 		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "approval");
 		try {
 			socket.send({ type: "submit", botId: bot.id, text: "Mail Lee", requestId: `r-${name}` });
 			await expect.poll(card, { timeout: 20_000 }).toMatchObject({ card: { approval: { state: "pending" } } });
 			if (opening) await expect.poll(() => api.runner.running(), { timeout: 20_000 }).toEqual([]);
-			await holder.query("BEGIN");
-			await holder.query(hold, opening ? [] : [bot.id]);
+			await take();
 			const opened = opening ? api.runner.wake(bot.id, accountId) : undefined;
-			await expect.poll(waiting, { timeout: 20_000 }).toBeGreaterThan(0);
+			await expect.poll(waiting, { timeout: 20_000 }).toBe(true);
 			const [approval] = await approvalsOf(client, bot.id);
-			expect(((await (await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).json()) as { result: string }).result).toBe("ok");
+			expect(((await (await client.post(`/api/approvals/${approval!.id}`, { decision })).json()) as { result: string }).result).toBe(result);
 			await holder.query("COMMIT");
 			await opened;
-			await expect.poll(card, { timeout: 10_000 }).toMatchObject({ card: { approval: { state: "allowed" } } });
+			await expect.poll(card, { timeout: 10_000 }).toMatchObject({ card: { approval: { state } } });
 		} finally {
 			await holder.end();
 			socket.ws.close();
