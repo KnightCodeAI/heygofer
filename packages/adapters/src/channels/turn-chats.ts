@@ -1,6 +1,6 @@
 import { markOutside, type OutsideSource } from "@heygofer/core/approvals";
-import { cardTurn, readerOfInput, readersOf } from "@heygofer/core/channels";
-import { hostNote } from "@heygofer/core/threads";
+import { readCardTurn, readerOfInput, readersOf } from "@heygofer/core/channels";
+import { hostNote, ROUTINE_RUN_ENTRY } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { AssistantEntry, type Harness, InboxDoc, LiveDoc, ToolResultEntry, UserEntry } from "@knightcode/durable";
@@ -22,13 +22,13 @@ async function openInputs(harness: Harness): Promise<{ running: boolean; placed:
 	return { running: run !== undefined, placed: (run?.inputs ?? []).map(String), queued };
 }
 
-const WORDS = [UserEntry, AssistantEntry, ToolResultEntry];
+const WORDS: string[] = [UserEntry.kind, AssistantEntry.kind, ToolResultEntry.kind, ROUTINE_RUN_ENTRY];
 const NOTES_PASSED_OVER = 50;
 
 async function lastWords(harness: Harness): Promise<number | undefined> {
 	const root = await harness.root(context);
 	const { items } = await root.entries({ order: "descending" }, NOTES_PASSED_OVER, undefined, context);
-	const last = items.find((entry) => WORDS.some((kind) => kind.is(entry))) ?? items[0];
+	const last = items.find((entry) => WORDS.includes(entry.kind)) ?? items[0];
 	return last && Number(last.id);
 }
 
@@ -48,12 +48,12 @@ export async function noteWhoSpeaks(
 	const until = idle ? await lastWords(harness) : undefined;
 	await database.account(accountId, async (sql) => {
 		await lockLane(sql, botId);
-		const asked = input.afterCard ? await cardTurn(sql, botId, input.afterCard) : undefined;
+		const asked = input.afterCard ? await readCardTurn(sql, botId, input.afterCard) : undefined;
 		const begins = idle && (sources !== undefined || asked !== undefined);
 		if (begins && !(await runningBeside(sql, botId))) await clearMarks(sql, accountId, botId, until);
 		for (const source of sources ?? []) await markFromOthers(sql, accountId, botId, source);
 		if (input.afterCard && asked) await goOnAfterCard(sql, accountId, botId, input.afterCard);
-		for (const card of input.answers ?? []) await goOnAfterCard(sql, accountId, botId, card);
+		for (const card of (input.answers ?? []).toSorted()) await goOnAfterCard(sql, accountId, botId, card);
 		if (input.carries) await markOutside(sql, accountId, botId, RUN_KEY, input.carries);
 		if (input.chain) await setChain(sql, accountId, botId, input.chain);
 		else if (begins || input.spoke) await setChain(sql, accountId, botId, asked?.chain);

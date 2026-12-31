@@ -141,11 +141,14 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
 		const send = { kind: "connector", appId: "gmail", tool: "GMAIL_SEND_EMAIL", args: { to: "team@example.com" } };
 		const code = await inPages(accountId, (pages) => pages.create(bot.id, "Report", [{ type: "html", id: "page", html: "<button>Send</button>" }], bot.id));
+		await harness.database.query("INSERT INTO provenance (account_id, bot_id, run_id, source, marked_at) VALUES ($1, $2, 'current-run', 'channel', 0)", [accountId, bot.id]);
 		const asked = await json<{ approval?: Approval }>(await client.post(`/api/pages/${code.id}/buttons/page`, { action: send, label: "Send the report" }));
 		const executed = async () =>
 			((await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { tool: string; arguments: unknown }[] }).executed;
 		expect((await executed()).some((call) => call.tool === "GMAIL_SEND_EMAIL")).toBe(false);
 		expect(asked.approval).toMatchObject({ botId: bot.id, state: "pending", action: { tool: "gmail.GMAIL_SEND_EMAIL", title: "Send the report", target: "gmail" } });
+		const kept = await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE key = $1", [`card_turn:${asked.approval!.id}`]);
+		expect(JSON.parse(kept.rows[0]!.value)).toEqual({ current: false, marks: {} });
 		await client.post(`/api/approvals/${asked.approval!.id}`, { decision: "allow" });
 		await expect
 			.poll(async () => (await executed()).filter((call) => call.tool === "GMAIL_SEND_EMAIL"), { timeout: 20_000 })

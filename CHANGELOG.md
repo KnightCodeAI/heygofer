@@ -38,6 +38,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
     `DELETE FROM bot_inputs WHERE input LIKE '%"outside":"%'` as the database's owner, and start both on the older one.
     This drops what no bot has read yet and does not come from the owner: messages from other people and other bots,
     forwarded messages, and what a routine or automatic preparation hands to the chat.
+  - A card that waits for your answer during the upgrade counts as asked by somebody else, because the older release did
+    not store who asked. After your answer the bot may ask you once more, for example before it uses its computer.
 
 ### Security
 

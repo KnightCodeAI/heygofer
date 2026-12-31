@@ -287,7 +287,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			credentials,
 			kek: composition.kek,
 			devVaultOrigins: composition.devVaultOrigins,
-			gateContext: ({ accountId }, botId) => gateContext(actions, accountId, botId),
+			gateContext: ({ accountId }, botId) => gateContext({ ...actions, pressedByOwner: true }, accountId, botId),
 			cardsChanged: async (accountId, botId) => {
 				await cardsChanged(pool, botId);
 				if (!runner.held(botId))
