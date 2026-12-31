@@ -93,12 +93,11 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 					execute: async (given, _api, context) => {
 						try {
 							const args = asStored(given) as Record<string, unknown>;
-							const named = withAccount !== parameters ? accountOf(args) : undefined;
 							const current = await resolveTool(
 								app.id,
 								definition.slug,
 								{ ...deps, signal: context.abortSignal },
-								named,
+								accountOf(args),
 							);
 							const schema = current.tool.input_parameters;
 							let input = args;
@@ -152,8 +151,8 @@ export async function appToolTarget(
 	args: Record<string, unknown>,
 	context: AppToolContext,
 ): Promise<string> {
-	if (!accountOf(args)) return appId;
-	return accountTarget(appId, (await resolveTool(appId, tool, context, accountOf(args))).account);
+	const account = accountOf(asStored(args));
+	return account ? accountTarget(appId, (await resolveTool(appId, tool, context, account)).account) : appId;
 }
 
 export async function executeAppTool(

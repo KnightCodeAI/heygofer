@@ -67,3 +67,38 @@ it("asks about an app action on the account it runs on, however the bot spells t
 	expect(await call({ account: "Personal", "account\0": "Work" })).toMatchObject({ isError: true });
 	expect(asked).toHaveLength(1);
 });
+
+it("asks about the account a call names, also when that account was added after the bot's tools were read", async () => {
+	const { sent, context } = sender();
+	const asked: ActionIntent[] = [];
+	const [send] = await appTools({
+		...context,
+		connectors: {
+			...(context.connectors as object),
+			catalog: async () => [
+				{
+					id: "gmail",
+					name: "Gmail",
+					connection: { status: "connected" },
+					accounts: ACCOUNTS.slice(0, 1),
+					permissions: { tools: {}, reads: "auto", writes: "auto" },
+				},
+			],
+		} as never,
+		gate: async (intent) => {
+			asked.push(intent);
+			await executeAppTool("gmail", TOOL.slug, intent.args as never, intent.target, "approved", context);
+			return { decision: "run", actionId: "act_1", state: "sent" } as never;
+		},
+		takeResult: () => "sent",
+	});
+	const answer = await (send!.execute as (...all: unknown[]) => Promise<unknown>)({ account: "Work" }, {}, {});
+	expect(answer).toEqual({ output: [{ type: "text", text: "sent" }] });
+	expect(asked).toMatchObject([{ title: "Gmail (Work): Send", target: "gmail:work" }]);
+	expect(sent).toEqual(["ca_2"]);
+});
+
+it("reads a page button's account from the text that is sent", async () => {
+	const { context } = sender();
+	expect(await appToolTarget("gmail", TOOL.slug, { "account\0": "Work" }, context)).toBe("gmail:work");
+});
