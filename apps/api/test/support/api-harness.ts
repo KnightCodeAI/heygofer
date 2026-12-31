@@ -12,7 +12,8 @@ import type { WriteAdapter } from "@heygofer/core/actions";
 import type { Signups } from "@heygofer/core/auth";
 import { createEmulator, type Emulator } from "emulate";
 import pg from "pg";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
+import { getCurrentTest } from "vitest/suite";
 import { WebSocket } from "ws";
 import { type ChannelSettings, type ConnectorSettings, connectorSettingsFrom, type EventSettings, publicOnlyFetch, type PushKeys } from "@heygofer/adapters";
 import type { ApiComposition } from "../../src/composition.ts";
@@ -91,6 +92,10 @@ export async function openApiHarness(): Promise<ApiHarness> {
 	const storage = memoryObjectStorage();
 	const kek = await importKek(TEST_ENCRYPTION_KEY);
 	const processes: ApiHarness["processes"] = [];
+	const end = async ({ api, composition }: ApiHarness["processes"][number]) => {
+		await api.stop().catch(() => undefined);
+		await composition.close().catch(() => undefined);
+	};
 
 	return {
 		database,
@@ -143,16 +148,20 @@ export async function openApiHarness(): Promise<ApiHarness> {
 				...(options.sessionRecheckMs ? { sessionRecheckMs: options.sessionRecheckMs } : {}),
 				...(options.imessageAnswerMs ? { imessageAnswerMs: options.imessageAnswerMs } : {}),
 			});
-			processes.push({ api, composition });
+			const started = { api, composition };
+			processes.push(started);
+			if (getCurrentTest())
+				onTestFinished(async () => {
+					if (!processes.includes(started)) return;
+					processes.splice(processes.indexOf(started), 1);
+					await end(started);
+				});
 			return { api, composition, base: `http://127.0.0.1:${api.port}` };
 		},
 		script: (replies, url = models.url, reset = false) =>
 			fetch(`${url.replace(/\/v1$/, "")}/__script`, { method: "POST", body: JSON.stringify({ replies, ...(reset ? { reset: true } : {}) }) }),
 		async close() {
-			for (const { api, composition } of processes.splice(0)) {
-				await api.stop().catch(() => undefined);
-				await composition.close().catch(() => undefined);
-			}
+			for (const started of processes.splice(0)) await end(started);
 			await github.close();
 			await models.close();
 			await database.drop();

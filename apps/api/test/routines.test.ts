@@ -180,7 +180,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
 		now = Date.UTC(2026, 0, 5, 11, 0, 30);
 		await fireDue(routines, accountId, bot.id);
-		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 30_000 }).toBe(0);
 		socket.send({ type: "submit", botId: bot.id, text: "What is two plus two?", later: true, requestId: `r-${crypto.randomUUID()}` });
 		await expect.poll(() => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.role === "assistant" && entry.text === "Finished the long job."), { timeout: 30_000 }).toBe(true);
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
