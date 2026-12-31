@@ -64,15 +64,22 @@ export function jobHandlers(
 		"action-delivery": async ({ botId, accountId, actionId, failures = 0 }) => {
 			if (!actions) throw new Error("action-delivery needs the actions configuration");
 			const context = gateContext(actions, accountId, botId);
+			let queued = false;
 			try {
 				if (!(await actions.database.account(accountId, (sql) => isApproved(sql, actionId)))) return;
 				if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
 				await context.queueDelivery?.(actionId, failures);
-				await deliverAction(context, actionId);
+				queued = true;
+				if (failures >= DELIVERY_FAILURES_MAX) await giveUpDelivery(context, actionId, failures);
+				else await deliverAction(context, actionId);
 			} catch (error) {
-				const last = failures + 1 >= DELIVERY_FAILURES_MAX;
+				const failed = Math.min(failures + 1, DELIVERY_FAILURES_MAX);
+				const last = failed === DELIVERY_FAILURES_MAX;
 				console.error(`action ${actionId}: its delivery failed${last ? ` ${DELIVERY_FAILURES_MAX} times` : ""}`, error);
-				await (last ? giveUpDelivery(context, actionId, error) : context.queueDelivery?.(actionId, failures + 1));
+				await (last ? giveUpDelivery(context, actionId, failed, error) : context.queueDelivery?.(actionId, failed, true))?.catch((after: unknown) => {
+					if (!queued) throw after;
+					console.error(`action ${actionId}: its failure was not stored`, after);
+				});
 			}
 			await cardsChanged(actions.pool, botId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
 			record.ran("action-delivery");

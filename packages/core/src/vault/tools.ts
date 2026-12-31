@@ -5,6 +5,7 @@ import { END_TURN } from "../actions/action-tools.ts";
 import { type FetchPolicy, guardedFetch, neverConnected } from "../web/guarded-fetch.ts";
 import { ASKED_OWNER } from "../threads/model-reply.ts";
 import { classifyApiFailure, secretFailureNote } from "./secret-failure.ts";
+import { ownWords, withOwnWords } from "../web/own-words.ts";
 
 const RESPONSE_MAX = 20_000;
 export const SCRUBBED = "[secret removed]";
@@ -40,7 +41,7 @@ export interface VaultAccess {
 		method: string;
 		url: string;
 		body?: string;
-	}): Promise<{ ok: boolean; text: string; asked?: boolean }>;
+	}): Promise<{ ok: boolean; text: string; asked?: boolean; own?: boolean; after?: string }>;
 	list(): Promise<VaultItem[]>;
 	reveal(id: string): Promise<string>;
 	forget(id: string): Promise<void>;
@@ -148,28 +149,30 @@ export function vaultTools(vault: VaultAccess) {
 			}),
 			execute: async (args) => {
 				const item = (await vault.list()).find((candidate) => candidate.name === args.name && candidate.kind === "api");
-				if (!item?.origin)
-					return text(`No API credential named ${args.name}. Ask the owner with request_secret.`, true);
+				if (!item?.origin) return ownWords(`No API credential named ${args.name}. Ask the owner with request_secret.`);
 				let url: URL;
 				try {
 					url = new URL(args.url);
 				} catch {
-					return text("That is not a URL.", true);
+					return ownWords("That is not a URL.");
 				}
 				const local = vault.localOrigins?.includes(url.origin) === true;
 				if ((url.protocol !== "https:" && !local) || url.origin !== new URL(item.origin).origin)
-					return text(`${args.name} is for ${item.origin}; it is never sent anywhere else.`, true);
+					return ownWords(`${args.name} is for ${item.origin}; it is never sent anywhere else.`);
 				const method = args.method ?? "GET";
 				if (method !== "GET") {
 					if (!vault.write)
-						return text("Writes with a credential need the owner's approval, which is not available here.", true);
+						return ownWords("Writes with a credential need the owner's approval, which is not available here.");
 					const result = await vault.write({
 						name: item.name,
 						method,
 						url: url.href,
 						...(args.body ? { body: args.body } : {}),
 					});
-					return result.asked ? { ...text(result.text), control: END_TURN } : text(result.text, !result.ok);
+					if (result.asked) return { ...ownWords(result.text, false), control: END_TURN };
+					return result.own
+						? ownWords(result.text)
+						: withOwnWords(text(result.text, !result.ok), result.after ? { after: result.after } : {});
 				}
 				const result = await callWithSecret(
 					item,
@@ -182,7 +185,7 @@ export function vaultTools(vault: VaultAccess) {
 				const status = /^HTTP (\d{3})/.exec(result.text)?.[1];
 				const verdict = classifyApiFailure({ ...(status ? { status: Number(status) } : {}), message: result.text });
 				if (verdict === "invalid") refused.add(item.name);
-				return text(`${result.text}\n\n${secretFailureNote(verdict, item.name)}`, true);
+				return withOwnWords(text(result.text, true), { after: secretFailureNote(verdict, item.name) });
 			},
 		}),
 		defineTool({
@@ -257,19 +260,19 @@ export function vaultTools(vault: VaultAccess) {
 								(candidate) =>
 									candidate.kind === "login" && (candidate.id === args.login || candidate.name === args.login),
 							);
-							if (!item?.origin) return text(`No saved login named ${args.login}.`, true);
+							if (!item?.origin) return ownWords(`No saved login named ${args.login}.`);
 							let origin: string;
 							try {
 								origin = new URL(args.site).origin;
 							} catch {
-								return text("That is not a site address.", true);
+								return ownWords("That is not a site address.");
 							}
 							if (!origin.startsWith("https://") && !vault.localOrigins?.includes(origin))
-								return text("A login only fills over https.", true);
+								return ownWords("A login only fills over https.");
 							if (origin === new URL(item.origin).origin || item.alsoOrigins?.includes(origin))
-								return text(`${item.name} already fills on ${origin}.`);
+								return ownWords(`${item.name} already fills on ${origin}.`, false);
 							const result = await vault.allowSite!(item, origin);
-							return result.asked ? { ...text(result.text), control: END_TURN } : text(result.text);
+							return { ...ownWords(result.text, false), ...(result.asked ? { control: END_TURN } : {}) };
 						},
 					}),
 				]
@@ -282,7 +285,7 @@ export function vaultTools(vault: VaultAccess) {
 			parameters: obj({ name: str(), origin: str(), kind: union([lit("api"), lit("login"), lit("env"), lit("code")]) }),
 			execute: async (args) => {
 				await vault.request(args);
-				return { ...text(`The owner is asked in a protected card. ${ASKED_OWNER}`), control: END_TURN };
+				return { ...ownWords(`The owner is asked in a protected card. ${ASKED_OWNER}`, false), control: END_TURN };
 			},
 		}),
 		defineTool({

@@ -90,7 +90,7 @@ it("asks about the account a call names, also when that account was added after 
 			await executeAppTool("gmail", TOOL.slug, intent.args as never, intent.target, "approved", context);
 			return { decision: "run", actionId: "act_1", state: "sent" } as never;
 		},
-		takeResult: () => "sent",
+		takeResult: () => ({ text: "sent" }),
 	});
 	const answer = await (send!.execute as (...all: unknown[]) => Promise<unknown>)({ account: "Work" }, {}, {});
 	expect(answer).toEqual({ output: [{ type: "text", text: "sent" }] });

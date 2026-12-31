@@ -1,5 +1,6 @@
 import { configure, defineTool, type ToolRegistration } from "@knightcode/durable";
 import { obj, opt, str } from "@knightcode/schema";
+import { ownWords, withOwnWords } from "../web/own-words.ts";
 import { FLEET_TOOL_NAMES } from "./fleet.ts";
 
 export const HELPER_EXCLUDED = new Set([
@@ -59,7 +60,7 @@ export function startHelperTool(deps: {
 		replay: "safe",
 		execute: async (args, api, context) => {
 			const given = helperTask(args.task, args.preset, args.preset ? ((await deps.presets?.()) ?? []) : []);
-			if ("error" in given) return { output: [{ type: "text" as const, text: given.error }], isError: true };
+			if ("error" in given) return ownWords(given.error);
 			const removed = deps.tools().filter((tool) => HELPER_EXCLUDED.has(tool.name));
 			const childId = await api.commit(async (tx) => {
 				const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
@@ -81,12 +82,14 @@ export function startHelperTool(deps: {
 					console.error(`helper ${childId}: its card was not updated to ${state}`, error);
 				}
 			};
+			const stopped = (said: string, status: string) =>
+				withOwnWords({ output: [], isError: true, details: { helper: String(childId), status } }, { before: said });
 			await api.details({ helper: String(childId), status: "running" }, context);
 			await card("running");
 			const child = await api.conversation(childId, context);
 			if (!child) {
 				await card("failed");
-				return { output: [{ type: "text" as const, text: "The helper could not start." }], isError: true };
+				return stopped("The helper could not start.", "running");
 			}
 			let text: string;
 			try {
@@ -101,7 +104,7 @@ export function startHelperTool(deps: {
 				);
 				if (settled.status !== "done" || settled.type !== "input") {
 					await card("failed");
-					return { output: [{ type: "text" as const, text: "The helper did not finish." }], isError: true };
+					return stopped("The helper did not finish.", "failed");
 				}
 				const answer = await api.commit((tx) => tx.entry(settled.answer), context);
 				const message = answer?.model?.[0] as { content?: { type: string; text?: string }[] } | undefined;

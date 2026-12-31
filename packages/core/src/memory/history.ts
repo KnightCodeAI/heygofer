@@ -6,7 +6,7 @@ import type { Database } from "@heygofer/ports";
 import { withoutRoomNotes } from "../threads/live-view.ts";
 import { fenceSafe } from "../web/outside-fence.ts";
 import { ROUTINE_RUN_ENTRY } from "../threads/routine-runs.ts";
-import { askedTerms, tsqueryOf, wholeFirst } from "./words.ts";
+import { askedTerms, spellings, tsqueryOf, wholeFirst } from "./words.ts";
 import { redactSecrets } from "./redact.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -168,7 +168,7 @@ export class HistoryIndex {
 				],
 			);
 		});
-		const words = terms.flatMap((term) => term.forms);
+		const words = terms.flatMap(spellings);
 		const hits = rows.slice(0, SEARCH_LIMIT).map((row) => ({
 			ref: `${this.#botId}:${row.entry}`,
 			role: row.role,
