@@ -9,7 +9,7 @@ import { addCard, addHostEntry } from "../threads/host-entries.ts";
 import { RoutineStore } from "../routines/store.ts";
 import { channels } from "../channels/settings.ts";
 import { CHANNEL_TITLES } from "../channels/replies.ts";
-import { redactSecrets } from "../memory/redact.ts";
+import { holdsSecret } from "../memory/redact.ts";
 import { textOf } from "./files.ts";
 import { sameSkillName, SkillLibrary } from "./library.ts";
 
@@ -311,7 +311,7 @@ export function skillTools(context: AbilitiesContext): {
 				const fields = { name, description: description.slice(0, 300), content: content.slice(0, 20_000) };
 				const files = args.files ?? [];
 				const written = [fields.description, fields.content, ...files.map((file) => file.content)];
-				if (written.some((part) => redactSecrets(part) !== part))
+				if (written.some(holdsSecret))
 					return text(
 						"Not saved: a skill cannot hold a password, key, code, card number or a link with a login in it. Use the vault, and name the credential in the steps instead.",
 						true,
