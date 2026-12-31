@@ -20,12 +20,14 @@ function slowDatabase() {
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
+const searchIn = (database: Database, accountId: string, bot: string, signal?: AbortSignal) =>
+	new HistoryIndex(database, accountId, bot, async () => {
+		throw new Error("not read for a later page");
+	}).search({ query: "lisbon", cursor: "10:99" }, signal);
+
 it("runs at most three searches of old messages at a time, whichever bot asks", async () => {
 	const { database, open, state } = slowDatabase();
-	const search = (bot: string, signal?: AbortSignal) =>
-		new HistoryIndex(database, `account of ${bot}`, bot, async () => {
-			throw new Error("not read for a later page");
-		}).search({ query: "lisbon", cursor: "10:99" }, signal);
+	const search = (bot: string, signal?: AbortSignal) => searchIn(database, `account of ${bot}`, bot, signal);
 	const stopped = new AbortController();
 	const searches = [
 		...["a", "a", "b", "c"].map((bot) => search(bot)),
@@ -61,4 +63,27 @@ it("runs at most three searches of old messages at a time, whichever bot asks", 
 		await settled();
 	}
 	await Promise.all(later);
+});
+
+it("keeps a place for the searches of other accounts when one account has many", async () => {
+	const { database, open, state } = slowDatabase();
+	const answered: string[] = [];
+	const ask = (accountId: string, count: number) =>
+		Array.from({ length: count }, (_, bot) =>
+			searchIn(database, accountId, `${accountId}-${bot}`).then(() => answered.push(accountId)),
+		);
+	const searches = ask("a", 5);
+	await settled();
+	expect(state.running).toBe(2);
+	searches.push(...ask("b", 1));
+	await settled();
+	expect(state.running).toBe(3);
+	searches.push(...ask("c", 3), ...ask("d", 1));
+	while (open.length > 0) {
+		open.shift()!.finish();
+		await settled();
+	}
+	await Promise.all(searches);
+	expect(answered.join("")).toBe("aabcadcaca");
+	expect(state).toEqual({ started: 10, running: 0, most: 3 });
 });
