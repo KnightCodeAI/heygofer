@@ -22,10 +22,12 @@ const featureCards: FeatureCards = Object.assign(
 export function CardView({
 	entry,
 	actions,
+	botName,
 	updatedBelow,
 }: {
 	entry: CardEntry;
 	actions: CardActions;
+	botName: (botId: string) => string;
 	updatedBelow?: boolean;
 }) {
 	const card = entry.card;
@@ -38,7 +40,7 @@ export function CardView({
 			return (
 				<ApprovalCard
 					approval={card.approval}
-					botName={actions.botName(card.approval.botId)}
+					botName={botName(card.approval.botId)}
 					onSettings={actions.openApprovalSettings}
 					onAnswer={(decision) => actions.answerApproval(card.approval, decision)}
 				/>
