@@ -1179,6 +1179,32 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		socket.ws.close();
 	}, 90_000);
 
+	it("asks for the computer once, also when the owner's own message is read between their yes and the bot going on", async () => {
+		const { client, accountId, bot, socket } = await asking(
+			"Overlap",
+			[
+				{ tool: "tool_search", args: { query: "browser navigate snapshot" } },
+				{ tool: "browser_navigate", args: { url: "https://news.example/" } },
+				"All well.",
+				{ tool: "browser_navigate", args: { url: "https://news.example/" } },
+				"Read it.",
+			],
+			"Read the news site",
+			true,
+		);
+		const approvals = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.map((approval) => approval.state);
+		await expect.poll(approvals, { timeout: 30_000 }).toEqual(["pending"]);
+		await idle(client, bot.id);
+		expect((await client.post(`/api/bots/${bot.id}/pause`, {})).status).toBe(200);
+		await wakeRun(pool, runner(), accountId, bot.id, { requestId: "r-overlap-own", content: "All well?", outside: null });
+		const [card] = await pending(client, bot.id);
+		expect(await answer(client, card!.id, "allow")).toBe("ok");
+		expect((await client.post(`/api/bots/${bot.id}/resume`, {})).status).toBe(200);
+		await expect.poll(() => said(socket, bot.id), { timeout: 30_000 }).toEqual(["All well.", "Read it."]);
+		expect(await approvals()).toEqual(["allowed"]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("in work other people's text started, a no to the computer card reaches the bot, which finishes without the computer", async () => {
 		const { client, bot, socket } = await asking(
 			"Denied",

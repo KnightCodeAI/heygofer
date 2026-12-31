@@ -20,8 +20,8 @@ import { AssistantEntry, UserEntry } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { wakeRun } from "../runs/wake.ts";
-import { OTHERS_KEY } from "./actions.ts";
 import { type BotMemoryConfig, helperOf } from "./memory.ts";
+import { OTHERS_KEY } from "../channels/turn-marks.ts";
 
 const context = BACKGROUND_CONTEXT;
 

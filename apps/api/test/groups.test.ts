@@ -437,6 +437,29 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("counts on from another bot's request after its card is answered, also when another answer came in between", async () => {
+		const { client, accountId, bots } = await team(["HopC", "HopD"]);
+		const [c, d] = bots;
+		await script({ forBot: { HopC: [{ tool: "ask_owner", args: { question: "Which tea?", choices: ["Rooibos", "Sencha"] } }, "Hello.", "Rooibos it is."] } });
+		const hop = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'chain_hop'", [c!.id])).rows[0]?.value;
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: c!.id });
+		await expect.poll(() => socket.view(c!.id), { timeout: 10_000 }).toBeDefined();
+		expect(await receiveBotMessage(messages, accountId, message(d!.id, "HopD", c!.id, 4))).toBe(true);
+		const card = async () => (await entries(accountId, c!.id)).find((entry) => entry.kind === "card" && entry.card.type === "question");
+		await expect.poll(card, { timeout: 30_000 }).toBeDefined();
+		await expect.poll(() => socket.view(c!.id)?.running, { timeout: 30_000 }).toBe(false);
+		expect(await hop()).toBe("4");
+		await receiveBotMessage(messages, accountId, { ...message(d!.id, "HopD", c!.id, 2), intent: "result" });
+		await expect.poll(() => socket.messages(c!.id), { timeout: 30_000 }).toContain("assistant: Hello.");
+		expect(await hop()).toBe("2");
+		await expect.poll(() => socket.view(c!.id)?.running, { timeout: 30_000 }).toBe(false);
+		socket.send({ type: "answer", botId: c!.id, entryId: (await card())!.id, requestId: "a-hop", value: "Rooibos" });
+		await expect.poll(() => socket.messages(c!.id), { timeout: 30_000 }).toContain("assistant: Rooibos it is.");
+		expect(await hop()).toBe("4");
+		socket.ws.close();
+	}, 90_000);
+
 	it("pauses a bot: its chat, other bots and its group turns are refused until it is resumed", async () => {
 		const { client, accountId, bots } = await team(["Sleeper", "Waker", "Third"]);
 		const [sleeper, waker, third] = bots;
