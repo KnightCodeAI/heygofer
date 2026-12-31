@@ -1,3 +1,5 @@
+import { holdingWithin } from "./within.ts";
+
 const usedIn = (...scripts: string[]) => `[${scripts.map((script) => `\\p{Script_Extensions=${script}}`).join("")}]`;
 const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
 const RUNS = new RegExp(`${UNSPACED}+|(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`, "gv");
@@ -100,18 +102,6 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 	const wordsOfForm = new Map<string, Set<string>>();
 	for (const word of holding.keys()) for (const form of formsOf(word)) addTo(wordsOfForm, form, word);
 	const words = [...holding.keys()];
-	const holdingWithin = (words: readonly string[]) => {
-		const sought = words.map((word) => ({ word, found: [] as number[] }));
-		const starting = Array.from<typeof sought | undefined>({ length: 0x10000 });
-		for (const one of sought) (starting[one.word.charCodeAt(0)] ??= []).push(one);
-		for (const [index, text] of texts.entries())
-			for (let at = 0; at < text.length; at++) {
-				const here = starting[text.charCodeAt(at)];
-				if (here === undefined) continue;
-				for (const { word, found } of here) if (found.at(-1) !== index && text.startsWith(word, at)) found.push(index);
-			}
-		return new Map(sought.map(({ word, found }) => [word, found]));
-	};
 	const matches = (term: SearchTerm): Iterable<number> => {
 		const alike = new Set(term.forms.flatMap((form) => [...(wordsOfForm.get(form) ?? [])]));
 		if (term.word.length >= PREFIX_FROM) for (const word of words) if (word.startsWith(term.word)) alike.add(word);
@@ -119,7 +109,10 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 	};
 	return (terms) => {
 		const scores = new Map<number, number>();
-		const within = holdingWithin(terms.flatMap((term) => (term.within ? [term.word] : [])));
+		const within = holdingWithin(
+			texts,
+			terms.flatMap((term) => (term.within ? [term.word] : [])),
+		);
 		for (const term of terms) {
 			const found = term.within ? within.get(term.word)! : [...matches(term)];
 			const weight = Math.log(1 + notes.length / found.length);

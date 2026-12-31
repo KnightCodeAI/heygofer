@@ -8,6 +8,7 @@ import {
 	tsqueryOf,
 	wholeFirst,
 } from "../src/memory/words.ts";
+import { holdingWithin } from "../src/memory/within.ts";
 
 const note = (name: string, body: string) => ({ name, description: "", body });
 const NOTES = [
@@ -224,4 +225,20 @@ it("looks for all the words of a long Chinese message in one pass over the notes
 	expect(terms.some((term) => body.includes(term.word))).toBe(true);
 	const holding = notes.filter(({ body }) => terms.some((term) => body.includes(term.word)));
 	expect(found.length).toBe(holding.length);
+});
+
+it("finds words that overlap or start alike, in time that does not grow with their number", () => {
+	const words = ["a-b", "a-b-c", "b-c", "牙医", "牙医生", "医生", "a-b-c-d", "c-d", "𠀀𠀁", "𠀀𠀂"];
+	const texts = ["x a-b-c-d y", "b-c-d", "我的牙医生", "𠀀𠀂", "a-c", ""];
+	expect(Object.fromEntries(holdingWithin(texts, words))).toEqual(
+		Object.fromEntries(
+			words.map((word) => [word, texts.flatMap((text, index) => (text.includes(word) ? [index] : []))]),
+		),
+	);
+	const notes = Array.from({ length: 1_000 }, (_, index) => note(`n${index}`, "a-".repeat(2_000)));
+	const matching = noteMatcher(notes);
+	const terms = searchTerms(Array.from({ length: 400 }, (_, index) => `a-${index.toString(36)}`).join(" "));
+	const started = performance.now();
+	matching(terms);
+	expect(performance.now() - started).toBeLessThan(1_000);
 });

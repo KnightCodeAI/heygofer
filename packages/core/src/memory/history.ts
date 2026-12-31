@@ -176,16 +176,14 @@ export class HistoryIndex {
 				   FROM jsonb_to_recordset($2::jsonb) AS given(word text, query text, wholes text[])
 				 ),
 				 messages AS MATERIALIZED (
-				   SELECT entry, CASE WHEN $9 THEN strip(search) ELSE search END AS search, CASE WHEN $3 THEN replace(lower(text), 'ς', 'σ') END AS lowered
+				   SELECT entry, CASE WHEN $9 THEN strip(search) ELSE search END AS search, CASE WHEN $3 THEN replace(lower(replace(text, 'İ', 'I')), 'ς', 'σ') END AS lowered
 				   FROM history_search WHERE bot_id = $1 AND entry <= $4
 				 ),
-				 matched AS MATERIALIZED (
-				   SELECT entry, word FROM messages JOIN terms
-				     ON CASE WHEN query IS NULL THEN position(word IN lowered) > 0 ELSE search @@ query END
-				 ),
 				 found AS MATERIALIZED (
-				   SELECT entry, word FROM matched
-				   UNION SELECT entry, terms.word FROM matched JOIN terms ON matched.word = ANY(terms.wholes)
+				   SELECT entry, word FROM messages JOIN terms ON CASE
+				     WHEN query IS NULL THEN position(word IN lowered) > 0
+				     ELSE search @@ query OR lowered LIKE ANY(wholes)
+				   END
 				 ),
 				 weights AS (
 				   SELECT word, ln(1 + (SELECT count(*) FROM messages)::numeric / count(*)) AS weight FROM found GROUP BY word
@@ -199,7 +197,12 @@ export class HistoryIndex {
 					JSON.stringify(
 						terms.map((term) => ({
 							word: term.word,
-							...(term.within ? {} : { query: tsqueryOf(term), wholes: term.wholes }),
+							...(term.within
+								? {}
+								: {
+										query: tsqueryOf(term),
+										wholes: term.wholes.map((whole) => `%${whole.replace(/[\\%_]/g, "\\$&")}%`),
+									}),
 						})),
 					),
 					terms.some((term) => term.within),

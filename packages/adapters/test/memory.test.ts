@@ -719,6 +719,10 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "LH and 441 are both codes.", at: 17_000 },
 			{ role: "user", text: "Η ΟΔΌΣ ΕΡΜΟΎ ΕΊΝΑΙ ΚΛΕΙΣΤΉ.", at: 18_000 },
 			{ role: "user", text: "Moved to İstanbul in May.", at: 19_000 },
+			{ role: "user", text: "Both W2s arrived.", at: 20_000 },
+			{ role: "user", text: "Η πλατεία είναι ανοιχτή.", at: 21_000 },
+			{ role: "user", text: "The file is plan_b-final now.", at: 22_000 },
+			{ role: "user", text: "The final name is planXb-final, not plan b.", at: 23_000 },
 		]);
 		for (const [query, first] of [
 			["F-35 order", "Two F-35s were ordered."],
@@ -729,6 +733,10 @@ ${TEXTING_NOTE}`,
 			["ΟΔΌΣ", "Η ΟΔΌΣ ΕΡΜΟΎ ΕΊΝΑΙ ΚΛΕΙΣΤΉ."],
 			["οδός", "Η ΟΔΌΣ ΕΡΜΟΎ ΕΊΝΑΙ ΚΛΕΙΣΤΉ."],
 			["İSTANBUL", "Moved to İstanbul in May."],
+			["W2", "Both W2s arrived."],
+			["ΠΛΑΤΕΊΑ", "Η πλατεία είναι ανοιχτή."],
+			["ΑΝΟΙΧΤΉ", "Η πλατεία είναι ανοιχτή."],
+			["plan_b-final", "The file is plan_b-final now."],
 		])
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]?.excerpt).toBe(
 				first,
