@@ -15,6 +15,7 @@ export {
 	migrationFolders,
 	migrationsAtHead,
 	provisionRuntimeLogin,
+	waitForMigrations,
 } from "./migrate.ts";
 export { RUNTIME_ROLE } from "./roles.ts";
 export { asSystem, DatabaseUnavailable, inAccount, type ScopedClient } from "./scope.ts";

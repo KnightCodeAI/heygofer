@@ -372,11 +372,25 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 			await sql.query("UPDATE actions SET sending_until = 1 WHERE id = 'old-sending'");
 			await actionAsked(sql, "old-sent", "old-sent-card", "email.send", "allowed", "sent");
 			await actionAsked(sql, "old-denied", "old-denied-card", "email.send", "denied", "pending");
-			await sql.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('old', $1, $2, $3)", [
-				ACCOUNT,
-				BOT,
-				JSON.stringify({ requestId: "card:noted-login", afterCard: "noted-login", content: "Saved." }),
-			]);
+			await actionAsked(sql, "old-retried", "old-retried-card", "bot.use_app", "allowed", "unknown");
+			await sql.query("UPDATE actions SET approved_at = $1 WHERE id = 'old-retried'", [Date.now() - 60_000]);
+			await actionAsked(sql, "old-lost", "old-lost-card", "email.send", "allowed", "unknown");
+			await sql.query("UPDATE actions SET approved_at = 1 WHERE id = 'old-lost'");
+			for (const [id, input] of Object.entries({
+				old: { requestId: "card:noted-login", afterCard: "noted-login", content: "Saved." },
+				oldest: {
+					requestId: "app-result:saved-login",
+					content: 'It said "afterCard":true}',
+					whenBusy: "followUp",
+					afterCard: true,
+				},
+			}))
+				await sql.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ($1, $2, $3, $4)", [
+					id,
+					ACCOUNT,
+					BOT,
+					JSON.stringify(input),
+				]);
 		});
 		await mark("current-run:old-computer");
 		await mark("current-run:others:old-computer");
@@ -392,6 +406,8 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 				"noted-login",
 				"old-computer",
 				"old-computer-card",
+				"old-retried",
+				"old-retried-card",
 				"old-send",
 				"old-send-card",
 				"old-sending",
@@ -401,6 +417,22 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 				"open-takeover",
 			].map((id) => `card_turn:${id}`),
 		);
+		const {
+			rows: [oldest],
+		} = await database.account(ACCOUNT, (sql) =>
+			sql.query<{ input: string }>("SELECT input FROM bot_inputs WHERE id = 'oldest'"),
+		);
+		const answer = JSON.parse(oldest!.input) as Parameters<typeof says>[0];
+		expect(answer).toEqual({
+			requestId: "app-result:saved-login",
+			content: 'It said "afterCard":true}',
+			whenBusy: "followUp",
+			outside: "web",
+		});
+		await says({ outside: null });
+		await says(answer);
+		expect([await marked(), await mayUseComputer()]).toEqual([[true, true], false]);
+		await says({ outside: null });
 		await says({ requestId: "computer-denied:old-computer-card", afterCard: "old-computer-card" });
 		expect([await marked(), await mayUseComputer()]).toEqual([[true, true], false]);
 	});
