@@ -28,7 +28,7 @@ was told.
 - A Stop follows the same rule: a failed save leaves the computer on, with its holds and its reserved time.
 - A Stop stores the computer as stopped only once the provider has stopped it. A computer stored as stopped while its
   container runs would get its last save put over newer files by the next start.
-- The owner is told in the chat of the bot that used the computer last:
+- The owner is told in the chat of the bot that used the computer last, or of another one when that bot is archived:
   when the tries begin, when a save works again, and each time work is lost. A notification comes with the first failure
   and with lost work, for lost work at most once a day.
 - `save_again_at` says that this machine holds work whose save failed. It goes when a save works or when the owner has

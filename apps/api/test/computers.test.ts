@@ -580,6 +580,19 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect(await told()).toEqual([LOST]);
 		});
 
+		it("tells the owner in a bot they can see when the last one to use the computer was archived", async () => {
+			const { computer, hold, told, bot, client } = await working("Archivist");
+			const other = (await (await client.post("/api/bots", { name: "Reader" })).json()) as { id: string };
+			await releaseHold(config, computer, hold);
+			await releaseHold(config, computer, await acquire(computer, bot.id));
+			expect((await client.patch(`/api/bots/${bot.id}`, { archived: true })).status).toBe(200);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			expect(await told()).toEqual([]);
+			const read = await inAccount(computer, (sql) => hostEntries(sql, other.id));
+			expect(read.flatMap((entry) => (entry.kind === "event" ? [entry.text] : []))).toEqual([TRYING]);
+		});
+
 		it("a Stop removes a machine whose files were never put back, since no save of it can work", async () => {
 			const { computer, fake, told } = await working("Unfillable");
 			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);

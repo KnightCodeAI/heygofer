@@ -1,4 +1,5 @@
 import type { Sql } from "@heygofer/ports";
+import { AccountState } from "../account/index.ts";
 
 export const IDLE_MS = 10 * 60_000;
 export const BLOCK_MS = 5 * 60_000;
@@ -47,12 +48,13 @@ export async function computerState(sql: Sql, computer: string): Promise<Compute
 	return ((await computerMeta(sql, computer, "state")) as ComputerState | undefined) ?? "stopped";
 }
 
-export async function lastBotOf(sql: Sql, computer: string): Promise<string | undefined> {
+export async function lastBotOf(sql: Sql, accountId: string, computer: string): Promise<string | undefined> {
 	const { rows } = await sql.query<{ id: string }>(
-		"SELECT id FROM bots ORDER BY id = $1 DESC, sort_order, created_at LIMIT 1",
+		"SELECT id FROM bots ORDER BY id = $1 DESC, sort_order, created_at",
 		[(await computerMeta(sql, computer, "last_bot")) ?? ""],
 	);
-	return rows[0]?.id;
+	const { bots } = await new AccountState(sql, accountId).sidebar();
+	return (rows.find(({ id }) => !bots[id]?.archived) ?? rows[0])?.id;
 }
 
 export async function holdsOf(sql: Sql, computer: string): Promise<Hold[]> {

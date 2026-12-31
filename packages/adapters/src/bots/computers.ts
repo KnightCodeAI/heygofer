@@ -390,7 +390,7 @@ async function tellLoss(config: BotComputersConfig, computer: string): Promise<v
 async function tellOwner(config: BotComputersConfig, computer: string, text: string, push?: "push"): Promise<void> {
 	const { accountId, botId: privateBot } = parseComputerName(computer);
 	try {
-		const botId = privateBot ?? (await inAccount(config, accountId, (sql) => lastBotOf(sql, computer)));
+		const botId = privateBot ?? (await inAccount(config, accountId, (sql) => lastBotOf(sql, accountId, computer)));
 		if (!botId) return;
 		await addChatEvent(config, accountId, botId, text, clock(config));
 		if (push) await notifyOwner(config, accountId, botId, "input", text, "problems");
