@@ -1,3 +1,4 @@
+import { storedText } from "@heygofer/protocol";
 import { holdsSecret, redactedStart } from "../memory/redact.ts";
 import { sameSkillName } from "./library.ts";
 
@@ -100,7 +101,7 @@ export function parseReview(text: string, skills: readonly ReviewSkill[]): Propo
 	}
 	const raw = (value as { proposal?: Record<string, unknown> | null } | null)?.proposal;
 	if (!raw || typeof raw !== "object") return undefined;
-	const str = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string).trim() : "");
+	const str = (key: string) => (typeof raw[key] === "string" ? storedText(raw[key]).trim() : "");
 	const name = str("name").slice(0, 80);
 	const description = str("description").replace(/\s+/g, " ").slice(0, 300);
 	const content = str("content");

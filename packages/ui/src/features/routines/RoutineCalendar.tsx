@@ -18,6 +18,7 @@ import {
 	ChevronRight,
 	CircleAlert,
 	CircleCheck,
+	CircleMinus,
 	CalendarClock,
 	Copy,
 	Link,
@@ -26,10 +27,12 @@ import {
 	X,
 } from "../../primitives/icons/index.ts";
 import { Button } from "../../primitives/Button.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
+import { useCopy } from "../../primitives/use-copy.ts";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
 import { runDuration } from "../../shared/routines/RunHistory.tsx";
@@ -63,15 +66,16 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 type Slot = { key: string; routineId: string; botId: string; at: number; done?: Run };
 
-export type RunState = "failed" | "next" | "done";
+export type RunState = "failed" | "next" | "stopped" | "done";
 export function slotState(slot: Pick<Slot, "done">): RunState {
 	if (!slot.done || slot.done.status === "running" || slot.done.status === "queued") return "next";
-	return slot.done.status === "failed" ? "failed" : "done";
+	if (slot.done.status === "failed" || slot.done.status === "stopped") return slot.done.status;
+	return "done";
 }
 export function dayState(slots: readonly Pick<Slot, "done">[]): RunState | undefined {
 	if (slots.length === 0) return undefined;
 	const states = slots.map(slotState);
-	return states.includes("failed") ? "failed" : states.includes("next") ? "next" : "done";
+	return (["failed", "next", "stopped"] as const).find((state) => states.includes(state)) ?? "done";
 }
 
 export function byRoutine(slots: readonly Slot[]): { routineId: string; slots: Slot[] }[] {
@@ -158,13 +162,17 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 	const from = Math.max(start, Math.min(now, end - 1));
 	const { data: bots } = useBots();
 	useReloadOnOpen(["routines:all", "routine-calendar:", "runs:month:"]);
-	const { data: list } = useResource("routines:all", (api) => api.listRoutines({}));
-	const { data: upcoming } = useResource(now < end ? `routine-calendar:month:${start}` : null, (api) =>
+	const routinesRead = useResource("routines:all", (api) => api.listRoutines({}));
+	const upcomingRead = useResource(now < end ? `routine-calendar:month:${start}` : null, (api) =>
 		api.routineCalendar({ from, to: end }),
 	);
-	const { data: history } = useResource(start <= now ? `runs:month:${start}` : null, (api) =>
+	const historyRead = useResource(start <= now ? `runs:month:${start}` : null, (api) =>
 		api.listRuns({ from: start, to: end }),
 	);
+	const missed = [routinesRead, upcomingRead, historyRead].filter((read) => read.error && read.data === undefined);
+	const list = routinesRead.data;
+	const upcoming = upcomingRead.data;
+	const history = historyRead.data;
 	const routines = new Map((list?.routines ?? []).map((routine) => [routine.id, routine] as const));
 	const colorOf = (id: string) => routineColor(routines.get(id));
 	const botOf = (id: string) => bots?.bots.find((bot) => bot.id === id);
@@ -252,6 +260,11 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 						<CalendarFeed />
 					</div>
 				</div>
+				<NotLoaded
+					error={missed[0]?.error}
+					onRetry={() => missed.forEach((read) => read.reload())}
+					what="everything in this month"
+				/>
 				<div className="kb-calendar__key" role="group" aria-label="Routines this month">
 					<div className="kb-calendar__key-list">
 						{monthRoutines.length === 0 && (
@@ -286,6 +299,9 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 						</span>
 						<span>
 							<Dot state="done" /> Ran
+						</span>
+						<span>
+							<Dot state="stopped" /> Stopped
 						</span>
 						<span>
 							<Dot state="failed" /> Failed
@@ -642,6 +658,7 @@ function stateWord(slot: Slot): string {
 	if (slot.done?.status === "running") return "Running";
 	if (slot.done?.status === "queued") return "Waiting to start";
 	const state = slotState(slot);
+	if (state === "stopped") return "Stopped";
 	return state === "failed" ? "Failed" : state === "done" ? "Ran" : "To come";
 }
 
@@ -671,20 +688,24 @@ function RunDetail({
 			? `Running since ${time(run.startedAt)}`
 			: run?.status === "queued"
 				? `Waiting to start, due ${time(slot.at)}`
-				: state === "failed"
-					? `Failed at ${time(slot.at)}${run ? ` after ${runDuration(run, now)}` : ""}`
-					: state === "done"
-						? `Ran at ${time(slot.at)}${run?.endedAt ? `, took ${runDuration(run, now)}` : ""}`
-						: `Runs at ${time(slot.at)}`;
+				: run && state === "stopped"
+					? `Ran at ${time(slot.at)}, stopped after ${runDuration(run, now)}`
+					: state === "failed"
+						? `Failed at ${time(slot.at)}${run ? ` after ${runDuration(run, now)}` : ""}`
+						: state === "done"
+							? `Ran at ${time(slot.at)}${run?.endedAt ? `, took ${runDuration(run, now)}` : ""}`
+							: `Runs at ${time(slot.at)}`;
 	const result = run?.summary
 		? run.summary
 		: state === "failed"
 			? "It stopped without an answer. Open the chat to see what went wrong."
-			: state === "done"
-				? "It ran. Its answer is in the bot's chat."
-				: run
-					? "Its answer shows here once the run ends."
-					: "Not run yet: its answer shows here after it runs.";
+			: state === "stopped"
+				? "It was stopped before it finished."
+				: state === "done"
+					? "It ran. Its answer is in the bot's chat."
+					: run
+						? "Its answer shows here once the run ends."
+						: "Not run yet: its answer shows here after it runs.";
 	const flags = [
 		routine && !routine.active ? (routine.ended ? `Ended: ${routine.ended}` : "Paused") : undefined,
 		routine?.tellOnly ? "Only tells you what it finds" : undefined,
@@ -722,6 +743,8 @@ function RunDetail({
 				<p className="kb-calendar__status" data-state={state}>
 					{state === "failed" ? (
 						<CircleAlert size={14} />
+					) : state === "stopped" ? (
+						<CircleMinus size={14} />
 					) : state === "done" ? (
 						<CircleCheck size={14} />
 					) : (
@@ -783,7 +806,8 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 
 function CalendarFeed() {
 	const store = useStore();
 	const toast = useToast();
-	const { data: state, reload } = useResource("routine-feed", (api) => api.routineFeed({}));
+	const copyText = useCopy();
+	const { data: state, error, reload } = useResource("routine-feed", (api) => api.routineFeed({}));
 	const [url, setUrl] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	const [opened] = useState(Date.now);
@@ -809,8 +833,7 @@ function CalendarFeed() {
 	};
 	const copy = async () => {
 		if (!url) return;
-		await navigator.clipboard?.writeText(url).catch(() => undefined);
-		toast({ text: "Copied the calendar link", tone: "success" });
+		if (await copyText(url)) toast({ text: "Copied the calendar link", tone: "success" });
 	};
 	return (
 		<Popover
@@ -851,16 +874,20 @@ function CalendarFeed() {
 							: ", and no calendar has read it yet"}
 						.
 					</p>
-				) : null}
+				) : (
+					!state && <NotLoaded error={error} onRetry={reload} what="whether a link is on" />
+				)}
 				<div className="kb-feed__actions">
 					{state?.on && (
 						<Button size="sm" variant="subtle" disabled={busy} onClick={() => void stop()}>
 							Turn off
 						</Button>
 					)}
-					<Button size="sm" variant="primary" disabled={busy} onClick={() => void make()}>
-						{state?.on ? "Make a new link" : "Make a calendar link"}
-					</Button>
+					{state && (
+						<Button size="sm" variant="primary" disabled={busy} onClick={() => void make()}>
+							{state.on ? "Make a new link" : "Make a calendar link"}
+						</Button>
+					)}
 				</div>
 			</div>
 		</Popover>

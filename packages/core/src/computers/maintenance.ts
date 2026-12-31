@@ -8,6 +8,7 @@ export interface MaintenanceSteps {
 	running: boolean;
 	save(): Promise<void>;
 	wake?(): Promise<boolean>;
+	provision(): Promise<void>;
 	restore(): Promise<void>;
 	progress(step: string): void;
 }
@@ -30,7 +31,7 @@ export async function runMaintenance(kind: MaintenanceKind, steps: MaintenanceSt
 			}
 			steps.progress("Rebuilding on the current image");
 			await provider.destroy(id);
-			await provider.provision(id);
+			await steps.provision();
 			steps.progress("Restoring the workspace");
 			await steps.restore();
 			return;
@@ -38,7 +39,7 @@ export async function runMaintenance(kind: MaintenanceKind, steps: MaintenanceSt
 		case "reset":
 			steps.progress(kind === "recover" ? "Recreating the computer" : "Discarding unsaved changes");
 			await provider.destroy(id);
-			await provider.provision(id);
+			await steps.provision();
 			steps.progress("Restoring the last save");
 			await steps.restore();
 			return;

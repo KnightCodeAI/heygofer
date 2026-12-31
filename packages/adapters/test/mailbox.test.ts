@@ -11,9 +11,11 @@ import {
 	keepMail,
 	MailNotSent,
 	mayStartBot,
+	recordMailRoute,
 	type ChannelOutbound,
 	type ChannelSenders,
 } from "@heygofer/core/channels";
+import { SettingsStore } from "@heygofer/core/bots";
 import { type Fanout, openFanout, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import type { Database } from "@heygofer/ports";
@@ -25,6 +27,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const ACCOUNT = "acct-mailbox";
+const SECOND = "acct-second";
 const OWNER = "owner@example.com";
 const KEK = btoa("k".repeat(32));
 
@@ -80,6 +83,12 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 				bot,
 				ACCOUNT,
 			]);
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [SECOND]);
+		await owner.query("INSERT INTO handles (handle, account_id, created_at) VALUES ('second', $1, 0)", [SECOND]);
+		await owner.query(
+			"INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('second', $1, 'second', '', 0)",
+			[SECOND],
+		);
 		await owner.end();
 		pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
 		db = scopedDatabase(pool);
@@ -205,6 +214,127 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 				sql.query("SELECT sender, text, started FROM bot_mail WHERE message_id = $1", [id]),
 			);
 			expect(rows).toEqual([{ sender: OWNER, text: "the budget", started: true }]);
+		}
+	});
+
+	it("takes a known sender's mail to the bot it would reach by itself, not to the one a stranger's copy named", async () => {
+		woken.length = 0;
+		const keptBy = async (id: string) => {
+			const { rows } = await db.account(ACCOUNT, (sql) =>
+				sql.query<{ bot_id: string; sender: string; route: string; correspondent: string }>(
+					"SELECT mail.bot_id, mail.sender, route.bot_id AS route, route.correspondent FROM bot_mail mail JOIN mail_routes route USING (message_id) WHERE message_id = $1 ORDER BY mail.received_at",
+					[id],
+				),
+			);
+			return rows;
+		};
+		const send = (from: string, body: string, id: string) =>
+			receiveMail(routing(), { from, to: "box@bots.example", raw: raw(from, "Trip", body, id) });
+		await db.account(ACCOUNT, async (sql) => {
+			const settings = new SettingsStore(sql, ACCOUNT, "other");
+			await settings.write({ ...(await settings.read()), name: "Scout" });
+		});
+		const [plain, copied] = [`<${crypto.randomUUID()}@example.com>`, `<${crypto.randomUUID()}@example.com>`];
+		await send(OWNER, "a mail of its own", plain);
+		const [own] = await keptBy(plain);
+		expect(own).toMatchObject({ sender: OWNER });
+		expect(own!.bot_id).not.toBe("other");
+		await send("mallory@else.com", "@Scout look at this", copied);
+		expect(await keptBy(copied)).toMatchObject([{ bot_id: "other", sender: "mallory@else.com", route: "other" }]);
+		for (const from of [OWNER, OWNER, "mallory@else.com"]) await send(from, "the trip", copied);
+		expect(woken).toEqual(["a mail of its own", "the trip"]);
+		expect(await keptBy(copied)).toEqual([
+			{ bot_id: "other", sender: "mallory@else.com", route: own!.bot_id, correspondent: OWNER },
+			{ bot_id: own!.bot_id, sender: OWNER, route: own!.bot_id, correspondent: OWNER },
+		]);
+		const notKept = `<${crypto.randomUUID()}@example.com>`;
+		await send("mallory@else.com", "@Scout look at this", notKept);
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [notKept]));
+		await send(OWNER, "the other trip", notKept);
+		expect(await keptBy(notKept)).toEqual([
+			{ bot_id: own!.bot_id, sender: OWNER, route: own!.bot_id, correspondent: OWNER },
+		]);
+		await db.account(ACCOUNT, (sql) =>
+			sql.query("DELETE FROM bot_mail WHERE message_id IN ($1, $2)", [copied, notKept]),
+		);
+	});
+
+	const routeOf = async (id: string, account = ACCOUNT) =>
+		(
+			await db.account(account, (sql) =>
+				sql.query("SELECT bot_id, correspondent, sent FROM mail_routes WHERE message_id = $1", [id]),
+			)
+		).rows;
+
+	it("leaves a mail with the bot that the first known sender's copy picked, whoever sends its Message-ID later", async () => {
+		const bob = "bob@else.com";
+		await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, bob));
+		const send = (from: string, body: string, id: string) =>
+			receiveMail(routing(), { from, to: "box@bots.example", raw: raw(from, "Lease", body, id) });
+		for (const between of [[], ["mallory@else.com"]]) {
+			const id = `<${crypto.randomUUID()}@example.com>`;
+			await send(OWNER, "@mb the lease", id);
+			await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [id]));
+			for (const from of [...between, bob]) await send(from, "@other the lease", id);
+			expect(await routeOf(id)).toEqual([{ bot_id: "mb", correspondent: OWNER, sent: false }]);
+			const { rows } = await db.account(ACCOUNT, (sql) =>
+				sql.query("SELECT DISTINCT bot_id FROM bot_mail WHERE message_id = $1", [id]),
+			);
+			expect(rows).toEqual([{ bot_id: "mb" }]);
+		}
+	});
+
+	it("leaves the thread of a mail a bot sent with that bot, also after a report says it bounced", async () => {
+		const bob = "bob@else.com";
+		await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, bob));
+		const id = `<${crypto.randomUUID()}@bots.example>`;
+		await db.account(ACCOUNT, (sql) =>
+			recordMailRoute(sql, {
+				messageId: id,
+				accountId: ACCOUNT,
+				botId: "mb",
+				correspondent: "carol@else.com",
+				settled: true,
+				sent: true,
+			}),
+		);
+		const report = [
+			"From: mailer-daemon@else.com",
+			'Content-Type: multipart/report; report-type=delivery-status; boundary="x"',
+			"",
+			"--x",
+			"Content-Type: message/delivery-status",
+			"",
+			"Action: failed",
+			`Original-Message-ID: ${id}`,
+			"",
+			"--x--",
+		].join("\r\n");
+		await receiveMail(routing(), { from: "mailer-daemon@else.com", to: "box@bots.example", raw: report });
+		expect(await routeOf(id)).toEqual([{ bot_id: "mb", correspondent: "carol@else.com", sent: false }]);
+		await receiveMail(routing(), { from: bob, to: "box@bots.example", raw: raw(bob, "Hi", "@other look", id) });
+		expect(await routeOf(id)).toEqual([{ bot_id: "mb", correspondent: "carol@else.com", sent: false }]);
+	});
+
+	it("keeps a route in each account that a mail reaches", async () => {
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		for (const to of ["box@bots.example", "second@bots.example"])
+			await receiveMail(routing(), { from: OWNER, to, raw: raw(OWNER, "Both", "for both of you", id) });
+		expect(await routeOf(id)).toMatchObject([{ correspondent: OWNER }]);
+		expect(await routeOf(id, SECOND)).toEqual([{ bot_id: "second", correspondent: OWNER, sent: false }]);
+	});
+
+	it("does not hear a stranger's kept mail when it comes again after the owner has written to them", async () => {
+		woken.length = 0;
+		for (const to of ["box+mb@bots.example", "box@bots.example"]) {
+			const from = `new-${crypto.randomUUID()}@else.com`;
+			const mail = { from, to, raw: raw(from, "Hello", "may I ask something") };
+			await receiveMail(routing(), mail);
+			await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, from));
+			await receiveMail(routing(), mail);
+			expect(woken).toEqual([]);
+			await receiveMail(routing(), { from, to, raw: raw(from, "Hello", "another mail") });
+			expect(woken.splice(0)).toEqual(["another mail"]);
 		}
 	});
 

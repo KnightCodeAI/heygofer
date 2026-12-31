@@ -1,5 +1,5 @@
 import type { Database, MailSender, OutgoingMail, Sql } from "@heygofer/ports";
-import { storedText } from "@heygofer/protocol";
+import { storedText, jsonbText } from "@heygofer/protocol";
 import { SettingsStore } from "../bots/settings.ts";
 import { htmlToText } from "../web/html-text.ts";
 import { accountAddress, namedAddress, taggedAddress } from "./mail-addresses.ts";
@@ -222,7 +222,7 @@ export async function recordReturnedMail(sql: Sql, accountId: string, raw: strin
 		return;
 	const { rowCount } = await sql.query(
 		"UPDATE mail_routes SET sent = false WHERE account_id = $1 AND sent AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb))",
-		[accountId, JSON.stringify(named)],
+		[accountId, jsonbText(named)],
 	);
 	if (rowCount) await recordBounce(sql, accountId);
 }
@@ -393,12 +393,30 @@ export async function botSender(
 
 export async function recordMailRoute(
 	sql: Sql,
-	input: { messageId: string; accountId: string; botId: string; correspondent: string; sent?: boolean },
+	input: {
+		messageId: string;
+		accountId: string;
+		botId: string;
+		correspondent: string;
+		settled: boolean;
+		sent?: boolean;
+	},
 	now = Date.now(),
 ): Promise<void> {
 	await sql.query(
-		"INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id) DO NOTHING",
-		[input.messageId, input.accountId, input.botId, input.correspondent.toLowerCase(), now, input.sent ?? false],
+		`INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent, settled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (account_id, message_id) DO UPDATE SET bot_id = excluded.bot_id, correspondent = excluded.correspondent, settled = true
+		 WHERE excluded.settled AND NOT mail_routes.settled`,
+		[
+			input.messageId,
+			input.accountId,
+			input.botId,
+			input.correspondent.toLowerCase(),
+			now,
+			input.sent ?? false,
+			input.settled,
+		],
 	);
 }
 
@@ -414,7 +432,7 @@ export async function mailConversationBot(
 	if (references.length) {
 		const { rows } = await sql.query<{ bot_id: string }>(
 			"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY created_at DESC LIMIT 1",
-			[accountId, JSON.stringify(references)],
+			[accountId, jsonbText(references)],
 		);
 		if (rows[0]) return rows[0].bot_id;
 	}
@@ -458,6 +476,7 @@ export function emailSender(config: MailConfig): ChannelSender {
 							accountId: link.accountId,
 							botId: link.botId,
 							correspondent: link.externalChat,
+							settled: true,
 							sent: true,
 						}),
 					)

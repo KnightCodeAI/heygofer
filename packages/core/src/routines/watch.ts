@@ -183,8 +183,8 @@ const host = (url: string) => {
 
 export type WatchStep =
 	| { kind: "run"; state: WatchState; change: string; title: string }
-	| { kind: "quiet"; state: WatchState }
-	| { kind: "failed"; state: WatchState; tell?: string };
+	| { kind: "quiet"; state: WatchState; found: string }
+	| { kind: "failed"; state: WatchState; found: string; stuck: boolean };
 
 export function watchStep(
 	watch: RoutineWatch,
@@ -198,7 +198,8 @@ export function watchStep(
 		return {
 			kind: "failed",
 			state: { ...(last ?? { source }), fails },
-			...(fails === WATCH_STUCK_AFTER ? { tell: `Couldn't check ${host(watch.url)}: ${reading.error}.` } : {}),
+			found: `Couldn't check ${host(watch.url)}: ${reading.error}.`,
+			stuck: fails === WATCH_STUCK_AFTER,
 		};
 	}
 	const seen = reading.items?.map((item) => item.id);
@@ -208,10 +209,15 @@ export function watchStep(
 		...(reading.price ? { price: reading.price } : {}),
 		...(seen ? { seen } : {}),
 	};
-	if (!last?.value) return { kind: "quiet", state };
+	if (!last?.value)
+		return {
+			kind: "quiet",
+			state,
+			found: "it read the page it watches for the first time, with nothing to compare it to.",
+		};
 	const fresh = reading.items?.filter((item) => !last.seen?.includes(item.id)) ?? [];
 	const changed = watch.kind === "feed" ? fresh.length > 0 : reading.value !== last.value;
-	if (!changed) return { kind: "quiet", state };
+	if (!changed) return { kind: "quiet", state, found: "nothing changed on the page it watches." };
 	const where = host(watch.url);
 	if (watch.kind === "price")
 		return {

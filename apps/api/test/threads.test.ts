@@ -67,6 +67,18 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		expect((await client.post(`/api/groups/${group.id}/entries/nowhere/reactions`, { emoji: "🎉" })).status).toBe(404);
 	}, 60_000);
 
+	it("refuses a chat entry whose id another bot already has, and leaves that bot's entry as it was", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Holder");
+		const other = await json<Bot>(await client.post("/api/bots", { name: "Taker" }));
+		const put = (botId: string, text: string) =>
+			db().account(accountId, (sql) => addHostEntry(sql, accountId, botId, { kind: "event", id: "event-shared", text, createdAt: 1 }));
+		await put(bot.id, "First");
+		await put(bot.id, "Second");
+		await expect(put(other.id, "Stolen")).rejects.toThrow(`bot ${other.id}: the chat entry event-shared was not stored, because another bot has that id`);
+		const { rows } = await harness.database.query("SELECT bot_id, entry->>'text' AS text FROM host_entries WHERE id = 'event-shared'");
+		expect(rows).toEqual([{ bot_id: bot.id, text: "Second" }]);
+	}, 60_000);
+
 	it("opens a chat in a new tab, and its history, once a bot that stays open has made more changes than are kept", async () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Talker");
 		await harness.models.script({ forBot: { Talker: ["Here I am."] } });
