@@ -40,7 +40,7 @@ import {
 } from "@heygofer/adapters";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
-import { answerClientApproval, botApprovals } from "@heygofer/core/approvals";
+import { answerClientApproval, botApprovals, type OutsideSource } from "@heygofer/core/approvals";
 import { COMPUTER_DENIED_NOTE, viewOfFrames } from "@heygofer/core/threads";
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
@@ -88,8 +88,8 @@ export interface ApiServerOptions {
 export async function startApi(composition: ApiComposition, options: ApiServerOptions = {}): Promise<ApiServer> {
 	const pool = composition.database.pool;
 	const database = scopedDatabase(pool);
-	const tellBot = (accountId: string, botId: string, note: string, requestId: string) =>
-		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId));
+	const tellBot = (accountId: string, botId: string, note: string, requestId: string, carries?: OutsideSource) =>
+		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId, { carries }));
 	const wake = (accountId: string, botId: string) => wakeBot(pool, runner, accountId, botId);
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
 	const judge: RouteJudge = (accountId, model, system, user, botId) =>

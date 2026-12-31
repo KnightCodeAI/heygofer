@@ -56,9 +56,9 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts";
-import { noteWhoSpeaks } from "../channels/turn-chats.ts";
 import { reportId, type RoutineSaid } from "../channels/routine-chat.ts";
-import { cardsChanged, markFromOthers } from "./actions.ts";
+import { markFromOthers } from "../channels/turn-marks.ts";
+import { cardsChanged } from "./actions.ts";
 import {
 	answerText,
 	claimBeside,
@@ -697,7 +697,6 @@ export async function routineStarting(
 	const start = input.routine;
 	if (!start) return;
 	const { accountId, botId } = bot;
-	await noteWhoSpeaks(database, bot, start.outside);
 	await database.account(accountId, (sql) => noteRoutineRequest(sql, accountId, botId, start.ownerRequest));
 }
 

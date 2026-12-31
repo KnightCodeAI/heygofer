@@ -87,6 +87,7 @@ export {
 	ROUTER_MIN_CONFIDENCE,
 	withoutName,
 } from "./router.ts";
+export { type CardTurn, cardTurn, currentCardTurns, forgetCardTurns, saveCardTurn } from "./card-turns.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
 export { noteAnswered, noteHeard, noteSpokeUp, ownersChat } from "./owners-chat.ts";
 export {
