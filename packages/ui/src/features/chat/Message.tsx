@@ -44,6 +44,7 @@ export interface MessageProps {
 	pinned?: boolean;
 	answered?: RoutineRunEntry;
 	replies?: number;
+	zoneOffset: number;
 }
 
 function sameProps(before: MessageProps, after: MessageProps): boolean {

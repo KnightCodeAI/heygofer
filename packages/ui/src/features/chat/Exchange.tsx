@@ -7,7 +7,7 @@ import { setViewParam } from "../../framework/routes.ts";
 import { useResource } from "../../client/store.ts";
 import { PeerAvatar } from "./BotMessageRow.tsx";
 import { layoutEntries } from "./layout.ts";
-import { formatStamp } from "../../framework/time.ts";
+import { formatStamp, zoneOffset } from "../../framework/time.ts";
 import { Message } from "./Message.tsx";
 
 function useExchange(botId: string, entryId: string) {
@@ -98,7 +98,14 @@ export function ExchangeSheet({
 								</div>
 							</div>
 						) : (
-							<Message key={row.key} entry={row.entry} place={row.place} bots={bots} botId={botId} />
+							<Message
+								key={row.key}
+								entry={row.entry}
+								place={row.place}
+								bots={bots}
+								botId={botId}
+								zoneOffset={zoneOffset()}
+							/>
 						),
 					)}
 				</div>

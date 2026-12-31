@@ -87,3 +87,23 @@ test("the bar stays over the chat while bots' messages to each other are open", 
 	await expect(page.locator(".kb-exchange-sheet")).toHaveCount(0);
 	await expect(page.locator(".kb-chat > .kb-toolbar")).not.toHaveCSS("z-index", "4");
 });
+
+test("a message's time follows the computer to another time zone, like the day over it", async ({ page }) => {
+	await page.addInitScript(() => {
+		const Real = Intl.DateTimeFormat;
+		const zone = () => (window as unknown as { away?: boolean }).away ? "America/New_York" : "Asia/Kolkata";
+		Intl.DateTimeFormat = function (locale?: string, options?: Intl.DateTimeFormatOptions) {
+			return new Real(locale, { ...options, timeZone: options?.timeZone ?? zone() });
+		} as typeof Real;
+		Date.prototype.getTimezoneOffset = () => (zone() === "Asia/Kolkata" ? -330 : 300);
+	});
+	await page.goto("/bots/reviewer?pane=closed");
+	const chat = page.locator(".kb-transcript");
+	const time = chat.locator('.kb-entry--message [data-ref="row-time"]').first();
+	await expect(chat.locator('[data-ref="day-stamp"]').first()).toHaveText(/6:30 PM$/);
+	await expect(time).toHaveText("6:30 PM");
+	await page.evaluate(() => Object.assign(window, { away: true }));
+	await page.getByRole("textbox", { name: "Message" }).fill("Carry on");
+	await expect(chat.locator('[data-ref="day-stamp"]').first()).toHaveText(/8:00 AM$/);
+	await expect(time).toHaveText("8:00 AM");
+});

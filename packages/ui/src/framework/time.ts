@@ -4,10 +4,12 @@ const FORMATS = {
 	time: ["en-US", { hour: "numeric", minute: "2-digit" }],
 } satisfies Record<string, [string, Intl.DateTimeFormatOptions]>;
 
+export const zoneOffset = (): number => new Date().getTimezoneOffset();
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 export function dateFormat(name: keyof typeof FORMATS, timeZone?: string): Intl.DateTimeFormat {
-	const key = `${name} ${timeZone ?? new Date().getTimezoneOffset()}`;
+	const key = `${name} ${timeZone ?? zoneOffset()}`;
 	const known = formatters.get(key);
 	if (known) return known;
 	const [locale, options] = FORMATS[name];
