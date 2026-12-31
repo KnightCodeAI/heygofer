@@ -29,7 +29,10 @@ owner's next message would wait behind them. The computer can also be off.
   refused at once. No queue is kept.
 - A stopped request closes its connection on the computer, so the model stops working on it. This holds for a turn the
   owner stops too.
-- A background request ends after ten minutes.
+- A background request ends after ten minutes. A finish check ends after 30 seconds, on every model, because the "done"
+  notice, the answer to another bot and the next turn's chat answers wait for it.
+- The notes and the skill review hold up nothing: not the end of a turn, and not a bot that opens. An owner's message
+  that waited for the bot to open could otherwise never start the turn that stops them.
 - A helper that got no answer from such a model is skipped with one line in the log. Notes stay due, and so do the
   steps of a skill review: each is tried once after the next run. Nothing is tried again on a timer.
 - Notes for a message are picked by the search alone, since the owner waits for that message.

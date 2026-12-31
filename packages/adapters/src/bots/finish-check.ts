@@ -27,6 +27,7 @@ import { OTHERS_KEY } from "../channels/turn-marks.ts";
 const context = BACKGROUND_CONTEXT;
 
 const COUNT_KEY = "finish_check";
+export const FINISH_CHECK_MS = 30_000;
 
 export interface FinishCheckConfig extends BotMemoryConfig {
 	pool: pg.Pool;
@@ -113,7 +114,11 @@ export async function checkFinished(config: FinishCheckConfig, bot: RunningBot, 
 	if (!helper) return false;
 	const answer = request.replies || run.reply;
 	const said = await unlessAway(`bot ${botId}: finish check`, () =>
-		helper(FINISH_CHECK_SYSTEM, finishCheckInput({ request: request.text, steps: request.steps, answer })),
+		helper(
+			FINISH_CHECK_SYSTEM,
+			finishCheckInput({ request: request.text, steps: request.steps, answer }),
+			AbortSignal.timeout(FINISH_CHECK_MS),
+		),
 	);
 	const verdict = said === undefined ? undefined : parseFinishVerdict(said);
 	if (verdict?.verdict !== "continue") return false;

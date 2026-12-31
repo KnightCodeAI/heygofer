@@ -1,6 +1,7 @@
 import type { WriteAdapter } from "@heygofer/core/actions";
 import { NotesStore } from "@heygofer/core/memory";
 import { hostEntries } from "@heygofer/core/threads";
+import { FINISH_CHECK_MS } from "@heygofer/adapters";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Group, LocalModels } from "@heygofer/protocol";
@@ -11,11 +12,13 @@ import { linkOwnComputer, useOwnModel } from "./support/own-model.ts";
 
 const NOTES = "You keep a bot's long-term notes";
 const REVIEW = "You are the skill reviewer for";
+const CHECK = "You check whether an assistant finished";
 const PREPARE = "You are the skill preparer";
 
 describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the owner's computer", () => {
 	let harness: ApiHarness;
 	let front = "";
+	let quick = "";
 	let pool: pg.Pool;
 	let sent = 0;
 
@@ -23,6 +26,7 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		harness = await openApiHarness();
 		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async () => (sent++, { ok: true }) };
 		front = (await harness.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) })).base;
+		quick = (await harness.start({ idleMs: 500 })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 	}, 180_000);
 
@@ -61,7 +65,7 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		expect(asked("Pick the notes")).toEqual([]);
 		expect(asked("<recalled-notes>").length).toBeGreaterThan(0);
 		await expect.poll(() => note("editor"), { timeout: 30_000 }).toMatchObject({ body: "Uses Zed", type: "preference" });
-		expect(asked("You check whether an assistant finished")).toHaveLength(1);
+		expect(asked(CHECK)).toHaveLength(1);
 		expect(asked(NOTES)).toHaveLength(1);
 		const { rows } = await harness.database.query<{ cost: string }>("SELECT cost FROM usage WHERE bot_id = $1 AND helper AND input > 0", [botId]);
 		expect(rows.length).toBeGreaterThanOrEqual(2);
@@ -132,6 +136,50 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		socket.ws.close();
 		back.close();
 	}, 150_000);
+
+	it("answers the owner while the notes left from an earlier run are taken by a bot that has just opened", async () => {
+		const { client, accountId, bot } = await accountWithBot(quick, "Opener");
+		const second = (await (await client.post("/api/bots", { name: "Neighbour" })).json()) as { id: string };
+		await useOwnModel(client, harness.models.url, [bot.id, second.id]);
+		const computer = await linkOwnComputer(quick, client, accountId);
+		const socket = await uiSocket(quick, await socketTicket(client));
+		for (const botId of [bot.id, second.id]) socket.send({ type: "subscribe", botId });
+		await expect.poll(() => socket.view(second.id), { timeout: 10_000 }).toBeDefined();
+		await harness.models.script({ reset: true, forBot: { Opener: ["Zed it is.", "Four."], Neighbour: ["Hello."] } });
+		const notes = () => computer.asked.filter(({ request }) => request.includes(NOTES) && request.includes("in Zed"));
+		computer.holds(NOTES);
+		socket.send({ type: "submit", botId: bot.id, text: "I write all my code in Zed.", requestId: "opener-1" });
+		await expect.poll(() => notes().length, { timeout: 30_000 }).toBe(1);
+		socket.send({ type: "submit", botId: second.id, text: "hello there my friend", requestId: "neighbour-1" });
+		await expect.poll(() => socket.messages(second.id), { timeout: 30_000 }).toContain("assistant: Hello.");
+		expect(notes()[0]).toMatchObject({ closed: true });
+		const held = async () => (await harness.database.query("SELECT 1 FROM leases WHERE key = $1 AND expires_at > now()", [`bot:${bot.id}`])).rowCount;
+		await expect.poll(held, { timeout: 15_000 }).toBe(0);
+		for (const change of ["pause", "resume"]) expect((await client.post(`/api/bots/${bot.id}/${change}`, {})).status).toBe(200);
+		await expect.poll(() => notes().length, { timeout: 15_000 }).toBe(2);
+		socket.send({ type: "submit", botId: bot.id, text: "What is two plus two?", requestId: "opener-2" });
+		await expect.poll(() => socket.messages(bot.id), { timeout: 10_000 }).toContain("assistant: Four.");
+		expect(notes()[1]).toMatchObject({ held: true, closed: true });
+		socket.ws.close();
+		computer.close();
+	}, 120_000);
+
+	it("tells the owner that the work is done, and takes their next answer to them, without waiting long for a slow finish check", async () => {
+		const { client, accountId, botId, computer, socket, say, asked } = await open("Slowcheck");
+		await client.patch(`/api/bots/${botId}`, { notify: "finish" });
+		const real = AbortSignal.timeout.bind(AbortSignal);
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => real(ms === FINISH_CHECK_MS ? 1_000 : ms));
+		await harness.models.script({ reset: true, forBot: { Slowcheck: ["The list is ready."] } });
+		computer.holds(CHECK);
+		await say("Write a list of all my open invoices please", "The list is ready.");
+		await expect.poll(() => asked(CHECK).map(({ held }) => held), { timeout: 15_000 }).toEqual([true]);
+		const pushed = async () => (await harness.database.query("SELECT 1 FROM held_pushes WHERE account_id = $1 AND kind = 'finish'", [accountId])).rowCount;
+		await expect.poll(pushed, { timeout: 10_000 }).toBe(1);
+		await expect.poll(() => asked(CHECK)[0]?.closed, { timeout: 5_000 }).toBe(true);
+		timeout.mockRestore();
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
 
 	it("asks the owner in Auto mode and never lets a model on the owner's computer review an action", async () => {
 		const { client, botId, computer, socket, asked } = await open("Asker");
