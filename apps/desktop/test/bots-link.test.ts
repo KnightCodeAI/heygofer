@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 
-const held = vi.hoisted(() => ({ name: undefined as string | undefined, unwritable: undefined as string | undefined }));
+const held = vi.hoisted(() => ({
+	name: undefined as string | undefined,
+	unwritable: undefined as string | undefined,
+	full: undefined as string | undefined,
+}));
 vi.mock("node:fs", async (real) => {
 	const actual = await real<typeof fs>();
 	return {
@@ -18,6 +22,10 @@ vi.mock("node:fs", async (real) => {
 		writeFileSync: ((path, data, options) => {
 			if (held.unwritable && String(path).includes(held.unwritable))
 				throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${path}'`), { code: "EBUSY" });
+			if (held.full && String(path).includes(held.full)) {
+				actual.writeFileSync(path, String(data).slice(0, String(data).length / 2), options);
+				throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+			}
 			actual.writeFileSync(path, data, options);
 		}) as typeof fs.writeFileSync,
 	};
@@ -53,6 +61,7 @@ let dir: string | undefined;
 afterEach(() => {
 	held.name = undefined;
 	held.unwritable = undefined;
+	held.full = undefined;
 	if (dir) rmSync(dir, { recursive: true, force: true });
 	dir = undefined;
 });
@@ -833,7 +842,7 @@ test("a sign-out says so when it leaves a session that names no server, and work
 		writeFileSync(join(dir!, "bots-account"), "acc-1");
 		held.name = held.unwritable = "bots-session";
 		expect(bots.status().signedIn).toBe(true);
-		await expect(bots.signOut()).rejects.toThrow("Another program is using the files of your sign-in");
+		await expect(bots.signOut()).rejects.toThrow("another server could get to see it");
 		expect(existsSync(join(dir!, "bots-account"))).toBe(false);
 		held.name = held.unwritable = undefined;
 		await bots.signOut();
@@ -842,6 +851,108 @@ test("a sign-out says so when it leaves a session that names no server, and work
 		logged.mockRestore();
 	}
 });
+
+async function signedInWithAccess() {
+	const { bots, link } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signedIn = bots.signIn();
+	await link("good");
+	await signedIn;
+	const computerOf = (of: typeof bots) =>
+		of.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+	const computer = computerOf(bots);
+	await computer.enable();
+	return { bots, computer, computerOf, setting: join(dir!, "bots-computer.json") };
+}
+
+const quietly = async (work: () => Promise<void>) => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	vi.stubGlobal(
+		"WebSocket",
+		class {
+			addEventListener() {}
+			send() {}
+			close() {}
+		},
+	);
+	try {
+		await work();
+	} finally {
+		logged.mockRestore();
+		vi.unstubAllGlobals();
+	}
+};
+
+test("Settings shows access on after a sign-out that left every file, because the next start turns it on", () =>
+	quietly(async () => {
+		const { bots, computer, computerOf } = await signedInWithAccess();
+		const shown = () => handleHost("bots/computer", {}, { bots, computerLink: computer });
+		held.name = held.unwritable = "bots-";
+		await expect(bots.signOut()).rejects.toThrow("could sign you in again");
+		expect(computer.enabled).toBe(false);
+		const next = async () => (await signedOutApp(() => Response.json({}), true, {})).bots;
+		expect(computerOf(await next()).enabled).toBe(true);
+		expect(await shown()).toEqual({ enabled: true });
+		held.name = held.unwritable = undefined;
+		expect(await shown()).toEqual({ enabled: false });
+		expect(computerOf(await next()).enabled).toBe(false);
+	}));
+
+test("an access setting that could not be written whole keeps what it said", () =>
+	quietly(async () => {
+		const { computer, setting } = await signedInWithAccess();
+		held.full = "bots-computer.json";
+		expect(() => computer.disable()).toThrow("ENOSPC");
+		expect(JSON.parse(readFileSync(setting, "utf8"))).toEqual({ onFor: "acc-1" });
+		expect(existsSync(`${setting}.new`)).toBe(false);
+	}));
+
+test.each(["", '{"onFor":"acc', "null", '{"onFor":1}'])("a damaged access setting (%s) is off, and can be turned on", (text) =>
+	quietly(async () => {
+		const { computer, setting } = await signedInWithAccess();
+		vi.mocked(console.error).mockClear();
+		writeFileSync(setting, text);
+		expect([computer.enabled, computer.onAtNextStart]).toEqual([false, false]);
+		await computer.start();
+		expect(await computer.enable()).toBe(true);
+		expect(JSON.parse(readFileSync(setting, "utf8"))).toEqual({ onFor: "acc-1" });
+		expect(console.error).not.toHaveBeenCalled();
+	}));
+
+test("an empty account file counts as signed out", () =>
+	quietly(async () => {
+		const { bots } = await signedInWithAccess();
+		writeFileSync(join(dir!, "bots-account"), "");
+		expect(bots.status().signedIn).toBe(false);
+	}));
+
+test("turning access off is saved without any further step once its file is free", () =>
+	quietly(async () => {
+		let saved: LinkSettings = {};
+		let busy = false;
+		const write = vi.fn((next: LinkSettings) => {
+			if (busy) throw new Error("EBUSY");
+			saved = next;
+		});
+		const link = new ComputerLink({
+			settings: { read: () => saved, write },
+			account: () => "a1",
+			confirm: async () => true,
+			open: async () => ({ close() {} }),
+			retryMs: 5,
+		});
+		await link.enable();
+		busy = true;
+		expect(() => link.disable()).toThrow("EBUSY");
+		await expect.poll(() => write.mock.calls.length).toBeGreaterThan(4);
+		expect(saved).toEqual({ onFor: "a1" });
+		busy = false;
+		await expect.poll(() => saved).toEqual({});
+		await link.enable();
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		expect(saved).toEqual({ onFor: "a1" });
+	}));
 
 test("Settings shows access as the next start will have it, and turning it off is saved as soon as it can be", async () => {
 	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);

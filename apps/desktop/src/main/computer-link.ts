@@ -72,6 +72,15 @@ export interface LinkSettings {
 	onFor?: string;
 }
 
+export function linkSettings(text: string): LinkSettings {
+	try {
+		const stored = JSON.parse(text) as LinkSettings | null;
+		return typeof stored?.onFor === "string" ? { onFor: stored.onFor } : {};
+	} catch {
+		return {};
+	}
+}
+
 export interface LinkDeps {
 	settings: { read(): LinkSettings; write(settings: LinkSettings): void };
 	account(): string | undefined;
@@ -86,6 +95,7 @@ export class ComputerLink {
 	#turn = 0;
 	#asking = new AbortController();
 	#offUnsaved = false;
+	#savingOff: NodeJS.Timeout | undefined;
 
 	constructor(deps: LinkDeps) {
 		this.#deps = deps;
@@ -103,7 +113,7 @@ export class ComputerLink {
 	#savedOn(): boolean {
 		try {
 			const { onFor } = this.#deps.settings.read();
-			return onFor !== undefined && onFor === this.#deps.account();
+			return onFor !== undefined && (this.#offUnsaved || onFor === this.#deps.account());
 		} catch (error) {
 			console.error("computer link: its setting, or the account it is for, could not be read", error);
 			return this.#offUnsaved;
@@ -154,8 +164,22 @@ export class ComputerLink {
 		this.#socket?.close();
 		this.#socket = undefined;
 		this.#offUnsaved = true;
-		this.#deps.settings.write({});
-		this.#offUnsaved = false;
+		try {
+			this.#deps.settings.write({});
+			this.#offUnsaved = false;
+		} catch (error) {
+			this.#saveOffLater();
+			throw error;
+		}
+	}
+
+	#saveOffLater(): void {
+		clearTimeout(this.#savingOff);
+		this.#savingOff = setTimeout(() => {
+			this.saveOff();
+			if (this.#offUnsaved) this.#saveOffLater();
+		}, this.#deps.retryMs ?? 10_000);
+		this.#savingOff.unref?.();
 	}
 
 	saveOff(): void {

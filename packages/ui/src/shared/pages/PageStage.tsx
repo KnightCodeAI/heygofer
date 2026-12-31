@@ -9,7 +9,7 @@ import { isGone, NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { PageBlocks } from "./blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "./PageFrame.tsx";
-import { useEventListener, pageWindow } from "../../framework/hooks.ts";
+import { useEventListener, useLeave, pageWindow } from "../../framework/hooks.ts";
 import { useCopy } from "../../primitives/use-copy.ts";
 
 export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => void }) {
@@ -59,6 +59,9 @@ function PageTitle({ page }: { page: Page }) {
 		store.set(`page:${page.id}`, () => next);
 		store.reload("pages");
 	};
+	const leave = useLeave<HTMLInputElement>(() => {
+		if (editing) void save();
+	});
 	if (editing)
 		return (
 			<span className="kb-page-stage__title">
@@ -68,9 +71,12 @@ function PageTitle({ page }: { page: Page }) {
 					aria-label="Page title"
 					value={value}
 					autoFocus
-					onFocus={(event) => event.currentTarget.select()}
+					onFocus={(event) => {
+						leave.onFocus(event);
+						event.currentTarget.select();
+					}}
 					onChange={(event) => setValue(event.target.value)}
-					onBlur={() => void save()}
+					onBlur={leave.onBlur}
 					onKeyDown={(event) => {
 						if (event.key === "Enter") event.currentTarget.blur();
 						if (event.key === "Escape") {
@@ -87,7 +93,10 @@ function PageTitle({ page }: { page: Page }) {
 			type="button"
 			className="kb-page-stage__title"
 			aria-label={`${page.title}, rename`}
-			onClick={() => setEditing(true)}
+			onClick={() => {
+				setValue(page.title);
+				setEditing(true);
+			}}
 		>
 			<span aria-hidden="true">{page.icon ?? "📄"}</span>
 			<span className="kb-page-stage__title-text">{page.title}</span>

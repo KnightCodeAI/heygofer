@@ -181,7 +181,7 @@ test("offers the browser sign-in when signed out, and its sandbox reaches only t
 	expect(sandbox.scope).toContain("Unknown ticket scope");
 });
 
-test("signs in with the first of two browser tabs, and signs out on the server from Settings and from the menu", async () => {
+test("signs in with the first of two browser tabs, and signs out on the server from Settings, the menu bar and the sidebar", async () => {
 	const { origin, heard } = await serve();
 	const app = await launch({ HEYGOFER_ORIGIN: origin });
 	const page = await app.firstWindow();
@@ -199,7 +199,11 @@ test("signs in with the first of two browser tabs, and signs out on the server f
 	await signInThroughBrowser(app);
 	await chooseFromMenu(app, "Sign out");
 	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
-	expect(heard).toEqual([exchange, signedOut, exchange, signedOut]);
+	await signInThroughBrowser(app);
+	await page.getByRole("button", { name: "Open account menu" }).click();
+	await page.getByRole("menuitem", { name: "Log out" }).click();
+	await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+	expect(heard).toEqual([exchange, signedOut, exchange, signedOut, exchange, signedOut]);
 });
 
 test("signs out while another program holds the stored session, and stays signed out", async () => {
@@ -254,6 +258,32 @@ test("keeps the server while another program holds both files of the sign-in, an
 	await closed;
 	running = undefined;
 	expect(["bots-session", "bots-account", "server"].filter((name) => existsSync(join(profile, name)))).toEqual([]);
+});
+
+test("says so and stays signed out when the new server cannot be saved", async () => {
+	test.skip(process.platform !== "win32", "only Windows keeps a held file from being replaced");
+	const { origin } = await serve();
+	const app = await launch({}, origin);
+	const page = await app.firstWindow();
+	await signInThroughBrowser(app);
+	const file = join(profiles.at(-1)!, "server");
+	await app.evaluate(({ app: main, dialog }) => {
+		main.relaunch = () => undefined;
+		const said: string[] = [];
+		(globalThis as unknown as { said: string[] }).said = said;
+		dialog.showErrorBox = (title, content) => void said.push(`${title}: ${content}`);
+	});
+	const release = await hold([file]);
+	try {
+		await useHostedServer(app);
+		await expect
+			.poll(() => app.evaluate(() => (globalThis as unknown as { said: string[] }).said))
+			.toEqual([expect.stringMatching(/^The server was not changed: You are signed out, but/)]);
+		await expect(page.getByRole("heading", { name: "Sign in to HeyGofer" })).toBeVisible();
+		expect(readFileSync(file, "utf8")).toBe(origin);
+	} finally {
+		await release();
+	}
 });
 
 test("a sign-in that fails while a newer press waits on its own tab does not say to start again", async () => {
