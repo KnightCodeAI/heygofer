@@ -1,11 +1,28 @@
 import { type AuthProvider, McpTimeoutError } from "@knightcode/mcp";
-import { adaptOAuthProvider, McpOAuthProvider, type McpOAuthStateStore } from "@knightcode/mcp/oauth";
+import {
+	adaptOAuthProvider,
+	McpOAuthProvider,
+	type McpOAuthState,
+	type McpOAuthStateStore,
+} from "@knightcode/mcp/oauth";
 import { fromDatabase, patiently, streamFailed } from "./mcp-failures.ts";
+import { type ServerSecret, withStoredTokens } from "./mcp-secrets.ts";
 
 export class RotationSafeProvider extends McpOAuthProvider {
 	#seen: string | undefined;
 	storingTokens = false;
+	droppingTokens = false;
 	issued: Parameters<McpOAuthProvider["saveTokens"]>[0] | undefined;
+
+	get spent(): string | undefined {
+		return this.#seen;
+	}
+
+	merged(state: McpOAuthState, stored: ServerSecret): McpOAuthState {
+		const refresh = stored.oauth?.tokens?.refresh_token;
+		const replaced = refresh !== undefined && refresh !== this.#seen;
+		return this.storingTokens || (this.droppingTokens && !replaced) ? state : withStoredTokens(state, stored);
+	}
 
 	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
 		this.storingTokens = true;
@@ -32,7 +49,12 @@ export class RotationSafeProvider extends McpOAuthProvider {
 			const stored = await super.tokens();
 			if (stored?.refresh_token !== undefined && stored.refresh_token !== this.#seen) return;
 		}
-		await super.invalidateCredentials(kind);
+		this.droppingTokens = kind === "all" || kind === "tokens";
+		try {
+			await super.invalidateCredentials(kind);
+		} finally {
+			this.droppingTokens = false;
+		}
 	}
 }
 
@@ -42,7 +64,10 @@ export interface ConnectionSignIn extends AuthProvider {
 
 export interface RenewalParts {
 	provider(store: McpOAuthStateStore): RotationSafeProvider;
-	store: McpOAuthStateStore;
+	store: {
+		load(provider: RotationSafeProvider): Promise<McpOAuthState | undefined>;
+		save(state: McpOAuthState, provider: RotationSafeProvider): Promise<void>;
+	};
 }
 
 type Told = (error: unknown) => void;
@@ -69,8 +94,8 @@ export class SharedRenewal {
 			}
 		};
 		const provider = this.#parts.provider({
-			load: () => stored(async () => this.#parts.store.load()),
-			save: (state) => stored(async () => this.#parts.store.save(state)),
+			load: () => stored(async () => this.#parts.store.load(provider)),
+			save: (state) => stored(async () => this.#parts.store.save(state, provider)),
 		});
 		const opened = {
 			auth: { ...adaptOAuthProvider(provider), token: () => provider.accessToken() },
