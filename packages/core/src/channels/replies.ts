@@ -1,8 +1,11 @@
-import { jsonbText } from "@heygofer/protocol";
+import { type Card, jsonbText } from "@heygofer/protocol";
 import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
+import { answeredCard } from "../inbox/owner-cards.ts";
+import { hostEntries, patchCard } from "../threads/host-entries.ts";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
+import { forgetCardTurns } from "./card-turns.ts";
 import type { AnsweringChat, ChannelLink, InboundMessage } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
@@ -125,23 +128,39 @@ const requestReader = (fromBot: string) => `bot:${fromBot}`;
 
 const inList = (ids: string) => `ARRAY(SELECT jsonb_array_elements_text(${ids}::jsonb))`;
 
-async function withItsPair(sql: Sql, cards: readonly string[]): Promise<string> {
+async function withItsPair(sql: Sql, cards: readonly string[]): Promise<string[]> {
 	const { rows } = await sql.query<{ id: string }>(
 		`SELECT approval_id AS id FROM actions WHERE id = ANY(${inList("$1")}) AND approval_id IS NOT NULL
 			UNION ALL SELECT action_id FROM approvals WHERE id = ANY(${inList("$1")})`,
 		[JSON.stringify(cards)],
 	);
-	return JSON.stringify([...cards, ...rows.map((row) => row.id)]);
+	return [...cards, ...rows.map((row) => row.id)];
 }
 
 export async function cardsEnded(sql: Sql, botId: string, cards: readonly string[]): Promise<void> {
 	if (cards.length === 0) return;
 	const ended = await withItsPair(sql, cards);
+	await forgetCardTurns(sql, botId, ended);
+	await waitNoMore(sql, botId, ended);
+}
+
+export async function answerQuestions(sql: Sql, botId: string, text: string): Promise<string[]> {
+	const answer = (card: Card) => (card.type === "question" ? answeredCard(card, text) : undefined);
+	const answered: string[] = [];
+	for (const entry of await hostEntries(sql, botId))
+		if (entry.kind === "card" && answer(entry.card) && (await patchCard(sql, botId, entry.id, answer)))
+			answered.push(entry.id);
+	await waitNoMore(sql, botId, answered);
+	return answered;
+}
+
+async function waitNoMore(sql: Sql, botId: string, cards: readonly string[]): Promise<void> {
+	if (cards.length === 0) return;
 	for (const table of WAITING_TABLES)
 		await sql.query(
 			`UPDATE ${table} SET cards = cards - ${inList("$2")}, parked = parked AND cards - ${inList("$2")} <> '[]'
 				WHERE bot_id = $1 AND cards ?| ${inList("$2")}`,
-			[botId, ended],
+			[botId, JSON.stringify(cards)],
 		);
 }
 
@@ -171,9 +190,11 @@ export async function replyAfterCard(
 		await sql.query(
 			`UPDATE ${table} SET card_run = $3, cards = cards - ${inList("$4")}, parked = false
 				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
-			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, ended],
+			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, JSON.stringify(ended)],
 		);
-	return answered.length < waiting.length ? "others wait" : "answered";
+	if (answered.length < waiting.length) return "others wait";
+	await forgetCardTurns(sql, botId, ended);
+	return "answered";
 }
 
 export async function readersOf(sql: Sql, botId: string, submissionIds: readonly string[]): Promise<string[]> {

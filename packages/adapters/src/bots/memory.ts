@@ -33,8 +33,8 @@ import {
 	UserEntry,
 } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
-import { RUN_KEY } from "./actions.ts";
 import type { BotInput } from "../runs/wake.ts";
+import { MARKED_UNTIL, RUN_KEY } from "../channels/turn-marks.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -142,16 +142,21 @@ export async function runToLearnFrom(database: Database, bot: RunningBot): Promi
 export async function learnFromRun(
 	config: BotMemoryConfig,
 	bot: RunningBot,
-	{ outside, last }: RunToLearnFrom,
+	ran: RunToLearnFrom,
 	check?: NoteCheck,
 ): Promise<void> {
 	const { database } = config;
 	const { accountId, botId } = bot;
+	const { last } = ran;
 	if (last === undefined) return;
 	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null });
 	if (!helper) return;
 	const root = await bot.harness.root(context);
-	const through = Number((await database.account(accountId, (sql) => meta(sql, botId, "extracted_through"))) ?? -1);
+	const [through, markedUntil] = await database.account(accountId, async (sql) => [
+		Number((await meta(sql, botId, "extracted_through")) ?? -1),
+		Number((await meta(sql, botId, MARKED_UNTIL)) ?? -1),
+	]);
+	const outside = ran.outside || markedUntil > through;
 	const page = await root.entries(
 		{ minEntryId: (through + 1) as EntryId, maxEntryId: last, order: "ascending" },
 		500,

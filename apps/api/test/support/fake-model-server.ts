@@ -13,7 +13,7 @@ export type FakeScript = {
 	passInGroups?: string[];
 	memoryFor?: Record<string, string>;
 	memoryDelayMs?: number;
-	forText?: Record<string, string>;
+	forText?: Record<string, Reply>;
 	finishFor?: Record<string, string>;
 	finishDelayMs?: number;
 	routeFor?: Record<string, string>;
@@ -66,7 +66,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 		return reply;
 	};
 	const byBot = new Map<string, string>();
-	const forText = new Map<string, string>();
+	const forText = new Map<string, Reply>();
 	const passing = new Set<string>();
 	const finishFor = new Map<string, string>();
 	const finishChecks: { input: string; answer: string }[] = [];
@@ -81,7 +81,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 		const url = new URL(request.url ?? "/", "http://fake");
 		const json = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 		if (request.method === "POST" && url.pathname === "/__script") {
-			const script = JSON.parse(await read(request)) as { replies?: Reply[]; forBot?: Record<string, Reply[]>; byBot?: Record<string, string>; passInGroups?: string[]; memoryFor?: Record<string, string>; memoryDelayMs?: number; finishDelayMs?: number; forText?: Record<string, string>; reset?: boolean };
+			const script = JSON.parse(await read(request)) as { replies?: Reply[]; forBot?: Record<string, Reply[]>; byBot?: Record<string, string>; passInGroups?: string[]; memoryFor?: Record<string, string>; memoryDelayMs?: number; finishDelayMs?: number; forText?: Record<string, Reply>; reset?: boolean };
 			if (script.reset) {
 				scripted.length = 0;
 				forBot.clear();

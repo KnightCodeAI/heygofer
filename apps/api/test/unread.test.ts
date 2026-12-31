@@ -91,9 +91,9 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		socket.submit("Look up the price");
 		await expect.poll(() => socket.now()?.running === false && socket.messages(bot.id).includes("assistant: The price is 40."), { timeout: 20_000 }).toBe(true);
 		await expect.poll(() => unreadOf(client, bot.id), { timeout: 2_000 }).toBe(1);
+		await expect.poll(checked, { timeout: 2_000 }).toBe(1);
 		expect((await client.post(`/api/bots/${bot.id}/clear`, {})).ok).toBe(true);
 		expect(await unreadOf(client, bot.id)).toBe(0);
-		await expect.poll(checked, { timeout: 5_000 }).toBe(1);
 		await new Promise((resolve) => setTimeout(resolve, 5_500));
 		expect(await unreadOf(client, bot.id)).toBe(0);
 		await harness.models.script({ finishDelayMs: 0 });

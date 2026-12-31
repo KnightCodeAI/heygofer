@@ -1,3 +1,4 @@
+import type { OutsideSource } from "@heygofer/core/approvals";
 import {
 	accountConnectors,
 	type BotActionsConfig,
@@ -61,8 +62,8 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 	const fanout = await openFanout({ connectionString: urls.url });
 	const jobs = await openJobAdder(urls.url);
 	const runner: { current?: BotRunner } = {};
-	const tellBot = (accountId: string, botId: string, note: string, requestId: string) =>
-		wakeRun(database.pool, runner.current!, accountId, botId, noteInput(note, requestId));
+	const tellBot = (accountId: string, botId: string, note: string, requestId: string, carries?: OutsideSource) =>
+		wakeRun(database.pool, runner.current!, accountId, botId, noteInput(note, requestId, { carries }));
 	const wake = (accountId: string, botId: string) => wakeBot(database.pool, runner.current!, accountId, botId);
 	const appOrigin = env.APP_ORIGIN?.trim() || "https://bots.knightcode.dev";
 	const channelSettings = channelSettingsFrom(env);

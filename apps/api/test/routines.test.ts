@@ -30,7 +30,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => (sent.push((action.intent.args as { to: string }).to), { ok: true }) };
+		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => (action.intent.args as { to: string }).to.startsWith("nobody@") ? { ok: false, error: "No such address.", retryable: false } : (sent.push((action.intent.args as { to: string }).to), { ok: true }) };
 		const channels = { inboundMailSecret: MAIL_SECRET };
 		const started = await harness.start({ idleMs: 30_000, channels, adapters: new Map([["email.send", mail]]) });
 		front = started.base;
@@ -255,6 +255,34 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount).toBe(0);
 		const counted = async () => (await harness.database.query("SELECT routine_id, helper FROM usage WHERE bot_id = $1 AND NOT helper ORDER BY at", [bot.id])).rows;
 		await expect.poll(counted, { timeout: 10_000 }).toEqual([{ routine_id: routine.id, helper: false }, { routine_id: null, helper: false }]);
+		socket.ws.close();
+	}, 90_000);
+
+	it("carries on after a card of a run beside the chat under the mark of what that run had read", async () => {
+		const { client, bot, accountId } = await owner("Reader");
+		const routine = await create(client, bot.id, { name: "Page watch", prompt: "Do it.", triggers: [], grant: noGrant });
+		await answering("Reader", [{ tool: "set_status", args: { status: "Starting the long job" } }, { tool: "set_status", args: { status: "Still on it" }, delayMs: 8_000 }, "Finished the long job."]);
+		await harness.models.script({ forText: { 'Routine "Page watch" is running now': { tool: "send_email", args: { to: "nobody@example.com", subject: "Hi", body: "hello" }, delayMs: 3_000 } } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		await fireRoutine(routines, accountId, routine, { firedAt: Date.now(), title: "Ran", startedBy: "routine", lateMs: 0 });
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount, { timeout: 10_000 }).toBe(1);
+		await harness.database.query("INSERT INTO provenance (account_id, bot_id, run_id, source, marked_at) VALUES ($1, $2, 'current-run', 'web', 1)", [accountId, bot.id]);
+		const pending = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.filter((approval) => approval.state === "pending");
+		await expect.poll(async () => (await pending()).length, { timeout: 30_000 }).toBe(1);
+		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id])).rows;
+		await answering("Reader", ["All good here.", "It did not go."]);
+		socket.send({ type: "submit", botId: bot.id, text: "All well?", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: All good here.");
+		expect(await marks()).toEqual([]);
+		expect((await client.post(`/api/approvals/${(await pending())[0]!.id}`, { decision: "allow" })).status).toBe(200);
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: It did not go.");
+		expect(await marks()).toEqual([{ run_id: "current-run", source: "web" }]);
 		socket.ws.close();
 	}, 90_000);
 
@@ -777,10 +805,11 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await dispatchEvent(routines, event)).toMatchObject({ fired: 0, why: "your plan has lapsed, so routines are off" });
 		const shown = async () => (await harness.database.query("SELECT 1 FROM bot_frames WHERE bot_id = $1 AND frame::text LIKE '%Routine _\"Orders_\" did not run%'", [bot.id])).rows.length;
 		await expect.poll(shown, { timeout: 20_000 }).toBeGreaterThan(0);
-		const woken = wake.mock.calls.length;
+		const wakes = () => wake.mock.calls.filter(([id]) => id === bot.id).length;
+		const woken = wakes();
 		expect(woken).toBeGreaterThan(0);
 		await dispatchEvent(routines, event);
-		expect(wake).toHaveBeenCalledTimes(woken);
+		expect(wakes()).toBe(woken);
 		wake.mockRestore();
 	}, 60_000);
 
