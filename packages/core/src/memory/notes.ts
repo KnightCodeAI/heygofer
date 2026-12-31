@@ -159,13 +159,17 @@ export class NotesStore {
 
 	async #waiting(name: string, description: string): Promise<void> {
 		const entryId = pendingNoteEntry(this.#botId, name);
-		const { rows } = await this.#sql.query("SELECT 1 FROM inbox_items WHERE entry_id = $1 AND NOT done", [entryId]);
-		if (rows.length > 0) return;
 		const bot = (await new SettingsStore(this.#sql, this.#accountId, this.#botId).read()).name;
+		const title = `${bot} wants to remember: ${description}`.slice(0, 200);
+		const { rows } = await this.#sql.query(
+			"UPDATE inbox_items SET title = $2, created_at = $3, read = false WHERE entry_id = $1 AND NOT done RETURNING id",
+			[entryId, title, Date.now()],
+		);
+		if (rows.length > 0) return;
 		await new Inbox(this.#sql, this.#accountId).add({
 			kind: "review",
 			botId: this.#botId,
-			title: `${bot} wants to remember: ${description}`.slice(0, 200),
+			title,
 			detail:
 				"It was written after reading outside text, so the bot does not use it until you keep it. Keep or delete it in the bot's Memory.",
 			entryId,
