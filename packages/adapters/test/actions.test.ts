@@ -42,6 +42,7 @@ import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { callWithSecret } from "@heygofer/core/vault";
 import { adapterFor, type BotActionsConfig, gateContext } from "../src/bots/actions.ts";
+import { noteInput, queueInput } from "../src/runs/wake.ts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const ACCOUNT = "acct-actions";
@@ -613,6 +614,55 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		const done = await refused();
 		expect(await deliverAction(deliver, done.id)).toBe("sent");
 		expect([await notes(done.id), woken.length]).toEqual([[], 2]);
+	});
+
+	it("tells the bot once that an action is done: the action's own note, or else the plain one, and only when its card has someone waiting", async () => {
+		const adapters = new Map<string, WriteAdapter>(
+			[true, false].map((tells) => [
+				`test.${tells}`,
+				{
+					id: `test.${tells}`,
+					kind: "neither",
+					send: async ({ id }) => {
+						if (tells)
+							await withSql((sql) =>
+								queueInput(sql, ACCOUNT, BOT, noteInput("Take the last step now.", `purchase-confirmed:${id}`)),
+							);
+						return { ok: true, confirmed: true };
+					},
+				},
+			]),
+		);
+		const deliver = gateContext(
+			{
+				database: first,
+				jobs: { add: async () => undefined, remove: async () => undefined },
+				adapters,
+				wakeBot: () => undefined,
+			} as unknown as BotActionsConfig,
+			ACCOUNT,
+			BOT,
+		);
+		const notesOf = async (tool: string, waits: boolean) => {
+			const { id } = await withSql((sql) =>
+				recordAction(sql, ACCOUNT, BOT, { tool, title: "Place the order", target: "x", args: {} }),
+			);
+			if (waits)
+				await withSql((sql) =>
+					sql.query(
+						"INSERT INTO bot_requests (account_id, bot_id, request_id, from_bot, message_id, hop, cards) VALUES ($1, $2, $3, $2, $3, 1, $4)",
+						[ACCOUNT, BOT, `bot:${id}`, JSON.stringify([id])],
+					),
+				);
+			expect(await deliverAction(deliver, id)).toBe("confirmed");
+			const { rows } = await withSql((sql) =>
+				sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE id LIKE $1", [`%:${id}`]),
+			);
+			return rows.map((row) => row.id.split(":")[0]);
+		};
+		expect(await notesOf("test.true", true)).toEqual(["purchase-confirmed"]);
+		expect(await notesOf("test.false", true)).toEqual(["action-done"]);
+		expect(await notesOf("test.false", false)).toEqual([]);
 	});
 
 	it("tells what came of a write it called cut off, unless its adapter tells that itself", async () => {

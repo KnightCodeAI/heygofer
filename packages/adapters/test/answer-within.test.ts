@@ -24,7 +24,7 @@ describe("a service that takes the connection and never answers", () => {
 		await new Promise((resolve) => server.close(resolve));
 	});
 
-	it("is given up by every call the deletion of an account makes, and is named", async () => {
+	it("is given up by every call for a deleted account, and is named", async () => {
 		const stripe = new StripeBilling({ secretKey: "sk_test_silent", apiUrl: url });
 		const composio = new ComposioClient({ apiKey: "ak_silent", baseUrl: url });
 		const bridgeToken = async () => "bridge";
@@ -39,7 +39,8 @@ describe("a service that takes the connection and never answers", () => {
 		const docker = new DockerComputerProvider({ supervisorUrl: url, supervisorToken: "s", computer: "c", bridgeToken });
 		const silent = [
 			() => stripe.deleteCustomer("cus_1"),
-			() => stripe.refund("pi_1", "a1"),
+			() => stripe.refund({ payment_intent: "pi_1" }, "a1"),
+			() => stripe.invoicePayments("in_1"),
 			() => composio.triggerInstances("a1"),
 			() => composio.deleteTrigger("ti_1"),
 			() => composio.deleteConnection("ca_1"),
@@ -48,7 +49,7 @@ describe("a service that takes the connection and never answers", () => {
 		];
 		const said = await Promise.all(silent.map((ask) => ask().then(String, (error: Error) => error.message)));
 		expect(said).toEqual([
-			...Array(2).fill("Stripe did not answer within 30 seconds"),
+			...Array(3).fill("Stripe did not answer within 30 seconds"),
 			...Array(3).fill("Composio did not answer within 30 seconds"),
 			"E2B did not answer within 60 seconds",
 			"the computer supervisor did not answer within 60 seconds",

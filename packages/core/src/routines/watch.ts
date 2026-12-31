@@ -182,7 +182,7 @@ const host = (url: string) => {
 };
 
 export type WatchStep =
-	| { kind: "run"; state: WatchState; change: string; title: string }
+	| { kind: "run"; state: WatchState; change: string; title: string; found: string }
 	| { kind: "quiet"; state: WatchState; found: string }
 	| { kind: "failed"; state: WatchState; found: string; stuck: boolean };
 
@@ -217,20 +217,27 @@ export function watchStep(
 		};
 	const fresh = reading.items?.filter((item) => !last.seen?.includes(item.id)) ?? [];
 	const changed = watch.kind === "feed" ? fresh.length > 0 : reading.value !== last.value;
-	if (!changed) return { kind: "quiet", state, found: "nothing changed on the page it watches." };
-	const where = host(watch.url);
-	if (watch.kind === "price")
+	if (!changed)
 		return {
-			kind: "run",
+			kind: "quiet",
 			state,
-			title: `The price on ${where} changed`,
-			change: `The price at ${watch.url} changed from ${last.price ?? last.value} to ${reading.price}.`,
+			found: {
+				page: "nothing changed on the page it watches.",
+				feed: "nothing new in the feed it watches.",
+				price: `the price it watches is still ${reading.price ?? reading.value}.`,
+			}[watch.kind],
 		};
+	const where = host(watch.url);
+	if (watch.kind === "price") {
+		const change = `The price at ${watch.url} changed from ${last.price ?? last.value} to ${reading.price}.`;
+		return { kind: "run", state, title: `The price on ${where} changed`, change, found: change };
+	}
 	if (watch.kind === "feed")
 		return {
 			kind: "run",
 			state,
 			title: `${fresh.length} new in ${where}`,
+			found: `${fresh.length} new in ${where}.`,
 			change: `${fresh.length} new item${fresh.length === 1 ? "" : "s"} in ${watch.url}:\n${fresh
 				.map((item) => `- ${item.title || "(untitled)"}${item.link ? ` · ${item.link}` : ""}`)
 				.join("\n")}`,
@@ -240,6 +247,7 @@ export function watchStep(
 		kind: "run",
 		state,
 		title: `${where} changed`,
+		found: `${where} changed.`,
 		change: `${watch.url}${part} changed since the last check. What it says now:\n${(reading.text ?? "").slice(0, EXCERPT)}`,
 	};
 }

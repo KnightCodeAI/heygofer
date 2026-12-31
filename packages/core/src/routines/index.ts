@@ -40,8 +40,8 @@ export {
 export {
 	accountRoutines,
 	END_DATE_PASSED,
+	TIME_PASSED,
 	latestReports,
-	endedOn,
 	nextRunBefore,
 	overWithSchedule,
 	HANDOVER,

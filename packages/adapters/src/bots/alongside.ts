@@ -152,6 +152,7 @@ export async function startAlongside(
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+	await routinesChanged(config.pool, accountId, botId);
 }
 
 export async function refusedInput(
@@ -166,10 +167,14 @@ export async function refusedInput(
 		return false;
 	} catch (error) {
 		if (!(error instanceof LimitsNotKept)) throw error;
-		const run = input.kind === "retry" ? "Retry" : "A routine";
+		const routineId = input.kind === "retry" ? undefined : input.routine?.routineId;
+		const routine =
+			routineId &&
+			(await config.database.account(accountId, (sql) => new RoutineStore(sql, accountId, botId).get(routineId)));
+		const run = input.kind === "retry" ? "Retry" : routine ? `Routine "${routine.name}"` : "A routine";
 		await refuseRun(config, bot, input.requestId, {
 			why: "its limits could not be kept",
-			...(input.kind !== "retry" && input.routine ? { routineId: input.routine.routineId } : {}),
+			...(routineId ? { routineId } : {}),
 			said: `${run} did not run, because its limits could not be kept.`,
 			error,
 		});
@@ -404,6 +409,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
+	await routinesChanged(config.pool, accountId, botId);
 	if (unread)
 		await config
 			.told?.(botId, unread)

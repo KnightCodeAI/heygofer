@@ -1,5 +1,5 @@
 import {
-	isReminder,
+	hasReminded,
 	asStored,
 	type Routine,
 	type RoutineChain,
@@ -14,7 +14,14 @@ import { addCard, addHostEntry } from "../threads/host-entries.ts";
 import { QUIET_TAKEN } from "../threads/live-view.ts";
 import { type ChainRoutine, chainRefusal, cleanChain, describeChain } from "./chain.ts";
 import { parseCron } from "./schedule.ts";
-import { accountRoutines, type RoutineInput, RoutineStore } from "./store.ts";
+import {
+	accountRoutines,
+	nextRunBefore,
+	overWithSchedule,
+	type RoutineInput,
+	routineNow,
+	RoutineStore,
+} from "./store.ts";
 import { indexRoutine } from "./triggers.ts";
 import { type ItemDecision, itemProblem, ITEMS_PER_RUN, itemsSeen, seenText, stageItems } from "./items.ts";
 import { setRunVerdict, unfinishedWork } from "./verdict.ts";
@@ -60,7 +67,7 @@ function describe(routine: Routine, all: readonly ChainRoutine[] = []): string {
 		? `ended: ${routine.ended}`
 		: routine.active
 			? "on"
-			: isReminder(routine.triggers) && routine.lastRunAt
+			: hasReminded(routine)
 				? "done"
 				: "paused";
 	const ends = routine.endsAt ? `; ends ${new Date(routine.endsAt).toISOString()}` : "";
@@ -390,6 +397,13 @@ Report only the new ones unless the prompt asks for all; mark what you report or
 				if (typeof trigger === "string") return say(trigger, true);
 				const endsAt = endTime(args.ends);
 				if (typeof endsAt === "string") return say(endsAt, true);
+				const chain = links?.chain ?? undefined;
+				const planned = { triggers: [...(trigger ? [trigger] : []), ...(onEvent ? [onEvent] : [])], chain };
+				if (
+					overWithSchedule({ ...planned, endsAt: endsAt ?? undefined }) &&
+					nextRunBefore(planned.triggers, routineNow(), endsAt) === undefined
+				)
+					return say("Not scheduled: no time of this schedule comes before `ends`.", true);
 				const name = args.name;
 				const prompt = args.prompt;
 				const watched = watchOf(args);
@@ -401,9 +415,9 @@ Report only the new ones unless the prompt asks for all; mark what you report or
 							{
 								name,
 								prompt,
-								triggers: [...(trigger ? [trigger] : []), ...(onEvent ? [onEvent] : [])],
+								triggers: planned.triggers,
 								grant: { actions: [], targets: [], limits: {} },
-								...(links?.chain ? { chain: links.chain } : {}),
+								...(chain ? { chain } : {}),
 								...(watched ? { watch: watched } : {}),
 								...(endsAt ? { endsAt } : {}),
 								...(args.until?.trim() ? { until: args.until } : {}),

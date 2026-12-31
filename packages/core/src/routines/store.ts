@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "../auth/util.ts";
 import {
 	freeRoutineColor,
+	hasReminded,
 	isReminder,
 	jsonbText,
 	storedText,
@@ -148,7 +149,9 @@ export const overWithSchedule = (routine: Pick<Routine, "endsAt" | "triggers" | 
 	endsWithSchedule(routine) || isReminder(routine.triggers);
 
 export const END_DATE_PASSED = "Its end date passed";
-export const endedOn = (_endsAt: number) => END_DATE_PASSED;
+export const TIME_PASSED = "Its time has passed";
+const noTimeLeft = ({ triggers }: Pick<Routine, "triggers">) =>
+	isReminder(triggers) && nextScheduledAt(triggers, routineNow()) === undefined ? TIME_PASSED : END_DATE_PASSED;
 
 const cleanUntil = (until: string | null | undefined) => until?.trim().slice(0, 500) || null;
 
@@ -205,6 +208,13 @@ export class RoutineStore {
 	async create(input: RoutineInput, options: { madeByBot?: boolean } = {}): Promise<Routine> {
 		const id = `rt_${crypto.randomUUID()}`;
 		const now = routineNow();
+		const nextAt = nextRunBefore(input.triggers, now, input.endsAt);
+		const planned = {
+			triggers: input.triggers,
+			chain: input.chain ?? undefined,
+			endsAt: input.endsAt ?? undefined,
+		};
+		const over = input.active !== false && nextAt === undefined && overWithSchedule(planned);
 		const color =
 			input.color ??
 			freeRoutineColor(
@@ -215,7 +225,7 @@ export class RoutineStore {
 				).rows.map((row) => row.color),
 			);
 		await this.#sql.query(
-			"INSERT INTO routines (id, account_id, bot_id, name, prompt, triggers, grant_json, active, model, next_at, created_at, updated_at, made_by_bot, ends_at, until_text, tell_only, when_busy, color, chain, watch) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
+			"INSERT INTO routines (id, account_id, bot_id, name, prompt, triggers, grant_json, active, model, next_at, created_at, updated_at, made_by_bot, ends_at, until_text, tell_only, when_busy, color, chain, watch, ended) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
 			[
 				id,
 				this.#accountId,
@@ -224,9 +234,9 @@ export class RoutineStore {
 				input.prompt.slice(0, 20_000),
 				jsonbText(input.triggers),
 				jsonbText(input.grant),
-				input.active !== false,
+				input.active !== false && !over,
 				input.model ? JSON.stringify(input.model) : null,
-				nextRunBefore(input.triggers, now, input.endsAt) ?? null,
+				nextAt ?? null,
 				now,
 				options.madeByBot === true,
 				input.endsAt ?? null,
@@ -236,6 +246,7 @@ export class RoutineStore {
 				color,
 				input.chain ? JSON.stringify(input.chain) : null,
 				input.watch ? jsonbText(input.watch) : null,
+				over ? noTimeLeft(planned) : null,
 			],
 		);
 		return (await this.get(id))!;
@@ -263,8 +274,14 @@ export class RoutineStore {
 		};
 		const over = next.active && nextAt === undefined && overWithSchedule(planned);
 		const reopened = patch.active === true || ("endsAt" in patch && (endsAt === null || endsAt > routineNow()));
-		const ended =
-			over && endsWithSchedule(planned) ? endedOn(endsAt!) : reopened && !over ? null : (current.ended ?? null);
+		const why = hasReminded({ ...current, triggers: next.triggers }) ? null : noTimeLeft(planned);
+		const ended = over
+			? isReminder(planned.triggers)
+				? (current.ended ?? why)
+				: END_DATE_PASSED
+			: reopened
+				? null
+				: (current.ended ?? null);
 		await this.#sql.query(
 			"UPDATE routines SET name = $1, prompt = $2, triggers = $3, grant_json = $4, active = $5, model = $6, next_at = $7, updated_at = $8, ends_at = $10, until_text = $11, tell_only = $12, ended = $13, when_busy = $14, color = $15, chain = $16, watch = $17, watch_state = CASE WHEN $17::jsonb IS DISTINCT FROM watch THEN NULL ELSE watch_state END WHERE id = $9",
 			[
@@ -374,20 +391,19 @@ export class RoutineStore {
 			],
 		);
 		await this.#sql.query("UPDATE routines SET last_run_at = $1 WHERE id = $2", [run.firedAt, routine.id]);
-		if (scheduled) await this.timeUsed(routine);
+		if (scheduled) await this.timeUsed(routine, true);
 		const { delivery: _named, ...recorded } = run;
 		return { id, routineId: routine.id, ...recorded };
 	}
 
-	async timeUsed(routine: Routine): Promise<{ over: boolean }> {
-		if ((await this.skipRun(routine)) !== undefined) return { over: false };
-		const over = overWithSchedule(routine);
-		if (over)
-			await this.#sql.query(
-				"UPDATE routines SET active = false, ended = COALESCE($1, ended), updated_at = updated_at + 1 WHERE id = $2",
-				[endsWithSchedule(routine) ? endedOn(routine.endsAt!) : null, routine.id],
-			);
-		return { over };
+	async timeUsed(routine: Routine, ran: boolean): Promise<"later" | "idle" | "over"> {
+		if ((await this.skipRun(routine)) !== undefined) return "later";
+		if (!overWithSchedule(routine)) return "idle";
+		await this.#sql.query(
+			"UPDATE routines SET active = false, ended = COALESCE($1, ended), updated_at = updated_at + 1 WHERE id = $2",
+			[ran && isReminder(routine.triggers) ? null : noTimeLeft(routine), routine.id],
+		);
+		return "over";
 	}
 
 	async ranDelivery(routineId: string, delivery: string): Promise<boolean> {

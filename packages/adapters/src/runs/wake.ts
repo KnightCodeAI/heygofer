@@ -28,7 +28,7 @@ export type BotInput =
 			requestId: string;
 			content: UserInput;
 			whenBusy?: "steer" | "followUp" | "idle";
-			afterCard?: boolean;
+			afterCard?: string;
 			grant?: Grant;
 			recall?: string;
 			entry?: InputEntry;
@@ -54,16 +54,32 @@ export type BotInput =
 
 export type RoutineStart = { routineId: string; run: RoutineRunSpec; ownerRequest: string; outside: OutsideSource[] };
 
-export const RECALL_TEXT_MAX = 2000;
+const RECALL_TEXT_MAX = 2000;
+export const recallText = (text: string): string =>
+	text.length <= RECALL_TEXT_MAX
+		? text
+		: `${text.slice(0, RECALL_TEXT_MAX / 2).toWellFormed()}\n${text.slice(1 - RECALL_TEXT_MAX / 2).toWellFormed()}`;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 
-export const noteInput = (note: string, requestId: string): BotInput => ({
+export const noteInput = (
+	note: string,
+	requestId: string,
+	card = requestId.slice(requestId.indexOf(":") + 1),
+): BotInput => ({
 	requestId,
 	content: hostNote(note),
 	whenBusy: "followUp",
-	afterCard: true,
+	afterCard: card,
 });
+
+export async function cardNoteQueued(sql: Sql, botId: string, card: string): Promise<boolean> {
+	const { rows } = await sql.query(
+		"SELECT 1 FROM bot_inputs WHERE bot_id = $1 AND input::jsonb ->> 'afterCard' = $2 LIMIT 1",
+		[botId, card],
+	);
+	return rows.length > 0;
+}
 
 export async function wakeRun(
 	pool: pg.Pool,
@@ -131,7 +147,7 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<boolean>;
-	refused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
+	limitsRefused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
 	onAdmitted?(bot: RunningBot, input: BotInput, submissionId: string): Promise<void>;
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
@@ -169,11 +185,14 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const [before, after] = [inputs.slice(0, Math.max(tried, 0)), inputs.slice(Math.max(tried, 0))];
 	const held = before.flatMap(({ input }) => heldWords(input));
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
+	const calledOff = new Set<string>();
 	for (const { row, input } of [...after, ...waiting]) {
+		if (calledOff.has(row.id)) continue;
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
 			const { run } = input;
 			if (run !== undefined && !input.queued && (await hooks?.stopRun?.(bot, run, input.why))) {
+				calledOff.add(run);
 				taken++;
 				await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
 				continue;
@@ -292,7 +311,7 @@ async function retryRun(
 	input: Extract<BotInput, { kind: "retry" }>,
 	hooks?: InputHooks,
 ): Promise<void> {
-	if (await hooks?.refused?.(bot, input)) return;
+	if (await hooks?.limitsRefused?.(bot, input)) return;
 	const root = await bot.harness.root(context);
 	const submission = await root
 		.submit({ type: "continue", requestId: input.requestId }, context)
@@ -327,7 +346,7 @@ async function submitInput(
 	const root = await bot.harness.root(context);
 	const busy = (await bot.harness.snapshot(LiveDoc, root.id, context))?.run !== undefined;
 	if (busy && input.whenBusy === "idle") return false;
-	if (await hooks?.refused?.(bot, input)) return true;
+	if (await hooks?.limitsRefused?.(bot, input)) return true;
 	await hooks?.beforeSubmit?.(bot, input);
 	const submission = await root
 		.submit(

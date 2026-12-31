@@ -14,6 +14,7 @@ export {
 	type InputHooks,
 	noteInput,
 	queueInput,
+	recallText,
 	takeInputs,
 	wakeBot,
 	wakeRun,

@@ -185,6 +185,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0127. A view screen's input is dropped, not refused by closing](0127-view-only-screens-drop-input.md)
 - [0128. After compaction, the next browser result is the whole page](0128-whole-page-after-compaction.md)
 - [0129. Workspace saves are sealed per computer and the manifest is written last](0129-workspace-archives-per-computer-manifest-last.md)
+- [0256. A computer whose files were not put back is never saved, woken or called running](0256-no-save-from-an-unfilled-computer.md)
 
 ### core/connectors
 
@@ -244,6 +245,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0160. Recall adds relevant notes per turn, and the owner's standing rules ride with every message](0160-recall-and-standing-rules.md)
 - [0161. The owner's writing style is learned from sent mail as style only, and never replaces their own note](0161-writing-style-from-sent-mail.md)
 - [0235. Old messages are shortened from a cut that moves only when the prompt cache has gone cold](0235-old-messages-cut-where-the-cache-went-cold.md)
+- [0253. Search over notes and old messages ranks by the words that tell them apart](0253-search-ranks-by-rare-words.md)
 
 ### core/nudges
 

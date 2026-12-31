@@ -71,19 +71,27 @@ describe("thread socket", () => {
 
 describe("transcript pinning", () => {
 	it("keeps following, or not, while the reader has not scrolled", () => {
-		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 600, 400)).toBe(true);
-		expect(stayPinned({ pinned: false, top: 200, height: 1000 }, 200, 400)).toBe(false);
+		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 600, 400, 1100)).toBe(true);
+		expect(stayPinned({ pinned: false, top: 200, height: 1000 }, 200, 400, 1100)).toBe(false);
 	});
 
 	it("stops following once the reader scrolled up, even before the scroll event arrives", () => {
-		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 0, 400)).toBe(false);
-		expect(stayPinned({ pinned: true, top: 0, height: 300 }, 0, 400)).toBe(true);
-		expect(stayPinned({ pinned: true, top: 260, height: 400 }, 0, 400)).toBe(false);
+		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 0, 400, 1000)).toBe(false);
+		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 590, 400, 1000)).toBe(false);
+		expect(stayPinned({ pinned: true, top: 0, height: 300 }, 0, 400, 900)).toBe(true);
+		expect(stayPinned({ pinned: true, top: 260, height: 400 }, 0, 400, 900)).toBe(false);
+	});
+
+	it("keeps following when the chat got shorter and the browser moved it up to its new end", () => {
+		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 520, 400, 920)).toBe(true);
+		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 519.5, 400, 920)).toBe(true);
+		expect(stayPinned({ pinned: true, top: 600, height: 1000 }, 361, 639, 1000)).toBe(true);
+		expect(stayPinned({ pinned: false, top: 600, height: 1100 }, 520, 400, 920)).toBe(false);
 	});
 
 	it("follows again when the reader scrolled down to the bottom of what was there before", () => {
-		expect(stayPinned({ pinned: false, top: 0, height: 1000 }, 570, 400)).toBe(true);
-		expect(stayPinned({ pinned: false, top: 0, height: 1000 }, 300, 400)).toBe(false);
+		expect(stayPinned({ pinned: false, top: 0, height: 1000 }, 570, 400, 1000)).toBe(true);
+		expect(stayPinned({ pinned: false, top: 0, height: 1000 }, 300, 400, 1000)).toBe(false);
 	});
 });
 

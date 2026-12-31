@@ -297,7 +297,6 @@ export function conversationHandlers(ctx: FakeContext) {
 			if (!note) throw new FakeHttpError(404, "not_found", `no note ${name}`);
 			if (note.letGo?.reason === "ended") delete note.endsOn;
 			delete note.letGo;
-			delete note.pending;
 			note.updatedAt = now();
 			return { ok: true };
 		},
@@ -373,6 +372,7 @@ export function conversationHandlers(ctx: FakeContext) {
 				state.computer.job = undefined;
 				state.computer.status = action === "stop" ? "off" : "awake";
 				if (action !== "stop") state.computer.lastSavedAt = now();
+				if (action === "reset") delete state.computer.saveUnreadable;
 				hub.emit({ kind: "computer", state: state.computer });
 			}, 2_000);
 			return state.computer;
