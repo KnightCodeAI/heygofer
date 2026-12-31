@@ -12,6 +12,7 @@ export { COMPUTER_ALLOWED_KEY, markFromOthers, OTHERS_KEY, RUN_KEY } from "../ch
 export { setPaused } from "./pause.ts";
 export {
 	accountConnectors,
+	appActionTarget,
 	botApps,
 	checkBotTool,
 	connectorAdapter,

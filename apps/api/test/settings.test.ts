@@ -1,6 +1,6 @@
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Bot, HomeRouting, Tailscale } from "@heygofer/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 describe.skipIf(!testServerUrl)("settings", () => {
@@ -140,12 +140,15 @@ describe.skipIf(!testServerUrl)("settings", () => {
 				RETURN NEW;
 			END $$;
 			CREATE TRIGGER hiccup BEFORE INSERT ON run_inputs FOR EACH ROW WHEN (NEW.request_id LIKE 'backup:${bot.id}:%') EXECUTE FUNCTION hiccup();`);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		try {
 			await harness.models.script({ forBot: { Handed: [{ error: "401 Unauthorized: invalid api key" }, "From the backup."] } });
 			const rows = await run(client, bot.id, "hello", "From the backup.");
 			expect(rows).toEqual(["message:hello", "event:fake-model did not answer. Carrying on with fake-fast.", "message:From the backup."]);
 			expect((await harness.database.query<{ tries: string }>("SELECT last_value AS tries FROM hiccups")).rows).toEqual([{ tries: "2" }]);
+			expect(logged.mock.calls.filter(([text]) => String(text).includes("trying once more"))).toHaveLength(1);
 		} finally {
+			logged.mockRestore();
 			await harness.database.query("DROP TRIGGER hiccup ON run_inputs; DROP FUNCTION hiccup; DROP SEQUENCE hiccups");
 		}
 	}, 60_000);

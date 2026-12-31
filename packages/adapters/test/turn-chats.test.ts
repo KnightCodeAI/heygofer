@@ -368,6 +368,8 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 		await database.account(ACCOUNT, async (sql) => {
 			await actionAsked(sql, "old-computer", "old-computer-card", "computer.use", "pending", "pending");
 			await actionAsked(sql, "old-send", "old-send-card", "email.send", "allowed", "pending");
+			await actionAsked(sql, "old-sending", "old-sending-card", "email.send", "allowed", "unknown");
+			await sql.query("UPDATE actions SET sending_until = 1 WHERE id = 'old-sending'");
 			await actionAsked(sql, "old-sent", "old-sent-card", "email.send", "allowed", "sent");
 			await actionAsked(sql, "old-denied", "old-denied-card", "email.send", "denied", "pending");
 			await sql.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('old', $1, $2, $3)", [
@@ -392,6 +394,8 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 				"old-computer-card",
 				"old-send",
 				"old-send-card",
+				"old-sending",
+				"old-sending-card",
 				"open-login",
 				"open-question",
 				"open-takeover",
