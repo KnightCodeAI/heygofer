@@ -34,8 +34,10 @@ was told.
 - `save_again_at` says that this machine holds work whose save failed. It goes when a save works or when the owner has
   been told of the loss, so the loss is told also when the process dies between the two, and when the next start finds
   the machine gone.
-- A save first writes an empty object where its first piece goes. The export closes every bot's browser, so it must
-  not start while storage takes no writes. What a failed save stored is deleted, since the tries would pile it up.
+- A save first writes an empty object, `probe`, next to the computer's saves. The export closes every bot's browser, so
+  it must not start while storage takes no writes. The object has a name of its own: on a storage that is slow to show
+  an overwrite, a piece written over it could be read back empty. What a failed save stored is deleted, since the tries
+  would pile it up.
 - The wait only moves the sleep. Holds still run out in time and computer time is still paid in blocks.
 
 A provider that keeps memory while asleep (E2B) is not part of this: it is paused without a save, and a Stop whose

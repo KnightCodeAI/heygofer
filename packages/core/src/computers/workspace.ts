@@ -35,18 +35,19 @@ export async function saveWorkspace(
 		generation,
 	});
 	const keyAt = (index: number) => `${prefix}${String(index).padStart(8, "0")}`;
+	const probe = `${homeOf(accountId, botId)}probe`;
 	let count = 0;
 	try {
-		await store.storage.put(keyAt(0), new Uint8Array());
+		await store.storage.put(probe, new Uint8Array());
 		for await (const segment of sealed.segments) await store.storage.put(keyAt(count++), segment);
 		if (count === 0) throw new Error("the computer sent an empty workspace");
 		const manifest = await sealed.manifest;
 		await store.storage.put(`${prefix}manifest`, new TextEncoder().encode(JSON.stringify(manifest)));
 		return manifest;
 	} catch (error) {
-		const stored = Array.from({ length: Math.max(count, 1) }, (_, index) => keyAt(index));
+		const stored = Array.from({ length: count }, (_, index) => keyAt(index));
 		await store.storage
-			.delete([`${prefix}manifest`, ...stored])
+			.delete([probe, `${prefix}manifest`, ...stored])
 			.catch((failure: unknown) => console.error(`${prefix}: the rest of a failed save`, failure));
 		throw error;
 	}

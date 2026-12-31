@@ -593,6 +593,17 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect(read.flatMap((entry) => (entry.kind === "event" ? [entry.text] : []))).toEqual([TRYING]);
 		});
 
+		it("writes no piece of a save over another object of it", async () => {
+			const { computer, hold } = await working("Once");
+			await releaseHold(config, computer, hold);
+			const put = vi.spyOn(config.storage, "put");
+			await saveComputer(config, computer, "test");
+			const keys = put.mock.calls.map(([key]) => key);
+			put.mockRestore();
+			expect(keys.length).toBeGreaterThan(2);
+			expect(new Set(keys).size).toBe(keys.length);
+		});
+
 		it("a Stop removes a machine whose files were never put back, since no save of it can work", async () => {
 			const { computer, fake, told } = await working("Unfillable");
 			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
