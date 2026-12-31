@@ -1,4 +1,4 @@
-import { ownersChat } from "@heygofer/core/channels";
+import { cardsBeside, ownersChat } from "@heygofer/core/channels";
 import { deliveryTime, isQuietTime, preparationState } from "@heygofer/core/nudges";
 import type { Database } from "@heygofer/ports";
 import type pg from "pg";
@@ -12,8 +12,6 @@ export interface RoutineSaid {
 	result?: { answer: string | undefined; since: number };
 }
 
-export const reportId = (requestId: string) => `report:${requestId}`;
-
 export async function sayInOwnersChat(
 	config: { pool: pg.Pool; database: Database; channels: BotChannelsConfig; jobs: Pick<JobAdder, "add"> },
 	bot: { accountId: string; botId: string },
@@ -22,11 +20,15 @@ export async function sayInOwnersChat(
 ): Promise<void> {
 	const { database, channels, jobs } = config;
 	const { accountId, botId } = bot;
-	const { link, later } = await database.account(accountId, async (sql) => {
+	const { link, later, cards } = await database.account(accountId, async (sql) => {
 		const now = Date.now();
 		const prefs = result && (await preparationState(sql, accountId));
 		const later = prefs && isQuietTime(prefs) ? (deliveryTime(prefs, now) ?? undefined) : undefined;
-		return { link: await ownersChat(sql, accountId, botId, later?.getTime() ?? now), later };
+		return {
+			link: await ownersChat(sql, accountId, botId, later?.getTime() ?? now),
+			later,
+			cards: result ? await cardsBeside(sql, botId, requestId) : [],
+		};
 	});
 	if (!link || (result && delivered.has(`${link.channel}:${link.externalChat}:${result.answer}`))) return;
 	const reply = {
@@ -34,6 +36,7 @@ export async function sayInOwnersChat(
 		link,
 		text,
 		byItself: true,
+		cards,
 		attempt: 1,
 		...(result ? { createdAt: result.since } : {}),
 	};

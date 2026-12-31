@@ -56,7 +56,8 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts";
-import { reportId, type RoutineSaid } from "../channels/routine-chat.ts";
+import { reportId } from "@heygofer/core/channels";
+import type { RoutineSaid } from "../channels/routine-chat.ts";
 import { markFromOthers } from "../channels/turn-marks.ts";
 import { cardsChanged } from "./actions.ts";
 import {

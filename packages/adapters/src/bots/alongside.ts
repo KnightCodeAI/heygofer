@@ -8,7 +8,8 @@ import type { Extension, Harness, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
-import { reportId, type RoutineSaid } from "../channels/routine-chat.ts";
+import { reportId } from "@heygofer/core/channels";
+import type { RoutineSaid } from "../channels/routine-chat.ts";
 import { cardsChanged } from "./actions.ts";
 import {
 	answerText,
