@@ -1228,9 +1228,13 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect((await routed()).length).toBe(before + 1);
 		expect((await routed()).at(-1)!.user).toMatch(/last talking with Pixel, just now/);
 		await scriptRoute("what's for dinner", "Atlas");
+		await answering("Atlas", [{ text: "Atlas here", delayMs: 2_000 }]);
 		await postTelegramUpdate(front, 8801, "what's for dinner tonight?");
 		await expect.poll(() => userMessages("Atlas"), { timeout: 20_000 }).toContain("what's for dinner tonight?");
-		await expect.poll(async () => (await telegramSent(8801)).map((m) => m.text), { timeout: 20_000 }).toContainEqual(expect.stringMatching(/Atlas:.*Atlas here/));
+		const asking = Date.now();
+		const lastTalked = async () => Number((await harness.database.query<{ at: string }>("SELECT last_routed_at AS at FROM channel_links WHERE channel = 'telegram' AND external_chat = '8801'")).rows[0]!.at);
+		await expect.poll(lastTalked, { timeout: 20_000 }).toBeGreaterThan(asking);
+		expect((await telegramSent(8801)).map((m) => m.text)).toContainEqual(expect.stringMatching(/Atlas:.*Atlas here/));
 		await harness.database.query("UPDATE channel_links SET last_routed_at = $1 WHERE channel = 'telegram' AND external_chat = '8801'", [Date.now() - 10 * 60_000]);
 		await scriptRoute("book me a table for two", "Atlas");
 		await postTelegramUpdate(front, 8801, "book me a table for two");
