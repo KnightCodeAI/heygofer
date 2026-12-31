@@ -1,6 +1,6 @@
 import { GROUP_EVENT } from "@heygofer/core/groups";
 import { askedTerms, type SearchTerm, spellings } from "@heygofer/core/memory";
-import { entriesAround, project, splitAttachments, startsTurn, type ViewExtras } from "@heygofer/core/threads";
+import { project, splitAttachments, turnOf, type ViewExtras } from "@heygofer/core/threads";
 import type { Database, Sql } from "@heygofer/ports";
 import { type Entry, previewLine, type SearchHit } from "@heygofer/protocol";
 import type { EntryRecord } from "@knightcode/durable";
@@ -10,8 +10,6 @@ import { indexNewMessages } from "./message-index.ts";
 export const MESSAGES_FOUND_MAX = 50;
 const TERMS_MAX = 10;
 const SEARCH_MS = 5_000;
-const TURN_BEFORE = 40;
-const TURN_AFTER = 10;
 const SNIPPET = 140;
 const SNIPPET_BEFORE = 40;
 
@@ -23,18 +21,18 @@ export async function searchChats(
 	accountId: string,
 	query: string,
 	names: { bots: ReadonlyMap<string, string>; groups: ReadonlyMap<string, string> },
-): Promise<{ hits: SearchHit[]; more: boolean }> {
+): Promise<{ hits: SearchHit[]; more: boolean; late: boolean }> {
 	const terms = askedTerms(query)
 		.filter((term) => !term.part)
 		.slice(0, TERMS_MAX);
-	if (terms.length === 0) return { hits: [], more: false };
-	await indexNewMessages(database, accountId);
+	if (terms.length === 0) return { hits: [], more: false, late: false };
+	const late = !(await indexNewMessages(database, accountId));
 	const found = await database.account(accountId, async (sql) => {
 		await sql.query(`SET LOCAL statement_timeout = ${SEARCH_MS}`);
 		return {
-			said: await saidToBots(sql, terms),
-			posted: await postedByHost(sql, terms),
-			groups: await saidInGroups(sql, terms),
+			said: await saidToBots(sql, terms, [...names.bots.keys()]),
+			posted: await postedByHost(sql, terms, [...names.bots.keys()]),
+			groups: await saidInGroups(sql, terms, [...names.groups.keys()]),
 		};
 	});
 	const words = terms.map((term) => new RegExp(beginning(term, "(?<![\\p{L}\\p{N}])"), "v"));
@@ -43,10 +41,16 @@ export async function searchChats(
 		const title = names.bots.get(botId);
 		if (title === undefined) continue;
 		const extras = await viewExtras(database, accountId, botId);
-		const ids = rows.map((row) => Number(row.entry));
-		const records = await database.account(accountId, (sql) => entriesAround(sql, botId, ids, TURN_BEFORE, TURN_AFTER));
+		const turns = await database.account(accountId, (sql) =>
+			turnsOf(
+				sql,
+				botId,
+				rows.map((row) => Number(row.entry)),
+			),
+		);
+		const all = turns.flatMap((turn) => shownIn(turn, extras));
 		for (const row of rows) {
-			const shown = shownAs(records, Number(row.entry), extras);
+			const shown = all.find(({ id }) => id === row.entry || id.startsWith(`${row.entry}-forward-`));
 			const snippet = shown && snippetOf(shown, words);
 			if (!shown || snippet === undefined) continue;
 			const routine = shown.routineId ? { routineId: shown.routineId } : {};
@@ -71,7 +75,7 @@ export async function searchChats(
 	}
 	hits.sort((a, b) => b.at - a.at);
 	const cut = [found.said, found.posted, found.groups].some((rows) => rows.length === MESSAGES_FOUND_MAX);
-	return { hits: hits.slice(0, MESSAGES_FOUND_MAX), more: cut || hits.length > MESSAGES_FOUND_MAX };
+	return { hits: hits.slice(0, MESSAGES_FOUND_MAX), more: cut || hits.length > MESSAGES_FOUND_MAX, late };
 }
 
 const SINCE_CLEARED =
@@ -80,55 +84,62 @@ const SINCE_CLEARED =
 const beginning = (term: SearchTerm, before: string) =>
 	term.within ? term.word.replaceAll(".", "[.]") : `${before}(${spellings(term).join("|")})`;
 
-function matching(terms: readonly SearchTerm[]): { where: string; values: string[] } {
+const CHATS = "ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
+
+function matching(terms: readonly SearchTerm[], chats: readonly string[]): { where: string; values: string[] } {
 	return {
-		where: terms.map((_, index) => `lower(text) ~ $${index + 1}`).join(" AND "),
-		values: terms.map((term) => beginning(term, "(^|[^[:alnum:]])")),
+		where: terms.map((_, index) => `lower(text) ~ $${index + 2}`).join(" AND "),
+		values: [JSON.stringify(chats), ...terms.map((term) => beginning(term, "(^|[^[:alnum:]])"))],
 	};
 }
 
-async function saidToBots(sql: Sql, terms: readonly SearchTerm[]) {
-	const { where, values } = matching(terms);
+async function saidToBots(sql: Sql, terms: readonly SearchTerm[], bots: readonly string[]) {
+	const { where, values } = matching(terms, bots);
 	const { rows } = await sql.query<{ id: string; entry: string; at: string }>(
-		`SELECT bot_id AS id, entry, at FROM history_search h WHERE ${where} AND at >= ${SINCE_CLEARED}
+		`SELECT bot_id AS id, entry, at FROM history_search h
+		 WHERE bot_id = ${CHATS} AND ${where} AND at >= ${SINCE_CLEARED}
 		 ORDER BY at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
 		values,
 	);
 	return rows;
 }
 
-async function postedByHost(sql: Sql, terms: readonly SearchTerm[]) {
-	const { where, values } = matching(terms);
+async function postedByHost(sql: Sql, terms: readonly SearchTerm[], bots: readonly string[]) {
+	const { where, values } = matching(terms, bots);
 	const { rows } = await sql.query<{ id: string; entry: Entry; at: string }>(
 		`SELECT bot_id AS id, entry, created_at AS at FROM (
 			SELECT bot_id, entry, created_at, concat_ws(' ', entry ->> 'text',
 				(SELECT string_agg(value ->> 'name', ' ') FROM jsonb_array_elements(COALESCE(entry -> 'attachments', '[]'))),
 				(SELECT string_agg(value ->> 'text', ' ') FROM jsonb_array_elements(COALESCE(entry -> 'messages', '[]')))) AS text
-			FROM host_entries WHERE entry ->> 'kind' IN ('message', 'routine-run')) h
+			FROM host_entries WHERE bot_id = ${CHATS} AND entry ->> 'kind' IN ('message', 'routine-run')) h
 		 WHERE ${where} AND created_at >= ${SINCE_CLEARED} ORDER BY created_at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
 		values,
 	);
 	return rows;
 }
 
-async function saidInGroups(sql: Sql, terms: readonly SearchTerm[]) {
-	const { where, values } = matching(terms);
+async function saidInGroups(sql: Sql, terms: readonly SearchTerm[], groups: readonly string[]) {
+	const { where, values } = matching(terms, groups);
 	const { rows } = await sql.query<{ id: string; seq: number; author: string; text: string; at: string }>(
 		`SELECT group_id AS id, seq, author, text, at FROM group_messages
-		 WHERE ${where} AND author <> $${values.length + 1} ORDER BY at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
+		 WHERE group_id = ${CHATS} AND ${where} AND author <> $${values.length + 1}
+		 ORDER BY at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
 		[...values, GROUP_EVENT],
 	);
 	return rows;
 }
 
-function shownAs(records: readonly EntryRecord[], id: number, extras: ViewExtras): Shown | undefined {
-	const at = records.findIndex((record) => Number(record.id) === id);
-	const start = records.slice(0, at + 1).findLastIndex(startsTurn);
-	const next = records.findIndex((record, index) => index > at && startsTurn(record));
-	const turn = records.slice(Math.max(0, start), next < 0 ? at + 1 + TURN_AFTER : next);
+async function turnsOf(sql: Sql, botId: string, ids: readonly number[]): Promise<EntryRecord[][]> {
+	const turns: EntryRecord[][] = [];
+	for (const id of ids)
+		if (!turns.some((turn) => turn.some((record) => Number(record.id) === id)))
+			turns.push(await turnOf(sql, botId, id));
+	return turns;
+}
+
+function shownIn(turn: readonly EntryRecord[], extras: ViewExtras): Shown[] {
 	const events = extras.entries.filter((entry) => entry.kind === "event");
-	const { entries } = project({ docs: {} }, turn, false, { ...extras, entries: events });
-	return entries.flatMap(wordsOf).find((shown) => shown.id === String(id) || shown.id.startsWith(`${id}-forward-`));
+	return project({ docs: {} }, turn, false, { ...extras, entries: events }).entries.flatMap(wordsOf);
 }
 
 function wordsOf(entry: Entry): Shown[] {

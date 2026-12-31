@@ -3,7 +3,7 @@ import { botsWithNewEntries, entriesFrom } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import type { EntryId } from "@knightcode/durable";
 
-const INDEX_MS = 5_000;
+const INDEX_MS = 2_000;
 const indexing = new Map<string, Promise<void>>();
 
 export function indexMessages(database: Database, accountId: string, botId: string): Promise<void> {
@@ -21,19 +21,24 @@ export function indexMessages(database: Database, accountId: string, botId: stri
 	return work;
 }
 
-export async function indexNewMessages(database: Database, accountId: string): Promise<void> {
+export async function indexNewMessages(database: Database, accountId: string): Promise<boolean> {
 	const work = (async () => {
+		let whole = true;
 		for (const botId of await database.account(accountId, botsWithNewEntries))
-			await indexMessages(database, accountId, botId);
+			await indexMessages(database, accountId, botId).catch((error: unknown) => {
+				whole = false;
+				console.error("search: messages were not indexed", botId, error);
+			});
+		return whole;
 	})();
-	work.catch(() => undefined);
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const late = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error("the old messages are still being prepared for search")), INDEX_MS);
+	const late = new Promise<false>((resolve) => {
+		timer = setTimeout(() => resolve(false), INDEX_MS);
 	});
 	try {
-		await Promise.race([work, late]);
+		return await Promise.race([work, late]);
 	} finally {
 		clearTimeout(timer);
+		work.catch(() => undefined);
 	}
 }

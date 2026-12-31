@@ -285,7 +285,8 @@ export function project(
 				: !other && isHostNote(text)
 		)
 			continue;
-		const context: { replyTo?: string; quote?: string } = entry.kind === UserEntry.kind ? shown : {};
+		const context: { replyTo?: string; replyText?: string; quote?: string } =
+			entry.kind === UserEntry.kind ? shown : {};
 		const responseId =
 			entry.kind === AssistantEntry.kind ? (message as { responseId?: unknown }).responseId : undefined;
 		const requestId = typeof responseId === "string" ? responseId : undefined;
@@ -300,6 +301,7 @@ export function project(
 				text,
 				createdAt: message.timestamp ?? 0,
 				...(context.replyTo ? { replyTo: context.replyTo } : {}),
+				...(context.replyText ? { replyText: context.replyText } : {}),
 				...(context.quote !== undefined ? { quote: context.quote } : {}),
 				...(scoped ? { routineId: scoped } : {}),
 				...(attached.files?.length ? { attachments: attached.files } : {}),

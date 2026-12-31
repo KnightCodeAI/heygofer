@@ -19,6 +19,7 @@ export type ChatActions = CardActions &
 	MessageActionHandlers & {
 		retry?: (entryId: string) => void;
 		draft?: (text: string) => void;
+		showReplied?: (entryId: string) => void;
 		setup?: (text?: string) => void;
 		openRoutine?: (routineId: string, entryId?: string) => void;
 		routineReplies?: (entryId: string) => number;
@@ -109,11 +110,7 @@ export function Message({
 							className="kb-reply-quote"
 							aria-label="Jump to replied message"
 							data-ref="reply-quote"
-							onClick={() =>
-								document
-									.querySelector(`[data-entry="${CSS.escape(entry.replyTo ?? "")}"]`)
-									?.scrollIntoView({ block: "center" })
-							}
+							onClick={() => actions?.showReplied?.(entry.replyTo!)}
 						>
 							<span className="kb-reply-quote__label">{previewLine(replyText, 300)}</span>
 						</button>

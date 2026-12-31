@@ -49,7 +49,15 @@ export const ACCOUNT_HANDLERS: Handlers = {
 		const said = await searchChats(deps.database, accountId, q, {
 			bots: new Map(bots.map(({ id, settings }) => [id, settings.name])),
 			groups: new Map(groups.map((group) => [group.id, group.name])),
+		}).catch((error: unknown) => {
+			console.error("search: messages", error);
+			return undefined;
 		});
-		return { hits: [...hits, ...said.hits], ...(said.more ? { moreMessages: true } : {}) };
+		if (!said) return { hits, messagesSearched: "none" };
+		return {
+			hits: [...hits, ...said.hits],
+			...(said.more ? { moreMessages: true } : {}),
+			...(said.late ? { messagesSearched: "part" } : {}),
+		};
 	},
 };

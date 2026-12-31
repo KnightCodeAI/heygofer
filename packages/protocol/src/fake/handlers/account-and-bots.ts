@@ -161,7 +161,9 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 				}),
 			);
 			said.sort((a, b) => b.at - a.at);
-			return { hits: [...hits, ...said] };
+			const messagesSearched = state.messagesSearched?.shift() ?? "all";
+			if (messagesSearched === "none") return { hits, messagesSearched };
+			return { hits: [...hits, ...said], ...(messagesSearched === "part" ? { messagesSearched } : {}) };
 		},
 		getPushKey: () => ({
 			publicKey: "BCcCyt1dE9dYZ5vxCiAFE9CZtZHUCyyee0do-9pNsoPa4ZmdpJCiNvHP3ktP323tej7-mj4K-UPGysK7LgP6-zM",

@@ -5,7 +5,7 @@ export interface ChatDraft {
 	text: string;
 	files: File[];
 	replyTo?: { id: string; text: string };
-	quote?: string;
+	quote?: { id: string; text: string };
 	paste?: { text: string; start: number; end: number };
 	setup?: boolean;
 }

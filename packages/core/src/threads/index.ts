@@ -1,5 +1,5 @@
 export { type FrameText, routineEntries, sinceCleared, viewOfFrames } from "./history.ts";
-export { botsWithNewEntries, entriesAround, entriesBefore, entriesFrom } from "./stored-entries.ts";
+export { botsWithNewEntries, entriesBefore, entriesFrom, restOfTurn, turnOf } from "./stored-entries.ts";
 export { addCard, addHostEntry, findCard, hostEntries, hostEntry, patchCard } from "./host-entries.ts";
 export {
 	botMessageInput,

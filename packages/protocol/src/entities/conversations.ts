@@ -181,6 +181,11 @@ export const EntrySchema = Type.Union(
 			streaming: Opt(Type.Boolean()),
 			attachments: Opt(Type.Array(FileRefSchema)),
 			replyTo: Opt(Id),
+			replyText: Opt(
+				Type.String({
+					description: "The beginning of the message it answers, which may be older than the messages given here.",
+				}),
+			),
 			quote: Opt(Type.String()),
 			reactions: Opt(Type.Array(ReactionSchema)),
 			tools: Opt(

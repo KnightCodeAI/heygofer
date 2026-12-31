@@ -22,7 +22,7 @@ type MessageEntry = Extract<Entry, { kind: "message" }>;
 export interface MessageActionHandlers {
 	react: (entryId: string, emoji: string) => void;
 	reply: (entry: MessageEntry) => void;
-	quote: (text: string) => void;
+	quote: (text: string, entryId: string) => void;
 	pin?: (entry: MessageEntry, pinned: boolean) => void;
 	pinned?: (entryId: string) => boolean;
 	readAloud?: (entry: MessageEntry) => void;
@@ -94,7 +94,7 @@ export function MessageActions({
 						Copy request ID
 					</MenuItem>
 				)}
-				<MenuItem icon={<Quote size={14} />} onSelect={() => handlers.quote(selected ?? entry.text)}>
+				<MenuItem icon={<Quote size={14} />} onSelect={() => handlers.quote(selected ?? entry.text, entry.id)}>
 					Quote
 				</MenuItem>
 				{handlers.readAloud &&

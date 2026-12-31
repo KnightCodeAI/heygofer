@@ -58,6 +58,7 @@ export interface FakeSeed {
 	pins?: string[];
 	threads: Record<string, ConversationView>;
 	olderEntries?: Record<string, Entry[]>;
+	messagesSearched?: ("part" | "none" | "all")[];
 	replies: Record<string, string>;
 	instructionVersions: Record<string, InstructionsVersion[]>;
 	managed: Record<string, string[]>;

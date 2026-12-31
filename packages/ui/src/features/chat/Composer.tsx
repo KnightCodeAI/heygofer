@@ -31,7 +31,7 @@ export interface Suggestion {
 export interface Draft {
 	files: File[];
 	replyTo?: { id: string; text: string };
-	quote?: string;
+	quote?: { id: string; text: string };
 }
 
 export interface ComposerProps {
@@ -318,7 +318,7 @@ export function Composer({
 								{(replyTo || quote || files.length > 0) && (
 									<div className="kb-composer__context">
 										{replyTo && <ReplyPill reply={replyTo} onCancel={() => change(() => ({ replyTo: undefined }))} />}
-										{quote && <Chip label={`“${quote}”`} onRemove={() => change(() => ({ quote: undefined }))} />}
+										{quote && <Chip label={`“${quote.text}”`} onRemove={() => change(() => ({ quote: undefined }))} />}
 										{files.map((file, i) => (
 											<Chip
 												key={`${file.name}-${i}`}

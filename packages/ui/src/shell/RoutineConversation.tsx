@@ -1,4 +1,4 @@
-import type { Bot, ConversationView, Routine } from "@heygofer/protocol";
+import type { Bot, ConversationView, Entry, Routine } from "@heygofer/protocol";
 import { type CSSProperties, useMemo, useState } from "react";
 import { BotAvatar } from "../primitives/avatar/BotAvatar.tsx";
 import { Thread } from "../features/chat/Thread.tsx";
@@ -7,7 +7,7 @@ import { RoutineMark } from "../shared/routines/RoutineRun.tsx";
 import { Button } from "../primitives/Button.tsx";
 import { useToast } from "../primitives/Toast.tsx";
 import { navigate, setViewParam, useRedirect, withoutViewParam } from "../framework/routes.ts";
-import { type Gap, pageBefore, type ShownChat } from "../client/older-messages.ts";
+import { type Gap, holds, pageBefore, type ShownChat } from "../client/older-messages.ts";
 import { useResource, useStore } from "../client/store.ts";
 import { busyInRoutine, routineEntries } from "../features/routines/conversation.ts";
 import { routineColor } from "../shared/routines/routine-color.ts";
@@ -25,7 +25,7 @@ function useConversationRoutine(botId: string, routineId: string) {
 
 const paint = (color: string) => ({ "--kb-routine": `var(--kb-routine-${color})` }) as CSSProperties;
 
-export const closeRoutineConversation = () => setViewParam("routine", null);
+export const closeRoutineConversation = () => navigate(withoutViewParam("routine", "entry"));
 
 export const openRoutineConversation = (routineId: string) => setViewParam("routine", routineId);
 
@@ -196,12 +196,18 @@ export function RoutineSheet({
 	);
 	const [older, setOlder] = useDerivedState<ConversationView | undefined>(undefined, [history.data]);
 	const past = history.loading ? undefined : (older ?? history.data);
+	const pageFrom = (before: string, shows?: (entries: readonly Entry[]) => Entry[]) =>
+		pageBefore((from) => store.api.getHistory({ botId: bot.id, routineId, before: from, limit: 200 }), before, shows);
+	const keep = (page: ConversationView) => setOlder({ ...page, entries: [...page.entries, ...(past?.entries ?? [])] });
 	const showOlder = async ({ page: before }: Gap) => {
-		const page = await pageBefore(
-			(from) => store.api.getHistory({ botId: bot.id, routineId, before: from, limit: 200 }),
-			before,
-		);
-		return () => setOlder({ ...page, entries: [...page.entries, ...(past?.entries ?? [])] });
+		const page = await pageFrom(before);
+		return () => keep(page);
+	};
+	const seek = async (entryId: string) => {
+		const page = await pageFrom(past!.from!, (entries) => (holds(entries, entryId) ? [...entries] : []));
+		const found = holds(page.entries, entryId);
+		if (found) keep(page);
+		return found;
 	};
 	const [closing, setClosing] = useState(false);
 	const [first] = useState(routineId);
@@ -212,7 +218,7 @@ export function RoutineSheet({
 		if (event.target instanceof HTMLTextAreaElement && event.target.value !== "") return false;
 		close();
 	});
-	useRedirect(loaded && !routine ? withoutViewParam("routine") : undefined);
+	useRedirect(loaded && !routine ? withoutViewParam("routine", "entry") : undefined);
 	const refId = routine?.id ?? routineId;
 	const refName = routine?.name ?? "";
 	const shown = useMemo<ShownChat | undefined>(() => {
@@ -252,6 +258,7 @@ export function RoutineSheet({
 						botId={bot.id}
 						routineId={routine.id}
 						onOlder={showOlder}
+						onSeek={seek}
 						placeholder={`Message ${bot.name} about ${routine.name}`}
 						intro={
 							<RoutineIntro

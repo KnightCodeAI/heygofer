@@ -193,9 +193,9 @@ export function useRoute(): Route {
 	return parseRoute(url.pathname, url.search);
 }
 
-export function withoutViewParam(name: string): string {
+export function withoutViewParam(...names: string[]): string {
 	const url = new URL(snapshot(), "http://local");
-	url.searchParams.delete(name);
+	for (const name of names) url.searchParams.delete(name);
 	return `${url.pathname}${url.search}`;
 }
 

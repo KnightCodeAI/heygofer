@@ -15,12 +15,17 @@ be reached by its owner.
 - An older page is read from the stored entries and turned into messages by `project`, the same function that makes
   the live chat. What the chat hides (a quiet run, a note to the bot, an answer to another bot) depends on the entries
   before it, so a page always starts where a turn starts. The live view starts there too and names the place in
-  `from`; the browser sends it back as `before`. A page cut at any other entry shows hidden text as a message.
+  `from`; the browser sends it back as `before`. A page cut at any other entry shows hidden text as a message, so a
+  turn is read to its start however long it is, and a `before` that names no stored entry is refused.
+- Pictures and long tool results stay in the database: a page does not show them, and a turn at a computer can hold
+  hundreds of screenshots.
+- The words an owner quotes are the owner's to send but not theirs: the browser sends the message's id with the quote,
+  and the server marks it as outside text when someone else wrote that message, or when it cannot find it.
 - `before` and `around` come from the browser and are no authorization: the route checks that the bot is the owner's,
   and every read is limited to that bot's entries in the account's own scope.
 - What the owner cleared is never read again: pages and search stop at the time of the clear.
 - Search looks at the index of the bot's messages, which is filled after each run, but a hit is shown only when
-  `project` shows it and the words are in what it shows.
+  `project`, given the hit's whole turn and nothing else, shows it and the words are in what it shows.
 - Search takes a word as the beginning of a word in the message, not as one of Postgres's text-search words: those
   hold `kettle-blue.pdf` as one word, and "blue" would not find it. The account rules keep Postgres from using the
   text index in either case (ADR 0253).
@@ -29,7 +34,8 @@ be reached by its owner.
 ## Consequences
 
 A chat of 50,000 messages opens as quickly as a short one, and a page takes about 0.04 seconds. One search over it
-takes 0.4 to 0.7 seconds for one word and up to 2 for two very common ones. It gives up after five seconds.
+takes 0.4 to 0.9 seconds for one word and 1.2 for two very common ones. After five seconds it gives up on messages,
+says so, and still gives the bots, groups, pages and skills.
 
-The first search after this change indexes messages that no run has indexed yet. When that takes over five seconds, the
-search says that it failed, goes on in the background, and works when tried again.
+The first search after this change indexes messages that no run has indexed yet, about 5,000 to 10,000 a second. After
+two seconds it searches what is indexed, says that some old messages are still being prepared, and goes on indexing.

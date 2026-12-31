@@ -3,12 +3,13 @@ import {
 	answerOwnerCard,
 	type BotComputersConfig,
 	cardsChanged,
-	chatEntry,
 	chatHistory,
+	chatMessage,
 	type ChannelFilesConfig,
 	copyFilesToComputer,
 	type BotRunner,
 	type OwnerAnswerConfig,
+	quotedFrom,
 	transcribeFile,
 	wakeBot,
 	recallText,
@@ -29,8 +30,7 @@ import {
 } from "@heygofer/core/bots";
 import { type FileStore, withAttachedFiles } from "@heygofer/core/files";
 import { accountCredentials } from "@heygofer/core/vault";
-import { addHostEntry, hostEntry, viewOfFrames, withReplyContext } from "@heygofer/core/threads";
-import { framesSince } from "@heygofer/db";
+import { addHostEntry, hostEntry, withReplyContext } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import type { Bot, ClientFrame, Entry, RoutineRunEntry } from "@heygofer/protocol";
 import { RoutineStore, STOPPED_BY_HAND } from "@heygofer/core/routines";
@@ -57,12 +57,8 @@ export async function botFrame(
 	if (frame.type === "submit" && (await pausedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit" && (await cappedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit") {
-		const shown = frame.quote ? viewOfFrames(await framesSince(work.pool, accountId, botId, undefined)) : undefined;
-		const replied = frame.replyTo ? await chatEntry(work, accountId, botId, frame.replyTo) : undefined;
-		const quoted = frame.quote?.replace(/\s+/g, " ").trim();
-		const quoteFrom = quoted
-			? shown?.entries.flatMap((entry) => (entry.kind === "message" && entry.from && entry.text.replace(/\s+/g, " ").includes(quoted) ? [entry.from] : []))[0]
-			: undefined;
+		const replied = frame.replyTo ? await chatMessage(work, accountId, botId, frame.replyTo) : undefined;
+		const quoteFrom = frame.quote ? await quotedFrom(work, accountId, botId, frame.quote, frame.quoteOf) : undefined;
 		const routine = frame.routineId ? await work.database.account(accountId, (sql) => new RoutineStore(sql, accountId, botId).get(frame.routineId!)) : undefined;
 		const reports = (entries: Entry[]) =>
 			entries.filter((entry): entry is RoutineRunEntry => entry.kind === "routine-run" && entry.routineId === routine?.id && entry.messages.length > 0);
@@ -73,14 +69,14 @@ export async function botFrame(
 				const settings = await new SettingsStore(sql, accountId, botId).read();
 				return !settings.purpose.trim() && !settings.instructions.trim();
 			}));
-		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, replied?.kind === "message" ? (replied.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined));
+		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, quoteFrom ? "" : frame.replyTo ? (replied?.role === "assistant" ? replied.text : "") : undefined));
 		await answerOpenQuestions(work.cards, accountId, botId, frame.text);
 		const typed = withReplyContext(frame.text, {
 			...(setup ? { setup: true } : {}),
 			...(frame.replyTo ? { replyTo: frame.replyTo } : {}),
 			...(frame.quote !== undefined ? { quote: frame.quote } : {}),
 			...(quoteFrom ? { quoteFrom } : {}),
-			...(replied?.kind === "message" ? { replyText: replied.text, ...(replied.from ? { replyFrom: replied.from } : {}) } : {}),
+			...(replied ? { replyText: replied.text, ...(replied.from ? { replyFrom: replied.from } : {}) } : {}),
 			...(routine ? { routine: { id: routine.id, name: routine.name, ...(lastRun ? { report: lastRun.messages.map((message) => message.text).join("\n\n") } : {}) } } : {}),
 		});
 		const attachments = frame.attachments ?? [];

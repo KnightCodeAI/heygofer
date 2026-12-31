@@ -1,4 +1,4 @@
-import { defaultSeed, type Entry } from "@heygofer/protocol";
+import { defaultSeed, type Entry, type FakeSeed } from "@heygofer/protocol";
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expect, REAL, test } from "./fixtures.ts";
@@ -17,7 +17,7 @@ const said = (id: string, index: number, text: string, more: object = {}): Entry
 	...more,
 });
 
-async function open(page: Page, path: string, query = "") {
+async function open(page: Page, path: string, query = "", change: (seed: FakeSeed) => void = () => undefined) {
 	const seed = defaultSeed();
 	const live = Array.from({ length: 30 }, (_, index) => said(`n${index}`, 5_000 + index, `Newer line ${index}`));
 	const older = Array.from({ length: 130 }, (_, index) => said(`o${index}`, index, index === 21 ? "The locksmith is Ottoline Brack" : `Older line ${index}`));
@@ -26,6 +26,7 @@ async function open(page: Page, path: string, query = "") {
 	seed.threads["bot:inbox"] = { entries: live, running: false, hasEarlier: true, from: "n0" };
 	seed.olderEntries = { "bot:inbox": [...older, ...talk] };
 	seed.threads["group:launch"] = { entries: [said("launch-1", 0, "Who has the spare key?"), ...Array.from({ length: 40 }, (_, index) => said(`launch-${index + 2}`, index + 1, `Group line ${index}`))], running: false, hasEarlier: false };
+	change(seed);
 	await page.route("**/__seed/older.json", (route) => route.fulfill({ json: seed }));
 	await page.goto(`${path}${path.includes("?") ? "&" : "?"}seed=older${query}`);
 	return { routine };
@@ -132,4 +133,71 @@ test("Export chat holds the whole chat", async ({ page }) => {
 	await page.getByRole("menuitem", { name: "Export as Markdown" }).click();
 	const text = readFileSync(await (await file).path(), "utf8");
 	for (const part of ["Older line 0", "Older line 129", "Newer line 29"]) expect(text).toContain(part);
+});
+
+const quoteOf = (page: Page, text: string) => page.locator("[data-entry]").filter({ hasText: text }).getByRole("button", { name: "Jump to replied message" });
+const answering = (seed: FakeSeed, id: string, replyTo: string, replyText: string, more: object = {}) =>
+	seed.threads["bot:inbox"]!.entries.push(said(id, 6_000, `Answer to ${replyTo}`, { replyTo, replyText, ...more }));
+
+test("a reply to an old message shows what it answers, and pressing that opens the chat there", async ({ page }) => {
+	await open(page, "/bots/inbox", "", (seed) => {
+		answering(seed, "r1", "o21", "The locksmith is Ottoline Brack");
+		answering(seed, "r2", "gone", "Words of a message that is gone");
+	});
+	await expect(quoteOf(page, "Answer to o21")).toHaveText("The locksmith is Ottoline Brack");
+	await quoteOf(page, "Answer to o21").press("Enter");
+	const original = page.locator('[data-entry="o21"]');
+	await expect(original).toBeInViewport();
+	await expect(page.getByRole("button", { name: "Show the messages in between" })).toHaveCount(1);
+	await quoteOf(page, "Answer to o21").press("Enter");
+	await expect(original).toBeInViewport();
+	const gone = page.getByText("That message is no longer in this chat");
+	for (let index = 0; index < 2; index++) {
+		await quoteOf(page, "Answer to gone").press("Enter");
+		await expect(gone).toBeVisible();
+		await page.locator('[data-ref="chat-notice"]').getByRole("button", { name: "Dismiss" }).click();
+		await expect(gone).toHaveCount(0);
+	}
+});
+
+test("a reply that did not find its message for a moment finds it when pressed again", async ({ page }) => {
+	await open(page, "/bots/inbox", "&refuse=getHistory:500:1", (seed) => answering(seed, "r1", "o21", "The locksmith is Ottoline Brack"));
+	await quoteOf(page, "Answer to o21").press("Enter");
+	await expect(page.getByText("That message did not load")).toBeVisible();
+	await quoteOf(page, "Answer to o21").press("Enter");
+	await expect(page.locator('[data-entry="o21"]')).toBeInViewport();
+});
+
+test("a reply in a routine's conversation goes back to the old message it answers", async ({ page }) => {
+	const { routine } = await open(page, "/bots/inbox", "", (seed) =>
+		answering(seed, "r3", "t2", "About the routine 2", { routineId: seed.routines.find((one) => one.botId === "inbox")!.id }),
+	);
+	await page.goto(`/bots/inbox?routine=${routine.id}&seed=older`);
+	const sheet = page.locator('[data-ref="routine-sheet"]');
+	await expect(sheet.locator('[data-entry="t2"]')).toHaveCount(0);
+	await quoteOf(page, "Answer to t2").press("Enter");
+	await expect(sheet.locator('[data-entry="t2"]')).toBeInViewport();
+});
+
+test("Search keeps its other results and says when messages were not all searched", async ({ page }) => {
+	await open(page, "/bots/inbox", "", (seed) => {
+		seed.messagesSearched = ["none", "part"];
+		seed.threads["bot:inbox"]!.entries.push(said("i1", 6_001, "The inbox is empty"));
+	});
+	await expect(line(page, "Newer line 29")).toHaveCount(1);
+	await page.keyboard.press("Control+k");
+	const dialog = page.getByRole("dialog", { name: "Search" });
+	await dialog.getByRole("combobox").fill("inbox");
+	const message = dialog.getByRole("option").filter({ hasText: "The inbox is empty" });
+	const bot = dialog.locator("#kb-hit-0");
+	await expect(dialog.getByRole("alert")).toContainText("Could not search your messages.");
+	await expect(bot).toContainText("Inbox");
+	await expect(message).toHaveCount(0);
+	await dialog.getByRole("button", { name: "Try again" }).click();
+	await expect(dialog.getByRole("status")).toContainText("Some old messages are still being prepared for search.");
+	await expect(bot).toContainText("Inbox");
+	await expect(message).toHaveCount(1);
+	await dialog.getByRole("button", { name: "Try again" }).click();
+	await expect(dialog.getByRole("status")).toHaveCount(0);
+	await expect(message).toHaveCount(1);
 });

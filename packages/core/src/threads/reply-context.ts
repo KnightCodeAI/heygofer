@@ -39,11 +39,13 @@ export function withReplyContext(text: string, context: ReplyContext): string {
 export function splitReplyContext(text: string): {
 	text: string;
 	replyTo?: string;
+	replyText?: string;
 	quote?: string;
 	routineId?: string;
 } {
 	let rest = text;
 	let replyTo: string | undefined;
+	let replyText: string | undefined;
 	let quote: string | undefined;
 	const setup = SETUP.exec(rest);
 	if (setup) rest = rest.slice(setup[0].length);
@@ -53,6 +55,7 @@ export function splitReplyContext(text: string): {
 	const reply = REPLY.exec(rest);
 	if (reply) {
 		replyTo = reply[1];
+		replyText = unescape(reply[2]!) || undefined;
 		rest = rest.slice(reply[0].length);
 	}
 	const quoted = QUOTE.exec(rest);
@@ -64,6 +67,7 @@ export function splitReplyContext(text: string): {
 	return {
 		text: rest.replace(/^\n/, ""),
 		...(replyTo ? { replyTo } : {}),
+		...(replyTo && replyText ? { replyText } : {}),
 		...(quote !== undefined ? { quote } : {}),
 		...(routineId ? { routineId } : {}),
 	};

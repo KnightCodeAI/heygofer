@@ -50,7 +50,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const [query, setQuery] = useDerivedState("", [open]);
 	const [selected, setSelected] = useDerivedState(0, [query]);
 	const [shortcuts, setShortcuts] = useState(false);
-	const { hits, moreMessages, searching, failed, retry } = useSearch(query);
+	const { hits, moreMessages, messagesSearched, searching, failed, retry } = useSearch(query);
 	const route = useRoute();
 	const layer = useTopLayer(open);
 	const returnFocus = useReturnFocus(open, layer);
@@ -162,16 +162,23 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 								data-ref="search-input"
 							/>
 						</div>
-						{failed && (
-							<div className="kb-palette__empty" role="alert">
-								Could not search your messages, pages and skills.{" "}
+						{(failed || messagesSearched) && (
+							<div className="kb-palette__empty" role={messagesSearched === "part" ? "status" : "alert"}>
+								{failed
+									? "Could not search your messages, pages and skills."
+									: messagesSearched === "none"
+										? "Could not search your messages."
+										: "Some old messages are still being prepared for search."}{" "}
 								<button type="button" className="kb-link-button" onClick={retry}>
 									Try again
 								</button>
 							</div>
 						)}
 						{rows.length === 0 ? (
-							!failed && <div className="kb-palette__empty">{searching ? "Searching…" : "Nothing matches"}</div>
+							!failed &&
+							!messagesSearched && (
+								<div className="kb-palette__empty">{searching ? "Searching…" : "Nothing matches"}</div>
+							)
 						) : (
 							<div className="kb-palette__results" id="kb-palette-results" role="listbox" aria-label="Results">
 								{rows.map((row, i) => (

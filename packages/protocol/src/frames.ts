@@ -46,6 +46,7 @@ export const ClientFrameSchema = Type.Union([
 		attachments: Type.Optional(Type.Array(Id)),
 		replyTo: Type.Optional(Id),
 		quote: Type.Optional(Type.String()),
+		quoteOf: Type.Optional(Id),
 		routineId: Type.Optional(Id),
 		setup: Type.Optional(Type.Boolean()),
 		later: Type.Optional(Type.Boolean()),

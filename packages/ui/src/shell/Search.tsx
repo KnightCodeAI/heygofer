@@ -16,6 +16,7 @@ export interface Hit {
 export function useSearch(query: string): {
 	hits: Hit[];
 	moreMessages: boolean;
+	messagesSearched?: "part" | "none";
 	searching: boolean;
 	failed: boolean;
 	retry: () => void;
@@ -56,7 +57,14 @@ export function useSearch(query: string): {
 		const fromServer = (found?.hits ?? [])
 			.map((hit) => toHit(hit))
 			.filter((hit): hit is Hit => hit !== undefined && !seen.has(hit.key));
-		return { hits: [...local, ...fromServer], moreMessages: found?.moreMessages === true, searching, failed, retry };
+		return {
+			hits: [...local, ...fromServer],
+			moreMessages: found?.moreMessages === true,
+			...(found?.messagesSearched && !searching ? { messagesSearched: found.messagesSearched } : {}),
+			searching,
+			failed,
+			retry,
+		};
 	}, [data, needle, found, searching, failed, retry]);
 }
 

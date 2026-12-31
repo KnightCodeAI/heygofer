@@ -4,14 +4,14 @@ import { Quote } from "../../primitives/icons/index.ts";
 import { useLayer } from "../../framework/layer.tsx";
 import { useEventListener, pageDocument } from "../../framework/hooks.ts";
 
-type Shown = { text: string; x: number; y: number; below: boolean };
+type Shown = { id: string; text: string; x: number; y: number; below: boolean };
 
 export function SelectionQuote({
 	scroller,
 	onQuote,
 }: {
 	scroller: RefObject<HTMLDivElement | null>;
-	onQuote: (text: string) => void;
+	onQuote: (text: string, entryId: string) => void;
 }) {
 	const layer = useLayer();
 	const [shown, setShown] = useState<Shown>();
@@ -38,7 +38,7 @@ export function SelectionQuote({
 			// Keeps the selection: pressing a button would otherwise collapse it before the click.
 			onPointerDown={(event) => event.preventDefault()}
 			onClick={() => {
-				onQuote(shown.text);
+				onQuote(shown.text, shown.id);
 				window.getSelection()?.removeAllRanges();
 				setShown(undefined);
 			}}
@@ -61,10 +61,11 @@ function measure(scroller: HTMLDivElement | null): Shown | undefined {
 	const bubble = (common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement)?.closest(
 		'[data-ref="message"]',
 	);
-	if (!text || !bubble || !scroller.contains(bubble)) return undefined;
+	const id = bubble?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+	if (!text || !id || !scroller.contains(common)) return undefined;
 	const rect = range.getBoundingClientRect();
 	// Touch screens put their own copy menu above the selection; ours goes under it there, and when the top is covered.
 	const below = matchMedia("(pointer: coarse)").matches || rect.top < TOP_CLEARANCE;
 	const x = Math.min(Math.max(rect.left + rect.width / 2, 48), window.innerWidth - 48);
-	return { text, x, y: below ? rect.bottom : rect.top, below };
+	return { id, text, x, y: below ? rect.bottom : rect.top, below };
 }

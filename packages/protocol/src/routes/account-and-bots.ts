@@ -164,6 +164,12 @@ export const ACCOUNT_ROUTES = [
 		Obj({
 			hits: Type.Array(SearchHitSchema),
 			moreMessages: Opt(Type.Boolean({ description: "More messages match than the newest ones given here." })),
+			messagesSearched: Opt(
+				Type.With(Type.Union([Type.Literal("part"), Type.Literal("none")]), {
+					description:
+						'"part": some old messages are still being prepared for search. "none": the search of messages failed. The other hits are whole.',
+				}),
+			),
 		}),
 	),
 	route("getPushKey", "GET", "/api/push/key", None, Obj({ publicKey: Type.String() })),

@@ -1,9 +1,10 @@
-import { meta } from "@heygofer/core/bots";
+import { BotError, meta } from "@heygofer/core/bots";
 import {
 	entriesBefore,
 	entriesFrom,
 	fromTurnStart,
 	project,
+	restOfTurn,
 	sinceCleared,
 	startsTurn,
 	viewOfFrames,
@@ -46,15 +47,15 @@ async function olderPage(
 	});
 	const [next] = await database.account(accountId, (sql) => entriesBefore(sql, botId, before + 1, 1));
 	let records: EntryRecord[] = [];
-	for (;;) {
+	for (let size = READ_ROWS; ; size = Math.min(size * 2, READ_MAX)) {
 		const end = records[0] ? Number(records[0].id) : before;
-		const read = await database.account(accountId, (sql) => entriesBefore(sql, botId, end, READ_ROWS));
+		const read = await database.account(accountId, (sql) => entriesBefore(sql, botId, end, size));
 		records = [...read, ...records];
 		const cleared =
 			extras.clearedAt !== undefined && (timeOf(records.find(startsTurn)) ?? Number.MAX_VALUE) < extras.clearedAt;
-		const more = read.length === READ_ROWS && !cleared;
+		const more = read.length === size && !cleared;
 		const whole = more ? fromTurnStart(records) : records;
-		if (more && !(whole[0] && startsTurn(whole[0])) && records.length < READ_MAX) continue;
+		if (more && !(whole[0] && startsTurn(whole[0]))) continue;
 		const since = more ? (timeOf(whole[0]) ?? 0) : 0;
 		const until = timeOf(next) ?? timeOf(whole.findLast((record) => timeOf(record) !== undefined)) ?? 0;
 		const { entries } = project({ docs: {} }, whole, false, {
@@ -79,12 +80,16 @@ async function pageAround(
 	const after = await config.database.account(accountId, (sql) => entriesFrom(sql, botId, id, AFTER_FOUND_ROWS));
 	if (Number(after[0]?.id) !== id) return nothing;
 	const turns = after.slice(1).filter(startsTurn);
-	const end = turns.length > 0 ? turns.at(-1)! : after.at(-1)!;
+	const end = turns.at(-1)?.id;
+	const last =
+		end ??
+		(await config.database.account(accountId, (sql) => restOfTurn(sql, botId, id + 1))).at(-1)?.id ??
+		after[0]!.id;
 	const { entries, from } = await olderPage(
 		config,
 		accountId,
 		botId,
-		Number(end.id) + (turns.length > 0 ? 0 : 1),
+		Number(last) + (end === undefined ? 1 : 0),
 		(entries) => entries.length >= wanted,
 	);
 	return { entries, running: view.running, hasEarlier: from !== undefined, ...(from === undefined ? {} : { from }) };
@@ -130,7 +135,9 @@ export async function chatHistory(
 	});
 	if (at > wanted) return page(shown, shown[0]!.id);
 	const start = at >= 0 ? older : before;
-	if (start === undefined || Number.isNaN(storedId(start))) return page(shown, undefined);
+	if (start === undefined) return page(shown, undefined);
+	if (Number.isNaN(storedId(start)))
+		throw new BotError(400, "unknown_place", "There is no such place in this chat. Send the last page's `from`.");
 	if (shown.length === wanted) return page(shown, start);
 	const earlier = await olderPage(
 		config,
@@ -142,16 +149,53 @@ export async function chatHistory(
 	return page([...keep(earlier.entries), ...shown], earlier.from);
 }
 
-export async function chatEntry(
+type Said = { id: string; role: "user" | "assistant"; text: string; from?: string };
+
+const saidIn = (entries: readonly Entry[]): Said[] =>
+	entries.flatMap((entry): Said[] =>
+		entry.kind === "message"
+			? [entry]
+			: entry.kind === "routine-run"
+				? entry.messages.map(({ id, text }) => ({
+						id: entry.id.startsWith("alongside-") ? `${entry.id}:${id}` : id,
+						role: "assistant",
+						text,
+					}))
+				: [],
+	);
+
+export async function chatMessage(
 	config: ChatHistoryConfig,
 	accountId: string,
 	botId: string,
-	entryId: string,
-): Promise<Entry | undefined> {
+	messageId: string,
+): Promise<Said | undefined> {
 	const view = viewOfFrames(await framesSince(config.pool, accountId, botId, undefined));
-	const here = view.entries.find((entry) => entry.id === entryId);
-	const id = storedId(entryId);
-	if (here || !view.hasEarlier || Number.isNaN(id)) return here;
-	const { entries } = await olderPage(config, accountId, botId, id + 1, () => true);
-	return entries.find((entry) => entry.id === entryId);
+	const wanted = ({ id }: Said) => id === messageId;
+	const here = saidIn(view.entries).find(wanted);
+	if (here || !view.hasEarlier) return here;
+	const id = storedId(messageId);
+	if (!Number.isNaN(id))
+		return saidIn((await olderPage(config, accountId, botId, id + 1, () => true)).entries).find(wanted);
+	const { entries, clearedAt = 0 } = await viewExtras(config.database, accountId, botId);
+	return saidIn(entries.filter((entry) => entry.createdAt >= clearedAt)).find(wanted);
+}
+
+export async function quotedFrom(
+	config: ChatHistoryConfig,
+	accountId: string,
+	botId: string,
+	quote: string,
+	messageId?: string,
+): Promise<string | undefined> {
+	const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+	const words = plain(quote);
+	if (!words) return undefined;
+	const sources = messageId
+		? [await chatMessage(config, accountId, botId, messageId)]
+		: saidIn(viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries).filter((said) =>
+				plain(said.text).includes(words),
+			);
+	const source = sources.find((said) => said?.from) ?? sources[0];
+	return source ? source.from : "an earlier message";
 }

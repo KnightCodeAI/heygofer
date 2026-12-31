@@ -143,7 +143,14 @@ export class ThreadSocket {
 	submit(
 		target: ThreadTarget,
 		text: string,
-		extra: { attachments?: string[]; replyTo?: string; quote?: string; routineId?: string; setup?: boolean } = {},
+		extra: {
+			attachments?: string[];
+			replyTo?: string;
+			quote?: string;
+			quoteOf?: string;
+			routineId?: string;
+			setup?: boolean;
+		} = {},
 	): { id: string; delivered: Promise<void> } {
 		const requestId = crypto.randomUUID();
 		const delivered = this.deliver({

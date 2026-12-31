@@ -215,7 +215,11 @@ export function Transcript({
 								botId={botId}
 								botName={botName}
 								actions={actions}
-								replyText={row.entry.kind === "message" && row.entry.replyTo ? texts.get(row.entry.replyTo) : undefined}
+								replyText={
+									row.entry.kind === "message" && row.entry.replyTo
+										? (texts.get(row.entry.replyTo) ?? row.entry.replyText)
+										: undefined
+								}
 								updatedBelow={updatedBelow.has(row.entry.id)}
 								run={row.run}
 								runs={row.runs}

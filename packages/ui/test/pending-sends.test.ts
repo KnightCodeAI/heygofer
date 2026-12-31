@@ -87,7 +87,7 @@ it("puts back exactly what a Stop dropped, in its own chat, with its files, abov
 	desks.draft(chat, () => ({ text: "half a thought" }));
 	desks.pending(chat, () => [row("a"), row("b"), row("c")]);
 	desks.sent("a", chat, { text: "first", files: [] });
-	desks.sent("b", chat, { text: "second", files: [file], quote: "the plan" });
+	desks.sent("b", chat, { text: "second", files: [file], quote: { id: "p1", text: "the plan" } });
 	desks.sent("c", chat, { text: "answered", files: [] });
 	desks.sent("w", weekly, { text: "for the report", files: [] });
 	const told: Entry[] = [
@@ -99,7 +99,7 @@ it("puts back exactly what a Stop dropped, in its own chat, with its files, abov
 	desks.hear(told);
 	expect(desks.hears(told)).toBe(false);
 	expect(desks.read(chat)).toMatchObject({
-		draft: { text: "first\nsecond\nhalf a thought", files: [file], quote: "the plan" },
+		draft: { text: "first\nsecond\nhalf a thought", files: [file], quote: { id: "p1", text: "the plan" } },
 		pending: [],
 	});
 	expect(desks.read(weekly).draft.text).toBe("for the report");

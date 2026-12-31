@@ -73,6 +73,7 @@ export function Thread({
 	placeholder,
 	extraActions,
 	onOlder,
+	onSeek,
 	shows,
 }: {
 	target: ThreadTarget;
@@ -90,6 +91,7 @@ export function Thread({
 	placeholder?: string;
 	extraActions?: Partial<ChatActions>;
 	onOlder?: (gap: Gap) => Promise<() => void>;
+	onSeek?: (entryId: string) => Promise<boolean>;
 	shows?: (entries: readonly Entry[]) => Entry[];
 }) {
 	const store = useStore();
@@ -142,18 +144,26 @@ export function Thread({
 	const setupNext = useSetupStep(chatKey);
 	const setSetupNext = (setup: boolean) => store.desks.draft(chatKey, () => ({ setup }));
 	const entry = useViewParam("entry");
-	const whole = store.socket.view(target);
-	const sought = entry && botId && !routineId && whole?.hasEarlier && !holds(whole.entries, entry) ? entry : undefined;
+	const loaded = onSeek ? view : cover ? undefined : store.socket.view(target);
+	const sought = entry && botId && loaded?.hasEarlier && !holds(loaded.entries, entry) ? entry : undefined;
+	const seek =
+		onSeek ??
+		(async (entryId: string) => {
+			const page = await store.api.getHistory({ botId: botId!, around: entryId, limit: 50 });
+			const found = holds(page.entries, entryId);
+			if (found) store.socket.keepFound(target, page);
+			return found;
+		});
 	const finding = usePromise(
-		async () => {
-			const page = await store.api.getHistory({ botId: botId!, around: sought!, limit: 50 }).catch(() => undefined);
-			if (page && holds(page.entries, sought!)) store.socket.keepFound(target, page);
-			else
-				notify({
-					text: page ? "That message is no longer in this chat" : "That message did not load",
-					...(page ? {} : { detail: "Open it again." }),
-					tone: "error",
-				});
+		async (signal) => {
+			const found = await seek(sought!).catch(() => undefined);
+			if (found || signal.aborted) return;
+			setViewParam("entry", null, { replace: true });
+			notify({
+				text: found === false ? "That message is no longer in this chat" : "That message did not load",
+				...(found === false ? {} : { detail: "Open it again." }),
+				tone: "error",
+			});
 		},
 		sought ? [sought] : null,
 	);
@@ -270,7 +280,7 @@ export function Thread({
 			else void store.api.reactInGroup({ groupId: target.groupId, entryId, emoji });
 		},
 		reply: (entry) => write({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) } }),
-		quote: (text) => write({ quote: text.slice(0, 500) }),
+		quote: (text, id) => write({ quote: { id, text: text.slice(0, 500) } }),
 		draft: (text) => write({ text }),
 		...("botId" in target && !routineId
 			? {
@@ -292,6 +302,11 @@ export function Thread({
 						tone: "warning",
 					}),
 			),
+		showReplied: (entryId) => {
+			const row = transcript.current?.querySelector(`[data-entry="${CSS.escape(entryId)}"]`);
+			if (row) row.scrollIntoView({ block: "center" });
+			else setViewParam("entry", entryId, { replace: true });
+		},
 		...("botId" in target ? { retry: (entryId: string) => store.socket.retry(target, entryId) } : {}),
 		...(pin
 			? {
@@ -344,7 +359,8 @@ export function Thread({
 			const submitted = store.socket.submit(target, text, {
 				attachments,
 				replyTo: draft.replyTo?.id,
-				quote: draft.quote,
+				quote: draft.quote?.text,
+				quoteOf: draft.quote?.id,
 				...(routineId ? { routineId } : {}),
 				...(setup ? { setup: true } : {}),
 			});
