@@ -13,7 +13,8 @@ mail went out. 0251 covers only reads.
 ## Decision
 
 Each write to a connected app or MCP server during a run is noted per tool, and so are the bot's own mail
-(`send_email`) and its comments on GitHub. The last try counts: a corrected second try clears the first, and a failure
+(`send_email`) and its comments on GitHub. A request sent with a stored credential is noted by its method and address,
+since one tool sends them all. The last try counts: a corrected second try clears the first, and a failure
 after a write that worked stays. This differs from reads, where one that worked outweighs all others of its app: a
 second mail that failed is not made good by the first.
 
