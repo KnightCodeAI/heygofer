@@ -16,7 +16,7 @@ It needs no clone: it fetches the compose files of the newest release into `./he
 writes `heygofer/compose/.env` with random secrets, pulls the published images (`ghcr.io/knightcodeai/bots`, for
 amd64 and arm64) and starts the stack. Sign-ups are closed: only the owner's address can make an account. Copy
 `ENCRYPTION_KEY` from the `.env` somewhere other than this server. To change settings before the first start, add
-`--prepare-only`: it writes the `.env` and stops; edit it, then run `heygofer/install.sh`.
+`--prepare-only`: it writes the `.env` and stops; edit it, then run `sh heygofer/install.sh`.
 
 Images and their tags:
 
@@ -27,15 +27,24 @@ Images and their tags:
 | `edge` | `main`, rebuilt on every merge: newest, least tested |
 | `<commit>` | One build of `main` |
 
-To upgrade, run `heygofer/install.sh` again: it keeps the `.env`, fetches the compose files of the release the
+To upgrade, run `sh heygofer/install.sh` again: it keeps the `.env`, fetches the compose files of the release the
 image runs, pulls the image, stops the old `api` and `worker` and starts the new ones, so two releases never work on
 the same bots. Read the release's upgrade notes in `CHANGELOG.md` first. To stay on one release, set
 `BOTS_IMAGE=ghcr.io/knightcodeai/bots:v0.1.1` in the `.env` (and `BOTS_COMPUTER_IMAGE` likewise with Docker computers).
 `curl 127.0.0.1:8080/healthz` names the release that runs.
 
-From a clone, run `infra/install.sh` with the same options; it keeps its files in `infra/compose`, the paths the rest
-of this page uses (without a clone, read `heygofer/compose`). `--build` builds the images from the clone instead
-of pulling them, as it also does when the pull fails.
+From a clone, run `infra/install.sh` with the same options; it keeps its files in `infra/compose`. `--build` builds the
+images from the clone instead of pulling them, as it also does when the pull fails.
+
+The commands on this page run in the folder that holds `heygofer`, and start with `$compose`. Set it once in each
+shell (`sh` or `bash`):
+
+```sh
+compose="docker compose -f heygofer/compose/docker-compose.yml --env-file heygofer/compose/.env"
+```
+
+From a clone, stand at its root and write `infra/compose` in place of `heygofer/compose`, and `infra/install.sh` in
+place of `heygofer/install.sh`.
 
 Every server setting lives in that `.env`, never in the app. `compose/.env.example` lists them all by area (the
 site, database, storage, computers, email, chat apps, connectors, search, notifications, billing), each with a note;
@@ -47,7 +56,7 @@ The owner signs in with no further setup: open the site, enter the owner's addre
 mail service set up, the code goes to the API's log instead of an inbox:
 
 ```sh
-docker compose -f infra/compose/docker-compose.yml logs api | grep "sign-in code"
+$compose logs api | grep "sign-in code"
 ```
 
 Once in, add a passkey under Settings, General to skip the code next time. Other ways in, set in the `.env`:
@@ -130,8 +139,8 @@ certificates once they do. `/var/log/cloud-init-output.log` shows progress. With
 the server's `127.0.0.1:8080` only: `ssh -N -L 8080:127.0.0.1:8080 root@<server>`, then open `http://127.0.0.1:8080`.
 
 `sh /root/heygofer-setup.sh --domain <name>` later adds or changes the domain (it sets `APP_ORIGIN` and restarts), and
-`/opt/heygofer/install.sh` upgrades as usual. User data stays readable from the host's metadata service, so it holds no
-secret: install.sh makes them on the server.
+`sh /opt/heygofer/install.sh` upgrades as usual. User data stays readable from the host's metadata service, so it holds
+no secret: install.sh makes them on the server.
 
 ## Computers
 
@@ -149,8 +158,7 @@ To start computers from a template of your own instead, set `E2B_TEMPLATE`: the 
 one by hand from a computer image (the release's, unless you name another):
 
 ```sh
-docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env \
-  run --rm --no-deps api node infra/dist/e2b-template.js [image]
+$compose run --rm --no-deps api node infra/dist/e2b-template.js [image]
 ```
 
 To run them on this server instead, install with `--docker-computers`, or on a server that already runs,
@@ -273,11 +281,10 @@ have.
 
 ## Backup
 
-Three things, all needed for a restore: the database, the bucket, and `infra/compose/.env` (its `ENCRYPTION_KEY`
-wraps every account's key; the database and files are unreadable without it). From the repository root:
+Three things, all needed for a restore: the database, the bucket, and `heygofer/compose/.env` (its `ENCRYPTION_KEY`
+wraps every account's key; the database and files are unreadable without it). With `$compose` as in Install:
 
 ```sh
-compose="docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env"
 $compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d bots -Fc' > bots-$(date +%F).dump
 $compose stop storage
 docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine tar czf /backup/storage-$(date +%F).tgz -C /data .
@@ -344,16 +351,30 @@ and API keys that people stored, at the services they belong to, and the other s
 
 ## Restore
 
-On a fresh server with the same `.env`. For a dump from before a change of `ENCRYPTION_KEY`, also set
-`PREVIOUS_ENCRYPTION_KEY` to the key of that time, and remove it afterwards as in step 6 there.
+On a new server, with the release that made the backup or a newer one. This replaces everything the server holds. Put
+the `.env` of the backup in place first, then let the installer fetch the rest (from a clone, only copy the `.env`):
+
+```sh
+mkdir -p heygofer/compose && cp <backup>/.env heygofer/compose/.env && chmod 600 heygofer/compose/.env
+curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh -s -- --prepare-only
+```
+
+For a dump from before a change of `ENCRYPTION_KEY`, also set `PREVIOUS_ENCRYPTION_KEY` to the key of that time, and
+remove it afterwards as in step 6 there. Then, with `$compose` as in Install and the two files of the backup in this
+folder:
 
 ```sh
 $compose up -d postgres storage
 $compose run --rm migrate
-$compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bots --clean --if-exists --no-owner' < bots-<date>.dump
+$compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots'
+$compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bots --no-owner' < bots-<date>.dump
 $compose stop storage
-docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine sh -c 'tar xzf /backup/storage-<date>.tgz -C /data'
-$compose up -d
+docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine \
+  sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/storage-<date>.tgz -C /data'
+sh heygofer/install.sh
 ```
 
-`migrate` runs first so the runtime login exists for the dump's grants.
+`migrate` runs first so the runtime login exists for the dump's grants. The dump then goes into an empty database: an
+older one does not fit over the tables of a newer release. The last command starts everything, and `migrate` brings the
+database to the release that runs. `storage` has filled its volume by then, so the volume is emptied before the backup
+is unpacked: files of both mixed cannot be read.
