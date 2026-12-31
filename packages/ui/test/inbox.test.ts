@@ -32,6 +32,13 @@ describe("groupInbox", () => {
 			["inbox", ["a"]],
 		]);
 	});
+	it("shows what belongs to the account and not to a bot, before the bots", () => {
+		const groups = groupInbox([...items, item("f", "account", 1)], [bot("reviewer"), bot("inbox")], "open");
+		expect(groups.map((g) => [g.title, g.items.map((i) => i.id)]).slice(0, 2)).toEqual([
+			["Pinned", ["c"]],
+			["Your account", ["f"]],
+		]);
+	});
 	it("filters unread and done", () => {
 		expect(
 			groupInbox(items, [bot("reviewer"), bot("inbox")], "unread").flatMap((g) => g.items.map((i) => i.id)),

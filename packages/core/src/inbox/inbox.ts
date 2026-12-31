@@ -98,6 +98,16 @@ export class Inbox {
 		return toItem(rows[0]!);
 	}
 
+	async addOnce(item: InboxInput & { entryId: string }): Promise<InboxItem | undefined> {
+		await this.#sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+			`inbox:${this.#accountId}:${item.entryId}`,
+		]);
+		const { rowCount } = await this.#sql.query("SELECT 1 FROM inbox_items WHERE entry_id = $1 AND NOT done", [
+			item.entryId,
+		]);
+		return rowCount ? undefined : this.add(item);
+	}
+
 	async #closeExpired(now = Date.now()): Promise<void> {
 		await this.#sql.query(
 			"UPDATE inbox_items SET done = true WHERE kind = 'approval' AND NOT done AND created_at < $1",

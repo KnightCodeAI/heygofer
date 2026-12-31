@@ -429,7 +429,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await status()).toBe("reconnect");
 		const titles = ((await (await client.get("/api/inbox")).json()) as { items: { kind: string; title: string }[] }).items.map((item) => [item.kind, item.title]);
 		expect(titles).toContainEqual(["review", expect.stringMatching(/^Gmail: .* was turned off$/)]);
-		expect(titles).toContainEqual(["review", "Reconnect Gmail to keep its events coming"]);
+		expect(titles).toContainEqual(["review", "Reconnect Gmail"]);
 		await postComposio({ type: "composio.connected_account.expired", data: { id: account, status: "EXPIRED" } });
 		expect(((await (await client.get("/api/inbox")).json()) as { items: unknown[] }).items).toHaveLength(2);
 	}, 60_000);

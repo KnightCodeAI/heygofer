@@ -990,6 +990,7 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 	const entries = catalog?.entries ?? [];
 	const isConnected = (entry: (typeof entries)[number]) => entry.connection?.status === "connected";
 	const shown = [...entries.filter(isConnected), ...entries.filter((entry) => !isConnected(entry))].slice(0, 3);
+	const ended = entries.filter((entry) => entry.connection?.status === "reconnect").length;
 	const initial = account ? (account.name || account.email || "?").slice(0, 1).toUpperCase() : "";
 	const { data: billing } = useResource("billing", (api) => api.getBilling({}));
 	const used = billing?.computerHours.used ?? 0;
@@ -1085,7 +1086,9 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 						type="button"
 						className="kb-connect-apps"
 						aria-label="Connect apps"
+						aria-description={ended ? `${ended} ${ended === 1 ? "needs" : "need"} attention` : undefined}
 						data-ref="connect-apps"
+						data-attention={ended ? "" : undefined}
 						onClick={() => navigate({ name: "connectors" })}
 					>
 						<span className="kb-connect-apps__label">Connect apps</span>

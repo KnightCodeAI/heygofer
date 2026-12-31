@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import {
+	closeAppSignIn,
 	type BotActionsConfig,
 	type BotComputersConfig,
 	botComputer,
@@ -126,6 +127,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		retryAppTriggers: (accountId: string) =>
 			composition.jobs.add("app-triggers", { accountId }, { jobKey: jobKeys.appTriggers(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
 		onConnected: (accountId: string, appId: string) => {
+			void closeAppSignIn({ pool, database, jobs: composition.jobs, ...push }, accountId, appId).catch((error: unknown) => console.error("app connected: its Inbox item stays", error));
 			if (appId === "gmail") void learnStyleFromGmail(connectors, { database, models: composition.models, kek: composition.kek }, accountId);
 			void database
 				.account(accountId, (sql) => accountBotIds(sql))

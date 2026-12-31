@@ -341,6 +341,16 @@
 		background-color: color-mix(in srgb, var(--kb-color-text) 6%, var(--kb-color-surface));
 	}
 }
+.kb-connect-apps[data-attention] .kb-connect-apps__label::after {
+	content: "";
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	margin-inline-start: var(--kb-space-6);
+	border-radius: var(--kb-radius-full);
+	background-color: var(--kb-color-danger);
+	vertical-align: middle;
+}
 .kb-connect-apps__label {
 	min-width: 0;
 	overflow: hidden;

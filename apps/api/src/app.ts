@@ -7,6 +7,7 @@ import { type FakeSeed, PAGE_CSP, pageDocument, parse, ProtocolError, type Route
 import type { DeletionReport } from "@heygofer/core/account";
 import {
 	addInboxItem,
+	appSignInEnded,
 	applyStripeEvent,
 	beginPasskey,
 	finishPasskey,
@@ -423,16 +424,12 @@ function mountHooks(app: Hono, routes: Routes): void {
 		if (!owner) return c.json({ ok: true, fired: 0 });
 		const connectors = routes.routines.connectors(owner.accountId);
 		if (delivery.kind === "expired" && (await connectors.appSignInExpired(owner.appId, delivery.connectedAccount)))
-			await addInboxItem(routes.inbox, owner.accountId, {
-				kind: "review",
-				botId: "account",
-				title: `Reconnect ${await connectors.appEventTitle(owner.appId)} to keep its events coming`,
-				detail: "Its sign-in expired, so routines that start on its events will not run until you connect it again.",
-			});
+			await appSignInEnded(routes.inbox, owner.accountId, { id: owner.appId, name: await connectors.appEventTitle(owner.appId) });
 		if (delivery.kind === "disabled")
 			await addInboxItem(routes.inbox, owner.accountId, {
 				kind: "review",
 				botId: "account",
+				entryId: `app-events:${owner.appId}`,
 				title: `${await connectors.appEventTitle(owner.appId, delivery.slug)} was turned off`.slice(0, 200),
 				detail: "Composio stopped sending this event, so routines that start on it will not run. Save one of those routines again to turn it back on.",
 			});
