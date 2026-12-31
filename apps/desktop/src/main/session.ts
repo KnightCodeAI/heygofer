@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
+import { writeWhole } from "./whole-file.ts";
 
 const SIGN_OUT_WAIT_MS = 5_000;
 
@@ -46,7 +47,7 @@ export class BotsSession {
 	}
 
 	#write(session: StoredSession): void {
-		writeFileSync(this.#path, this.#keychain.encryptString(JSON.stringify(session)), { mode: 0o600 });
+		writeWhole(this.#path, this.#keychain.encryptString(JSON.stringify(session)));
 		this.#unnamed = false;
 	}
 
