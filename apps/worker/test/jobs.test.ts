@@ -4,6 +4,7 @@ import { jobQueueTemplateVariant, migrateJobQueue, openJobAdder, startWorker } f
 import { RUNTIME_ROLE, scopedDatabase } from "@heygofer/db";
 import { markApproved, recordAction, type WriteAdapter } from "@heygofer/core/actions";
 import { type ChannelSender, type ChannelSenders, setLink as linkChat, unlink } from "@heygofer/core/channels";
+import { AccountState } from "@heygofer/core/account";
 import { hostEntries } from "@heygofer/core/threads";
 import type { JobPayloads } from "@heygofer/ports";
 import { gate } from "@heygofer/core/approvals";
@@ -151,6 +152,48 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			expect([added.length, woken]).toEqual([1, ["bot-reply"]]);
 			const entries = await actions.database.account("acct-reply", (sql) => hostEntries(sql, "bot-reply"));
 			expect(entries).toMatchObject([{ kind: "event", text: "An answer did not reach Telegram: Telegram answered 429. It is only here." }]);
+		} finally {
+			await pool.end();
+		}
+	}, 60_000);
+
+	it("chooses the chat for a routine's words again when they were put off", async () => {
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-put-off', 'acct-put-off', 0)");
+		for (const id of ["bot-put-off", "bot-beside"]) await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, 'acct-put-off', $1, '', 0)", [id]);
+		await owner.end();
+		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
+		const scoped = scopedDatabase(pool);
+		const sends: string[] = [];
+		const sender = (channel: string): ChannelSender => ({ send: async (link, message) => (sends.push(`${channel} ${link.externalChat}: ${message.text}`), { ok: true }) });
+		const actions = {
+			pool,
+			database: scoped,
+			models: {},
+			kek: undefined as never,
+			jobs: { add: async () => undefined, remove: async () => undefined },
+			channels: { senders: { telegram: sender("telegram"), slack: sender("slack") } as unknown as ChannelSenders, appOrigin: "http://localhost" },
+		};
+		const handler = jobHandlers({ ran: () => undefined }, { wake: async () => ({ where: "elsewhere" }) } as never, actions as never)["chat-reply"];
+		const evening = { channel: "telegram", externalChat: "7", accountId: "acct-put-off", botId: "bot-put-off", mode: "direct" } as const;
+		const morning = async () => {
+			sends.length = 0;
+			await handler({ accountId: "acct-put-off", botId: "bot-put-off", reply: { requestId: "report:run-1", link: evening, text: "The river rose.", byItself: true, attempt: 2 } });
+			return [...sends];
+		};
+		const chat = (channel: "telegram" | "slack", externalChat: string, botId?: string) =>
+			scoped.system("test: link", (sql) => linkChat(sql, { channel, externalChat, accountId: "acct-put-off", mode: "direct", ...(botId ? { botId } : {}) }));
+		try {
+			await chat("telegram", "7");
+			expect(await morning()).toEqual(["telegram 7: The river rose."]);
+			await chat("telegram", "7", "bot-beside");
+			expect(await morning()).toEqual([]);
+			await scoped.account("acct-put-off", (sql) => unlink(sql, "acct-put-off", "telegram", "7"));
+			await chat("slack", "T1:U1");
+			expect(await morning()).toEqual(["slack T1:U1: The river rose."]);
+			await scoped.account("acct-put-off", (sql) => new AccountState(sql, "acct-put-off").updateProfile({ routinesInChat: false }));
+			expect(await morning()).toEqual([]);
 		} finally {
 			await pool.end();
 		}

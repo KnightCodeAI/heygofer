@@ -22,8 +22,9 @@ that it waited for a yes, or that it was paused.
    talking there, but only for the bot the owner wrote to last.
 4. A routine's card in such a chat asks for "Cleo, yes", in the text and on the buttons. A plain "yes" goes to whoever
    talked last, so it could approve a card the owner was not looking at.
-5. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. A card or a notice that something
-   stopped is sent at once, as its push notification is.
+5. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
+   overnight the owner may have given that chat to another bot, linked another app, or turned the switch off. A card or
+   a notice that something stopped is sent at once, as its push notification is.
 6. Nothing is sent for a quiet run or a Test. When the owner's own message joined the run and its chat already got the
    same answer, it is not sent there twice.
 7. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat is stored under the

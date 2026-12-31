@@ -32,6 +32,7 @@ import {
 	noteSpokeUp,
 	type InboundMessage,
 	type OutboundAudio,
+	ownersChat,
 	pendingReplies,
 	voiceNotesAnswering,
 	StillHearing,
@@ -491,12 +492,18 @@ export async function sendReply(
 	voiceNotes?: OutboundAudio[],
 ): Promise<boolean> {
 	const { accountId, botId } = bot;
-	const { link, attempt } = reply;
+	const { attempt } = reply;
+	let { link } = reply;
 	const api = link.channel === "api";
 	const made = await (async () => {
 		if (attempt > 1 && (await database.system("chat reply: deleted?", (sql) => isDeleted(sql, accountId))))
 			return "gone";
-		if (!(await database.account(accountId, (sql) => stillLinked(sql, link)))) return "gone";
+		const chat = await database.account(accountId, async (sql) => {
+			const chosen = reply.byItself && attempt > 1 ? await ownersChat(sql, accountId, botId) : link;
+			return chosen && (await stillLinked(sql, chosen)) ? chosen : undefined;
+		});
+		if (!chat) return "gone";
+		link = chat;
 		if (api) return { text: reply.text, images: [], audio: [] };
 		const audio = voiceNotes ?? (await voiceNotesFor(database, config, bot, reply));
 		return { ...(await replyWithCharts(reply.text, link.channel === "email")), audio };
@@ -535,7 +542,7 @@ export async function sendReply(
 		const kept = await jobs
 			.add(
 				"chat-reply",
-				{ accountId, botId, reply: { ...reply, attempt: attempt + 1 } },
+				{ accountId, botId, reply: { ...reply, link, attempt: attempt + 1 } },
 				{
 					jobKey: `chat-reply:${reply.requestId}`,
 					runAt: new Date(Date.now() + sent.waitMs),
