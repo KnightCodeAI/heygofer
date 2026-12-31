@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { useState } from "react";
 import { IconButton } from "../../primitives/IconButton.tsx";
 import { useTopLayer } from "../../framework/layer.tsx";
+import { useReturnFocus } from "../../framework/return-focus.ts";
 import { useStore } from "../../client/store.ts";
 import { usePromise } from "../../framework/hooks.ts";
 
@@ -68,6 +69,7 @@ export function ImageLightbox({
 	onClose: () => void;
 }) {
 	const layer = useTopLayer(true);
+	const returnFocus = useReturnFocus(true, layer);
 	return (
 		<DialogPrimitive.Root open={layer !== undefined} onOpenChange={(open) => !open && onClose()}>
 			<DialogPrimitive.Portal container={layer}>
@@ -76,6 +78,7 @@ export function ImageLightbox({
 					className="kb-lightbox"
 					data-theme="dark"
 					aria-describedby={undefined}
+					onCloseAutoFocus={returnFocus}
 					onOpenAutoFocus={(event) => {
 						event.preventDefault();
 						(event.currentTarget as HTMLElement).focus();

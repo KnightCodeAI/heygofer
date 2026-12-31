@@ -8,7 +8,7 @@ import { providerFields } from "./provider-fields.ts";
 import { hasWebSignIn } from "./provider-sign-in.ts";
 
 export interface ModelsConfig {
-	devModel?: { url: string; ids: readonly string[]; vision?: boolean };
+	devModel?: { url: string; ids: readonly string[]; vision?: boolean; cost?: { input: number; output: number } };
 }
 
 export function modelsConfigFrom(settings: {
@@ -38,7 +38,7 @@ export function accountModels(config: ModelsConfig, credentials?: CredentialStor
 }
 
 function devModelProvider(config: ModelsConfig): Provider<"openai-completions"> | undefined {
-	const { url: baseUrl, ids = [], vision = false } = config.devModel ?? {};
+	const { url: baseUrl, ids = [], vision = false, cost } = config.devModel ?? {};
 	if (!baseUrl || ids.length === 0) return undefined;
 	return createProvider({
 		id: "fake",
@@ -58,7 +58,7 @@ function devModelProvider(config: ModelsConfig): Provider<"openai-completions"> 
 			baseUrl,
 			input: vision ? (["text", "image"] as const) : (["text"] as const),
 			reasoning: false,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...cost },
 			contextWindow: 128_000,
 			maxTokens: 4_096,
 		})),

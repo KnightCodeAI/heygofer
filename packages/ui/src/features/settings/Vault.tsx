@@ -177,6 +177,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		{ name: "password", value: "" },
 	]);
 	const [problem, setProblem] = useState<string>();
+	const [saving, setSaving] = useState(false);
 	const needsOrigin = kind !== "env";
 	const login = kind === "login";
 	const names = fields.map((field) => field.name.trim().toLowerCase());
@@ -188,6 +189,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		(kind !== "api" || injection !== "header" || header.trim());
 	const save = async () => {
 		setProblem(undefined);
+		setSaving(true);
 		try {
 			await store.api.putVault({
 				kind,
@@ -201,6 +203,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 			});
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "Could not save.");
+			setSaving(false);
 			return;
 		}
 		setValue("");
@@ -221,8 +224,8 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 					<Button variant="secondary" onClick={onClose}>
 						Cancel
 					</Button>
-					<Button variant="primary" disabled={!valid} onClick={() => void save()}>
-						Save
+					<Button variant="primary" disabled={!valid || saving} onClick={() => void save()}>
+						{saving ? "Saving…" : "Save"}
 					</Button>
 				</>
 			}

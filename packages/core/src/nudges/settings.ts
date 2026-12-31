@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { PreparationSettings } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { readAccount } from "../account/account.ts";
-import { readDoc, updateDoc } from "../account/docs.ts";
+import { readDoc, updateDoc, writeDoc } from "../account/docs.ts";
 import { approvalSettings } from "../approvals/settings.ts";
 
 const PREPARATION = (): PreparationSettings => ({
@@ -21,11 +21,18 @@ export function preparationSettings(sql: Sql, accountId: string): Promise<Prepar
 	return readDoc(sql, accountId, "preparation", PREPARATION);
 }
 
-export function updatePreparationSettings(
+const CHANGED_AT = "preparation_changed";
+
+export function preparationChangedAt(sql: Sql, accountId: string): Promise<number> {
+	return readDoc(sql, accountId, CHANGED_AT, () => 0);
+}
+
+export async function updatePreparationSettings(
 	sql: Sql,
 	accountId: string,
 	patch: Partial<PreparationSettings>,
 ): Promise<PreparationSettings> {
+	await writeDoc(sql, accountId, CHANGED_AT, Date.now());
 	return updateDoc(sql, accountId, "preparation", PREPARATION, (settings) => ({
 		...settings,
 		...patch,

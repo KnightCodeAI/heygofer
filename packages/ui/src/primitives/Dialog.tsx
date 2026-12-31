@@ -5,6 +5,7 @@ import { cx } from "./cx.ts";
 import { IconButton } from "./IconButton.tsx";
 import { closeTopEscapeLayer, useEscapeLayer } from "../framework/escape.ts";
 import { LayerProvider, useTopLayer } from "../framework/layer.tsx";
+import { useReturnFocus } from "../framework/return-focus.ts";
 
 export interface DialogProps {
 	open: boolean;
@@ -18,6 +19,7 @@ export interface DialogProps {
 	className?: string;
 	dataRef?: string;
 	onOpenAutoFocus?: (event: Event) => void;
+	focusNext?: () => HTMLElement | null | undefined;
 	closeSize?: 28 | 32;
 }
 
@@ -33,10 +35,12 @@ export function Dialog({
 	className,
 	dataRef,
 	onOpenAutoFocus,
+	focusNext,
 	closeSize = 32,
 }: DialogProps) {
 	const style: CSSProperties = { width, height };
 	const layer = useTopLayer(open);
+	const returnFocus = useReturnFocus(open, layer, focusNext);
 	useEscapeLayer(() => onOpenChange(false), open);
 	return (
 		<DialogPrimitive.Root open={open && layer !== undefined} onOpenChange={onOpenChange}>
@@ -47,6 +51,7 @@ export function Dialog({
 					style={style}
 					data-ref={dataRef}
 					aria-describedby={undefined}
+					onCloseAutoFocus={returnFocus}
 					onEscapeKeyDown={(event) => {
 						event.preventDefault();
 						closeTopEscapeLayer(event);
