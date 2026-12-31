@@ -179,6 +179,22 @@ test.describe("a new account's first minutes", () => {
 		await expect(pane.getByRole("switch")).toHaveCount(1);
 	});
 
+	test("a routine goes back to the bot's model when its own is turned off", async ({ page }) => {
+		const seed = defaultSeed();
+		const [routine] = seed.routines;
+		routine!.model = { provider: seed.models[0]!.provider, modelId: seed.models[0]!.modelId };
+		await page.route("**/__seed/new.json", (route) => route.fulfill({ json: seed }));
+		await page.goto(`/bots/${routine!.botId}/routines/${routine!.id}?seed=new`);
+		const sheet = page.locator('[data-ref="routine-sheet"]');
+		const own = sheet.getByRole("switch", { name: "Use its own model" });
+		await expect(own).toBeChecked();
+		await own.click();
+		await sheet.getByRole("button", { name: "Save routine" }).click();
+		await expect(sheet).toHaveCount(0);
+		await page.goBack();
+		await expect(own).not.toBeChecked();
+	});
+
 	test("an app that was never signed in to is not counted as connected and asks for a sign-in, one that was for a new one", async ({ page }) => {
 		const seed = defaultSeed();
 		const asks: { status: "reconnect"; connectedAt: number; pending?: boolean } = { status: "reconnect", connectedAt: 0 };

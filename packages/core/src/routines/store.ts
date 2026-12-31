@@ -33,7 +33,7 @@ export interface RoutineInput {
 	grant: Grant;
 	active?: boolean;
 	color?: RoutineColor;
-	model?: ModelRef;
+	model?: ModelRef | null;
 	endsAt?: number | null;
 	until?: string | null;
 	tellOnly?: boolean;
@@ -201,15 +201,8 @@ export class RoutineStore {
 		return rows.map(toRoutine);
 	}
 
-	static idFor(requestId: string): string {
-		return `rt_${requestId}`;
-	}
-
-	async create(
-		input: RoutineInput,
-		options: { madeByBot?: boolean; requestId?: string | undefined } = {},
-	): Promise<Routine> {
-		const id = RoutineStore.idFor(options.requestId ?? crypto.randomUUID());
+	async create(input: RoutineInput, options: { madeByBot?: boolean } = {}): Promise<Routine> {
+		const id = `rt_${crypto.randomUUID()}`;
 		const now = routineNow();
 		const color =
 			input.color ??
@@ -255,7 +248,7 @@ export class RoutineStore {
 		if (!rows[0]) throw new Error("no such routine");
 		const current = toRoutine(rows[0]);
 		if (ifUpdatedAt !== undefined && current.updatedAt !== ifUpdatedAt) throw new RoutineConflict(current);
-		const next = { ...current, ...patch };
+		const next = { ...current, ...patch, model: patch.model === undefined ? current.model : patch.model };
 		const endsAt = "endsAt" in patch ? (patch.endsAt ?? null) : (current.endsAt ?? null);
 		const until = "until" in patch ? cleanUntil(patch.until) : (current.until ?? null);
 		const times = (triggers: Trigger[]) => triggers.filter((trigger) => trigger.kind === "schedule");

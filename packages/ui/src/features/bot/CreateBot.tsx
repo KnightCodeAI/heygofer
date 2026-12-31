@@ -29,7 +29,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	const [error, setError] = useState<string>();
 	const [noModel, setNoModel] = useState<"providers" | "models">();
 	const [busy, setBusy] = useState(false);
-	const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+	const [requestId] = useState(() => crypto.randomUUID());
 	const nameField = useRef<HTMLInputElement>(null);
 	const made = useRef(false);
 	const touch = useMediaQuery("(pointer: coarse)");
@@ -66,10 +66,6 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			setBusy(false);
 		}
 	};
-	const changeTemplate = (chosen?: Template) => {
-		setTemplate(chosen);
-		setRequestId(crypto.randomUUID());
-	};
 	const close = () => {
 		store.keepUnmadeBot();
 		onClose();
@@ -79,7 +75,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 		navigate({ name: "settings", section: noModel === "providers" ? "providers" : "account" });
 	};
 	const useTemplate = (chosen: Template) => {
-		changeTemplate(chosen);
+		setTemplate(chosen);
 		setName(chosen.name);
 		setError(undefined);
 		setAvatar(chosen.avatar);
@@ -169,7 +165,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 						{template && (
 							<p className="kb-create__note">
 								From the {template.name} template.{" "}
-								<button type="button" className="kb-link-button" onClick={() => changeTemplate()}>
+								<button type="button" className="kb-link-button" onClick={() => setTemplate(undefined)}>
 									Start blank
 								</button>
 							</p>

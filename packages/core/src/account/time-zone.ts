@@ -2,6 +2,7 @@ import type { Sql } from "@heygofer/ports";
 import { AccountState } from "./state.ts";
 
 function isTimeZone(name: string): boolean {
+	if (!/^[A-Za-z]/.test(name)) return false;
 	try {
 		new Intl.DateTimeFormat("en", { timeZone: name });
 		return true;

@@ -1,7 +1,7 @@
 import type { Principal } from "@heygofer/core/auth";
-import { AccountState } from "@heygofer/core/account";
+import { AccountState, changedSince, OnceRequest } from "@heygofer/core/account";
 import { ownedBot } from "@heygofer/core/bots";
-import { createGroup, deleteGroup, groupFromRequest, groupOf, MAX_MEMBERS, MIN_MEMBERS, updateGroup } from "@heygofer/core/groups";
+import { createGroup, deleteGroup, groupOf, MAX_MEMBERS, MIN_MEMBERS, updateGroup } from "@heygofer/core/groups";
 import { hostEntries, hostEntry } from "@heygofer/core/threads";
 import { GROUP_REACTIONS, groupChanged, groupView } from "@heygofer/adapters";
 import { updateDoc } from "@heygofer/core/account";
@@ -33,11 +33,18 @@ export const GROUP_HANDLERS: Handlers = {
 		if (!memberIds.includes(leadId)) throw new HttpError(400, "invalid", "the lead must be a member");
 		const id = await inAccount(deps, principal, async (sql) => {
 			for (const botId of memberIds) await ownedBot(sql, botId);
-			const made = requestId ? await groupFromRequest(sql, requestId) : undefined;
-			const group = made && (await groupOf(sql, principal.accountId, made));
-			if (!group) return createGroup(sql, principal.accountId, { name, memberIds, leadId }, requestId);
-			await updateGroup(sql, group, { name, memberIds, leadId });
-			return group.id;
+			const wanted = { name, memberIds, leadId };
+			const once = new OnceRequest<typeof wanted>(sql, principal.accountId, "group", requestId);
+			const earlier = await once.earlier();
+			const group = earlier && (await groupOf(sql, principal.accountId, earlier.id));
+			if (group) {
+				const patch = changedSince(earlier.sent, wanted, {});
+				const leads = (patch.memberIds ?? group.memberIds).includes(patch.leadId ?? group.leadId);
+				await updateGroup(sql, group, leads ? patch : { ...patch, leadId });
+			}
+			const made = group?.id ?? (await createGroup(sql, principal.accountId, wanted));
+			await once.keep(made, wanted);
+			return made;
 		});
 		return changed(deps, principal, id);
 	},

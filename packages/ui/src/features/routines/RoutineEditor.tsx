@@ -265,7 +265,7 @@ function Editor({
 		grant,
 		active,
 		color: shownColor,
-		model: ownModel ? model : undefined,
+		model: ownModel ? model : routine?.model ? null : undefined,
 		tellOnly,
 		whenBusy: beside ? ("alongside" as const) : ("wait" as const),
 		endsAt: newEnd(endDate, (newer ?? routine)?.endsAt),

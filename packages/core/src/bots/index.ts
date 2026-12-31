@@ -6,7 +6,6 @@ export {
 	giveAppToBots,
 	BotError,
 	botEntity,
-	botFromRequest,
 	TAB_RECORDING_KEY,
 	botModel,
 	checkManaged,

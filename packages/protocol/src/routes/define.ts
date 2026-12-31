@@ -1,4 +1,4 @@
-import { BotSchema, RoutineChainSchema, RoutineSchema, RoutineWatchSchema } from "../entities.ts";
+import { BotSchema, ModelRefSchema, RoutineChainSchema, RoutineSchema, RoutineWatchSchema } from "../entities.ts";
 import { RoutineColorSchema } from "../routine-colors.ts";
 import { type Static, type TObject, type TProperties, type TSchema, Type } from "typebox";
 
@@ -71,18 +71,10 @@ export const RequestId = Opt(
 );
 
 export const RoutineFields = {
-	...Type.Pick(RoutineSchema, [
-		"name",
-		"prompt",
-		"triggers",
-		"grant",
-		"active",
-		"model",
-		"note",
-		"tellOnly",
-		"whenBusy",
-	]).properties,
+	...Type.Pick(RoutineSchema, ["name", "prompt", "triggers", "grant", "active", "note", "tellOnly", "whenBusy"])
+		.properties,
 	color: Opt(RoutineColorSchema),
+	model: Opt(Type.Union([ModelRefSchema, Type.Null()], { description: "Null goes back to the bot's model." })),
 	endsAt: Opt(
 		Type.Union([Type.Number(), Type.Null()], {
 			description: "Null clears an end date or an outcome on update.",

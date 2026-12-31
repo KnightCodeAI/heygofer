@@ -1,3 +1,4 @@
+import { changedSince, OnceRequest } from "@heygofer/core/account";
 import { listGroups } from "@heygofer/core/groups";
 import { type BotRoutinesConfig, dispatchEvent, fireRoutine, rearmBot, routinesChanged, wakeRun } from "@heygofer/adapters";
 import { accountAllows, runCosts } from "@heygofer/core/billing";
@@ -73,6 +74,8 @@ async function changed(deps: RouteDependencies, principal: Principal, botId: str
 const computerHoursPerDay = (everyMinutes: number) =>
 	Math.round(((24 * 60) / Math.max(everyMinutes, 60)) * (IDLE_MS / 3_600_000) * 10) / 10;
 
+const NOT_GIVEN = { active: true, model: null, endsAt: null, until: null, tellOnly: false, whenBusy: "alongside" as const, chain: null, watch: null };
+
 export const ROUTINE_HANDLERS: Handlers = {
 	listRoutines: async (deps, principal, { botId }) =>
 		inAccount(deps, principal, async (sql) => {
@@ -108,10 +111,15 @@ export const ROUTINE_HANDLERS: Handlers = {
 	createRoutine: async (deps, principal, { botId, requestId, ...fields }) => {
 		const routine = await inAccount(deps, principal, async (sql) => {
 			const owner = await ownedBot(sql, botId);
-			if (fields.chain) fields.chain = await checkedChain(sql, principal.accountId, owner, undefined, fields.chain);
 			const store = new RoutineStore(sql, principal.accountId, owner);
-			const made = requestId ? await store.get(RoutineStore.idFor(requestId)) : undefined;
-			const created = made ? await store.update(made.id, fields) : await store.create(fields, { requestId });
+			const once = new OnceRequest<typeof fields & { botId: string }>(sql, principal.accountId, "routine", requestId);
+			const earlier = await once.earlier();
+			if (earlier && earlier.sent.botId !== botId) throw new HttpError(409, "conflict", "This request already made a routine for another bot.");
+			const made = earlier && (await store.get(earlier.id));
+			const wanted = made ? changedSince<Partial<typeof fields>>(earlier.sent, fields, NOT_GIVEN) : fields;
+			if (wanted.chain) wanted.chain = await checkedChain(sql, principal.accountId, owner, made?.id, wanted.chain);
+			const created = made ? await store.update(made.id, wanted) : await store.create({ ...fields, ...wanted });
+			await once.keep(created.id, { ...fields, botId });
 			return { created, appEvents: await indexRoutine(sql, created, principal.accountId) };
 		});
 		await changed(deps, principal, botId, routine.appEvents);

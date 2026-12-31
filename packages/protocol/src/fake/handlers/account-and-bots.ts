@@ -206,10 +206,8 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			pins: state.pins ?? [],
 		}),
 		createBot: ({ templateId, requestId, ...fields }) => {
-			const made = state.bots.find((b) => b.id === madeBy.get(requestId ?? ""));
-			if (made) return updateBot(made.id, defined(fields));
 			const template = templateId ? state.templates.find((t) => t.id === templateId) : undefined;
-			const created = makeBot({
+			const given = {
 				...(template
 					? {
 							purpose: template.description,
@@ -221,6 +219,11 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 						}
 					: {}),
 				...defined(fields),
+			};
+			const made = state.bots.find((b) => b.id === madeBy.get(requestId ?? ""));
+			if (made) return updateBot(made.id, { purpose: "", instructions: "", starters: [], ...given });
+			const created = makeBot({
+				...given,
 				name: fields.name,
 				model: chosenModel(fields.model),
 			});
