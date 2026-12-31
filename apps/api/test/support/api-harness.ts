@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { applyImmutable, type Op } from "@knightcode/chord/delta";
-import type { ConversationView } from "@heygofer/protocol";
+import { type ConversationView, wrongAnswer } from "@heygofer/protocol";
 import { openDatabase, openFanout, type Fanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase } from "@heygofer/db/testing";
 import { jobQueueTemplateVariant, migrateJobQueue, openJobAdder, type JobAdder } from "@heygofer/adapters/providers/jobs/graphile";
@@ -160,6 +160,13 @@ export async function openApiHarness(): Promise<ApiHarness> {
 	};
 }
 
+async function checked(method: string, path: string, response: Response): Promise<Response> {
+	if (!response.ok || !response.headers.get("content-type")?.includes("json")) return response;
+	const wrong = wrongAnswer(method, new URL(path, "http://api.test").pathname, await response.clone().json());
+	if (wrong) throw new Error(`The API's answer does not match its contract. ${wrong}`);
+	return response;
+}
+
 export function browser(base: string) {
 	const jar = new Map<string, string>();
 	const keep = (response: Response) => {
@@ -173,17 +180,21 @@ export function browser(base: string) {
 	};
 	const cookie = () => [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 	const send = async (method: string, path: string, body: unknown) =>
-		keep(
-			await fetch(`${base}${path}`, {
-				method,
-				headers: { cookie: cookie(), "content-type": "application/json", origin: base },
-				...(body === undefined ? {} : { body: JSON.stringify(body) }),
-			}),
+		checked(
+			method,
+			path,
+			keep(
+				await fetch(`${base}${path}`, {
+					method,
+					headers: { cookie: cookie(), "content-type": "application/json", origin: base },
+					...(body === undefined ? {} : { body: JSON.stringify(body) }),
+				}),
+			),
 		);
 	return {
 		cookie,
 		async get(path: string) {
-			return keep(await fetch(`${base}${path}`, { headers: { cookie: cookie() }, redirect: "manual" }));
+			return checked("GET", path, keep(await fetch(`${base}${path}`, { headers: { cookie: cookie() }, redirect: "manual" })));
 		},
 		post: (path: string, body: unknown) => send("POST", path, body),
 		async submit(path: string) {
