@@ -76,6 +76,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0057. Each write adapter's retry kind follows what a second send would do](0057-write-adapter-delivery-kinds.md)
 - [0230. iMessage through Photon uses its REST API, not the gRPC SDK, and stays beside BlueBubbles](0230-photon-imessage-rest.md)
 - [0231. A routine run in the chat starts only when the bot is idle and has its wake to itself](0231-chat-lane-routine-runs-alone.md)
+- [0255. A turn of the chat answers one reader](0255-a-turn-answers-one-reader.md)
 - [0232. A live call's delegation takes the words before its point on the session timeline](0232-live-call-delegation-words-by-timeline.md)
 - [0233. A chart picture is drawn in one bundled font family that holds every character it shows](0233-chart-one-font-family-per-chart.md)
 - [0234. Devanagari chart text is shaped by HarfBuzz and drawn as glyph outlines](0234-chart-devanagari-shaped-by-harfbuzz.md)
