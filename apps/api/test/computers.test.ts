@@ -195,14 +195,14 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		await acquire(computer, "b1");
 		const act = () => computerBrowser(config, computer, "b1", { action: "act", ref: "1", do: "click" });
 		await setComputerControl(config, computer, "b1", true);
-		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL });
+		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL, own: true });
 		expect((await computerBrowser(config, computer, "b1", { action: "snapshot" })).error).toBeUndefined();
 		now += CONTROL_IDLE_MS - 5_000;
 		await controlCheckIn(config, computer, "b1");
 		now += CONTROL_IDLE_MS - 5_000;
-		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL });
+		expect(await act()).toEqual({ error: OWNER_HAS_CONTROL, own: true });
 		now += CONTROL_IDLE_MS;
-		expect(await act()).toEqual({ error: CONTROL_RETURNED });
+		expect(await act()).toEqual({ error: CONTROL_RETURNED, own: true });
 		expect((await computerClientState(config, computer)).screens).toContainEqual({ botId: "b1", controller: "bot" });
 		expect((await act()).error).toBeUndefined();
 	}, 60_000);
@@ -265,6 +265,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		await setComputerControl(config, computer, bot.id, true);
 		expect(await computerBrowser(config, computer, bot.id, { action: "act", ref: "1", do: "click" })).toEqual({
 			error: OWNER_HAS_CONTROL,
+			own: true,
 		});
 		expect((await handBack()).status).toBe(200);
 		await expect.poll(replies, { timeout: 30_000 }).toEqual(["assistant: ok"]);
@@ -457,10 +458,8 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		else socket.send({ type: "submit", botId: made.bot.id, text, requestId: `r-${name}` });
 		return { ...made, socket };
 	};
-	const othersSay = async (accountId: string, botId: string, text: string, requestId: string) => {
-		await inAccount(accountId, (sql) => markFromOthers(sql, accountId, botId, "email"));
-		await wakeRun(pool, runner(), accountId, botId, { requestId, content: text });
-	};
+	const othersSay = (accountId: string, botId: string, text: string, requestId: string) =>
+		wakeRun(pool, runner(), accountId, botId, { requestId, content: text, outside: "email" });
 	const idle = async (client: Browser, botId: string) =>
 		expect.poll(async () => ((await (await client.get(`/api/bots/${botId}`)).json()) as { status: string }).status, { timeout: 30_000 }).toBe("idle");
 	const said = (socket: Awaited<ReturnType<typeof asking>>["socket"], botId: string) =>
@@ -776,6 +775,32 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const [second] = await pending(client, bot.id);
 		expect(await answer(client, second!.id, "allow")).toBe("ok");
 		await expect.poll(() => said(socket, bot.id).at(-1), { timeout: 30_000 }).toBe("Second read.");
+		socket.ws.close();
+	}, 90_000);
+
+	it("asks for the computer once, also when the owner's own message is read between their yes and the bot going on", async () => {
+		const { client, accountId, bot, socket } = await asking(
+			"Overlap",
+			[
+				{ tool: "tool_search", args: { query: "browser navigate snapshot" } },
+				{ tool: "browser_navigate", args: { url: "https://news.example/" } },
+				"All well.",
+				{ tool: "browser_navigate", args: { url: "https://news.example/" } },
+				"Read it.",
+			],
+			"Read the news site",
+			true,
+		);
+		const approvals = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.map((approval) => approval.state);
+		await expect.poll(approvals, { timeout: 30_000 }).toEqual(["pending"]);
+		await idle(client, bot.id);
+		expect((await client.post(`/api/bots/${bot.id}/pause`, {})).status).toBe(200);
+		await wakeRun(pool, runner(), accountId, bot.id, { requestId: "r-overlap-own", content: "All well?", outside: null });
+		const [card] = await pending(client, bot.id);
+		expect(await answer(client, card!.id, "allow")).toBe("ok");
+		expect((await client.post(`/api/bots/${bot.id}/resume`, {})).status).toBe(200);
+		await expect.poll(() => said(socket, bot.id), { timeout: 30_000 }).toEqual(["All well.", "Read it."]);
+		expect(await approvals()).toEqual(["allowed"]);
 		socket.ws.close();
 	}, 90_000);
 

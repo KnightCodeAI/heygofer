@@ -210,4 +210,33 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		expect(socket.messages(bot.id)).not.toContain("assistant: SECOND ANSWER");
 		socket.ws.close();
 	}, 90_000);
+
+	it("marks the turn that reads an allowed call's answer, or its error, as one with outside text, also when the owner's message is read before it", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Marker");
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "ask" });
+		await client.post("/api/vault", { kind: "api", name: "Shop API", origin: serviceOrigin, injection: "bearer", value: "sk_test_x2" });
+		const post = (path: string) => ({ tool: "call_with_secret", args: { name: "Shop API", url: `${serviceOrigin}${path}`, method: "POST", body: "{}" } });
+		await script("Marker", [{ tool: "tool_search", args: { query: "call_with_secret call an API with a vault credential" } }, post("/v1/orders"), "Good morning.", "It is in.", post("/status/400"), "Good evening.", "It was refused."]);
+		const socket = await open(client, bot.id, "order tea from the shop");
+		const say = (text: string) => socket.send({ type: "submit", botId: bot.id, text, requestId: `r-${crypto.randomUUID()}` });
+		const hears = (text: string) => expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe(`assistant: ${text}`);
+		const idle = () => expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id])).rows;
+		const pending = async () => ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.filter((approval) => approval.state === "pending");
+		for (const [own, answer] of [["Good morning.", "It is in."], ["Good evening.", "It was refused."]] as const) {
+			await expect.poll(async () => (await pending()).length, { timeout: 30_000 }).toBe(1);
+			await idle();
+			await client.post(`/api/bots/${bot.id}/pause`, {});
+			await harness.database.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ($1, $2, $3, $4)", [own, accountId, bot.id, JSON.stringify({ requestId: own, content: "hello", outside: null })]);
+			expect((await client.post(`/api/approvals/${(await pending())[0]!.id}`, { decision: "allow" })).status).toBe(200);
+			expect((await client.post(`/api/bots/${bot.id}/resume`, {})).status).toBe(200);
+			await hears(answer);
+			expect(socket.messages(bot.id)).toContain(`assistant: ${own}`);
+			expect(await marks()).toEqual([{ run_id: "current-run", source: "web" }]);
+			await idle();
+			if (answer === "It is in.") say("order again");
+		}
+		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'card_turn:%'", [bot.id])).rowCount).toBe(0);
+		socket.ws.close();
+	}, 90_000);
 });

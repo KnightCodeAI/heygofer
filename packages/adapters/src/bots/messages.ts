@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
-import { isArchived, isPaused, meta, noteActivity, SettingsStore, setMeta } from "@heygofer/core/bots";
+import { isArchived, isPaused, meta, noteActivity, SettingsStore } from "@heygofer/core/bots";
 import { moveToCardRun } from "@heygofer/core/channels";
 import { type BotMessage, MESSAGE_MAX, type SendResult } from "@heygofer/core/groups";
 import { type FileStore, getFile, putFile } from "@heygofer/core/files";
@@ -12,7 +12,7 @@ import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, recallText, wakeBot, wakeRun } from "../runs/wake.ts";
-import { cardsChanged, markFromOthers } from "./actions.ts";
+import { cardsChanged } from "./actions.ts";
 import { botComputerName } from "./bot-computer.ts";
 import { acquireComputer, type BotComputersConfig, onComputer, releaseHold } from "./computers.ts";
 import { MODEL_FAILURES } from "./lane.ts";
@@ -147,9 +147,6 @@ export async function receiveBotMessage(
 			[accountId, message.toBot, message.id, Date.now()],
 		);
 		if (rows.length === 0) return false;
-		await setMeta(sql, accountId, message.toBot, "chain_hop", String(message.hop));
-		await setMeta(sql, accountId, message.toBot, "chain_intent", message.intent);
-		await markFromOthers(sql, accountId, message.toBot, "bot");
 		if (message.intent !== "result")
 			await sql.query(
 				"INSERT INTO bot_requests (account_id, bot_id, request_id, from_bot, message_id, hop) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
@@ -164,6 +161,8 @@ export async function receiveBotMessage(
 		recall: recallText(message.text),
 		content: `${botMessageInput(message.fromName, message.intent, message.text)}${await receiveFiles(config, accountId, message)}`,
 		whenBusy: "followUp",
+		outside: "bot",
+		chain: { hop: message.hop, intent: message.intent },
 	});
 	return true;
 }

@@ -5,7 +5,8 @@ import { countedModels, countUsage } from "./counted-models.ts";
 import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
-import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
+import { cardsChanged, gateContext, postFiles } from "./actions.ts";
+import { OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 import {
 	callingLane,
 	inItsConversation,
@@ -471,6 +472,7 @@ export function hostExtensions(ctx: HostContext) {
 					progressAt.set(botId, Date.now());
 					void turnInputs(harness)
 						.then((turn) => sendProgress(database, channels, accountId, botId, turn, line))
+						.then(() => entry.typing?.again())
 						.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
 				}
 				if (!entry) return;

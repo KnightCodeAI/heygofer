@@ -838,6 +838,9 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(api.calls.at(-1)).toEqual({ method: "GET", url: "/api/items?q=red", auth: "Bearer oa-token", body: "" });
 		const long = await turn(client, bot.id, "List every item", "items-api_listItems", { q: "every" });
 		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
+		const huge = await turn(client, bot.id, "List the huge one", "items-api_listItems", { q: "huge" });
+		const [, length, id] = /cut at character 15\d+ of (\d+)\. To read on, call read_result with id "([^"]+)"/.exec(huge.result) ?? [];
+		expect((await turn(client, bot.id, "And its end", "read_result", { id, offset: Number(length) - 100 })).result).toContain("(the answer was longer than 5 MB; only its first 5 MB were read.)");
 		const write = await turn(client, bot.id, "Add a blue item", "items-api_createItem", { body: { name: "blue" } }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "items-api.createItem" } } } });
 		expect(api.calls.some((call) => call.method === "POST")).toBe(false);
@@ -1018,6 +1021,22 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const executed = ((await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { tool: string; connected_account_id: string }[] }).executed;
 		expect(executed.filter((call) => call.tool === "GMAIL_SEND_EMAIL" && mine.includes(call.connected_account_id))).toHaveLength(1);
 	}, 60_000);
+
+	it("marks the turn that reads an allowed app call's answer as one with outside text, also when the owner's message is read before it", async () => {
+		const { client, bot, accountId } = await gmailBot("Marker");
+		await client.patch("/api/connections/gmail", { permissions: { reads: "approval", writes: "approval", tools: {} } });
+		await turn(client, bot.id, "Whose Gmail is it?", "GMAIL_GET_PROFILE", { user_id: "me" }, { waits: true });
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id])).rows;
+		await client.post(`/api/bots/${bot.id}/pause`, {});
+		await harness.database.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('r-marker', $1, $2, $3)", [accountId, bot.id, JSON.stringify({ requestId: "r-marker", content: "Good morning", outside: null })]);
+		const pending = (await approvalsOf(client, bot.id)).find((approval) => approval.state === "pending")!;
+		await client.post(`/api/approvals/${pending.id}`, { decision: "allow" });
+		expect((await client.post(`/api/bots/${bot.id}/resume`, {})).status).toBe(200);
+		const read = async () =>
+			((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; user: string }[] }).requests.some((request) => request.bot === "Marker" && /The approved tool[\s\S]*owner@example\.com/.test(request.user));
+		await expect.poll(read, { timeout: 30_000 }).toBe(true);
+		expect(await marks()).toEqual([{ run_id: "current-run", source: "web" }]);
+	}, 90_000);
 
 	it("tells the bot why an app refused: a failed read was not done, a failed write may have been", async () => {
 		const { client, bot, accountId } = await gmailBot("Reasons");
@@ -1611,7 +1630,7 @@ async function startOpenApi() {
 				return;
 			}
 			calls.push({ method: request.method ?? "", url: request.url ?? "", auth, body });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : "red apple"] }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : request.url?.endsWith("q=huge") ? "\u6bcf".repeat(1_800_000) : "red apple"] }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

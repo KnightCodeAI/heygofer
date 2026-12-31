@@ -130,7 +130,7 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 	it("runs a command through the linked desktop from another process, and says the computer is offline when the app is closed", async () => {
 		const { client, accountId, bot } = await accountWithBot(front, "Homebody");
 		const exec = (command: string) => desktopExec(relay, accountId, { botId: bot.id, session: "s1", command });
-		expect(await exec("ls")).toEqual({ ok: false, error: OFFLINE });
+		expect(await exec("ls")).toEqual({ ok: false, own: true, error: OFFLINE });
 
 		const stranger = await accountWithBot(front, "Stranger");
 		const refused = await linkDesktop(accountId, await ticket(stranger.client));
@@ -140,11 +140,11 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 		const desktop = await linkDesktop(accountId, await ticket(client), (command) => (command === "rm -rf ~" ? { refused: true } : { output: `ran ${command}`, exitCode: 0 }));
 		expect(await desktopOnline(pool, accountId)).toBe(true);
 		expect(await exec("ls")).toEqual({ ok: true, output: "ran ls", exitCode: 0 });
-		expect(await exec("rm -rf ~")).toEqual({ ok: false, error: "The owner declined this command on their computer." });
+		expect(await exec("rm -rf ~")).toEqual({ ok: false, own: true, error: "The owner declined this command on their computer." });
 
 		desktop.socket.close(1000, "app closed");
 		await until(async () => !(await desktopOnline(pool, accountId)));
-		expect(await exec("ls")).toEqual({ ok: false, error: OFFLINE });
+		expect(await exec("ls")).toEqual({ ok: false, own: true, error: OFFLINE });
 	}, 60_000);
 
 	it("runs nothing on the owner's computer for a routine that only tells, and runs it for the owner's own message", async () => {
@@ -256,7 +256,7 @@ describe.skipIf(!testServerUrl)("desktop", () => {
 	it("asks the linked desktop for the screen with the steps and the owner's list, and says when it is offline", async () => {
 		const { accountId } = await accountWithBot(front, "Screen");
 		const request = { botId: "b", session: "s", actions: [{ kind: "click" as const, x: 1, y: 2 }], keptOut: ["slack"] };
-		expect(await desktopScreen(relay, accountId, request)).toEqual({ ok: false, error: OFFLINE });
+		expect(await desktopScreen(relay, accountId, request)).toEqual({ ok: false, own: true, error: OFFLINE });
 		const seen: unknown[] = [];
 		const link = desktopLink(
 			{ pool, relay, verifyTicket: async () => ({ accountId, sessionId: "session-1" }), sessionLive: async () => true },

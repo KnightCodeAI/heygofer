@@ -3,7 +3,8 @@ import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
-import type { AnsweringChat, ChannelLink, InboundMessage } from "./contract.ts";
+import { forgetCardTurns } from "./card-turns.ts";
+import type { AnsweringChat, AskedChat, ChannelLink, InboundMessage } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
 	telegram: "Telegram",
@@ -116,41 +117,61 @@ export async function cardAsked(
 		]);
 }
 
+const ROUTINE_CARD = "routine-card:";
+
+export async function routineAsked(sql: Sql, link: ChannelLink, cards: readonly string[]): Promise<boolean> {
+	const { rowCount } = await sql.query(
+		"INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at, cards, parked) VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT DO NOTHING",
+		[`${ROUTINE_CARD}${cards[0]}`, link.accountId, link.botId, jsonbText(link), Date.now(), JSON.stringify(cards)],
+	);
+	return rowCount === 1;
+}
+
 const readerOf = (link: ChannelLink | null) =>
 	!link || (link.mode === "direct" && link.channel !== "email" && link.channel !== "api")
 		? "owner"
 		: `${link.channel}:${link.externalChat}`;
 
+const requestReader = (fromBot: string) => `bot:${fromBot}`;
+
 const inList = (ids: string) => `ARRAY(SELECT jsonb_array_elements_text(${ids}::jsonb))`;
 
-async function withItsPair(sql: Sql, cards: readonly string[]): Promise<string> {
+async function withItsPair(sql: Sql, cards: readonly string[]): Promise<string[]> {
 	const { rows } = await sql.query<{ id: string }>(
 		`SELECT approval_id AS id FROM actions WHERE id = ANY(${inList("$1")}) AND approval_id IS NOT NULL
 			UNION ALL SELECT action_id FROM approvals WHERE id = ANY(${inList("$1")})`,
 		[JSON.stringify(cards)],
 	);
-	return JSON.stringify([...cards, ...rows.map((row) => row.id)]);
+	return [...cards, ...rows.map((row) => row.id)];
 }
 
 export async function cardsEnded(sql: Sql, botId: string, cards: readonly string[]): Promise<void> {
 	if (cards.length === 0) return;
 	const ended = await withItsPair(sql, cards);
+	await forgetCardTurns(sql, botId, ended);
 	for (const table of WAITING_TABLES)
 		await sql.query(
 			`UPDATE ${table} SET cards = cards - ${inList("$2")}, parked = parked AND cards - ${inList("$2")} <> '[]'
 				WHERE bot_id = $1 AND cards ?| ${inList("$2")}`,
-			[botId, ended],
+			[botId, JSON.stringify(ended)],
 		);
+	await sql.query(
+		"DELETE FROM channel_replies WHERE bot_id = $1 AND starts_with(request_id, $2) AND submission_id IS NULL AND NOT parked",
+		[botId, ROUTINE_CARD],
+	);
 }
 
 export async function waitingOnCard(sql: Sql, botId: string, card: string) {
-	const { rows } = await sql.query<{ request_id: string; link: ChannelLink | null }>(
-		`SELECT request_id, link, created_at FROM channel_replies WHERE bot_id = $1 AND cards ? $2::text
-			UNION ALL SELECT request_id, NULL, NULL FROM bot_requests WHERE bot_id = $1 AND cards ? $2::text AND NOT result_sent
+	const { rows } = await sql.query<{ request_id: string; link: ChannelLink | null; from_bot: string | null }>(
+		`SELECT request_id, link, NULL AS from_bot, created_at FROM channel_replies WHERE bot_id = $1 AND cards ? $2::text
+			UNION ALL SELECT request_id, NULL, from_bot, NULL FROM bot_requests WHERE bot_id = $1 AND cards ? $2::text AND NOT result_sent
 			ORDER BY created_at, request_id`,
 		[botId, card],
 	);
-	return rows;
+	return rows.map(({ from_bot, ...row }) => ({
+		...row,
+		reader: from_bot === null ? readerOf(row.link) : requestReader(from_bot),
+	}));
 }
 
 export async function replyAfterCard(
@@ -160,15 +181,45 @@ export async function replyAfterCard(
 	submissionId: string,
 ): Promise<"answered" | "others wait"> {
 	const waiting = await waitingOnCard(sql, botId, card);
-	const answered = waiting.filter((row) => readerOf(row.link) === readerOf(waiting[0]!.link));
+	const answered = waiting.filter((row) => row.reader === waiting[0]!.reader);
 	const ended = await withItsPair(sql, [card]);
 	for (const table of WAITING_TABLES)
 		await sql.query(
-			`UPDATE ${table} SET card_run = $3, cards = cards - ${inList("$4")}, parked = false
+			`UPDATE ${table} SET card_run = $3, submission_id = COALESCE(submission_id, $3), cards = cards - ${inList("$4")}, parked = false
 				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
-			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, ended],
+			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, JSON.stringify(ended)],
 		);
-	return answered.length < waiting.length ? "others wait" : "answered";
+	if (answered.length < waiting.length) return "others wait";
+	await forgetCardTurns(sql, botId, ended);
+	return "answered";
+}
+
+export async function readersOf(sql: Sql, botId: string, submissionIds: readonly string[]): Promise<string[]> {
+	const { rows } = await sql.query<{
+		submission_id: string;
+		card_run: string | null;
+		link: ChannelLink | null;
+		from_bot: string | null;
+	}>(
+		`SELECT submission_id, card_run, link, NULL AS from_bot FROM channel_replies WHERE bot_id = $1 AND ${inTurn("$2")}
+			UNION ALL SELECT submission_id, card_run, NULL, from_bot FROM bot_requests WHERE bot_id = $1 AND ${inTurn("$2")}`,
+		[botId, JSON.stringify(submissionIds)],
+	);
+	const inChats = new Set(rows.flatMap((row) => [row.submission_id, row.card_run]));
+	const readers = rows.map((row) => (row.from_bot === null ? readerOf(row.link) : requestReader(row.from_bot)));
+	return [...readers, ...(submissionIds.some((id) => !inChats.has(id)) ? ["owner"] : [])];
+}
+
+export async function readerOfInput(sql: Sql, botId: string, requestId: string, card?: string): Promise<string> {
+	const { rows } = await sql.query<{ link: ChannelLink | null; from_bot: string | null }>(
+		`SELECT link, NULL AS from_bot FROM channel_replies WHERE bot_id = $1 AND request_id = $2
+			UNION ALL SELECT NULL, from_bot FROM bot_requests WHERE bot_id = $1 AND request_id = $2`,
+		[botId, requestId],
+	);
+	const [own] = rows;
+	if (own) return own.from_bot === null ? readerOf(own.link) : requestReader(own.from_bot);
+	const [waiting] = card ? await waitingOnCard(sql, botId, card) : [];
+	return waiting?.reader ?? readerOf(null);
 }
 
 export async function moveToCardRun(
@@ -288,7 +339,7 @@ export async function answeringChats(sql: Sql, botId: string, turn: readonly str
 }
 
 export function waitingNotice(
-	link: ChannelLink,
+	link: AskedChat,
 	title: string,
 	where: string,
 	typed: boolean | "approval" = false,
@@ -297,7 +348,10 @@ export function waitingNotice(
 	if (link.channel === "api")
 		return `${title}
 Waiting for the owner's answer in HeyGofer: ${where}`;
-	const how = typed === "approval" ? "Reply yes or no here, or answer" : typed ? "Reply here, or answer" : "Answer";
+	const called = link.called;
+	const yesOrNo = called ? `"${called}, yes" or "${called}, no"` : "yes or no";
+	const anything = called ? `Reply here, starting with "${called},"` : "Reply here";
+	const how = typed === "approval" ? `Reply ${yesOrNo} here, or answer` : typed ? `${anything}, or answer` : "Answer";
 	return `${title}\n${how} in HeyGofer: ${where}`;
 }
 

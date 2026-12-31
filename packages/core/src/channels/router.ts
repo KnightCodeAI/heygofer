@@ -71,6 +71,11 @@ export function mainBot(candidates: readonly RouteCandidate[]): RouteCandidate |
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const openingName = (name: string) =>
+	new RegExp(`^\\s*(?:(?:hey|hi|hello|ok|okay)[\\s,]+)?@?${escape(name.trim())}\\s*[,:!]\\s*`, "iu");
+
+export const withoutName = (text: string, name: string) => (name.trim() ? text.replace(openingName(name), "") : text);
+
 export function namedBot(text: string, candidates: readonly RouteCandidate[]): RouteCandidate | undefined {
 	const named = candidates.filter((bot) => {
 		const name = escape(bot.name.trim());

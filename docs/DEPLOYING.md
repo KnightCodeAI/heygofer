@@ -135,5 +135,6 @@ which only a release moves; `edge` follows every merge.
 ## Deploying
 
 1. Set up the project and every setting.
-2. Deploy `api`, then `worker` (as staging above, against the production project).
+2. Deploy `api`, then `worker` (as staging above, against the production project). When `CHANGELOG.md` says to stop
+   both first, remove both services' running deployments before that: Railway overlaps the old and the new one.
 3. Check that the app signs in, that `/readyz` answers, and that a bot's mail is delivered.

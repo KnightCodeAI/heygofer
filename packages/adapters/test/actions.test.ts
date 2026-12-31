@@ -1013,6 +1013,17 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 	const actionState = (actionId: string) => withSql(async (sql) => (await getAction(sql, actionId))?.state);
 });
 
+it("never looks at a delivery again sooner than 2 minutes, also when told to back off after no failure", () => {
+	const waits: number[] = [];
+	const jobs = {
+		add: async (_task: string, _job: unknown, options: { runAt: Date }) =>
+			void waits.push(Math.round((options.runAt.getTime() - Date.now()) / 60_000)),
+	};
+	const { queueDelivery } = gateContext({ jobs } as unknown as BotActionsConfig, ACCOUNT, BOT);
+	for (const failures of [0, 1, 2]) void queueDelivery!("act_1", failures, true);
+	expect(waits).toEqual([2, 2, 4]);
+});
+
 const sendEmail = (to: string): ActionIntent => ({
 	tool: "email.send",
 	title: `Email ${to}`,

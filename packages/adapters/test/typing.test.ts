@@ -11,7 +11,7 @@ describe("the typing sign", () => {
 	beforeEach(() => void vi.useFakeTimers());
 	afterEach(() => void vi.useRealTimers());
 
-	const start = (read: () => Promise<AnsweringChat[] | "starting">, everyMs = 4_000) => {
+	const start = (read: () => Promise<AnsweringChat[]>, everyMs = 4_000) => {
 		const began = Date.now();
 		const shown: number[] = [];
 		const signals: AbortSignal[] = [];
@@ -19,8 +19,8 @@ describe("the typing sign", () => {
 			shown.push(Date.now() - began);
 			signals.push(signal);
 		});
-		const stop = showTyping(read, { telegram: { typing: { everyMs, open } } } as unknown as ChannelSenders);
-		return { shown, signals, open, stop };
+		const sign = showTyping(read, { telegram: { typing: { everyMs, open } } } as unknown as ChannelSenders);
+		return { shown, signals, open, ...sign };
 	};
 	const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,14 +36,14 @@ describe("the typing sign", () => {
 		stop();
 	});
 
-	it("starts as soon as the run knows its messages, and looks less often when it never does", async () => {
+	it("starts as soon as a look finds the chat, and looks less often when none is found", async () => {
 		let reads = 0;
-		const { shown, stop } = start(async () => (reads++ < 3 ? "starting" : [chat()]));
+		const { shown, stop } = start(async () => (reads++ < 3 ? [] : [chat()]));
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(shown).toEqual([750]);
 		stop();
 		let never = 0;
-		const other = start(async () => (never++, "starting"));
+		const other = start(async () => (never++, []));
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(never).toBeLessThan(50);
 		other.stop();
@@ -59,6 +59,18 @@ describe("the typing sign", () => {
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(shown).toEqual([4_000, 6_000]);
 		stop();
+	});
+
+	it("shows again right after a line that took it off", async () => {
+		const { shown, again, stop } = start(async () => [chat()]);
+		await vi.advanceTimersByTimeAsync(1_500);
+		again();
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(shown).toEqual([0, 1_500, 5_500]);
+		stop();
+		again();
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(shown).toHaveLength(3);
 	});
 
 	it("ends with the run, also when a read comes back after it", async () => {

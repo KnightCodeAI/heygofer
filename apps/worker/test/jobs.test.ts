@@ -4,6 +4,7 @@ import { jobQueueTemplateVariant, migrateJobQueue, openJobAdder, startWorker } f
 import { RUNTIME_ROLE, scopedDatabase } from "@heygofer/db";
 import { markApproved, recordAction, type WriteAdapter } from "@heygofer/core/actions";
 import { type ChannelSender, type ChannelSenders, setLink as linkChat, unlink } from "@heygofer/core/channels";
+import { AccountState } from "@heygofer/core/account";
 import { hostEntries } from "@heygofer/core/threads";
 import type { JobPayloads } from "@heygofer/ports";
 import { gate } from "@heygofer/core/approvals";
@@ -156,6 +157,48 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 		}
 	}, 60_000);
 
+	it("chooses the chat for a routine's words again when they were put off", async () => {
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ('acct-put-off', 'acct-put-off', 0)");
+		for (const id of ["bot-put-off", "bot-beside"]) await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, 'acct-put-off', $1, '', 0)", [id]);
+		await owner.end();
+		const pool = new pg.Pool({ connectionString: database.runtimeUrl, max: 4 });
+		const scoped = scopedDatabase(pool);
+		const sends: string[] = [];
+		const sender = (channel: string): ChannelSender => ({ send: async (link, message) => (sends.push(`${channel} ${link.externalChat}: ${message.text}`), { ok: true }) });
+		const actions = {
+			pool,
+			database: scoped,
+			models: {},
+			kek: undefined as never,
+			jobs: { add: async () => undefined, remove: async () => undefined },
+			channels: { senders: { telegram: sender("telegram"), slack: sender("slack") } as unknown as ChannelSenders, appOrigin: "http://localhost" },
+		};
+		const handler = jobHandlers({ ran: () => undefined }, { wake: async () => ({ where: "elsewhere" }) } as never, actions as never)["chat-reply"];
+		const evening = { channel: "telegram", externalChat: "7", accountId: "acct-put-off", botId: "bot-put-off", mode: "direct" } as const;
+		const morning = async () => {
+			sends.length = 0;
+			await handler({ accountId: "acct-put-off", botId: "bot-put-off", reply: { requestId: "report:run-1", link: evening, text: "The river rose.", byItself: true, attempt: 2 } });
+			return [...sends];
+		};
+		const chat = (channel: "telegram" | "slack", externalChat: string, botId?: string) =>
+			scoped.system("test: link", (sql) => linkChat(sql, { channel, externalChat, accountId: "acct-put-off", mode: "direct", ...(botId ? { botId } : {}) }));
+		try {
+			await chat("telegram", "7");
+			expect(await morning()).toEqual(["telegram 7: The river rose."]);
+			await chat("telegram", "7", "bot-beside");
+			expect(await morning()).toEqual([]);
+			await scoped.account("acct-put-off", (sql) => unlink(sql, "acct-put-off", "telegram", "7"));
+			await chat("slack", "T1:U1");
+			expect(await morning()).toEqual(["slack T1:U1: The river rose."]);
+			await scoped.account("acct-put-off", (sql) => new AccountState(sql, "acct-put-off").updateProfile({ routinesInChat: false }));
+			expect(await morning()).toEqual([]);
+		} finally {
+			await pool.end();
+		}
+	}, 60_000);
+
 	it("delivers an approved action whose direct send failed, through the backup delivery job", async () => {
 		const owner = new pg.Client({ connectionString: database.ownerUrl });
 		await owner.connect();
@@ -276,12 +319,29 @@ describe.skipIf(!testServerUrl)("jobs", () => {
 			expect(await told()).toEqual([`action-failed:${actionId}`]);
 			await owner.query("UPDATE actions SET state = 'unknown', sending_until = $2 WHERE id = $1", [actionId, Date.now() + 60_000]);
 			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
-			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: null, minutes: 2 }]);
+			await expect.poll(jobs, { timeout: 15_000 }).toEqual([{ key: jobKey, attempts: 0, failures: 13, minutes: 2 }]);
+			const runNow = () => owner.query("SELECT graphile_worker.reschedule_jobs(array_agg(id), run_at := now()) FROM graphile_worker._private_jobs WHERE key = $1", [jobKey]);
+			await runNow();
+			await expect.poll(async () => (await jobs())[0]?.minutes, { timeout: 15_000 }).toBe(2);
 			expect(await told()).toHaveLength(1);
 			await owner.query("UPDATE actions SET sending_until = 0 WHERE id = $1", [actionId]);
-			await adder.add("action-delivery", { ...job, failures: 12 }, { jobKey });
+			await runNow();
 			await expect.poll(jobs, { timeout: 15_000 }).toEqual([]);
 			expect(await told()).toContain(`action-unknown:${actionId}`);
+			const ended = async (error: string | null) => {
+				const { id } = await actions.database.account("acct-throws", async (sql) => {
+					const action = await recordAction(sql, "acct-throws", "bot-throws", { tool: "test.throws", title: "post", target: "x", args: {} });
+					await markApproved(sql, action.id);
+					return action;
+				});
+				await owner.query("UPDATE actions SET error = $2 WHERE id = $1", [id, error]);
+				await adder.add("action-delivery", { ...job, actionId: id, failures: 13 }, { jobKey: `action-delivery:bot-throws:${id}` });
+				const row = async () => (await owner.query("SELECT state, error FROM actions WHERE id = $1", [id])).rows[0];
+				await expect.poll(async () => (await row()).state, { timeout: 15_000 }).toBe("failed");
+				return (await row()).error;
+			};
+			expect(await ended("GitHub answered 503")).toBe("No attempt to send it worked for a day: GitHub answered 503");
+			expect(await ended(null)).toBe("No attempt to send it worked for a day: the last send never ended");
 		} finally {
 			await runner.stop();
 			await adder.close();

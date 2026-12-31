@@ -119,7 +119,7 @@ const MARKS = "[\\s`*_\"'“”‘’.!]*";
 const QUIET = new RegExp(`^${MARKS}PASS${MARKS}$`);
 const LAST_PASS = new RegExp(`PASS${MARKS}$`);
 const THOUGHT_MAX = 300;
-const STRUCTURED = /^(?:[#>|]|[-+*] |\*\*)/;
+const STRUCTURED = /^(?:[#>|]|[-+*•] |\d+[.)] |\*\*|__)/;
 const WHOLE_SENTENCE = /[\p{Sentence_Terminal}…][)"'”’]?$/u;
 export const isQuiet = (text: string) => !text.includes("```") && QUIET.test(text);
 export function endsQuiet(text: string): boolean {

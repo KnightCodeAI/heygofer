@@ -1,4 +1,5 @@
 import type { ToolRegistration } from "@knightcode/durable";
+import { ownWords } from "../web/own-words.ts";
 
 export const REPEAT_LIMIT = 3;
 const GIVE_UP_AFTER = 2;
@@ -23,7 +24,7 @@ export class RepeatGuard {
 						last.refused >= GIVE_UP_AFTER
 							? `Not run: ${tool.name} has been refused ${last.refused} times for repeating. Stop calling it. Tell the owner what you tried and what is blocking you.`
 							: `Not run: you made this exact ${tool.name} call ${last.count} times and got the same result each time. Repeating it will not change anything. Try a different approach, or tell the owner what is blocking you.`;
-					return { output: [{ type: "text", text }], isError: true };
+					return ownWords(text);
 				}
 				const count = (signature: string) => {
 					if (this.#last && this.#last.key === key && this.#last.result === signature) this.#last.count += 1;
