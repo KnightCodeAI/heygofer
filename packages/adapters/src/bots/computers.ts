@@ -16,6 +16,7 @@ import {
 	nextDue,
 	NOT_RESET,
 	NOT_SAVED,
+	NOT_STOPPED,
 	noteFilled,
 	noteRunning,
 	noteUnfilled,
@@ -36,6 +37,7 @@ import {
 	saveWorkspace,
 	setComputerMeta,
 	type SleepReason,
+	type UnsavedReason,
 	checkWorkspace,
 	storesWorkspace,
 	restoreWorkspace,
@@ -360,7 +362,7 @@ export async function saveComputer(config: BotComputersConfig, computer: string,
 	if (failed) await tellOwner(config, computer, "The computer is saved again.");
 }
 
-async function staysUnsaved(config: BotComputersConfig, computer: string, reason: SleepReason): Promise<boolean> {
+async function staysUnsaved(config: BotComputersConfig, computer: string, reason: UnsavedReason): Promise<boolean> {
 	const { accountId } = parseComputerName(computer);
 	if (await isUnfilled(config, computer)) {
 		await inAccount(config, accountId, (sql) => noteUnsavable(sql, accountId, computer, clock(config)));
@@ -370,10 +372,11 @@ async function staysUnsaved(config: BotComputersConfig, computer: string, reason
 		.provider(computer)
 		.reconnect(computer)
 		.catch(() => true);
-	const { stays, begins, first } = await inAccount(config, accountId, (sql) =>
+	const { stays, begins, first, lastTry } = await inAccount(config, accountId, (sql) =>
 		noteUnsaved(sql, accountId, computer, there ? reason : "provider", clock(config)),
 	);
 	if (stays && begins) await tellOwner(config, computer, NOT_SAVED, first ? "push" : undefined);
+	else if (stays && lastTry && reason === "stopped") await tellOwner(config, computer, NOT_STOPPED);
 	return stays;
 }
 
@@ -699,8 +702,10 @@ export async function startMaintenance(
 }
 
 async function runJob(config: BotComputersConfig, computer: string, job: MaintenanceJob) {
-	const { kind, running, saved } = job;
+	const { kind, saved } = job;
 	const { accountId, botId } = parseComputerName(computer);
+	const asleep = (await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "stopped";
+	const running = job.running && !asleep;
 	const provider = config.provider(computer);
 	const setMeta = (key: string, value: string | undefined) =>
 		inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, key, value));
@@ -740,7 +745,8 @@ async function runJob(config: BotComputersConfig, computer: string, job: Mainten
 				: {}),
 			save: async () => {
 				await saveComputer(config, computer, `maintenance:${kind}`).catch(async (error: unknown) => {
-					if (kind !== "stop" || (!provider.keepsMemory && (await staysUnsaved(config, computer, "idle")))) throw error;
+					if (kind !== "stop" || (!provider.keepsMemory && (await staysUnsaved(config, computer, "stopped"))))
+						throw error;
 					console.error(`computer ${computer}: save before stop`, error);
 				});
 				await markSaved();

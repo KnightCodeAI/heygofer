@@ -74,6 +74,7 @@ export {
 	nextDue,
 	NOT_RESET,
 	NOT_SAVED,
+	NOT_STOPPED,
 	noteFilled,
 	noteRunning,
 	noteUnfilled,
@@ -89,6 +90,7 @@ export {
 	renewHold,
 	setComputerMeta,
 	type SleepReason,
+	type UnsavedReason,
 } from "./computer-state.ts";
 export { computerName, parseComputerName } from "./identity.ts";
 export { type MaintenanceKind, type MaintenanceSteps, runMaintenance } from "./maintenance.ts";
