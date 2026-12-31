@@ -6,6 +6,7 @@ export interface ServerSecret {
 	clientSecret?: string;
 	oauth?: McpOAuthState;
 	signIn?: string;
+	started?: string;
 	finished?: string;
 }
 
@@ -28,7 +29,7 @@ export const awaitsSignIn = ({ oauth, finished }: ServerSecret, state: string): 
 	oauth !== undefined && (oauth.oauthState === state || finished === state);
 
 export const sameSignIn = (stored: ServerSecret, began: ServerSecret): boolean =>
-	stored.oauth !== undefined && stored.signIn === began.signIn;
+	stored.oauth !== undefined && stored.signIn === began.signIn && stored.started === began.started;
 
 export const holdsRefresh = ({ oauth }: ServerSecret, spent: string | undefined): boolean =>
 	spent !== undefined && oauth?.tokens?.refresh_token === spent;

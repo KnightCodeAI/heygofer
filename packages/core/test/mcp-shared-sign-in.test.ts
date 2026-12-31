@@ -343,6 +343,24 @@ it("finishes a second sign-in that was started while the first one waited for it
 	expect([app.tokens()?.refresh_token, app.revoked]).toEqual(["refresh-3", []]);
 });
 
+it("ends what a sign-in without an id renews when the owner disconnected and pressed Connect again meanwhile", async () => {
+	for (const ask of ["check", "startSignIn"] as const) {
+		const app = world(`old-sign-in-${ask}`);
+		app.discover();
+		const { oauth } = app.stored() as { oauth: object };
+		app.keep({ oauth });
+		app.beforeTokens = async () => {
+			await app.servers.signOut("mine");
+			expect(await app.servers.startSignIn("mine")).toContain("/authorize");
+		};
+		const asked = app.servers[ask]("mine");
+		if (ask === "startSignIn") await expect(asked).rejects.toThrow("This app was disconnected");
+		await asked.catch(() => undefined);
+		expect([app.renewals, app.tokens()]).toEqual([["refresh-1"], undefined]);
+		expect(app.revoked).toEqual(expect.arrayContaining(["refresh-1", "access-2", "refresh-2"]));
+	}
+});
+
 it("keeps tokens that another tab stored while a sign-in is started", async () => {
 	const app = world("started-beside");
 	app.firstSignIn();

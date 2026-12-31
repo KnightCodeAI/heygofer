@@ -61,11 +61,13 @@ stored, and when its sign-in is gone it stops, before it registers a new client 
 service refuses drops only the tokens it used: another process may have stored new ones since it looked. And it leaves
 the stored `state` and its verifier alone, because the owner may be at the service in the middle of a new sign-in.
 
-Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
-one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in
-again meanwhile, it stores nothing and revokes the tokens it was just given, with the client of its own sign-in.
-Replacing a client ID revokes the old sign-in the same way, and does not report the answer. It waits for it only when
-the same client ID is entered again, because a service may end every sign-in of a client at once.
+Each finished sign-in has an id of its own, stored with its tokens. One that finished before there were ids has none, so
+a sign-in that begins where none is stored gets a mark of its own (`started`): it is never taken for the old one that
+was disconnected before it. A renewal saves only while its sign-in is the stored one, also when another process's
+refused renewal has just removed the tokens. When the owner disconnected or signed in again meanwhile, it stores nothing
+and revokes the tokens it was just given, with the client of its own sign-in. Replacing a client ID revokes the old
+sign-in the same way, and does not report the answer. It waits for it only when the same client ID is entered again,
+because a service may end every sign-in of a client at once.
 
 ## Consequences
 

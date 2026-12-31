@@ -509,13 +509,18 @@ export class McpServers {
 		let redirect: URL | undefined;
 		const secret = await this.#secret(id);
 		let known = secret.oauth;
+		const started = crypto.randomUUID();
 		const provider: RotationSafeProvider = this.#oauth(id, config, secret, {
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
 				save: async (state) => {
 					known = { ...known, ...state };
 					if (!provider.storingTokens)
-						return this.#saveSecret(id, (current) => ({ ...current, oauth: provider.merged(state, current) }));
+						return this.#saveSecret(id, (current) => ({
+							...current,
+							...(current.oauth ? {} : { started }),
+							oauth: provider.merged(state, current),
+						}));
 					const signIn = secret.signIn ?? crypto.randomUUID();
 					const began = { ...secret, oauth: known };
 					const store = () => this.#storeRenewed(id, config, began, state, provider, signIn, provider.spent);
