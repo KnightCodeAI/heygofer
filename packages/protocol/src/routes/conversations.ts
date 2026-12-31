@@ -323,9 +323,9 @@ export const CONVERSATION_ROUTES = [
 		"approveNote",
 		"POST",
 		"/api/bots/:botId/notes/:name/approve",
-		Obj({ botId: Id, name: Id }),
+		Obj({ botId: Id, name: Id, version: Type.Integer() }),
 		Ok,
-		"Keeps a note written after outside text: the bot sees it from now on.",
+		"Keeps a note written after outside text: the bot sees it from now on. version is the one the owner read; 409 conflict when the note was written again since.",
 	),
 	route("bringBackNote", "POST", "/api/bots/:botId/notes/:name/bring-back", Obj({ botId: Id, name: Id }), Ok),
 	route(

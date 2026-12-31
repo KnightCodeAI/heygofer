@@ -1,4 +1,4 @@
-import type { Bot, Note } from "@heygofer/protocol";
+import { ApiError, type Bot, type Note } from "@heygofer/protocol";
 import { Download, Trash2 } from "../../primitives/icons/index.ts";
 import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
@@ -48,8 +48,18 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 	const letGo = (data?.notes ?? []).filter((note) => note.letGo);
 	const waiting = notes.filter((note) => note.pending).length;
 	const searchOnly = notes.filter((note) => note.searchOnly).length;
-	const keep = async (name: string) => {
-		await store.api.approveNote({ botId: bot.id, name });
+	const keep = async ({ name, version = 0 }: Note) => {
+		try {
+			await store.api.approveNote({ botId: bot.id, name, version });
+		} catch (error) {
+			if (!(error instanceof ApiError && error.status === 409)) throw error;
+			setOpen(name);
+			toast({
+				text: "This note was not kept",
+				detail: "It changed since you opened it. Read the new text first.",
+				tone: "error",
+			});
+		}
 		store.reload(key);
 	};
 	const bringBack = async (name: string) => {
@@ -134,7 +144,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 										</span>
 									</button>
 									{note.pending && (
-										<Button variant="subtle" size="sm" onClick={() => void keep(note.name)}>
+										<Button variant="subtle" size="sm" onClick={() => void keep(note)}>
 											Keep
 										</Button>
 									)}
