@@ -1,6 +1,9 @@
+import { jsonbText } from "@heygofer/protocol";
 import { defineTool } from "@knightcode/durable";
 import type { Database, Sql } from "@heygofer/ports";
 import { arr, num, obj, opt, str } from "@knightcode/schema";
+import { endOfPart, RESULT_ROOM } from "../web/output-size.ts";
+import { ownWords } from "../web/own-words.ts";
 import { botAddress } from "./mail-addresses.ts";
 
 export interface StoredMail {
@@ -65,7 +68,7 @@ export async function keepMail(
 					mail.subject,
 					mail.text,
 					(mail.references ?? []).join(" "),
-					JSON.stringify(mail.files ?? []),
+					jsonbText(mail.files ?? []),
 					now,
 				],
 			);
@@ -92,7 +95,7 @@ export async function keepMail(
 			(mail.references ?? []).join(" "),
 			mail.started,
 			now,
-			JSON.stringify(mail.files ?? []),
+			jsonbText(mail.files ?? []),
 		],
 	);
 	return id;
@@ -141,7 +144,7 @@ const asMail = (row: Row): StoredMail => ({
 
 const LIST_MAX = 20;
 const EXCERPT = 300;
-const READ_MAX = 20_000;
+const READ_ROOM = { chars: 20_000, bytes: 40_000, lines: RESULT_ROOM.lines };
 const WAIT_MAX_SECONDS = 120;
 export function inboxTools(deps: {
 	database: Database;
@@ -212,10 +215,10 @@ export function inboxTools(deps: {
 						);
 						return rows[0] ? asMail(rows[0]) : undefined;
 					});
-					if (!found)
-						return { output: [{ type: "text" as const, text: `No mail ${args.id} in your inbox.` }], isError: true };
+					if (!found) return ownWords(`No mail ${args.id} in your inbox.`);
 					const offset = Math.max(0, Math.floor(args.textOffset ?? 0));
-					const text = found.text.slice(offset, offset + READ_MAX);
+					const rest = found.text.slice(offset);
+					const text = rest.slice(0, endOfPart(rest, READ_ROOM, JSON.stringify));
 					const next = offset + text.length < found.text.length ? offset + text.length : undefined;
 					return json({ ...found, text, ...(next !== undefined ? { nextTextOffset: next } : {}) });
 				}
@@ -268,7 +271,7 @@ export function inboxTools(deps: {
 			parameters: obj({ ids: arr(str()) }),
 			execute: async (args) => {
 				const ids = args.ids.slice(0, 50);
-				if (ids.length === 0) return { output: [{ type: "text" as const, text: "No ids given." }], isError: true };
+				if (ids.length === 0) return ownWords("No ids given.");
 				const deleted = await database.account(accountId, async (sql) => {
 					const marks = ids.map((_, index) => `$${index + 2}`).join(", ");
 					return (await sql.query(`DELETE FROM bot_mail WHERE bot_id = $1 AND id IN (${marks})`, [botId, ...ids]))

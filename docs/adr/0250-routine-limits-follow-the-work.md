@@ -22,7 +22,8 @@ routine that only tells, so in "Never ask" it sent mail with no card:
 1. The row is written by the input's request id before the input is submitted, and gets the submission's id after. A row
    without one is matched to its submission by the request id. Request ids are unique over all bots and accounts, so an
    id the server makes from a bot's own counters holds the bot's id too. A run whose limits cannot be kept, because
-   another bot has its id, does not start. The ids the server makes hold a colon, and one a client sends may not.
+   another bot has its id, does not start: only that run is refused, and the chat says so. The ids the server makes for
+   runs with limits hold a colon, and one a client sends may not.
 2. When a model failure settles an input, its limits are kept in `bot_meta` (`failed_run:<submission>`) until the
    failure is handled. The run that carries on, or an offered Retry, gets a row with the limits of all the failed run's
    inputs together, by the same rule as inputs that share a run. That row keeps when the failed run began, which its

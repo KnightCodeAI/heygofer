@@ -3,7 +3,15 @@ export { type AppSignIn, appSignIn } from "./app-sign-in.ts";
 export { syncAccountAppTriggers } from "./app-triggers.ts";
 export type { HelperPreset } from "./plugin-parts.ts";
 export { type AppToolContext, appTools, executeAppTool } from "./app-tools.ts";
-export { readKeptResult, readResultTool, RESULT_KEEP_MS, RESULT_SHOWN, shownResult } from "./long-results.ts";
+export {
+	dropOldResults,
+	readKeptResult,
+	readResultTool,
+	RESULT_KEEP_MS,
+	RESULT_SHOWN,
+	type ShownResult,
+	shownResult,
+} from "./long-results.ts";
 export { REGISTRY_QUERY, type RegistryServer, registryServers, registrySearchUrl } from "./registry.ts";
 export {
 	APP_FILE_MAX,

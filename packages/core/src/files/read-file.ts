@@ -1,8 +1,10 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { num, obj, opt, str } from "@knightcode/schema";
+import { endOfPart, RESULT_ROOM } from "../web/output-size.ts";
+import { ownWords } from "../web/own-words.ts";
 
-export const READ_FILE_SHOWN = 40_000;
-const TAIL_MAX = 2_000;
+export const READ_FILE_SHOWN = RESULT_ROOM.chars;
+const TAIL_MAX = 1_800;
 const MATCHES_MAX = 400;
 
 export interface ReadableFile {
@@ -16,7 +18,10 @@ export const isTextFile = (mime: string) =>
 
 export function readPart(file: ReadableFile, ask: { tail?: number; grep?: string; offset?: number }): string {
 	const text = new TextDecoder().decode(file.bytes);
-	const cut = (part: string) => (part.length > READ_FILE_SHOWN ? `${part.slice(0, READ_FILE_SHOWN)}\n…(cut)` : part);
+	const cut = (part: string) => {
+		const end = endOfPart(part);
+		return end < part.length ? `${part.slice(0, end)}\n…(cut)` : part;
+	};
 	if (ask.grep?.trim()) {
 		const word = ask.grep.trim().toLowerCase();
 		const matches: string[] = [];
@@ -39,7 +44,7 @@ export function readPart(file: ReadableFile, ask: { tail?: number; grep?: string
 	}
 	const start = Math.max(0, Math.floor(ask.offset ?? 0));
 	if (start >= text.length) return `${file.name} has ${text.length} characters; offset ${start} is past its end.`;
-	const end = Math.min(text.length, start + READ_FILE_SHOWN);
+	const end = start + endOfPart(text.slice(start));
 	const next =
 		end < text.length ? `\n…(characters ${start} to ${end} of ${text.length}; read on from offset ${end})` : "";
 	return `${text.slice(start, end)}${next}`;
@@ -58,21 +63,15 @@ export function readFileTool(read: (id: string) => Promise<ReadableFile | undefi
 			offset: opt(num({ description: "Characters to skip, to read on" })),
 		}),
 		execute: async ({ file, tail, grep, offset }) => {
-			const say = (text: string, isError = false) => ({
-				output: [{ type: "text" as const, text }],
-				...(isError ? { isError: true } : {}),
-			});
 			const found = await read(file.trim());
-			if (!found) return say("No file with that id that you may read.", true);
-			if (!isTextFile(found.mime))
-				return say(`${found.name} is ${found.mime}, not text; it cannot be read here.`, true);
-			return say(
-				readPart(found, {
-					...(tail !== undefined ? { tail } : {}),
-					...(grep ? { grep } : {}),
-					...(offset !== undefined ? { offset } : {}),
-				}),
-			);
+			if (!found) return ownWords("No file with that id that you may read.");
+			if (!isTextFile(found.mime)) return ownWords("That file is not text; it cannot be read here.");
+			const part = readPart(found, {
+				...(tail !== undefined ? { tail } : {}),
+				...(grep ? { grep } : {}),
+				...(offset !== undefined ? { offset } : {}),
+			});
+			return { output: [{ type: "text" as const, text: part }] };
 		},
 	}) as ToolRegistration;
 }

@@ -236,6 +236,18 @@ export function telegram(config: TelegramConfig) {
 			}).catch(() => undefined);
 			return Boolean(response?.ok);
 		},
+		typing: {
+			everyMs: 4_000,
+			open:
+				async ({ link }) =>
+				(signal) =>
+					fetch(api("sendChatAction"), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ chat_id: link.externalChat, action: "typing" }),
+						signal,
+					}),
+		},
 	};
 
 	const notice = async (chatId: string, text: string): Promise<Response> =>

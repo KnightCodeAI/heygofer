@@ -1,20 +1,25 @@
 import * as fs from "node:fs";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 
-const held = vi.hoisted(() => ({ name: undefined as string | undefined }));
+const held = vi.hoisted(() => ({ name: undefined as string | undefined, unwritable: undefined as string | undefined }));
 vi.mock("node:fs", async (real) => {
 	const actual = await real<typeof fs>();
 	return {
 		...actual,
 		rmSync: ((path, options) => {
-			if (held.name && String(path).endsWith(held.name))
+			if (held.name && String(path).includes(held.name))
 				throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${path}'`), { code: "EBUSY" });
 			actual.rmSync(path, options);
 		}) as typeof fs.rmSync,
+		writeFileSync: ((path, data, options) => {
+			if (held.unwritable && String(path).includes(held.unwritable))
+				throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${path}'`), { code: "EBUSY" });
+			actual.writeFileSync(path, data, options);
+		}) as typeof fs.writeFileSync,
 	};
 });
 vi.mock("node:dns/promises", async (real) => {
@@ -41,11 +46,13 @@ import {
 } from "../src/main/computer-link.ts";
 import { browserInteraction, connectProviders } from "../src/main/connect.ts";
 import { egressAllowed } from "../src/main/egress-proxy.ts";
+import { handleHost } from "../src/main/host.ts";
 import { BotsSession } from "../src/main/session.ts";
 
 let dir: string | undefined;
 afterEach(() => {
 	held.name = undefined;
+	held.unwritable = undefined;
 	if (dir) rmSync(dir, { recursive: true, force: true });
 	dir = undefined;
 });
@@ -341,13 +348,18 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 	}
 });
 
-async function signedOutApp(answer: (url: string) => Response | Promise<Response>, keychain = true) {
+async function signedOutApp(
+	answer: (url: string) => Response | Promise<Response>,
+	keychain = true,
+	restarted?: { origin?: string },
+) {
 	const { DesktopBots } = await import("../src/main/desktop-bots.ts");
-	dir = mkdtempSync(join(tmpdir(), "kc-bots-desktop-"));
+	if (!restarted) dir = mkdtempSync(join(tmpdir(), "kc-bots-desktop-"));
 	const states: string[] = [];
 	const calls: string[] = [];
 	const bots = new DesktopBots({
-		dir,
+		dir: dir!,
+		...restarted,
 		keychain: { isEncryptionAvailable: () => keychain, encryptString: Buffer.from, decryptString: String } as never,
 		openExternal: async (url) => void states.push(new URL(url).searchParams.get("state") ?? url),
 		showCode: () => undefined,
@@ -477,7 +489,11 @@ test.each([
 	}
 });
 
-test("a session that cannot be kept is ended on the server", async () => {
+test.each([
+	["its file can be removed", undefined],
+	["its file cannot be removed", "bots-session"],
+])("a session that cannot be kept is ended on the server when %s", async (_case, file) => {
+	held.name = file;
 	const { bots, calls, link } = await signedOutApp(
 		(path) => (path === "/auth/desktop/exchange" ? exchanged("unkept", "acc-1") : Response.json({ ok: true })),
 		false,
@@ -710,7 +726,10 @@ test.each([
 		await computer.enable();
 		held.name = file;
 		ended = how !== "a sign-out";
-		await (ended ? bots.ticket("api") : bots.signOut()).catch(() => undefined);
+		if (ended) await expect(bots.ticket("api")).rejects.toThrow("The HeyGofer session ended; sign in again.");
+		else await bots.signOut();
+		expect(bots.status().signedIn).toBe(false);
+		await expect(bots.ticket("api")).rejects.toThrow("Not signed in to HeyGofer.");
 		expect(closed).toEqual([true]);
 		if (!ended) expect(calls.at(-1)).toBe("/auth/sign-out Bearer one");
 		held.name = undefined;
@@ -722,6 +741,174 @@ test.each([
 	} finally {
 		logged.mockRestore();
 		vi.unstubAllGlobals();
+	}
+});
+
+test("the app is signed out when neither file can be removed, and access stays off when that cannot be saved either", async () => {
+	const { bots, states } = await signedOutApp((path) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ticket: "t", expiresAt: 1 }),
+	);
+	const signIn = async () => {
+		const signedIn = bots.signIn();
+		await bots.complete(`heygofer://signin?code=${states.length}&state=${states.at(-1)}`);
+		await signedIn;
+	};
+	const socket = vi.fn(function () {
+		return { addEventListener() {}, send() {}, close() {} };
+	});
+	vi.stubGlobal("WebSocket", socket);
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		await signIn();
+		const computer = bots.computerLink({ confirm: async () => true, ask: async () => "deny", home: tmpdir() });
+		await computer.enable();
+		const setting = join(dir!, "bots-computer.json");
+		const saved = readFileSync(setting);
+		rmSync(setting);
+		mkdirSync(setting);
+		held.name = "bots-";
+		await expect(bots.signOut()).rejects.toThrow("could sign you in again");
+		expect(bots.status().signedIn).toBe(false);
+		held.name = undefined;
+		await bots.signOut();
+		expect(existsSync(join(dir!, "bots-session"))).toBe(false);
+		rmSync(setting, { recursive: true });
+		writeFileSync(setting, saved);
+		await signIn();
+		expect(bots.status().accountId).toBe("acc-1");
+		expect(computer.enabled).toBe(false);
+		expect(socket).toHaveBeenCalledOnce();
+		await computer.enable();
+		expect(computer.enabled).toBe(true);
+		expect(socket).toHaveBeenCalledTimes(2);
+	} finally {
+		logged.mockRestore();
+		vi.unstubAllGlobals();
+	}
+});
+
+test("a session left on this computer never goes to another server", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	const ticket = (path: string) =>
+		path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ticket: "t", expiresAt: 1 });
+	try {
+		const { bots, link } = await signedOutApp(ticket);
+		const signedIn = bots.signIn();
+		await link("good");
+		await signedIn;
+		held.name = "bots-";
+		const other = await signedOutApp(ticket, true, { origin: "https://other.example" });
+		expect(other.bots.status().signedIn).toBe(false);
+		await expect(other.bots.ticket("api")).rejects.toThrow("Not signed in to HeyGofer.");
+		await other.bots.signOut().catch(() => undefined);
+		expect(other.calls).toEqual([]);
+		expect((await signedOutApp(ticket, true, {})).bots.status().signedIn).toBe(true);
+		held.name = undefined;
+		expect((await signedOutApp(ticket, true, { origin: "https://other.example" })).bots.status().signedIn).toBe(false);
+		expect(existsSync(join(dir!, "bots-session"))).toBe(false);
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("a session kept by an earlier version goes on at its server, and only there", async () => {
+	const ticket = () => Response.json({ ticket: "t", expiresAt: 1 });
+	const { bots, calls } = await signedOutApp(ticket);
+	writeFileSync(join(dir!, "bots-session"), "kept-before");
+	writeFileSync(join(dir!, "bots-account"), "acc-1");
+	expect(bots.status()).toMatchObject({ signedIn: true, accountId: "acc-1" });
+	await bots.ticket("api");
+	expect(calls).toEqual(["/api/tickets Bearer kept-before"]);
+	const other = await signedOutApp(ticket, true, { origin: "https://other.example" });
+	expect(other.bots.status().signedIn).toBe(false);
+	await expect(other.bots.ticket("api")).rejects.toThrow("Not signed in to HeyGofer.");
+	expect(other.calls).toEqual([]);
+});
+
+test("a sign-out says so when it leaves a session that names no server, and works once the file is free", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { bots } = await signedOutApp(() => Response.json({ ok: true }));
+		writeFileSync(join(dir!, "bots-session"), "kept-before");
+		writeFileSync(join(dir!, "bots-account"), "acc-1");
+		held.name = held.unwritable = "bots-session";
+		expect(bots.status().signedIn).toBe(true);
+		await expect(bots.signOut()).rejects.toThrow("Another program is using the files of your sign-in");
+		expect(existsSync(join(dir!, "bots-account"))).toBe(false);
+		held.name = held.unwritable = undefined;
+		await bots.signOut();
+		expect(existsSync(join(dir!, "bots-session"))).toBe(false);
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("Settings shows access as the next start will have it, and turning it off is saved as soon as it can be", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		for (const readable of [true, false]) {
+			for (const retry of ["Settings", "quitting", "a sign-in"]) {
+				let saved: LinkSettings = {};
+				let busy = false;
+				const settings = {
+					read: () => {
+						if (busy && !readable) throw new Error("EBUSY");
+						return saved;
+					},
+					write: (next: LinkSettings) => {
+						if (busy) throw new Error("EBUSY");
+						saved = next;
+					},
+				};
+				const open = vi.fn(async () => ({ close() {} }));
+				const link = new ComputerLink({ settings, account: () => "a1", confirm: async () => true, open });
+				const shown = () => handleHost("bots/computer", {}, { bots: undefined as never, computerLink: link });
+				const turn = (enabled: boolean) =>
+					handleHost("bots/setComputer", { enabled }, { bots: undefined as never, computerLink: link });
+				expect(await turn(true)).toEqual({ enabled: true });
+				busy = true;
+				await expect(turn(false)).rejects.toThrow("EBUSY");
+				expect(link.enabled).toBe(false);
+				expect(await shown()).toEqual({ enabled: true });
+				busy = false;
+				if (retry === "quitting") link.saveOff();
+				if (retry === "a sign-in") await link.start();
+				if (retry === "Settings") expect(await shown()).toEqual({ enabled: false });
+				expect(saved).toEqual({});
+				expect(await shown()).toEqual({ enabled: false });
+				expect(open).toHaveBeenCalledOnce();
+			}
+		}
+	} finally {
+		logged.mockRestore();
+	}
+});
+
+test("access counts as off while its setting cannot be read, also when a dropped link would connect again", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		let read = () => ({ onFor: "a1" });
+		let drop = () => {};
+		const open = vi.fn(async (dropped: () => void) => {
+			drop = dropped;
+			return { close() {} };
+		});
+		const link = new ComputerLink({
+			settings: { read: () => read(), write: () => undefined },
+			account: () => "a1",
+			confirm: async () => true,
+			open,
+			retryMs: 10,
+		});
+		await link.start();
+		read = () => JSON.parse("");
+		drop();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(link.enabled).toBe(false);
+		expect(open).toHaveBeenCalledOnce();
+		expect(logged).toHaveBeenCalledWith(expect.stringContaining("could not be read"), expect.any(SyntaxError));
+	} finally {
+		logged.mockRestore();
 	}
 });
 

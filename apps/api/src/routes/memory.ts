@@ -2,7 +2,8 @@ import { SHARED_MEMORY, emptyShared, type SharedMemory } from "@heygofer/adapter
 import { readDoc, updateDoc } from "@heygofer/core/account";
 import type { Principal } from "@heygofer/core/auth";
 import { BotError, ownedBot } from "@heygofer/core/bots";
-import { INDEX_MAX_LINES, lastDayEverywhere, NotesStore, OpenWork } from "@heygofer/core/memory";
+import { lastDayEverywhere } from "@heygofer/core/inbox";
+import { INDEX_MAX_LINES, NotesStore, OpenWork } from "@heygofer/core/memory";
 import type { Sql } from "@heygofer/ports";
 import type { Note } from "@heygofer/protocol";
 import type { Handlers, RouteDependencies } from "./index.ts";

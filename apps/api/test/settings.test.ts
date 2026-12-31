@@ -130,6 +130,26 @@ describe.skipIf(!testServerUrl)("settings", () => {
 		expect((await requests("Silent")).at(-1)!.model).toBe("fake-fast");
 	}, 90_000);
 
+	it("moves to the backup when the database fails once while the run is handed over", async () => {
+		const { client, bot } = await accountWithBot(front, "Handed");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		await harness.database.query(`
+			CREATE SEQUENCE hiccups;
+			CREATE FUNCTION hiccup() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				IF nextval('hiccups') = 1 THEN RAISE EXCEPTION 'a passing error'; END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER hiccup BEFORE INSERT ON run_inputs FOR EACH ROW WHEN (NEW.request_id LIKE 'backup:${bot.id}:%') EXECUTE FUNCTION hiccup();`);
+		try {
+			await harness.models.script({ forBot: { Handed: [{ error: "401 Unauthorized: invalid api key" }, "From the backup."] } });
+			const rows = await run(client, bot.id, "hello", "From the backup.");
+			expect(rows).toEqual(["message:hello", "event:fake-model did not answer. Carrying on with fake-fast.", "message:From the backup."]);
+			expect((await harness.database.query<{ tries: string }>("SELECT last_value AS tries FROM hiccups")).rows).toEqual([{ tries: "2" }]);
+		} finally {
+			await harness.database.query("DROP TRIGGER hiccup ON run_inputs; DROP FUNCTION hiccup; DROP SEQUENCE hiccups");
+		}
+	}, 60_000);
+
 	it("offers Try again on the note that ends a failed run, and runs it again once", async () => {
 		const { client, bot } = await accountWithBot(front, "Retrier");
 		await harness.models.script({ forBot: { Retrier: [{ error: "401 Unauthorized: invalid api key" }, "Answered on the second try."] } });

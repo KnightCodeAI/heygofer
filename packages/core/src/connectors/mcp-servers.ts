@@ -8,8 +8,10 @@ import {
 } from "@knightcode/mcp/oauth";
 import type { Database, Sql } from "@heygofer/ports";
 import { eachOf } from "../account/deletion.ts";
+import { isDeleted } from "../auth/accounts.ts";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { type FetchPolicy, guardedFetch, guardedFetcher } from "../web/guarded-fetch.ts";
+import { readBytes } from "../web/web-tools.ts";
 import { connectMcp, type McpConnection } from "./mcp.ts";
 import { importGraphql, introspection } from "./graphql.ts";
 import {
@@ -86,8 +88,18 @@ const PENDING_TTL_MS = 15 * 60_000;
 const CHECK_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 5 * 60_000;
 const TOOLS_MAX = 200;
-const RESULT_MAX = 40_000;
 const DOCUMENT_MAX = 5 * 1024 * 1024;
+
+const withoutFiles = (key: string, value: unknown) =>
+	(key === "data" || key === "blob") && typeof value === "string"
+		? `(${Math.ceil((value.length * 3) / 4 / 1024)} KB, left out)`
+		: value;
+
+async function bodyOf(response: Response): Promise<{ text: string; tooLong: boolean }> {
+	const bytes = await readBytes(response, DOCUMENT_MAX + 1);
+	return { text: new TextDecoder().decode(bytes), tooLong: bytes.length > DOCUMENT_MAX };
+}
+
 const FORBIDDEN_HEADERS = /^(host|content-length|content-type|connection|transfer-encoding|cookie|accept|mcp-.*)$/i;
 
 const UNREACHABLE_AFTER = 2;
@@ -378,9 +390,7 @@ export class McpServers {
 			),
 		);
 		const taken = await this.#takeSecret(id, ({ clientSecret }) => (config && clientSecret ? { clientSecret } : {}));
-		const ended = taken
-			? this.#endSignIn(taken.oauth, config, taken.clientSecret)
-			: Promise.resolve<SignInEnd>(config?.auth === "oauth" ? "kept" : "none");
+		const ended = this.#endTaken(id, taken, config);
 		if (!config || !taken?.clientSecret) await this.#deps.credentials().delete(`app:${id}`);
 		await this.#patch(id, { health: undefined, tools: undefined });
 		return { ended };
@@ -388,19 +398,29 @@ export class McpServers {
 
 	async signOutAll(): Promise<void> {
 		const stored = (await this.#deps.credentials().list()).filter(({ providerId }) => providerId.startsWith("app:"));
-		const ending: Promise<void>[] = [];
+		const ending: Promise<SignInEnd>[] = [];
+		const configOf = await this.reader();
 		await eachOf(stored, async ({ providerId }) => {
 			const id = providerId.slice("app:".length);
-			const { ended } = await this.signOut(id);
-			ending.push(
-				ended.then((end) => {
-					if (end === "kept")
-						console.warn(
-							`account ${this.#deps.accountId}: the service of app ${id} may still list HeyGofer as allowed`,
-						);
-				}),
-			);
+			const config = configOf(id);
+			const taken = await this.#takeSecret(id, () => ({}));
+			ending.push(this.#endTaken(id, taken, config));
+			await this.#deps.credentials().delete(providerId);
 		}).finally(() => Promise.all(ending));
+	}
+
+	#noteKept(id: string, config: ServerConfig | undefined, end: SignInEnd): void {
+		if (end === "kept")
+			console.warn(
+				`account ${this.#deps.accountId}: the service of app ${id}${config ? ` (${new URL(config.url).host})` : ""} may still list HeyGofer as allowed`,
+			);
+	}
+
+	async #endTaken(id: string, taken: ServerSecret | undefined, config: ServerConfig | undefined): Promise<SignInEnd> {
+		const unread = config?.auth === "oauth" ? "kept" : "none";
+		const end = taken ? await this.#endSignIn(taken.oauth, config, taken.clientSecret) : unread;
+		this.#noteKept(id, config, end);
+		return end;
 	}
 
 	async #takeSecret(id: string, leave: (secret: ServerSecret) => ServerSecret): Promise<ServerSecret | undefined> {
@@ -443,7 +463,7 @@ export class McpServers {
 		const config = await this.config(id);
 		const taken = await this.#takeSecret(id, () => (clientSecret ? { clientSecret } : {}));
 		await this.#patch(id, { clientId: clientId || undefined });
-		const ended = this.#endSignIn(taken?.oauth, config, taken?.clientSecret);
+		const ended = this.#endTaken(id, taken, config);
 		if (clientId === config?.clientId) await ended;
 	}
 
@@ -495,7 +515,7 @@ export class McpServers {
 					});
 					if (!over || !state.tokens) return;
 					const end = await this.#endSignIn({ ...secret.oauth, ...state }, config, secret.clientSecret);
-					if (end === "kept") console.warn(`app ${id}: a sign-in ended while it was renewed, and may still be allowed`);
+					this.#noteKept(id, config, end);
 				},
 			},
 		});
@@ -597,18 +617,63 @@ export class McpServers {
 			throw new Error("This sign-in has expired. Start it again.");
 		const config = await this.config(pending.id);
 		if (!config) throw new Error("The server was removed.");
-		const provider = this.#oauth(pending.id, config, await this.#secret(pending.id), crypto.randomUUID());
-		await authorizeMcp(provider, {
-			serverUrl: config.url,
-			authorizationCode: code,
-			...(iss ? { iss } : {}),
-			fetch: guardedFetcher(this.policy()),
+		const { id } = pending;
+		const secret = await this.#secret(id);
+		const signIn = crypto.randomUUID();
+		let saved: McpOAuthState | undefined;
+		const provider = this.#oauth(id, config, secret, signIn, {
+			store: {
+				load: async () => (await this.#secret(id)).oauth,
+				save: (state) => {
+					saved = state;
+					return this.#saveSecret(id, (current) => ({ ...current, oauth: state, signIn }));
+				},
+			},
 		});
-		await this.#saveSecret(pending.id, (secret) => {
+		const issued = (): McpOAuthState | undefined =>
+			provider.issued && { serverUrl: config.url, ...secret.oauth, ...saved, tokens: provider.issued };
+		const endAll = async (states: readonly (McpOAuthState | undefined)[]) => {
+			const known: Partial<McpOAuthState> = Object.assign({}, secret.oauth, saved, ...states);
+			const byTokens = new Map(
+				states.flatMap((state) =>
+					state?.tokens ? [[JSON.stringify([state.tokens.access_token, state.tokens.refresh_token]), state]] : [],
+				),
+			);
+			await Promise.all(
+				[...byTokens.values()].map(async (state) =>
+					this.#noteKept(id, config, await this.#endSignIn({ ...known, ...state }, config, secret.clientSecret)),
+				),
+			);
+		};
+		try {
+			await authorizeMcp(provider, {
+				serverUrl: config.url,
+				authorizationCode: code,
+				...(iss ? { iss } : {}),
+				fetch: guardedFetcher(this.policy()),
+			});
+		} catch (error) {
+			const [before, given] = [secret.oauth?.tokens, provider.issued];
+			const sameGrant =
+				given?.access_token === before?.access_token ||
+				(given?.refresh_token !== undefined && given.refresh_token === before?.refresh_token);
+			if (!sameGrant) await endAll([issued()]);
+			throw error;
+		}
+		const deleted = await this.#deps.database.system("server sign-in: account deleted?", (sql) =>
+			isDeleted(sql, this.#deps.accountId),
+		);
+		if (deleted) {
+			const stored = await this.#takeSecret(id, () => ({})).catch(() => undefined);
+			await endAll([secret.oauth, stored?.oauth, issued()]);
+			await this.#deps.credentials().delete(`app:${id}`);
+			throw new Error("This account was deleted, so nothing was connected.");
+		}
+		await this.#saveSecret(id, (secret) => {
 			if (secret.oauth) delete secret.oauth.oauthState;
 			return secret;
 		});
-		return pending.id;
+		return id;
 	}
 
 	async check(id: string): Promise<ServerHealth> {
@@ -755,11 +820,11 @@ export class McpServers {
 		return this.#connected(id, config, CALL_TIMEOUT_MS, async (client) => {
 			const result = await client.callTool(tool, args);
 			const parts = (result.content ?? []).map((block) =>
-				block?.type === "text" ? block.text : JSON.stringify(block),
+				block?.type === "text" ? block.text : JSON.stringify(block, withoutFiles),
 			);
 			const structured =
 				result.structuredContent && parts.length === 0 ? [JSON.stringify(result.structuredContent)] : [];
-			const text = [...parts, ...structured].join("\n").slice(0, RESULT_MAX) || "(no content)";
+			const text = [...parts, ...structured].join("\n") || "(no content)";
 			const app = config.tools?.find((candidate) => candidate.name === tool)?.app;
 			const html = app ? await this.#panelHtml(client, app.resourceUri) : undefined;
 			return { text, isError: result.isError === true, ...(html !== undefined ? { result, panel: { html } } : {}) };
@@ -785,8 +850,8 @@ export class McpServers {
 		);
 		if (response.status === 401 || response.status === 403) throw new SignInNeeded();
 		if (!response.ok) throw new Error(`The OpenAPI document answered ${response.status}.`);
-		const text = await response.text();
-		if (text.length > DOCUMENT_MAX) throw new Error("The OpenAPI document is larger than 5 MB.");
+		const { text, tooLong } = await bodyOf(response);
+		if (tooLong) throw new Error("The OpenAPI document is larger than 5 MB.");
 		const document = readDocument(text, this.#deps.readYaml);
 		const imported = importOpenApi(document, url);
 		if (new URL(imported.base).origin !== new URL(url).origin && Object.keys(headers).length > 0)
@@ -810,8 +875,8 @@ export class McpServers {
 			{ ...this.policy(), sameOrigin: true },
 		);
 		if (response.status === 401 || response.status === 403) throw new SignInNeeded();
-		const text = await response.text();
-		if (text.length > DOCUMENT_MAX) throw new Error("The GraphQL answer is larger than 5 MB.");
+		const { text, tooLong } = await bodyOf(response);
+		if (tooLong) throw new Error("The GraphQL answer is larger than 5 MB.");
 		try {
 			return JSON.parse(text);
 		} catch {
@@ -845,7 +910,7 @@ export class McpServers {
 			? answer.errors.map((error) => error?.message ?? "error").join("; ")
 			: "";
 		const text = (errors ? `Errors: ${errors}\n` : "") + (answer.data === undefined ? "" : JSON.stringify(answer.data));
-		return { text: text.slice(0, RESULT_MAX) || "(no content)", isError: errors !== "" && answer.data == null };
+		return { text: text || "(no content)", isError: errors !== "" && answer.data == null };
 	}
 
 	async #callOpenApi(
@@ -871,7 +936,9 @@ export class McpServers {
 			},
 			{ ...this.policy(), sameOrigin: true },
 		);
-		const text = (await response.text()).slice(0, RESULT_MAX) || "(no content)";
+		const body = await bodyOf(response);
+		const cut = body.tooLong ? "\n…(the answer was longer than 5 MB; only its first 5 MB were read.)" : "";
+		const text = `${body.text || "(no content)"}${cut}`;
 		return { text: response.ok ? text : `HTTP ${response.status}: ${text}`, isError: !response.ok };
 	}
 

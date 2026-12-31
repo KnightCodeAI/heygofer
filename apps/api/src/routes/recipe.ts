@@ -16,7 +16,7 @@ import { parseCron, RoutineStore } from "@heygofer/core/routines";
 import { asUpload, keepableUploads, SkillLibrary } from "@heygofer/core/skills";
 import { addCard, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
-import { type Bot, type DroppedSkillFile, type Group, type Recipe, TEAM_FORMAT, TEAM_VERSION, type TeamFile, type Trigger } from "@heygofer/protocol";
+import { type Bot, type DroppedSkillFile, type Group, type Recipe, TEAM_FORMAT, TEAM_VERSION, type TeamFile, type Trigger, jsonbText } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { putFile } from "@heygofer/core/files";
 import { type Handlers, HttpError, newBot, type RouteDependencies } from "./index.ts";
@@ -97,7 +97,7 @@ export const RECIPE_HANDLERS: Handlers = {
 			const now = Date.now();
 			const { rows } = await sql.query<{ token: string }>(
 				"INSERT INTO shared_teams (token, account_id, group_id, team, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (account_id, group_id) DO UPDATE SET team = excluded.team, updated_at = excluded.updated_at RETURNING token",
-				[randomToken(18), accountId, groupId, JSON.stringify(team), now],
+				[randomToken(18), accountId, groupId, jsonbText(team), now],
 			);
 			await recordSecurityEvent(sql, accountId, { kind: "data", text: `Shared the team "${team.name}" at a link` });
 			return rows[0]!.token;

@@ -22,7 +22,7 @@ import { type BotActionsConfig, gateContext, RUN_KEY } from "./actions.ts";
 import { ownerWaits } from "./owner-cards.ts";
 
 const ERROR_MAX = 2_000;
-const results = new Map<string, { ok: boolean; text: string }>();
+const results = new Map<string, { ok: boolean; text: string; own?: true; after?: string }>();
 
 export function botVaultTools(actions: BotActionsConfig, accountId: string, botId: string): ToolRegistration[] {
 	const { database, kek } = actions;
@@ -40,7 +40,7 @@ export function botVaultTools(actions: BotActionsConfig, accountId: string, botI
 			}),
 		request: async (input) => {
 			const title = `Add ${input.name} for ${input.origin}`;
-			await inAccount(async (sql) => {
+			const entryId = await inAccount(async (sql) => {
 				const site = (() => {
 					try {
 						return new URL(input.origin).origin;
@@ -70,8 +70,9 @@ export function botVaultTools(actions: BotActionsConfig, accountId: string, botI
 					detail: `kind: ${input.kind}`,
 					entryId: entry.id,
 				});
+				return entry.id;
 			});
-			await ownerWaits(actions, accountId, botId, title, false);
+			await ownerWaits(actions, accountId, botId, entryId, title, false);
 		},
 		allowSite: async (item, origin) => {
 			const result = await gate(
@@ -106,10 +107,10 @@ export function botVaultTools(actions: BotActionsConfig, accountId: string, botI
 					asked: true,
 					text: `Waiting for the owner to allow this request (approval ${result.approvalId}); you hear its answer once it is sent.`,
 				};
-			if (result.decision !== "run") return { ok: false, text: gateMessage(result).text };
+			if (result.decision !== "run") return { ok: false, own: true, text: gateMessage(result).text };
 			const sent = results.get(result.actionId);
 			results.delete(result.actionId);
-			return sent ?? { ok: false, text: "The request's outcome is unknown; it is not retried." };
+			return sent ?? { ok: false, own: true, text: "The request's outcome is unknown; it is not retried." };
 		},
 	});
 }
@@ -162,7 +163,7 @@ export function vaultCallAdapter(actions: BotActionsConfig, accountId: string, b
 			});
 			if (!sent) {
 				const error = "The credential is gone or is for another origin.";
-				if (!action.approvalId) results.set(action.id, { ok: false, text: error });
+				if (!action.approvalId) results.set(action.id, { ok: false, own: true, text: error });
 				return { ok: false, error };
 			}
 			const result = await callWithSecret(sent.item, sent.value, request, localOrigins, transport);
@@ -171,9 +172,10 @@ export function vaultCallAdapter(actions: BotActionsConfig, accountId: string, b
 				if (!action.approvalId)
 					results.set(action.id, {
 						ok: false,
-						text: result.unknown
-							? `${result.text}\n\nThe request went out, and whether it took effect is unknown. It was not sent again.`
-							: result.text,
+						text: result.text,
+						...(result.unknown
+							? { after: "The request went out, and whether it took effect is unknown. It was not sent again." }
+							: {}),
 					});
 				if (result.unknown) throw new OutcomeUnknown(result.text.slice(0, ERROR_MAX));
 				return { ok: false, error: result.text.slice(0, ERROR_MAX) };

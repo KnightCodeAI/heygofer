@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, X } from "../../primitives/icons/index.ts";
 import { ModelPicker, modelKey, THINKING_LABELS, useModels } from "../../shared/models/ModelPicker.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 const KEY = "backup-models";
 const MAX = 5;
@@ -12,9 +12,15 @@ const BOTS_LEVEL = "bot";
 export function BackupModels() {
 	const store = useStore();
 	const models = useModels();
-	const { data } = useResource(KEY, (api) => api.getBackupModels({}));
-	const backups = data?.models ?? [];
+	const { data, error, reload } = useResource(KEY, (api) => api.getBackupModels({}));
 	if (models.length < 2) return null;
+	if (!data)
+		return (
+			<SettingsSection title="Backup models">
+				<NotLoaded error={error} onRetry={reload} what="your backup models" />
+			</SettingsSection>
+		);
+	const backups = data.models;
 	const save = async (next: ModelRef[]) => {
 		store.set(KEY, () => ({ models: next }));
 		await store.api.setBackupModels({ models: next });

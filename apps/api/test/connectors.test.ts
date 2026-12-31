@@ -8,6 +8,8 @@ import { accountCredentials } from "@heygofer/core/vault";
 import pg from "pg";
 import { OutcomeUnknown } from "@heygofer/core/actions";
 import { fireRoutine } from "@heygofer/adapters";
+import { setPreviewsAllowed } from "@heygofer/core/inbox";
+import { PageStore } from "@heygofer/core/pages";
 import { RoutineStore } from "@heygofer/core/routines";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
@@ -105,7 +107,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		text: string,
 		tool: string,
 		args: Record<string, unknown>,
-		{ after = "ok", others = [], waits = false }: { after?: string; others?: string[]; waits?: boolean } = {},
+		{ after = "ok", others = [], waits = false }: { after?: string | { tool: string; args: Record<string, unknown> }; others?: string[]; waits?: boolean } = {},
 	) {
 		const name = ((await (await client.get(`/api/bots/${botId}`)).json()) as { name: string }).name;
 		await harness.models.script({ reset: true, forBot: { [name]: [{ tool: "tool_search", args: { query: tool } }, { tool, args }, after] }, replies: others });
@@ -834,6 +836,11 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const read = await turn(client, bot.id, "Find the red items", "items-api_listItems", { q: "red" });
 		expect(read.result).toContain("red apple");
 		expect(api.calls.at(-1)).toEqual({ method: "GET", url: "/api/items?q=red", auth: "Bearer oa-token", body: "" });
+		const long = await turn(client, bot.id, "List every item", "items-api_listItems", { q: "every" });
+		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
+		const huge = await turn(client, bot.id, "List the huge one", "items-api_listItems", { q: "huge" });
+		const [, length, id] = /cut at character 15\d+ of (\d+)\. To read on, call read_result with id "([^"]+)"/.exec(huge.result) ?? [];
+		expect((await turn(client, bot.id, "And its end", "read_result", { id, offset: Number(length) - 100 })).result).toContain("(the answer was longer than 5 MB; only its first 5 MB were read.)");
 		const write = await turn(client, bot.id, "Add a blue item", "items-api_createItem", { body: { name: "blue" } }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "items-api.createItem" } } } });
 		expect(api.calls.some((call) => call.method === "POST")).toBe(false);
@@ -910,6 +917,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const read = await turn(client, bot.id, "Find shoes", "shop-graph_products", { q: "shoes" });
 		expect(read.result).toContain("Trail shoe");
 		expect(graph.calls.at(-1)).toEqual({ key: "gq-key", query: "query ($q: String) { products(q: $q) { id title } }", variables: { q: "shoes" } });
+		const long = await turn(client, bot.id, "List every product", "shop-graph_products", { q: "every" });
+		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
 		const write = await turn(client, bot.id, "Add a product", "shop-graph_mutate_addProduct", { title: "Hat" }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "shop-graph.mutate_addProduct" } } } });
 		expect(graph.calls.some((call) => call.query.startsWith("mutation"))).toBe(false);
@@ -934,9 +943,19 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["issues"] });
 		const read = await turn(client, bot.id, "List the issues", "issues_list_issues", { repo: "owner/repo" });
 		expect(read.result).toContain("First issue in owner/repo");
+		const long = await turn(client, bot.id, "List every issue", "issues_list_issues", { repo: "owner/long" });
+		const [, id] = /cut at character 40000 of 45019\. To read on, call read_result with id "([^"]+)" and offset 40000/.exec(long.result) ?? [];
+		expect(id).toBeDefined();
+		const mail = { tool: "send_email", args: { to: "dana@example.com", subject: "Issues", body: "The last issue" } };
+		const rest = await turn(client, bot.id, "And the rest", "read_result", { id, offset: 40_000 }, { after: mail });
+		expect(rest.result).toContain("and the last issue");
+		expect(rest.card).toMatchObject({ card: { approval: { state: "pending", why: { kind: "outside" }, action: { tool: "email.send" } } } });
+		const picture = await turn(client, bot.id, "Show the board", "issues_list_issues", { repo: "owner/picture" });
+		expect(picture.result).toContain("(59 KB, left out)");
+		expect(picture.result).toContain("Exported");
 		const write = await turn(client, bot.id, "Open one", "issues_create_issue", { repo: "owner/repo", title: "T" }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "issues.create_issue" } } } });
-		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool)).toEqual(["issues.create_issue"]);
+		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool).sort()).toEqual(["email.send", "issues.create_issue"]);
 	}, 60_000);
 
 	it("registers Gmail tools behind tool search and returns a real profile result", async () => {
@@ -1038,6 +1057,10 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const database = scopedDatabase(pool);
 		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
 		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: [], targets: [], limits: {} } } as never));
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await database.account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const widget = { type: "widget", id: "w1", title: "Inbox", source: { kind: "routine", ref: `${bot.id}/${routine.id}` }, view: "list" };
+		const page = await database.account(accountId, (sql) => new PageStore(sql, accountId).create(bot.id, "Mail", [widget as never], bot.id));
 		const socket = await uiSocket(front, await socketTicket(client));
 		try {
 			socket.send({ type: "subscribe", botId: bot.id });
@@ -1058,13 +1081,16 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			const silent = await run(read("nobody"), "PASS");
 			expect(silent).toMatchObject({ failed: true, failReason: expect.stringMatching(/^Could not check everything\. Gmail: .*Requested entity was not found/) });
 			expect(await store((routines) => routines.health(routine.id))).toMatch(/failed \(Could not check everything\.\)/);
-			const pushed = async () => (await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
-			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", topic: "routines" }]);
+			const pushed = async () => (await harness.database.query("SELECT kind, body FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
+			await expect.poll(pushed, { timeout: 10_000 }).toEqual([{ kind: "input", body: expect.stringContaining("could not check everything") }]);
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
 			expect(told()).toEqual([expect.stringMatching(/^Routine "Inbox check" could not check everything\. Gmail: .*not found/)]);
 
 			await run(read("nobody"), nothingNew, "I could not read your mail.");
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "done", messages: [{ text: "Let me check your inbox." }, { text: "I could not read your mail." }] });
+			await expect.poll(async () => (await pushed()).slice(1), { timeout: 10_000 }).toEqual([{ kind: "finish", body: "I could not read your mail." }]);
+			const shown = await database.account(accountId, (sql) => new PageStore(sql, accountId).get(page.id));
+			expect([shown!.version - page.version, JSON.stringify(shown!.blocks)]).toEqual([1, expect.stringContaining("I could not read your mail.")]);
 			const asked = ((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests;
 			expect(asked.findLast((request) => request.bot === "Checker")?.tool).toMatch(/This run could not read Gmail, so it cannot say that nothing is new\./);
 
@@ -1417,12 +1443,58 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect(await remove()).toBe(200);
 			expect(ended()).toEqual(["refresh-1", "access-1", "refresh-1", "access-1", "refresh-1"]);
 			expect(await left()).toBe(0);
-			const kept = warned.mock.calls.flatMap(([text]) => /the service of app (\S+) may still list HeyGofer/.exec(String(text))?.[1] ?? []);
-			expect(kept.sort()).toEqual([damaged, refusing].sort());
+			const kept = warned.mock.calls.flatMap(([text]) => /the service of app (.+) may still list HeyGofer/.exec(String(text))?.[1] ?? []);
+			expect(kept.sort()).toEqual([`${damaged} (${new URL(oauth.origin).host})`, `${refusing} (${new URL(closedOauth.origin).host})`].sort());
 		} finally {
 			warned.mockRestore();
 			logged.mockRestore();
 			closedOauth.answerRevocation(200);
+		}
+	}, 60_000);
+
+	it("ends a sign-in that finishes while its account is being deleted, and says which service kept one though a write failed", async () => {
+		const { client, accountId } = await accountWithBot(front, "Leaving in a hurry");
+		const start = async (name: string) => {
+			const { id } = (await (await client.post("/api/connections", { name, url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			return { id, finish: () => client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-h`) };
+		};
+		const query = (text: string) => harness.database.query(text);
+		const early = await start("Early hub");
+		await early.finish();
+		const late = await start("Late hub");
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		let answer!: () => void;
+		try {
+			await query("CREATE FUNCTION staying() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$");
+			await query(`CREATE TRIGGER staying BEFORE DELETE ON provider_credentials FOR EACH ROW WHEN (OLD.account_id = '${accountId}') EXECUTE FUNCTION staying()`);
+			oauth.seen.revoked.length = 0;
+			oauth.answerRevocation(503);
+			delete oauth.seen.token;
+			oauth.expireUntil(new Promise<void>((resolve) => (answer = resolve)));
+			const finished = late.finish();
+			await vi.waitFor(() => expect(oauth.seen.token?.get("code")).toBe("code-h"), { timeout: 15_000 });
+			try {
+				expect((await client.post("/__dev/delete", { accountId })).status).toBe(500);
+			} finally {
+				await query("DROP TRIGGER staying ON provider_credentials");
+				await query("DROP FUNCTION staying()");
+			}
+			const kept = warned.mock.calls.map(([text]) => String(text)).filter((text) => text.includes("may still list HeyGofer"));
+			expect(kept).toEqual([expect.stringContaining(`${early.id} (${new URL(oauth.origin).host})`)]);
+			oauth.answerRevocation(200);
+			oauth.seen.revoked.length = 0;
+			answer();
+			expect((await finished).headers.get("location")).toContain("problem");
+			expect(oauth.seen.revoked.map(({ token }) => token)).toEqual(["refresh-1", "access-1"]);
+			expect((await query(`SELECT provider FROM provider_credentials WHERE account_id = '${accountId}'`)).rows).toEqual([{ provider: `app:${early.id}` }]);
+		} finally {
+			answer?.();
+			oauth.expireUntil(undefined);
+			oauth.answerRevocation(200);
+			warned.mockRestore();
+			logged.mockRestore();
 		}
 	}, 60_000);
 
@@ -1523,7 +1595,7 @@ async function startOpenApi() {
 				return;
 			}
 			calls.push({ method: request.method ?? "", url: request.url ?? "", auth, body });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: ["red apple"] }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : request.url?.endsWith("q=huge") ? "\u6bcf".repeat(1_800_000) : "red apple"] }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -1614,7 +1686,7 @@ async function startGraphql() {
 				return;
 			}
 			calls.push({ key, query, variables });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { products: [{ id: "1", title: "Trail shoe" }] } }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { products: [{ id: "1", title: (variables as { q?: string } | undefined)?.q === "every" ? "shoe ".repeat(9_000) : "Trail shoe" }] } }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

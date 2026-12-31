@@ -34,12 +34,12 @@ export function memoryObjectStorage(): ObjectStorage & { keys(): string[] } {
 
 export const testS3Url = process.env.BOTS_TEST_S3_URL?.trim() || undefined;
 
-export function testS3ObjectStorage(): ObjectStorage {
+export function testS3ObjectStorage(bucket?: string): ObjectStorage {
 	if (!testS3Url) throw new Error("BOTS_TEST_S3_URL is not set");
 	const url = new URL(testS3Url);
 	return createS3ObjectStorage({
 		endpoint: `${url.protocol}//${url.host}`,
-		bucket: url.pathname.replace(/^\/+|\/+$/g, ""),
+		bucket: bucket ?? url.pathname.replace(/^\/+|\/+$/g, ""),
 		region: "us-east-1",
 		accessKeyId: decodeURIComponent(url.username),
 		secretAccessKey: decodeURIComponent(url.password),

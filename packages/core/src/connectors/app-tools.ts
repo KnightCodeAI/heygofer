@@ -1,5 +1,6 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { IntegrationProvider, IntegrationTool } from "@heygofer/ports";
+import { asStored } from "@heygofer/protocol";
 import type { ActionIntent } from "../actions/actions.ts";
 import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
 import { OutcomeUnknown } from "../actions/actions.ts";
@@ -13,6 +14,8 @@ import {
 	type ReadLibraryFile,
 	uploadFiles,
 } from "./app-files.ts";
+import { resultOutput, type ShownResult } from "./long-results.ts";
+import { ownWords } from "../web/own-words.ts";
 import { DESTRUCTIVE_REASON, isDestructive, isRead, permissionFor } from "./permissions.ts";
 
 export interface AppToolContext {
@@ -29,7 +32,7 @@ interface ToolDeps extends AppToolContext {
 		intent: ActionIntent,
 		options: { alwaysAsk: boolean | "app"; reason?: string; read?: boolean },
 	): Promise<GateResult>;
-	takeResult(actionId: string): string | undefined;
+	takeResult(actionId: string): ShownResult | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
 }
 
@@ -89,8 +92,9 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 					description: `${app.name}: ${definition.description}${app.usageNote ? `\nOwner's usage note: ${app.usageNote}` : ""}`,
 					deferred: true,
 					parameters: withAccount as never,
-					execute: async (args, _api, context) => {
+					execute: async (given, _api, context) => {
 						try {
+							const args = asStored(given) as Record<string, unknown>;
 							const named = withAccount !== parameters ? accountOf(args) : undefined;
 							const current = await resolveTool(
 								app.id,
@@ -99,11 +103,11 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 								named,
 							);
 							const schema = current.tool.input_parameters;
-							let input = args as Record<string, unknown>;
+							let input = args;
 							if (hasFileSlots(schema) && deps.readFile && provider.upload)
 								input = await pinFiles(schema, input, deps.readFile);
 							else if (hasFileSlots(schema) && (await givesFiles(schema, input)))
-								return text(`${definition.slug} takes a file, which this bot cannot send to apps yet.`, true);
+								return ownWords(`${definition.slug} takes a file, which this bot cannot send to apps yet.`);
 							const other = current.account && !current.account.main ? current.account.label : undefined;
 							const result = await deps.gate(
 								{
@@ -120,12 +124,13 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await readDone(readFailure(result.state, response));
-							return response === undefined ? text(gateMessage(result).text, true) : text(response);
+							await readDone(readFailure(result.state, response?.text));
+							return response ? resultOutput(response) : ownWords(gateMessage(result).text);
 						} catch (error) {
 							const said = error instanceof Error ? error.message : String(error);
 							if (!(error instanceof NotAllowed)) await readDone(said);
-							return text(said, true);
+							if (error instanceof OwnRefusal) return ownWords(said);
+							return { output: [{ type: "text" as const, text: said }], isError: true };
 						}
 					},
 				}) as ToolRegistration,
@@ -174,7 +179,9 @@ export async function executeAppTool(
 export const outcomeUnknown = (error: unknown) =>
 	new OutcomeUnknown(error instanceof Error ? error.message : String(error), { cause: error });
 
-class NotAllowed extends Error {}
+class OwnRefusal extends Error {}
+
+class NotAllowed extends OwnRefusal {}
 
 const ENDED = new Set(["EXPIRED", "FAILED", "INACTIVE"]);
 
@@ -196,15 +203,15 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	if (!(await context.appIds()).includes(appId))
 		throw new NotAllowed(`This bot has no access to ${appId}. Enable it in the bot's settings.`);
 	const provider = context.provider;
-	if (!provider) throw new Error("Composio is not configured.");
+	if (!provider) throw new OwnRefusal("Composio is not configured.");
 	const app = (await context.connectors.catalog({ ids: [appId] }, context.signal))[0];
-	if (app?.connection?.status !== "connected") throw new Error(`${appId} needs to be connected first.`);
+	if (app?.connection?.status !== "connected") throw new OwnRefusal(`${appId} needs to be connected first.`);
 	const tool = await provider.tool(slug, context.signal);
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
 	);
 	const chosen = await context.connectors.connectionFor(appId, ownAccountParameter ? undefined : account);
-	if (!chosen) throw new Error(`${appId} has no Composio connection.`);
+	if (!chosen) throw new OwnRefusal(`${appId} has no Composio connection.`);
 	const connectionId = chosen.id;
 	if (tool.toolkit.slug !== appId) throw new Error(`${slug} is not a tool for ${appId}.`);
 	const marked = {
@@ -220,14 +227,10 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const status = await provider.connectionStatus(connectionId, context.signal);
 	if (status !== "ACTIVE") {
 		if (ENDED.has(status)) await context.connectors.appSignInExpired(appId, connectionId).catch(() => false);
-		throw new Error(`${appId} needs to be reconnected.`);
+		throw new OwnRefusal(`${appId} needs to be reconnected.`);
 	}
 	if (!(await context.appIds()).includes(appId)) throw new NotAllowed(`This bot no longer has access to ${appId}.`);
 	return { provider, tool, connectionId, account: chosen, permission, destructive, read: isRead(marked) };
-}
-
-function text(value: string, isError = false) {
-	return { output: [{ type: "text" as const, text: value }], ...(isError ? { isError } : {}) };
 }
 
 function withFiles(title: string, input: Record<string, unknown>): string {

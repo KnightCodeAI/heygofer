@@ -7,7 +7,7 @@ import {
 	type BotNudgesConfig,
 	cardsChanged,
 	computerAlarm,
-	DELIVERY_BACKUP_MS,
+	DELIVERY_FAILURES_MAX,
 	fireDue,
 	flushPushes,
 	gateContext,
@@ -21,8 +21,8 @@ import {
 	sweepDeletions,
 } from "@heygofer/adapters";
 import type { JobHandlers } from "@heygofer/adapters/providers/jobs/graphile";
-import { getAction, isApproved } from "@heygofer/core/actions";
-import { deliverAction } from "@heygofer/core/approvals";
+import { isApproved } from "@heygofer/core/actions";
+import { deliverAction, giveUpDelivery } from "@heygofer/core/approvals";
 import { type AccountConnectors, indexPlugins, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { isDeleted } from "@heygofer/core/auth";
 import { jobKeys } from "@heygofer/ports";
@@ -61,16 +61,27 @@ export function jobHandlers(
 			if (routines) await rearmBot(routines, accountId, botId);
 			record.ran("bot-alarm");
 		},
-		"action-delivery": async ({ botId, accountId, actionId }) => {
+		"action-delivery": async ({ botId, accountId, actionId, failures = 0 }) => {
 			if (!actions) throw new Error("action-delivery needs the actions configuration");
-			if (!(await actions.database.account(accountId, (sql) => isApproved(sql, actionId)))) return;
-			if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
 			const context = gateContext(actions, accountId, botId);
-			const state = await deliverAction(context, actionId);
+			let queued = false;
+			try {
+				if (!(await actions.database.account(accountId, (sql) => isApproved(sql, actionId)))) return;
+				if (await actions.database.system("action delivery: deleted?", (sql) => isDeleted(sql, accountId))) return record.ran("action-delivery");
+				await context.queueDelivery?.(actionId, failures);
+				queued = true;
+				if (failures >= DELIVERY_FAILURES_MAX) await giveUpDelivery(context, actionId, failures);
+				else await deliverAction(context, actionId);
+			} catch (error) {
+				const failed = Math.min(failures + 1, DELIVERY_FAILURES_MAX);
+				const last = failed === DELIVERY_FAILURES_MAX;
+				console.error(`action ${actionId}: its delivery failed${last ? ` ${DELIVERY_FAILURES_MAX} times` : ""}`, error);
+				await (last ? giveUpDelivery(context, actionId, failed, error) : context.queueDelivery?.(actionId, failed, true))?.catch((after: unknown) => {
+					if (!queued) throw after;
+					console.error(`action ${actionId}: its failure was not stored`, after);
+				});
+			}
 			await cardsChanged(actions.pool, botId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
-			const kind = context.adapterFor((await getActionTool(actions, accountId, actionId)) ?? "")?.kind;
-			if (state === "pending" || (state === "unknown" && kind !== undefined && kind !== "neither"))
-				await actions.jobs.add("action-delivery", { botId, accountId, actionId }, { jobKey: jobKeys.actionDelivery(botId, actionId), runAt: new Date(Date.now() + DELIVERY_BACKUP_MS) });
 			record.ran("action-delivery");
 		},
 		"chat-reply": async ({ botId, accountId, reply }) => {
@@ -132,8 +143,4 @@ export function jobHandlers(
 			record.ran("computer-alarm");
 		},
 	};
-}
-
-async function getActionTool(actions: BotActionsConfig, accountId: string, actionId: string): Promise<string | undefined> {
-	return (await actions.database.account(accountId, (sql) => getAction(sql, actionId)))?.intent.tool;
 }

@@ -5,9 +5,10 @@ import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts
 import type { InputHooks } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, viewExtras } from "./actions.ts";
-import { resumeAlongside, startAlongside, stopAlongside } from "./alongside.ts";
+import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
+import { showTyping } from "../channels/typing.ts";
 import { returnFromComputer } from "./computer-model.ts";
 import type { BotComputersConfig } from "./computers.ts";
 import { checkFinished } from "./finish-check.ts";
@@ -21,12 +22,13 @@ import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObse
 import {
 	rearmBot,
 	routineInputAdmitted,
+	routinesCalledOff,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { inputLimits, placedRunInputs, retryLimits } from "./lane.ts";
+import { placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -40,12 +42,13 @@ import {
 	setBotStatus,
 	setMeta,
 } from "@heygofer/core/bots";
-import type { ConnectorsConfig } from "@heygofer/core/connectors";
+import { type ConnectorsConfig, dropOldResults } from "@heygofer/core/connectors";
 import { refreshRoutineWidgets } from "@heygofer/core/pages";
 import { stepLines } from "@heygofer/core/skills";
 import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
 import { scrub, vaultDelete } from "@heygofer/core/vault";
 import type { WebAccess } from "@heygofer/core/web";
+import { answeringChats } from "@heygofer/core/channels";
 import {
 	type Fanout,
 	appendAccountEvent,
@@ -128,6 +131,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		},
 		inputHooks: {
 			waits: (bot, input) => routineWaits(database, bot, input),
+			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
 			beforeSubmit: async (bot, input) => {
 				await routineStarting(database, bot, input);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
@@ -148,9 +152,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				}
 				await offerFleet(actions, bot, input);
 				await recallBeforeInput(memoryConfig, bot, input);
-				await inputLimits(database, bot, input);
 			},
-			beforeRetry: (bot, input) => retryLimits(database, bot, input),
 			observe: async (bot, input) => {
 				if (!observers.has(bot.botId)) await extensionsOf(bot.botId, bot.accountId);
 				await startObserverCheck(nudges, bot, input, observers.get(bot.botId)!);
@@ -159,6 +161,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				const extensions = opening.get(bot.botId)?.extensions ?? (await extensionsOf(bot.botId, bot.accountId));
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
+			callingOff: routinesCalledOff,
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);
@@ -321,12 +324,22 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 
 		async onWake(bot, wake) {
 			const { botId, accountId } = bot;
+			const entry = hosted.get(botId);
+			if (entry && !wake.active) {
+				entry.stopTyping?.();
+				entry.stopTyping = undefined;
+			} else if (entry && config.channels)
+				entry.stopTyping ??= showTyping(async () => {
+					const turn = await turnInputs(bot.harness);
+					return turn.length === 0
+						? "starting"
+						: database.account(accountId, (sql) => answeringChats(sql, botId, turn));
+				}, config.channels.senders);
 			const status = wake.active ? "working" : "idle";
 			const changed = await database.account(accountId, (sql) =>
 				setBotStatus(sql, accountId, botId, status, wake.at !== undefined),
 			);
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
-			const entry = hosted.get(botId);
 			const reply = wake.active ? undefined : entry?.lastReply;
 			const bySomeBot =
 				reply !== undefined &&
@@ -340,7 +353,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				entry.stopUpdates = undefined;
 				entry.runsEnded = (entry.runsEnded ?? 0) + 1;
 			}
-			if (entry && wake.active && !entry.stopUpdates && entry.view)
+			if (entry && hosted.get(botId) === entry && wake.active && !entry.stopUpdates && entry.view)
 				await startQuickUpdates(entry, accountId, botId).catch((error: unknown) =>
 					console.error(`bot ${botId}: quick updates`, error),
 				);
@@ -385,7 +398,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			);
 			const channels = config.channels;
 			let goingOn = false;
-			let byRoutine = false;
+			let routine: Awaited<ReturnType<typeof routineOutcome>>;
 			const next = (delivering.get(botId) ?? Promise.resolve())
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
@@ -402,11 +415,13 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					return continued;
 				})
 				.then(async (continued) => {
-					if (continued) return { continued };
-					const routineId = await routineOutcome(routines, bot);
-					byRoutine = routineId !== undefined;
-					if (routineId || bySomeBot) return { routineId };
-					const more = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
+					if (continued) {
+						goingOn = true;
+						return;
+					}
+					routine = await routineOutcome(routines, bot);
+					if (routine || bySomeBot) return;
+					goingOn = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
 						reply,
 						steps,
 						stopReason,
@@ -414,23 +429,23 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						console.error(`bot ${botId}: finish check`, error);
 						return false;
 					});
-					goingOn = more;
-					return { continued: more };
 				})
-				.then(async ({ routineId }: { routineId?: string; continued?: boolean } = {}) => {
-					if (!routineId || !reply) return;
+				.then(async () => {
+					if (!routine?.report) return;
+					const { routineId, report } = routine;
 					const pages = await database.account(accountId, (sql) =>
-						refreshRoutineWidgets(sql, accountId, `${botId}/${routineId}`, reply),
+						refreshRoutineWidgets(sql, accountId, `${botId}/${routineId}`, report),
 					);
 					for (const page of pages)
 						await appendAccountEvent(pool, accountId, { kind: "page", pageId: page.id, version: page.version });
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
-				.then(() =>
-					reply && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", reply, byRoutine ? "routines" : "replies")
-						: undefined,
-				)
+				.then(() => {
+					const said = routine ? routine.report : reply;
+					return said && !bySomeBot && !goingOn
+						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
+						: undefined;
+				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))
 				.then(() => returnResults(messages, bot))
 				.catch((error: unknown) => console.error(`bot ${botId}: bot results`, error))
@@ -443,6 +458,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					),
 				)
 				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))
+				.then(() => database.account(accountId, (sql) => dropOldResults(sql, botId)))
+				.catch((error: unknown) => console.error(`bot ${botId}: old results were not dropped`, error))
 				.then(async () => void (await reviewSkills({ ...memoryConfig, pool }, accountId, botId, steps)))
 				.catch((error: unknown) => console.error(`bot ${botId}: skill review`, error))
 				.then(async () => {
@@ -471,6 +488,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			entry.stopUpdates?.();
 			entry.stopUpdates = undefined;
 			entry.runsEnded = (entry.runsEnded ?? 0) + 1;
+			entry.stopTyping?.();
+			entry.stopTyping = undefined;
 			entry.stopCards();
 			entry.stopTools();
 			await entry.stopWatch();

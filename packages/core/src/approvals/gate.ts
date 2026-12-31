@@ -1,5 +1,12 @@
 import type { Models } from "@knightcode/ai";
-import type { Approval, ApprovalSettings, ApprovalWhy, Grant, ModelRef } from "@heygofer/protocol";
+import {
+	type Approval,
+	type ApprovalSettings,
+	type ApprovalWhy,
+	asStored,
+	type Grant,
+	type ModelRef,
+} from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import {
 	type ActionIntent,
@@ -8,6 +15,7 @@ import {
 	approvedSince,
 	dispatch,
 	getAction,
+	giveUp,
 	markApproved,
 	recordAction,
 	type WriteAdapter,
@@ -20,6 +28,7 @@ import { NOTE_REVIEW_INSTRUCTIONS, noteReviewInput, quoteFound } from "./note-re
 import type { NoteCheck } from "../memory/tools.ts";
 import { type BotSettings, SettingsStore } from "../bots/settings.ts";
 import { APPROVAL_TTL_MS } from "../inbox/inbox.ts";
+import { cardsEnded } from "../channels/replies.ts";
 import {
 	type ConsumeResult,
 	clientApproval,
@@ -50,10 +59,10 @@ export interface GateContext {
 	runGrant(): Promise<{ grant: Grant; since: number; tellOnly?: boolean; unsure?: boolean } | undefined>;
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
-	waiting(title: string, approval: Approval): Promise<void>;
-	tell?(sql: Sql, ended: ActionRecord): Promise<boolean>;
+	waiting(title: string, approval: Approval, actionId: string): Promise<void>;
+	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
 	told?(): void;
-	queueDelivery?(actionId: string): Promise<void>;
+	queueDelivery?(actionId: string, failures?: number, backOff?: boolean): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 }
 
@@ -83,9 +92,10 @@ export type AlwaysAsk = boolean | "app";
 
 export async function gate(
 	context: GateContext,
-	intent: ActionIntent,
+	given: ActionIntent,
 	options: { alwaysAsk?: AlwaysAsk; reason?: string; read?: boolean } = {},
 ): Promise<GateResult> {
+	const intent = asStored(given);
 	const { database, accountId, botId } = context;
 	const { rules, mode, bot, words, timeZone, version } = await database.account(accountId, async (sql) => {
 		const settings = await new SettingsStore(sql, accountId, botId).read();
@@ -172,7 +182,7 @@ export async function gate(
 				why,
 			});
 		});
-		await context.waiting(intent.title, clientApproval(approval));
+		await context.waiting(intent.title, clientApproval(approval), approval.actionId);
 		return { decision: "ask", approvalId: approval.id };
 	}
 	const allowedBy =
@@ -199,9 +209,10 @@ export type Explained =
 
 export async function explainAction(
 	context: Pick<GateContext, "database" | "accountId" | "botId" | "outside" | "runGrant">,
-	intent: ActionIntent,
+	given: ActionIntent,
 	options: { alwaysAsk?: AlwaysAsk; read?: boolean } = {},
 ): Promise<Explained> {
+	const intent = asStored(given);
 	const { database, accountId, botId } = context;
 	const { rules, mode } = await database.account(accountId, async (sql) => {
 		const settings = await new SettingsStore(sql, accountId, botId).read();
@@ -310,7 +321,10 @@ export async function answerApproval(
 	});
 	if (!found || found.approval.botId !== context.botId) return "revoked";
 	if (decision === "deny") {
-		await database.account(accountId, (sql) => denyApproval(sql, approvalId));
+		await database.account(accountId, async (sql) => {
+			if ((await denyApproval(sql, approvalId)) && found.record.intent.tool !== "computer.use")
+				await cardsEnded(sql, context.botId, [approvalId]);
+		});
 		return "revoked";
 	}
 	if (found.record.intent.spend) return "revoked";
@@ -324,6 +338,7 @@ export async function answerApproval(
 			await currentPolicyVersion(sql, accountId, context.botId),
 		);
 		if (consumed === "ok") await markApproved(sql, found.record.id);
+		if (consumed === "expired" || consumed === "revoked") await cardsEnded(sql, context.botId, [approvalId]);
 		return consumed;
 	});
 	if (result === "ok") {
@@ -383,13 +398,23 @@ export async function deliverAction(
 	const before = await context.database.account(context.accountId, (sql) => getAction(sql, actionId));
 	if (!before) return "failed";
 	const adapter = context.adapterFor(before.intent.tool);
-	if (!adapter) return before.state;
+	if (!adapter) {
+		if (before.state !== "pending") await context.settled?.(actionId);
+		return before.state;
+	}
 	let told = false;
-	const state = await dispatch(context.database, context.accountId, actionId, adapter, async (sql, ended) => {
-		if (ended.state === "unknown" && options.answersCall) return;
-		if (ended.state === "failed" && !ended.approvalId && adapter.answersCall) return;
-		told = (await context.tell?.(sql, ended)) ?? false;
-	});
+	const tellsDone = adapter.tellsDone || (adapter.answersCall && before.approvalId !== undefined);
+	const state = await dispatch(
+		context.database,
+		context.accountId,
+		actionId,
+		adapter,
+		async (sql, ended, afterCutOff) => {
+			if (ended.state === "unknown" && options.answersCall) return;
+			if (ended.state === "failed" && !ended.approvalId && adapter.answersCall && !afterCutOff) return;
+			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
+		},
+	);
 	if (told) context.told?.();
 	if (state === "pending" || state === "failed" || (state === "unknown" && adapter.kind === "neither")) {
 		const error = (await context.database.account(context.accountId, (sql) => getAction(sql, actionId)))?.error;
@@ -400,6 +425,25 @@ export async function deliverAction(
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
 	return state;
+}
+
+export async function giveUpDelivery(
+	context: GateContext,
+	actionId: string,
+	failures: number,
+	error?: unknown,
+): Promise<void> {
+	const { told, sending } = await context.database.account(context.accountId, async (sql) => {
+		const ended = await giveUp(
+			sql,
+			actionId,
+			error === undefined ? undefined : error instanceof Error ? error.message : String(error),
+		);
+		if (ended) return { told: (await context.tell?.(sql, ended)) ?? false, sending: false };
+		return { told: false, sending: (await getAction(sql, actionId))?.state === "unknown" };
+	});
+	if (told) context.told?.();
+	await (sending ? context.queueDelivery?.(actionId, failures) : context.settled?.(actionId));
 }
 
 export function siteChecker(

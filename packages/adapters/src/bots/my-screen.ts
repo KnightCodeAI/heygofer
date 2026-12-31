@@ -1,3 +1,4 @@
+import { ownWords } from "@heygofer/core/web";
 import type { ScreenAction, ScreenRequest, ScreenResult } from "@heygofer/core/desktop";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { arr, bool, lit, num, obj, opt, str, union } from "@knightcode/schema";
@@ -11,6 +12,7 @@ export function myScreenTools(
 	const session = crypto.randomUUID();
 	const look = async (actions: ScreenAction[]) => {
 		const result = await screen({ session, actions, keptOut: [...(await keptOut())] });
+		if (!result.ok && result.own) return ownWords(result.error);
 		if (!result.ok) return { output: [{ type: "text" as const, text: result.error }], isError: true };
 		return {
 			output: [
@@ -52,9 +54,7 @@ export function myScreenTools(
 				),
 			}),
 			execute: async ({ actions }) =>
-				actions.length === 0
-					? { output: [{ type: "text" as const, text: `Give 1 to ${ACTIONS_MAX} steps.` }], isError: true }
-					: look(actions as ScreenAction[]),
+				actions.length === 0 ? ownWords(`Give 1 to ${ACTIONS_MAX} steps.`) : look(actions as ScreenAction[]),
 		}) as ToolRegistration,
 	];
 }

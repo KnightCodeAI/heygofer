@@ -23,6 +23,10 @@ export function botProviders(config: BotNudgesConfig, accountId: string, botId: 
 	return providers;
 }
 
+const READ_MAX = 60_000;
+const cutRead = (text: string) =>
+	text.length <= READ_MAX ? text : `${text.slice(0, READ_MAX)}\n…(cut at character ${READ_MAX} of ${text.length})`;
+
 interface ReadableApp {
 	appId: string;
 	name: string;
@@ -199,7 +203,7 @@ function appsProvider(reader: AppsReader): ObservationProvider {
 			if (!query.tool) throw new Error("Read this app with a query or a tool call.");
 			const args = query.args ?? {};
 			const result = await reader.runTool(app, query.tool, args, signal);
-			const data = typeof result === "string" ? result.slice(0, 60_000) : result;
+			const data = typeof result === "string" ? cutRead(result) : result;
 			return {
 				records: [
 					{

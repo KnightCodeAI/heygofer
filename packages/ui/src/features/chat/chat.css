@@ -2,7 +2,9 @@
 	position: absolute;
 	inset: 0;
 	overflow-y: auto;
+	--kb-transcript-end: max(120px, calc(var(--kb-composer-body, 42px) + 78px));
 	padding: 0 var(--kb-space-16);
+	scroll-padding: 61px 0 var(--kb-transcript-end);
 	scrollbar-gutter: stable;
 }
 .kb-transcript__inner {
@@ -10,7 +12,7 @@
 	flex-direction: column;
 	max-width: var(--kb-layout-transcript);
 	margin: 0 auto;
-	padding: 61px 0 120px;
+	padding: 61px 0 var(--kb-transcript-end);
 }
 
 .kb-transcript__empty {
@@ -843,14 +845,8 @@
 		padding-right: var(--kb-space-8);
 	}
 }
+.kb-transcript,
 .kb-composer {
-	position: relative;
-	max-width: var(--kb-layout-transcript);
-	margin: 0 auto;
-	border: 1px solid var(--kb-color-border);
-	border-radius: var(--kb-radius-composer);
-	background-color: var(--kb-color-surface);
-	box-shadow: var(--kb-shadow-composer);
 	--kb-composer-spring: linear(
 		0,
 		0.01588 2%,
@@ -885,6 +881,15 @@
 		0.99829 90%,
 		1 100%
 	);
+}
+.kb-composer {
+	position: relative;
+	max-width: var(--kb-layout-transcript);
+	margin: 0 auto;
+	border: 1px solid var(--kb-color-border);
+	border-radius: var(--kb-radius-composer);
+	background-color: var(--kb-color-surface);
+	box-shadow: var(--kb-shadow-composer);
 	transition:
 		border-color var(--kb-duration-hover),
 		border-radius 300ms var(--kb-composer-spring);
@@ -949,7 +954,7 @@
 .kb-composer__field {
 	flex: 1;
 	min-height: 20px;
-	max-height: min(9rem, max(20px, 100dvh - 145px));
+	max-height: min(9rem, max(20px, 100dvh - 145px - var(--kb-composer-rows, 0px)));
 	margin: 11px 0;
 	padding: 0;
 	overflow-y: auto;
@@ -1189,6 +1194,12 @@
 	font-size: var(--kb-font-size-sm);
 }
 
+.kb-composer__rows {
+	max-height: max(40px, 100dvh - 156px);
+	margin-bottom: -4px;
+	padding-bottom: 4px;
+	overflow-y: auto;
+}
 .kb-composer__context {
 	display: flex;
 	flex-wrap: wrap;
@@ -1829,10 +1840,8 @@
 	}
 }
 .kb-exchange-sheet__messages {
+	--kb-transcript-end: var(--kb-space-24);
 	bottom: 64px;
-}
-.kb-exchange-sheet__messages > .kb-transcript__inner {
-	padding-bottom: var(--kb-space-24);
 }
 .kb-exchange-sheet__empty {
 	margin: auto 0;
