@@ -5,6 +5,7 @@ import {
 	cardsChanged,
 	type ChannelFilesConfig,
 	copyFilesToComputer,
+	inputKnown,
 	type BotRunner,
 	type OwnerAnswerConfig,
 	transcribeFile,
@@ -52,6 +53,7 @@ export async function botFrame(
 ): Promise<boolean> {
 	const { accountId } = principal;
 	await work.database.account(accountId, (sql) => ownedBot(sql, botId));
+	if (frame.type === "submit" && (await work.database.account(accountId, (sql) => inputKnown(sql, botId, frame.requestId)))) return true;
 	if (frame.type === "submit" && (await pausedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit" && (await cappedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit") {

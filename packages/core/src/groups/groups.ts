@@ -91,18 +91,29 @@ export async function groupMessage(
 	written: { text: string; replyTo?: string; quote?: string },
 ): Promise<string> {
 	const { text, replyTo, quote } = written;
-	const { rows } = replyTo
-		? await sql.query<{ author: string; text: string }>(
-				"SELECT author, text FROM group_messages WHERE group_id = $1 AND group_id || '-' || seq = $2",
-				[groupId, replyTo],
+	type Said = { author: string; name: string | null; text: string };
+	const said =
+		"SELECT m.author, b.name, m.text FROM group_messages m LEFT JOIN bots b ON b.id = m.author WHERE m.group_id = $1";
+	const ofOwner = (row: Said) => row.author === "user";
+	const wordsOf = (row: Said) => (ofOwner(row) ? ownText(row.text) : row.text);
+	const { rows: replies } = replyTo
+		? await sql.query<Said>(`${said} AND m.group_id || '-' || m.seq = $2`, [groupId, replyTo])
+		: { rows: [] };
+	const replied = replies[0];
+	const flat = (words: string) => words.replace(/\s+/g, " ").trim();
+	const holding = quote?.trim()
+		? await sql.query<Said>(
+				`${said} AND m.author <> $2 AND strpos(regexp_replace(m.text, '\\s+', ' ', 'g'), $3) > 0 ORDER BY m.seq DESC LIMIT 20`,
+				[groupId, GROUP_EVENT, flat(quote)],
 			)
 		: { rows: [] };
-	const [replied] = rows;
+	const source = [...replies, ...holding.rows].find((row) => flat(wordsOf(row)).includes(flat(quote ?? "")));
+	const nameOf = (row: Said | undefined) => (row && !ofOwner(row) ? (row.name ?? "a bot that left") : undefined);
+	const replyFrom = nameOf(replied);
+	const quoteFrom = quote === undefined ? undefined : nameOf(source);
 	return withReplyContext(text, {
-		...(replyTo && replied
-			? { replyTo, replyText: replied.author === "user" ? ownText(replied.text) : replied.text }
-			: {}),
-		...(quote === undefined ? {} : { quote }),
+		...(replyTo && replied ? { replyTo, replyText: wordsOf(replied), ...(replyFrom ? { replyFrom } : {}) } : {}),
+		...(quote === undefined ? {} : { quote, ...(quoteFrom ? { quoteFrom } : {}) }),
 	});
 }
 

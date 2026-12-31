@@ -466,7 +466,10 @@ function DeleteAccount({ handle, onClose }: { handle: string; onClose: () => voi
 						onClick={() =>
 							void store.api
 								.deleteAccount({ confirm })
-								.then(() => location.assign("/"))
+								.then(() => {
+									new UnsentMessages().forget();
+									location.assign("/");
+								})
 								.catch((cause: unknown) =>
 									setProblem(cause instanceof Error ? cause.message : "Could not delete the account. Try again."),
 								)

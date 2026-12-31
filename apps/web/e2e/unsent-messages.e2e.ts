@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures.ts";
+import { expect, REAL, test } from "./fixtures.ts";
 
 test("a message sent without a connection goes out from the next page when the tab was closed", async ({ context, page }) => {
 	await page.goto("/bots/reviewer?pane=closed&refuse=submit:4000");
@@ -44,4 +44,53 @@ test("a notification opens its chat in the open app and keeps what was being wri
 	await expect(page.getByRole("button", { name: /Inbox/ }).first()).toBeVisible();
 	await page.goBack();
 	await expect(box).toHaveValue("half a thought");
+});
+
+test("a message put back into the box names the file that must be added again", async ({ context, page }) => {
+	const file = { name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") };
+	await page.goto("/bots/reviewer?pane=closed&refuse=submit:20000");
+	await page.locator('input[type="file"]').first().setInputFiles(file);
+	await page.getByRole("textbox", { name: "Message" }).fill("Read this one");
+	await page.keyboard.press("Enter");
+	const age = () =>
+		page.evaluate(() => {
+			const key = Object.keys(localStorage).find((one) => one.startsWith("kb.unsent:"));
+			if (!key) return 0;
+			const kept = JSON.parse(localStorage.getItem(key)!) as { at: number }[];
+			localStorage.setItem(key, JSON.stringify(kept.map((one) => ({ ...one, at: one.at - 25 * 3_600_000 }))));
+			return kept.length;
+		});
+	await expect.poll(age).toBe(1);
+	await page.close();
+
+	const next = await context.newPage();
+	await next.goto("/bots/reviewer?pane=closed");
+	const box = next.getByRole("textbox", { name: "Message" });
+	await expect(box).toHaveValue("Read this one");
+	const missing = next.getByTestId("missing-attachment");
+	await expect(missing).toContainText("Add again: report.pdf");
+	await next.locator('input[type="file"]').first().setInputFiles(file);
+	await expect(missing).toHaveCount(0);
+	await expect(box).toHaveValue("Read this one");
+});
+
+test("the sign-in page and a deleted account forget the messages kept on the device", async ({ page }) => {
+	test.skip(REAL, "it deletes the account");
+	const keep = () => page.evaluate(() => localStorage.setItem("kb.unsent:someone", "[]"));
+	const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("kb.unsent")));
+	await page.route("**/auth/options", (route) => route.fulfill({ json: { github: false, google: false, mail: true } }));
+	await page.goto("/settings");
+	await keep();
+	await page.goto("/signin");
+	await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+	expect(await kept()).toEqual([]);
+	await page.goto("/settings");
+	await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
+	await keep();
+	await page.getByRole("button", { name: "Delete", exact: true }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByRole("textbox", { name: "Confirm handle" }).fill((await dialog.locator(".kb-dialog__text").innerText()).match(/handle, ([^,]+),/)![1]!);
+	await dialog.getByRole("button", { name: "Delete everything" }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await kept()).toEqual([]);
 });

@@ -399,6 +399,6 @@ export class DesktopBots {
 	}
 }
 
-const SERVER_FILE = /^\/api\/(files\/[^/?#]+\/content|favicon\/[^/?#]+)$/;
+const SERVER_FILE = /^\/api\/(files\/[^/\\?#]+\/content|favicon\/[^/\\?#]+)$/;
 
 export const isBotsSignInLink = (url: string) => url.startsWith("heygofer://signin");

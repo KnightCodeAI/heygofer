@@ -20,7 +20,7 @@ import {
 import { reachedCap } from "@heygofer/core/billing";
 import { modelHelper } from "@heygofer/core/memory";
 import { AccountState, readDoc } from "@heygofer/core/account";
-import { isQuiet, type Reactions, typedPart } from "@heygofer/core/threads";
+import { isQuiet, ownerLines, type Reactions, typedPart } from "@heygofer/core/threads";
 import {
 	appendAccountEvent,
 	assertLeaseHeld,
@@ -289,7 +289,7 @@ export async function groupTurn(
 		`You are ${settings.name}${settings.purpose ? `, ${settings.purpose}` : ""}.`,
 		...(settings.instructions ? [settings.instructions] : []),
 		`You are in the group chat "${input.group}" with ${input.peers.join(", ")} and the owner.`,
-		`Your name is ${settings.name}. In the transcript, lines starting "${settings.name}:" are your own earlier messages and "Owner:" is the owner. Speak only as yourself: never take another member's name or answer for them, and do not start your message with a name label.`,
+		`Your name is ${settings.name}. In the transcript, lines starting "${settings.name}:" are your own earlier messages and "Owner:" is the owner. A line in brackets above it says whose words the owner replies to or quotes: those are not the owner's own. Speak only as yourself: never take another member's name or answer for them, and do not start your message with a name label.`,
 		input.windingDown ? "The group's turns are almost spent: wrap up briefly." : "",
 		input.addressed
 			? "The owner addressed you (by name, or everyone): reply to the group yourself; do not PASS."
@@ -301,7 +301,7 @@ export async function groupTurn(
 		.filter(Boolean)
 		.join("\n\n");
 	const left = input.left ? `(Earlier messages not shown: ${input.left}.)\n` : "";
-	const transcript = `${left}${input.since.map((message) => `${message.author}: ${message.text}`).join("\n")}\n\n(Your turn now, ${settings.name}.)`;
+	const transcript = `${left}${input.since.map(({ author, text }) => (author === "Owner" ? ownerLines(text) : `${author}: ${text}`)).join("\n")}\n\n(Your turn now, ${settings.name}.)`;
 	const raw = (await helper(system, transcript, input.signal)).trim();
 	const text = raw.toLowerCase().startsWith(`${settings.name.toLowerCase()}:`)
 		? raw.slice(settings.name.length + 1).trim()

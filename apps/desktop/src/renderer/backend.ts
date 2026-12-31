@@ -7,6 +7,7 @@ import {
 	type WebSocketLike,
 } from "@heygofer/protocol";
 import { TEMPLATES } from "@heygofer/protocol/templates";
+import { UnsentMessages } from "@heygofer/ui/unsent";
 import { useEffect, useState } from "react";
 import type { Host } from "../shared/host-protocol.ts";
 
@@ -69,6 +70,7 @@ async function load(): Promise<BotsState> {
 	const status = await host().call("bots/status", {});
 	if (!status.signedIn) {
 		void navigator.clearAppBadge?.().catch(() => undefined);
+		new UnsentMessages().forget();
 		return { kind: "signed-out" };
 	}
 	if (status.origin === "fake") return { kind: "ready", backend: fakeBackend() };

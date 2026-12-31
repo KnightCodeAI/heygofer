@@ -1,4 +1,4 @@
-import { type ClientFrame, createFakeBackend, encodeFrame, type WebSocketLike } from "@heygofer/protocol";
+import { ApiError, type ClientFrame, createFakeBackend, encodeFrame, type WebSocketLike } from "@heygofer/protocol";
 import { describe, expect, it } from "vitest";
 import { ChatDesks } from "../src/client/drafts.ts";
 import { ThreadSocket } from "../src/client/socket.ts";
@@ -15,7 +15,7 @@ function memory(): Storage {
 	return values as unknown as Storage;
 }
 
-function page(storage: Storage, deaf = false) {
+function page(storage: Storage, deaf = false, ticket = async () => "ticket") {
 	const fake = createFakeBackend();
 	const sent: ClientFrame[] = [];
 	const connect = (): WebSocketLike => {
@@ -28,7 +28,7 @@ function page(storage: Storage, deaf = false) {
 		};
 		return socket;
 	};
-	const socket = new ThreadSocket(connect, async () => "ticket", new UnsentMessages(storage));
+	const socket = new ThreadSocket(connect, ticket, new UnsentMessages(storage));
 	const desks = new ChatDesks();
 	socket.onKept((message, delivered) => void desks.restore(message, delivered));
 	socket.watch({ botId: "inbox" }, () => undefined);
@@ -74,6 +74,43 @@ describe("messages that were not delivered", () => {
 		await settle(next);
 		expect(next.sent).toEqual([]);
 		expect(next.desks.read("bot:inbox").draft.text).toBe("from yesterday");
+		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("come back with what was sent beside the text: the reply, the quote and the names of the files", async () => {
+		const storage = memory();
+		const killed = page(storage, true);
+		await settle(killed);
+		const replyTo = { id: "m1", text: "Which one?" };
+		killed.socket.submit(
+			{ botId: "inbox" },
+			"",
+			{ attachments: ["file_1"], replyTo: "m1", quote: "that one" },
+			{ files: ["report.pdf"], replyTo },
+		);
+		const [key] = Object.keys(storage);
+		const kept = JSON.parse(storage.getItem(key!)!) as { at: number }[];
+		kept[0]!.at -= SEND_WITHIN_MS + 1;
+		storage.setItem(key!, JSON.stringify(kept));
+		const next = page(storage);
+		await settle(next);
+		expect(next.desks.read("bot:inbox").draft).toMatchObject({
+			files: [],
+			missing: ["report.pdf"],
+			replyTo,
+			quote: "that one",
+		});
+	});
+
+	it("are forgotten when the session ended elsewhere", async () => {
+		const storage = memory();
+		const killed = page(storage, true);
+		await settle(killed);
+		killed.socket.submit({ botId: "inbox" }, "my card is 4242");
+		expect(Object.keys(storage)).toHaveLength(1);
+		const live = page(storage, true, () => Promise.reject(new ApiError(401, "unauthorized", "signed out")));
+		await settle(live);
+		expect(live.socket.signedOut).toBe(true);
 		expect(Object.keys(storage)).toEqual([]);
 	});
 

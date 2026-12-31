@@ -10,7 +10,7 @@ import {
 } from "@heygofer/protocol";
 import { applyImmutable } from "@knightcode/chord/delta";
 import { getPrefs } from "../framework/prefs.ts";
-import { SEND_WITHIN_MS, type UnsentMessage, UnsentMessages } from "./unsent.ts";
+import { SEND_WITHIN_MS, type SentWith, type UnsentMessage, UnsentMessages } from "./unsent.ts";
 
 export type ThreadTarget = { botId: string } | { groupId: string };
 
@@ -31,7 +31,7 @@ const isOnce = (type: string): type is Once => type === "stop" || type === "retr
 
 type Acked = Extract<ClientFrame, { type: "submit" | "answer" }>;
 const isAcked = (frame: ClientFrame): frame is Acked => frame.type === "submit" || frame.type === "answer";
-type Waiting = { frame: Acked; accept: () => void; refuse: (error: ApiError) => void };
+type Waiting = { frame: Acked; sentWith?: SentWith; accept: () => void; refuse: (error: ApiError) => void };
 
 const REFUSED = { submit: "Your message was not accepted.", answer: "Your answer was not accepted." };
 const BECAUSE: Record<string, string> = {
@@ -143,16 +143,20 @@ export class ThreadSocket {
 		target: ThreadTarget,
 		text: string,
 		extra: { attachments?: string[]; replyTo?: string; quote?: string; routineId?: string; setup?: boolean } = {},
+		sentWith?: SentWith,
 	): { id: string; delivered: Promise<void> } {
 		const requestId = crypto.randomUUID();
-		const delivered = this.deliver({
-			type: "submit",
-			...target,
-			text,
-			requestId,
-			...extra,
-			...(getPrefs().waitWhileBusy ? { later: true } : {}),
-		});
+		const delivered = this.deliver(
+			{
+				type: "submit",
+				...target,
+				text,
+				requestId,
+				...extra,
+				...(getPrefs().waitWhileBusy ? { later: true } : {}),
+			},
+			sentWith,
+		);
 		return { id: requestId, delivered };
 	}
 
@@ -190,10 +194,10 @@ export class ThreadSocket {
 		if (this.ended) this.reopen();
 	}
 
-	private deliver(frame: Acked): Promise<void> {
+	private deliver(frame: Acked, sentWith?: SentWith): Promise<void> {
 		return new Promise((accept, refuse) => {
-			this.unacked.set(frame.requestId, { frame, accept, refuse });
-			if (this.accountId && frame.type === "submit") this.unsentMessages.add(this.accountId, frame);
+			this.unacked.set(frame.requestId, { frame, sentWith, accept, refuse });
+			if (this.accountId && frame.type === "submit") this.unsentMessages.add(this.accountId, frame, sentWith);
 			this.send(frame);
 		});
 	}
@@ -268,6 +272,7 @@ export class ThreadSocket {
 
 	private endSession(): void {
 		this.close();
+		this.unsentMessages.forget();
 		this.ended = true;
 		const dropped = this.queue.splice(0);
 		this.queue.push(...dropped.filter(isAcked));
@@ -304,14 +309,14 @@ export class ThreadSocket {
 		if (this.accountId === accountId) return;
 		this.accountId = accountId;
 		const kept = this.unsentMessages.list(accountId);
-		for (const { frame } of this.unacked.values())
-			if (frame.type === "submit") this.unsentMessages.add(accountId, frame);
+		for (const { frame, sentWith } of this.unacked.values())
+			if (frame.type === "submit") this.unsentMessages.add(accountId, frame, sentWith);
 		for (const message of kept) {
 			const { frame, at } = message;
 			if (this.unacked.has(frame.requestId)) continue;
 			const late = Date.now() - at > SEND_WITHIN_MS;
 			if (late) this.unsentMessages.remove(accountId, frame.requestId);
-			const delivered = late ? undefined : this.deliver(frame);
+			const delivered = late ? undefined : this.deliver(frame, message.sentWith);
 			for (const listener of this.keptListeners) listener(message, delivered);
 		}
 	}

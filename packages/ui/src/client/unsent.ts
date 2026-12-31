@@ -1,7 +1,8 @@
 import type { ClientFrame } from "@heygofer/protocol";
 
 export type SubmitFrame = Extract<ClientFrame, { type: "submit" }>;
-export type UnsentMessage = { frame: SubmitFrame; at: number };
+export type SentWith = { files?: string[]; replyTo?: { id: string; text: string } };
+export type UnsentMessage = { frame: SubmitFrame; at: number; sentWith?: SentWith };
 
 const PREFIX = "kb.unsent:";
 export const SEND_WITHIN_MS = 24 * 60 * 60_000;
@@ -22,10 +23,10 @@ export class UnsentMessages {
 		}
 	}
 
-	add(accountId: string, frame: SubmitFrame): void {
+	add(accountId: string, frame: SubmitFrame, sentWith?: SentWith): void {
 		const kept = this.list(accountId);
 		if (kept.some((one) => one.frame.requestId === frame.requestId)) return;
-		this.write(accountId, [...kept, { frame, at: Date.now() }]);
+		this.write(accountId, [...kept, { frame, at: Date.now(), ...(sentWith ? { sentWith } : {}) }]);
 	}
 
 	remove(accountId: string, requestId: string): void {

@@ -1,5 +1,5 @@
 import { getPrefs } from "../../framework/prefs.ts";
-import { Check, FileText, Paperclip, RecordMark, X } from "../../primitives/icons/index.ts";
+import { Check, FileText, Paperclip, RecordMark, TriangleAlert, X } from "../../primitives/icons/index.ts";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { useDraft } from "../../client/store.ts";
@@ -96,7 +96,7 @@ export function Composer({
 	onCall,
 	color,
 }: ComposerProps) {
-	const [{ text, files, replyTo, quote, paste: bigPaste }, change] = useDraft(draftKey);
+	const [{ text, files, missing = NONE_MISSING, replyTo, quote, paste: bigPaste }, change] = useDraft(draftKey);
 	const setText = (next: string | ((current: string) => string)) =>
 		change((now) => ({ text: typeof next === "string" ? next : next(now.text) }));
 	const setFiles = (next: (current: File[]) => File[]) => change((now) => ({ files: next(now.files) }));
@@ -132,7 +132,7 @@ export function Composer({
 		const box = field.current?.parentElement?.getBoundingClientRect().height ?? height;
 		form.current?.style.setProperty("--kb-composer-rows", `${Math.max(0, height - box)}px`);
 	};
-	useLayoutMeasure(body, measureRows, [replyTo, quote, files, bigPaste]);
+	useLayoutMeasure(body, measureRows, [replyTo, quote, files, missing, bigPaste]);
 	useResizeObserver(body, ({ target }) => {
 		measureRows(target);
 		const { height } = target.getBoundingClientRect();
@@ -201,13 +201,16 @@ export function Composer({
 		const trimmed = text.trim();
 		if ((!trimmed && files.length === 0) || blocked || listening) return;
 		onSend(trimmed, { files, replyTo, quote });
-		change(() => ({ text: "", files: [], replyTo: undefined, quote: undefined }));
+		change(() => ({ text: "", files: [], missing: undefined, replyTo: undefined, quote: undefined }));
 	};
 	const addFiles = (list: FileList | null) => {
 		if (!list) return;
 		// FileList is live: the input resets before React may run the state updater.
 		const added = Array.from(list);
-		setFiles((current) => [...current, ...added]);
+		change((now) => ({
+			files: [...now.files, ...added],
+			missing: now.missing?.filter((name) => !added.some((file) => file.name === name)),
+		}));
 	};
 	const listName = open?.char === "@" ? "Mentions" : "Skills";
 
@@ -274,7 +277,7 @@ export function Composer({
 				)}
 				<div ref={frame} className="kb-composer__frame">
 					<div ref={body} className="kb-composer__body">
-						{(bigPaste || replyTo || quote || files.length > 0) && (
+						{(bigPaste || replyTo || quote || files.length > 0 || missing.length > 0) && (
 							<div className="kb-composer__rows">
 								{bigPaste && (
 									<div className="kb-composer__context" role="group" aria-label="Long paste">
@@ -315,10 +318,19 @@ export function Composer({
 										</button>
 									</div>
 								)}
-								{(replyTo || quote || files.length > 0) && (
+								{(replyTo || quote || files.length > 0 || missing.length > 0) && (
 									<div className="kb-composer__context">
 										{replyTo && <ReplyPill reply={replyTo} onCancel={() => change(() => ({ replyTo: undefined }))} />}
 										{quote && <Chip label={`“${quote}”`} onRemove={() => change(() => ({ quote: undefined }))} />}
+										{missing.map((name, i) => (
+											<Chip
+												key={`${name}-${i}`}
+												testId="missing-attachment"
+												icon={<TriangleAlert size={12} />}
+												label={`Add again: ${name}`}
+												onRemove={() => change((now) => ({ missing: now.missing?.filter((_, j) => j !== i) }))}
+											/>
+										))}
 										{files.map((file, i) => (
 											<Chip
 												key={`${file.name}-${i}`}
@@ -528,6 +540,8 @@ export function findTrigger(text: string, caret: number): Trigger | undefined {
 }
 
 export const LARGE_PASTE = 4_000;
+
+const NONE_MISSING: readonly string[] = [];
 
 function Chip({
 	label,

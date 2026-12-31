@@ -5,6 +5,7 @@ import type { UnsentMessage } from "./unsent.ts";
 export interface ChatDraft {
 	text: string;
 	files: File[];
+	missing?: readonly string[];
 	replyTo?: { id: string; text: string };
 	quote?: string;
 	paste?: { text: string; start: number; end: number };
@@ -94,10 +95,17 @@ export class ChatDesks {
 		}
 	}
 
-	async restore({ frame, at }: UnsentMessage, delivered: Promise<void> | undefined): Promise<void> {
+	async restore({ frame, at, sentWith }: UnsentMessage, delivered: Promise<void> | undefined): Promise<void> {
 		const key = deskKey(frame as ThreadTarget, frame.routineId);
 		const { requestId: id, text } = frame;
-		const draft: ChatDraft = { text, files: [] };
+		const missing = sentWith?.files ?? frame.attachments?.map((_, index) => `file ${index + 1}`);
+		const draft: ChatDraft = {
+			text,
+			files: [],
+			...(missing?.length ? { missing } : {}),
+			...(sentWith?.replyTo ? { replyTo: sentWith.replyTo } : {}),
+			...(frame.quote ? { quote: frame.quote } : {}),
+		};
 		if (!delivered) return this.putBack(key, draft);
 		this.sent(id, key, draft);
 		if (text) this.pending(key, (rows) => [...rows, { id, text, at }]);
@@ -116,6 +124,7 @@ export class ChatDesks {
 		this.draft(key, (now) => ({
 			text: [unsent.text, now.text].filter((part) => part.trim()).join("\n"),
 			files: [...unsent.files, ...now.files],
+			...(unsent.missing ? { missing: [...unsent.missing, ...(now.missing ?? [])] } : {}),
 			replyTo: now.replyTo ?? unsent.replyTo,
 			quote: now.quote ?? unsent.quote,
 		}));

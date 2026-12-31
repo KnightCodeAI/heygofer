@@ -1,6 +1,7 @@
 import "@heygofer/ui/styles.css";
 import { type Account, ApiError } from "@heygofer/protocol";
 import { adoptAddress, BotsApp, renewDevicePush } from "@heygofer/ui";
+import { UnsentMessages } from "@heygofer/ui/unsent";
 import { type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient } from "./client.ts";
@@ -19,8 +20,10 @@ if (import.meta.env.DEV && location.pathname === "/__gallery") {
 	const account: Account | unknown = import.meta.env.VITE_FAKE === "1" ? undefined : await client.api.getAccount({}).catch((error: unknown) => error);
 	const signedIn = account && !(account instanceof Error) ? (account as Account) : undefined;
 	const signInOptions = () => fetch("/auth/options").then((response) => response.json() as Promise<SignInOptions>).catch(() => undefined);
-	if (location.pathname === "/signin" || (account instanceof ApiError && account.status === 401)) show(<SignIn options={await signInOptions()} />);
-	else if (signedIn && !signedIn.handle) show(<ChooseHandle api={client.api} suggestion={suggestHandle(signedIn.name)} mailDomain={(await signInOptions())?.mailDomain} />);
+	if (location.pathname === "/signin" || (account instanceof ApiError && account.status === 401)) {
+		new UnsentMessages().forget();
+		show(<SignIn options={await signInOptions()} />);
+	} else if (signedIn && !signedIn.handle) show(<ChooseHandle api={client.api} suggestion={suggestHandle(signedIn.name)} mailDomain={(await signInOptions())?.mailDomain} />);
 	else {
 		show(<BotsApp api={client.api} connect={client.connect} platform="web" />);
 		if (signedIn) void renewDevicePush(client.api, signedIn.id).catch((error: unknown) => console.error("notifications on this device", error));

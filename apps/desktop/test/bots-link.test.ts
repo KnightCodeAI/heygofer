@@ -348,6 +348,26 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 	}
 });
 
+test("asks its server for no other address than a file or an icon", async () => {
+	const { DesktopBots } = await import("../src/main/desktop-bots.ts");
+	dir = mkdtempSync(join(tmpdir(), "kc-bots-desktop-"));
+	const asked: string[] = [];
+	const bots = new DesktopBots({
+		dir,
+		keychain: { isEncryptionAvailable: () => false, encryptString: (text) => Buffer.from(text), decryptString: (data) => data.toString() },
+		openExternal: async () => undefined,
+		showCode: () => undefined,
+		fetch: (async (url: string) => {
+			asked.push(url);
+			return new Response("x");
+		}) as never,
+	});
+	for (const path of ["\\..\\..\\auth\\x", "a/../../auth/x", "a?b", "a#b"])
+		expect((await bots.file(`/api/favicon/${path}`)).status).toBe(404);
+	expect((await bots.file("/api/files/..\\..\\auth\\x/content")).status).toBe(404);
+	expect(asked).toEqual([]);
+});
+
 async function signedOutApp(
 	answer: (url: string) => Response | Promise<Response>,
 	keychain = true,

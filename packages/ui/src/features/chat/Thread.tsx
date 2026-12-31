@@ -308,13 +308,21 @@ export function Thread({
 							upload,
 						)
 					: undefined;
-			const submitted = store.socket.submit(target, text, {
-				attachments,
-				replyTo: draft.replyTo?.id,
-				quote: draft.quote,
-				...(routineId ? { routineId } : {}),
-				...(setup ? { setup: true } : {}),
-			});
+			const submitted = store.socket.submit(
+				target,
+				text,
+				{
+					attachments,
+					replyTo: draft.replyTo?.id,
+					quote: draft.quote,
+					...(routineId ? { routineId } : {}),
+					...(setup ? { setup: true } : {}),
+				},
+				{
+					...(draft.files.length > 0 ? { files: draft.files.map((file) => file.name) } : {}),
+					...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
+				},
+			);
 			store.desks.sent(submitted.id, chatKey, typed);
 			await shownUntilSent(text, submitted);
 		} catch (error) {

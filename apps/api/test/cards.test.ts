@@ -75,6 +75,35 @@ describe.skipIf(!testServerUrl)("cards", () => {
 		bot.socket.ws.close();
 	}, 90_000);
 
+	it("accepts a message sent again under its own id and does nothing: no newer question answered, no refusal", async () => {
+		const bot = await asked("Repeater", [{ tool: "ask_owner", args: { question: "Pay the deposit now?", choices: ["Yes", "No"] } }, "Paid."], "Yes please plan the trip", "question");
+		const refused: unknown[] = [];
+		const taken: string[] = [];
+		bot.socket.ws.on("message", (data) => {
+			const frame = JSON.parse(data.toString()) as { type: string; requestId?: string };
+			if (frame.type === "ack") taken.push(frame.requestId!);
+			else if (frame.type === "error") refused.push(frame);
+		});
+		const again = async (times: number) => {
+			bot.socket.send({ type: "submit", botId: bot.bot.id, text: "Yes please plan the trip", requestId: "r-Repeater" });
+			await expect.poll(() => [taken.length, refused], { timeout: 10_000 }).toEqual([times, []]);
+		};
+		const lines = () => bot.socket.view(bot.bot.id)!.entries.map((entry) => JSON.stringify(entry).slice(0, 200));
+		const before = lines();
+		await again(1);
+		expect((await inbox(bot.client)).map((item) => item.kind)).toEqual(["question"]);
+		expect(bot.card()).not.toHaveProperty("card.answer");
+		await bot.client.post(`/api/bots/${bot.bot.id}/pause`, {});
+		await again(2);
+		await bot.client.post(`/api/bots/${bot.bot.id}/resume`, {});
+		await harness.database.query("INSERT INTO usage (account_id, bot_id, model, input, output, cost, at) VALUES ($1, $2, 'fake/fake-model', 4000, 1000, 0, $3)", [bot.accountId, bot.bot.id, Date.now()]);
+		await bot.client.patch("/api/account", { usageCaps: { account: { dailyTokens: 1000 }, stops: "everything" } });
+		await again(3);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(lines()).toEqual([...before, expect.stringContaining("You resumed Repeater.")]);
+		bot.socket.ws.close();
+	}, 90_000);
+
 	it("one card asks several questions, and the bot hears every answer", async () => {
 		const bot = await asked(
 			"Scheduler",

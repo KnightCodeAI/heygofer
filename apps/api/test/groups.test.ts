@@ -386,7 +386,10 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect(messages()[3]).toMatchObject({ botId: wren!.id, text: "By train then." });
 		const requests = ((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests;
 		const heard = requests.filter((request) => request.bot === "Wren").at(-1)!;
-		expect(`${heard.user}${heard.recent}`).toMatch(/<reply-to id="[^"]+">Either the @Yara plan by train, or by car\.<\/reply-to>\n<quote>by train<\/quote>\n\nthis one/);
+		expect(`${heard.user}${heard.recent}`).toContain(
+			'(The owner replies to what Wren wrote: "Either the @Yara plan by train, or by car.")\n(The owner quotes what Wren wrote: "by train")\nOwner: this one',
+		);
+		expect(`${heard.user}${heard.recent}`).not.toMatch(/Owner: [^\n]*by train/);
 		expect(requests.some((request) => request.bot === "Yara")).toBe(false);
 		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups[0]?.preview).toBe("By train then.");
 		socket.ws.close();
