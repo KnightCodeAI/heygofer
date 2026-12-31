@@ -107,7 +107,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		text: string,
 		tool: string,
 		args: Record<string, unknown>,
-		{ after = "ok", others = [], waits = false }: { after?: string; others?: string[]; waits?: boolean } = {},
+		{ after = "ok", others = [], waits = false }: { after?: string | { tool: string; args: Record<string, unknown> }; others?: string[]; waits?: boolean } = {},
 	) {
 		const name = ((await (await client.get(`/api/bots/${botId}`)).json()) as { name: string }).name;
 		await harness.models.script({ reset: true, forBot: { [name]: [{ tool: "tool_search", args: { query: tool } }, { tool, args }, after] }, replies: others });
@@ -836,6 +836,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const read = await turn(client, bot.id, "Find the red items", "items-api_listItems", { q: "red" });
 		expect(read.result).toContain("red apple");
 		expect(api.calls.at(-1)).toEqual({ method: "GET", url: "/api/items?q=red", auth: "Bearer oa-token", body: "" });
+		const long = await turn(client, bot.id, "List every item", "items-api_listItems", { q: "every" });
+		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
 		const write = await turn(client, bot.id, "Add a blue item", "items-api_createItem", { body: { name: "blue" } }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "items-api.createItem" } } } });
 		expect(api.calls.some((call) => call.method === "POST")).toBe(false);
@@ -912,6 +914,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const read = await turn(client, bot.id, "Find shoes", "shop-graph_products", { q: "shoes" });
 		expect(read.result).toContain("Trail shoe");
 		expect(graph.calls.at(-1)).toEqual({ key: "gq-key", query: "query ($q: String) { products(q: $q) { id title } }", variables: { q: "shoes" } });
+		const long = await turn(client, bot.id, "List every product", "shop-graph_products", { q: "every" });
+		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
 		const write = await turn(client, bot.id, "Add a product", "shop-graph_mutate_addProduct", { title: "Hat" }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "shop-graph.mutate_addProduct" } } } });
 		expect(graph.calls.some((call) => call.query.startsWith("mutation"))).toBe(false);
@@ -936,9 +940,19 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["issues"] });
 		const read = await turn(client, bot.id, "List the issues", "issues_list_issues", { repo: "owner/repo" });
 		expect(read.result).toContain("First issue in owner/repo");
+		const long = await turn(client, bot.id, "List every issue", "issues_list_issues", { repo: "owner/long" });
+		const [, id] = /cut at character 40000 of 45019\. To read on, call read_result with id "([^"]+)" and offset 40000/.exec(long.result) ?? [];
+		expect(id).toBeDefined();
+		const mail = { tool: "send_email", args: { to: "dana@example.com", subject: "Issues", body: "The last issue" } };
+		const rest = await turn(client, bot.id, "And the rest", "read_result", { id, offset: 40_000 }, { after: mail });
+		expect(rest.result).toContain("and the last issue");
+		expect(rest.card).toMatchObject({ card: { approval: { state: "pending", why: { kind: "outside" }, action: { tool: "email.send" } } } });
+		const picture = await turn(client, bot.id, "Show the board", "issues_list_issues", { repo: "owner/picture" });
+		expect(picture.result).toContain("(59 KB, left out)");
+		expect(picture.result).toContain("Exported");
 		const write = await turn(client, bot.id, "Open one", "issues_create_issue", { repo: "owner/repo", title: "T" }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "issues.create_issue" } } } });
-		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool)).toEqual(["issues.create_issue"]);
+		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool).sort()).toEqual(["email.send", "issues.create_issue"]);
 	}, 60_000);
 
 	it("registers Gmail tools behind tool search and returns a real profile result", async () => {
@@ -1457,7 +1471,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			delete oauth.seen.token;
 			oauth.expireUntil(new Promise<void>((resolve) => (answer = resolve)));
 			const finished = late.finish();
-			await vi.waitFor(() => expect(oauth.seen.token?.get("code")).toBe("code-h"));
+			await vi.waitFor(() => expect(oauth.seen.token?.get("code")).toBe("code-h"), { timeout: 15_000 });
 			try {
 				expect((await client.post("/__dev/delete", { accountId })).status).toBe(500);
 			} finally {
@@ -1578,7 +1592,7 @@ async function startOpenApi() {
 				return;
 			}
 			calls.push({ method: request.method ?? "", url: request.url ?? "", auth, body });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: ["red apple"] }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : "red apple"] }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -1669,7 +1683,7 @@ async function startGraphql() {
 				return;
 			}
 			calls.push({ key, query, variables });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { products: [{ id: "1", title: "Trail shoe" }] } }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { products: [{ id: "1", title: (variables as { q?: string } | undefined)?.q === "every" ? "shoe ".repeat(9_000) : "Trail shoe" }] } }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

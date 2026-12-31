@@ -61,6 +61,11 @@ export const ComputerStateSchema = Type.Object({
 	generation: Opt(Type.Number()),
 	screens: Type.Array(Type.Object({ botId: Id, controller: Lit(["bot", "user", "none"] as const) })),
 	job: Opt(Type.Object({ action: MaintenanceActionSchema, step: Opt(Type.String()) })),
+	saveUnreadable: Opt(
+		Type.With(Type.Boolean(), {
+			description: "The newest save can't be read, so the computer can't start until it is reset.",
+		}),
+	),
 	recordings: Opt(Type.Array(Type.Object({ botId: Id, sessionId: Type.String(), startedAt: Time }))),
 	hoursUsed: Type.Number(),
 	hoursIncluded: Type.Number(),

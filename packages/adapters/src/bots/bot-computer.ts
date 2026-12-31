@@ -3,6 +3,7 @@ import {
 	botApprovals,
 	computerChecker,
 	gate,
+	getApproval,
 	isOutside,
 	markOutside,
 	siteChecker,
@@ -54,6 +55,7 @@ import {
 	postFiles,
 	RUN_KEY,
 } from "./actions.ts";
+import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
 	type BotComputersConfig,
@@ -396,17 +398,21 @@ async function askForComputer(
 	const askedAt = (approval: { expiresAt: number }) => approval.expiresAt - APPROVAL_TTL_MS;
 	const asked = pending.find((approval) => Date.now() - askedAt(approval) < COMPUTER_REASK_MS);
 	if (asked) {
-		await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
+		const chats = await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
+		if (actions.channels)
+			await tellWaitingChats(actions.channels, botId, chats, asked.action.title, "approval", ["Yes", "No"]);
 		return waiting;
 	}
 	for (const stale of pending) {
-		await actions.database.account(accountId, async (sql) => {
-			await sql.query("UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'", [
-				Date.now(),
-				stale.id,
-			]);
-			await cardsEnded(sql, botId, [stale.id]);
+		const allowed = await actions.database.account(accountId, async (sql) => {
+			const { rowCount } = await sql.query(
+				"UPDATE approvals SET state = 'expired', expires_at = $1 WHERE id = $2 AND state = 'pending'",
+				[Date.now(), stale.id],
+			);
+			if (rowCount) await cardsEnded(sql, botId, [stale.id]);
+			return !rowCount && (await getApproval(sql, stale.id))?.state === "allowed";
 		});
+		if (allowed) return undefined;
 		await resolveInboxItem(actions, accountId, { approvalId: stale.id });
 	}
 	const result = await gate(gateContext(actions, accountId, botId), {

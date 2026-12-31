@@ -58,6 +58,8 @@ const MIMES: Record<string, string> = {
 const mimeOf = (name: string, type?: string) =>
 	MIMES[(type ?? name.split(".").pop() ?? "").toLowerCase()] ?? "application/octet-stream";
 
+type TeamsAddress = { serviceUrl: string; conversationId: string };
+
 export function teams(config: TeamsConfig, database: Database) {
 	const openIdUrl = config.openIdUrl ?? "https://login.botframework.com/v1/.well-known/openidconfiguration";
 	let openId: Promise<{ issuer: string; jwks_uri: string }> | undefined;
@@ -86,18 +88,23 @@ export function teams(config: TeamsConfig, database: Database) {
 		return { token: body.access_token, expiresIn: body.expires_in };
 	});
 
-	const post = async (externalChat: string, body: Record<string, unknown>) => {
-		const address = await chatAddress<{ serviceUrl: string; conversationId: string }>(database, "teams", externalChat);
+	const addressOf = async (externalChat: string) => {
+		const address = await chatAddress<TeamsAddress>(database, "teams", externalChat);
 		if (!address) throw new Error("Teams has not been heard from in this chat yet");
-		return fetch(
+		return address;
+	};
+	const postTo = async (address: TeamsAddress, body: Record<string, unknown>, signal?: AbortSignal) =>
+		fetch(
 			`${address.serviceUrl.replace(/\/?$/, "/")}v3/conversations/${encodeURIComponent(address.conversationId)}/activities`,
 			{
 				method: "POST",
 				headers: { authorization: `Bearer ${await token()}`, "content-type": "application/json" },
 				body: JSON.stringify({ type: "message", ...body }),
+				...(signal ? { signal } : {}),
 			},
 		);
-	};
+	const post = async (externalChat: string, body: Record<string, unknown>) =>
+		postTo(await addressOf(externalChat), body);
 
 	const sender: ChannelSender = {
 		async send(link: ChannelLink, message: ChannelOutbound): Promise<ChannelDelivery> {
@@ -139,6 +146,13 @@ export function teams(config: TeamsConfig, database: Database) {
 				};
 			}
 			return { ok: true, ...(first ? { messageId: first } : {}) };
+		},
+		typing: {
+			everyMs: 2_000,
+			open: async ({ link }) => {
+				const address = await addressOf(link.externalChat);
+				return (signal) => postTo(address, { type: "typing" }, signal);
+			},
 		},
 	};
 
