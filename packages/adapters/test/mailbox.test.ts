@@ -464,6 +464,35 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		}
 		expect(parts.join("")).toBe(text);
 		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE id = $1", [hindi!]));
+
+		const name = `${"\u6bcf".repeat(300)}.pdf`;
+		const files = Array.from({ length: 80 }, () => ({ name, mime: "application/pdf", size: 5, notKept: "too many" }));
+		const heavy = { from: "h@else.com", subject: "\u6bcf".repeat(3_000), text: "\u6bcf".repeat(60_000), files };
+		const ids = [];
+		for (let index = 0; index < 20; index++)
+			ids.push(
+				await db.account(ACCOUNT, (sql) => keepMail(sql, ACCOUNT, "mb", { ...heavy, started: false }, at + index)),
+			);
+		const pieces = [];
+		for (let offset: number | undefined = 0; offset !== undefined;) {
+			const read: string = (await call("mb", "read_email", { id: ids[0]!, textOffset: offset })).text;
+			expect(Buffer.byteLength(read)).toBeLessThanOrEqual(46_000);
+			const mail = JSON.parse(read) as {
+				text: string;
+				nextTextOffset?: number;
+				files: unknown[];
+				filesNotShown: number;
+			};
+			expect([mail.files.length, mail.filesNotShown]).toEqual([20, 60]);
+			pieces.push(mail.text);
+			offset = mail.nextTextOffset;
+		}
+		expect(pieces.join("")).toBe(heavy.text);
+		const list = (await call("mb", "read_email", { since: at - 1, query: "\u6bcf" })).text;
+		expect(Buffer.byteLength(list)).toBeLessThanOrEqual(46_000);
+		expect(JSON.parse(list).mails).toHaveLength(20);
+		expect(JSON.parse(list).nextSince).toBe(at + 19);
+		for (const id of ids) await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE id = $1", [id!]));
 		expect((await call("mb", "read_email", { id: "mail_nope" })).isError).toBe(true);
 
 		const since = JSON.parse((await call("mb", "read_email", { since: at - 1 })).text);
