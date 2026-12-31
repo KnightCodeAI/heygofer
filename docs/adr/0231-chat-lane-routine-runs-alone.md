@@ -21,8 +21,8 @@ sweep" fires and waits, the owner sends "What is two plus two?" as a follow-up. 
    fires, so the turn that was running is not charged or marked for it.
 3. While `routine_input` is set, follow-up inputs and other routines wait in `bot_inputs`; the owner's steers still join
    the running turn, while other chats wait for a turn of their own (ADR 0255). When the bot goes idle with inputs
-   waiting, `onWake` wakes the bot so they are taken. It does not wait for that wake (`wakeBot`): it waits for the bot to
-   open and would deadlock inside the `onWake` that opening awaits.
+   waiting, `onWake` wakes the bot so they are taken. It does not wait for that wake (`wakeBot`): it waits for the bot
+   to open and would deadlock inside the `onWake` that opening awaits.
 4. The five-minute handover rewrites the waiting input to a steer, which joins the running turn on purpose, unless that
    turn answers a room, a mail or an API task.
 5. A message the owner types while the routine's turn runs is noted with the routine (`typed` in `routine_input`). When

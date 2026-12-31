@@ -37,6 +37,8 @@ that asks for something, because it may pass the answer on to a room.
    that a failed run left waiting keeps them, too. The owner's words are noted for the approval check at the same
    moment, so words that wait never count for the stranger's turn before them. Whether another bot asked is noted then
    as well, and forgotten when anybody else's input begins a turn.
+   All this takes the lane's lock, as a routine that starts does, so a routine that starts beside the chat at that
+   moment keeps its marks.
 7. When an input waited for a turn that has ended by now, the inputs after it wait too, until all are taken in their
    order again. Otherwise a later message could start a turn before an earlier one. The bot stays open until the end of
    a turn is worked through and while it takes a message, and a shutdown waits up to ten seconds for both. A worker that
@@ -50,6 +52,8 @@ that asks for something, because it may pass the answer on to a room.
    runs beside the chat. The turn that goes on after the card's answer starts from clean marks and gets these. It gets
    the computer only when the owner allowed that very card. The kept marks go when that turn is admitted or the card
    ends. A note about a card nobody kept marks for changes none, so no turn loses a mark it would have had.
+   The owner may also answer a question in words, in the app or in their own direct chat. Those words are stored
+   together with the answer and name the cards they answered (`answers`), so their turn gets these marks, too.
 10. A note that carries what a tool answered marks its turn as one that read outside text (`carries`). It has no
     `outside`, which would make the owner's own request count as somebody else's.
 11. When a mark is cleared, the last entry of its turn is kept (`marked_until`). A notes pass that has not read past

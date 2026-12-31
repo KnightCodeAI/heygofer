@@ -128,10 +128,9 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		const harness = config.runner().held(botId)?.harness;
 		if (!harness || !from) return [];
 		const root = String((await harness.root(context)).id);
-		const { pending, run } = await database.account(accountId, async (sql) => ({
-			run: await routineRunIn(sql, botId, from.conversationId, root),
-			pending: root === from.conversationId ? await pendingReplies(sql, botId) : [],
-		}));
+		const run = await routineRunIn(database, harness, accountId, botId, from.conversationId);
+		const pending =
+			root === from.conversationId ? await database.account(accountId, (sql) => pendingReplies(sql, botId)) : [];
 		const answers = run ? [reportId(run.requestId)] : [];
 		for (const row of pending) {
 			const submission = await harness.submission(row.submissionId as never, context);

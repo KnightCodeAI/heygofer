@@ -9,10 +9,12 @@ import { cardsChanged, gateContext, postFiles } from "./actions.ts";
 import { OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 import {
 	callingLane,
+	callingRoutine,
 	callingRunStopped,
 	inItsConversation,
 	lockSettling,
 	routineRunIn,
+	runIsOpen,
 	runGrant,
 	runningBeside,
 	turnInputs,
@@ -96,14 +98,11 @@ export function hostExtensions(ctx: HostContext) {
 	const extensionsOf = async (botId: string, accountId: string) => {
 		const noteInRun = async (note: (sql: Sql, requestId: string) => Promise<void>) => {
 			const harness = config.runner().held(botId)?.harness;
-			const lane = harness && (await callingLane(harness));
-			if (!harness || lane === undefined) return;
-			const chat = String((await harness.root(context)).id);
+			const run = harness && (await callingRoutine(database, harness, accountId, botId));
+			if (!run) return;
 			await database.account(accountId, async (sql) => {
-				const run = await routineRunIn(sql, botId, lane, chat);
-				if (!run) return;
 				await lockSettling(sql, run.requestId);
-				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId) await note(sql, run.requestId);
+				if (await runIsOpen(sql, botId, run.requestId)) await note(sql, run.requestId);
 			});
 		};
 		const writeDone = (write: { tool: string; what: string }, failure?: string) =>
@@ -363,11 +362,8 @@ export function hostExtensions(ctx: HostContext) {
 						await routinesChanged(pool, accountId, botId);
 						if (appEvents) await routines.appEventsChanged?.(accountId);
 					},
-					routineRun: async (conversationId) => {
-						const held = config.runner().held(botId);
-						const chat = held ? String((await held.harness.root(context)).id) : undefined;
-						return database.account(accountId, (sql) => routineRunIn(sql, botId, conversationId, chat));
-					},
+					routineRun: (conversationId) =>
+						routineRunIn(database, config.runner().held(botId)?.harness, accountId, botId, conversationId),
 					...(connectors
 						? {
 								appEvents: async (app: string) => {

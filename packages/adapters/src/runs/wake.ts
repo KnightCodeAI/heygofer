@@ -30,6 +30,7 @@ export type BotInput =
 			content: UserInput;
 			whenBusy?: "steer" | "followUp" | "idle";
 			afterCard?: string;
+			answers?: string[];
 			carries?: OutsideSource;
 			outside?: OutsideSource | null;
 			grant?: Grant;
