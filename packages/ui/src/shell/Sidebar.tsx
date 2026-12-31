@@ -58,7 +58,7 @@ import { NameDialog } from "./NameDialog.tsx";
 import { useIsPhone } from "./MobileNav.tsx";
 import { signOut } from "../client/sign-out.ts";
 import { useToast } from "../primitives/Toast.tsx";
-import { BOTS, type BotList, useBots, useConversation, useResource, useStore } from "../client/store.ts";
+import { BOTS, type BotList, INBOX, useBots, useConversation, useResource, useStore } from "../client/store.ts";
 import { chatMarkdown, exportFileName } from "../features/chat/export-markdown.ts";
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type DropArea, type PinDrag, type PinDragHandlers, usePinDrag } from "./usePinDrag.tsx";
@@ -990,7 +990,10 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 	const entries = catalog?.entries ?? [];
 	const isConnected = (entry: (typeof entries)[number]) => entry.connection?.status === "connected";
 	const shown = [...entries.filter(isConnected), ...entries.filter((entry) => !isConnected(entry))].slice(0, 3);
-	const ended = entries.filter((entry) => entry.connection?.status === "reconnect").length;
+	const { data: inbox } = useResource(INBOX, (api) => api.listInbox({}));
+	const ended = new Set(
+		(inbox?.items ?? []).flatMap((item) => (item.done ? [] : (/^app:([^:]+)/.exec(item.entryId ?? "")?.[1] ?? []))),
+	).size;
 	const initial = account ? (account.name || account.email || "?").slice(0, 1).toUpperCase() : "";
 	const { data: billing } = useResource("billing", (api) => api.getBilling({}));
 	const used = billing?.computerHours.used ?? 0;

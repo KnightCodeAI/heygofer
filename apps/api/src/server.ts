@@ -2,7 +2,6 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import {
-	closeAppSignIn,
 	type BotActionsConfig,
 	type BotComputersConfig,
 	botComputer,
@@ -49,13 +48,13 @@ import { groupMessage, groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
 import { liveSessions, sessionLive, sha256, verifyTicket } from "@heygofer/core/auth";
-import type { FakeSeed } from "@heygofer/protocol";
+import type { FakeSeed, InboxItem } from "@heygofer/protocol";
 import { importSeed } from "./dev-seed.ts";
 import { accountBotIds, accountModels, BotError, SettingsStore } from "@heygofer/core/bots";
 import { accountCredentials, signedInToProvider } from "@heygofer/core/vault";
 import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { jobKeys } from "@heygofer/ports";
-import { framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
+import { appendAccountEvent, framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createApp } from "./app.ts";
 import { answerOpenQuestions, holdDiscordGateway } from "@heygofer/adapters";
 import { type ChatAppRouting, type RouteJudge, setChannelTitle, spendSlackCode } from "@heygofer/core/channels";
@@ -127,8 +126,8 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			composition.jobs.add("connector-revoke", { accountId }, { jobKey: jobKeys.connectorRevoke(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
 		retryAppTriggers: (accountId: string) =>
 			composition.jobs.add("app-triggers", { accountId }, { jobKey: jobKeys.appTriggers(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
+		onInbox: (accountId: string, item: InboxItem) => appendAccountEvent(pool, accountId, { kind: "inbox", item }),
 		onConnected: (accountId: string, appId: string) => {
-			void closeAppSignIn({ pool, database, jobs: composition.jobs, ...push }, accountId, appId).catch((error: unknown) => console.error("app connected: its Inbox item stays", error));
 			if (appId === "gmail") void learnStyleFromGmail(connectors, { database, models: composition.models, kek: composition.kek }, accountId);
 			void database
 				.account(accountId, (sql) => accountBotIds(sql))

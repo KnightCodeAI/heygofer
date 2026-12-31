@@ -65,8 +65,6 @@ export {
 } from "./nudges.ts";
 export {
 	addInboxItem,
-	closeAppSignIn,
-	appSignInEnded,
 	type BotInboxConfig,
 	flushPushes,
 	retryPush,

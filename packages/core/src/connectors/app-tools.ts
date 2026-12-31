@@ -25,7 +25,6 @@ export interface AppToolContext {
 	appIds(): Promise<readonly string[]>;
 	readFile?: ReadLibraryFile;
 	signal?: AbortSignal | undefined;
-	signInEnded?(app: { id: string; name: string }): Promise<void>;
 }
 
 interface ToolDeps extends AppToolContext {
@@ -237,9 +236,9 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	if (!provider) throw new OwnRefusal("Composio is not configured.");
 	const app = (await context.connectors.catalog({ ids: [appId] }, context.signal))[0];
 	if (!app?.connection) throw new OwnRefusal(`${app?.name ?? appId} needs to be connected first.`);
-	const ended = async () => {
-		await context
-			.signInEnded?.({ id: appId, name: app.name })
+	const ended = async (endedConnection?: string) => {
+		await context.connectors
+			.appSignInEnded(appId, endedConnection)
 			.catch((error: unknown) => console.error("app sign-in ended: owner not told", error));
 		return new OwnRefusal(SIGN_IN_ENDED);
 	};
@@ -268,8 +267,7 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	});
 	if (status !== "ACTIVE") {
 		if (!ENDED.has(status)) throw new OwnRefusal(`${app.name} needs to be reconnected.`);
-		await context.connectors.appSignInExpired(appId, connectionId).catch(() => false);
-		throw await ended();
+		throw await ended(connectionId);
 	}
 	if (!(await context.appIds()).includes(appId)) throw new NotAllowed(`This bot no longer has access to ${appId}.`);
 	return { provider, tool, connectionId, account: chosen, permission, destructive, read: isRead(marked) };

@@ -4,7 +4,7 @@ import { accountBotIds, botEntity, ownedBot, updateBot } from "@heygofer/core/bo
 import { appendAccountEvent } from "@heygofer/db";
 import { PANEL_LINK_TTL_MS, panelToken, type AccountConnectors } from "@heygofer/core/connectors";
 import { hostEntry } from "@heygofer/core/threads";
-import { closeAppSignIn, forgetAppNudges } from "@heygofer/adapters";
+import { forgetAppNudges } from "@heygofer/adapters";
 import type { Principal } from "@heygofer/core/auth";
 import type { Handlers, RouteDependencies } from "./index.ts";
 import { HttpError } from "./index.ts";
@@ -52,7 +52,6 @@ export const CONNECTOR_HANDLERS: Handlers = {
 		const connected = await said(
 			connectorsOf(deps, principal).connectApp(appId, { skills, ...(apiKey ? { apiKey } : {}), ...(keys ? { keys } : {}), ...(client ? { client } : {}) }),
 		);
-		if (!connected.authorizeUrl) await closeAppSignIn(deps.inbox, principal.accountId, appId);
 		return { entry: connected.entry, ...(connected.authorizeUrl ? { authorizeUrl: connected.authorizeUrl } : {}) };
 	},
 	listAppAccounts: async (deps, principal, { appId }) => {
@@ -78,7 +77,6 @@ export const CONNECTOR_HANDLERS: Handlers = {
 	disconnectApp: async (deps, principal, { appId }) => {
 		const { ended } = await connectorsOf(deps, principal).disconnectApp(appId);
 		await forgetAppNudges(deps.nudges, principal.accountId, appId);
-		await closeAppSignIn(deps.inbox, principal.accountId, appId);
 		return { ok: true, ...((await ended) === "kept" ? { stillAllowed: true } : {}) };
 	},
 	updateConnection: async (deps, principal, { appId, usageNote, permissions, name }) =>
@@ -92,14 +90,9 @@ export const CONNECTOR_HANDLERS: Handlers = {
 	addCustomServer: async (deps, principal, { name, url, auth, kind }) => said(connectorsOf(deps, principal).addCustomServer(name, url, auth, kind)),
 	searchServerRegistry: async (deps, principal, { q }) => ({ servers: await said(connectorsOf(deps, principal).searchRegistry(q)) }),
 	testServer: async (deps, principal, { url, auth, kind }) => connectorsOf(deps, principal).testServer(url, auth ?? { kind: "none" }, kind),
-	checkConnection: async (deps, principal, { appId }) => {
-		const entry = await said(connectorsOf(deps, principal).checkConnection(appId));
-		if (entry.health?.status === "ok") await closeAppSignIn(deps.inbox, principal.accountId, appId);
-		return entry;
-	},
+	checkConnection: async (deps, principal, { appId }) => said(connectorsOf(deps, principal).checkConnection(appId)),
 	removeCustomServer: async (deps, principal, { appId }) => {
 		const { ended } = await said(connectorsOf(deps, principal).removeCustomServer(appId));
-		await closeAppSignIn(deps.inbox, principal.accountId, appId);
 		const bots = await deps.database.account(principal.accountId, async (sql) => {
 			const changed: Bot[] = [];
 			for (const botId of await accountBotIds(sql)) {

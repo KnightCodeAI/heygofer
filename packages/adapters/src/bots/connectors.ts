@@ -27,7 +27,6 @@ import {
 	permissionFor,
 	readKeptResult,
 	readResultTool,
-	refusedSignIn,
 	type ReadLibraryFile,
 	type ShownResult,
 	shownResult,
@@ -43,7 +42,6 @@ import { accountCredentials } from "@heygofer/core/vault";
 import { publish, topics } from "@heygofer/db";
 import type pg from "pg";
 import { type BotActionsConfig, cardsChanged, gateContext, RUN_KEY } from "./actions.ts";
-import { appSignInEnded } from "./inbox.ts";
 import { callingRunStopped } from "./lane.ts";
 import { accountHelper, type BotMemoryConfig, emptyShared, SHARED_MEMORY, type SharedMemory } from "./memory.ts";
 
@@ -174,7 +172,6 @@ export async function botApps(
 				accountId,
 				appIds,
 				readFile: libraryFiles(connectors, actions.kek, accountId, botId),
-				signInEnded: (app) => appSignInEnded(actions, accountId, app),
 				gate: botGate,
 				takeResult,
 				...(readDone ? { readDone } : {}),
@@ -328,14 +325,7 @@ export function connectorAdapter(
 				if (!(await appIds()).includes(appId)) return failed(new Error(`This bot has no access to ${appId}.`));
 				if (stopped?.aborted) return failed(new Error(STOPPED_UNSENT));
 				const called = await current.mcpCall(appId, name, args, approval).catch((error: unknown) => ({ error }));
-				if ("error" in called) {
-					if (refusedSignIn(called.error))
-						await current
-							.catalog({ ids: [appId] })
-							.then(([app]) => app && appSignInEnded(actions, accountId, app))
-							.catch((error: unknown) => console.error("app sign-in ended: owner not told", error));
-					return failed(called.error);
-				}
+				if ("error" in called) return failed(called.error);
 				result = called.isError ? `${TOOL_ERROR}:\n${called.text}` : called.text;
 				if (called.panel) {
 					const panel = called.panel;
@@ -357,7 +347,6 @@ export function connectorAdapter(
 					accountId,
 					appIds,
 					readFile: libraryFiles(connectors, actions.kek, accountId, botId),
-					signInEnded: (app) => appSignInEnded(actions, accountId, app),
 					signal: stopped,
 				}).then(
 					(value) => ({ value }),

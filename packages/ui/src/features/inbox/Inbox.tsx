@@ -23,7 +23,7 @@ export const KIND_LABELS: Record<InboxItem["kind"], string> = {
 function leadsTo(item: InboxItem): { to: Route | string; label?: string } {
 	const [, kind, id = ""] = /^(note|app|app-events):(.*)$/s.exec(item.entryId ?? "") ?? [];
 	if (kind === "note") return { to: { name: "bot", botId: item.botId, pane: "memory" }, label: "Review memory" };
-	if (kind === "app") return { to: { name: "connectors", appId: id }, label: "Reconnect" };
+	if (kind === "app") return { to: { name: "connectors", appId: id.split(":")[0]! }, label: "Reconnect" };
 	if (kind === "app-events") return { to: { name: "routines" }, label: "See routines" };
 	return {
 		to: item.entryId

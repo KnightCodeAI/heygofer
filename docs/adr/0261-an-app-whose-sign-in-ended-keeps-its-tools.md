@@ -2,8 +2,8 @@
 
 - Status: accepted
 - Code: `packages/core/src/connectors/app-tools.ts` (`appTools`, `resolveTool`),
-  `packages/adapters/src/bots/inbox.ts` (`appSignInEnded`, `closeAppSignIn`), `packages/core/src/inbox/inbox.ts`
-  (`addOnce`)
+  `packages/core/src/connectors/sign-in-notices.ts` (`NoticeWork`), `packages/core/src/connectors/account.ts`
+  (`appSignInEnded`), `packages/core/src/inbox/inbox.ts` (`addOnce`, `closeEntries`)
 
 ## Context
 
@@ -21,5 +21,12 @@ was never shown.
   a read counts as a failed read, so a silent run shows as failed and the chat says why.
 - Whatever finds the end of a sign-in, a notice from the service or a bot's call, files the same Inbox item, once while
   it is open. Connecting the app again, or disconnecting it, closes the item.
+- The item is filed and closed in `core`, in the transaction that writes the app's status, so it does not matter which
+  process saw the change: the API, the worker, or a call to the owner's own app server. Open pages hear of it after the
+  commit.
+- An app's second account has an item of its own that names the account. A sign-in the owner has already replaced files
+  nothing.
+- The red dot at Connect apps counts the apps with an open item, and not every app whose status says "reconnect": a
+  sign-in the owner began and left has that status too, and nothing is wrong there.
 - Items of the account have their own group in the Inbox, and one press opens the app.
 - A missed run is not repeated by itself: it is named in the chat, and the owner can press Test run.

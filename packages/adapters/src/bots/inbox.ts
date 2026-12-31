@@ -55,29 +55,6 @@ export async function addInboxItem(config: BotInboxConfig, accountId: string, it
 	return added;
 }
 
-const appEntry = (appId: string) => `app:${appId}`;
-
-export async function appSignInEnded(
-	config: BotInboxConfig,
-	accountId: string,
-	app: { id: string; name: string },
-): Promise<void> {
-	const added = await config.database.account(accountId, (sql) =>
-		new Inbox(sql, accountId).addOnce({
-			kind: "review",
-			botId: "account",
-			title: `Reconnect ${app.name}`,
-			detail:
-				"Its sign-in ended. Until you connect it again, bots cannot use it, and routines that read it or start on its events miss their work.",
-			entryId: appEntry(app.id),
-		}),
-	);
-	if (added) await appendAccountEvent(config.pool, accountId, { kind: "inbox", item: added });
-}
-
-export const closeAppSignIn = (config: BotInboxConfig, accountId: string, appId: string): Promise<void> =>
-	resolveInboxItem(config, accountId, { entryId: appEntry(appId) });
-
 export async function resolveInboxItem(
 	config: BotInboxConfig,
 	accountId: string,

@@ -29,7 +29,8 @@ import { modelsConfigFrom } from "@heygofer/core/bots";
 import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { jobKeys } from "@heygofer/ports";
 import { openKek } from "@heygofer/core/vault";
-import { databaseUrls, type Fanout, openDatabase, openFanout, scopedDatabase, type Database } from "@heygofer/db";
+import { appendAccountEvent, databaseUrls, type Fanout, openDatabase, openFanout, scopedDatabase, type Database } from "@heygofer/db";
+import type { InboxItem } from "@heygofer/protocol";
 import type pg from "pg";
 
 export interface WorkerComposition {
@@ -81,6 +82,7 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 			jobs.add("connector-revoke", { accountId }, { jobKey: jobKeys.connectorRevoke(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
 		retryAppTriggers: (accountId: string) =>
 			jobs.add("app-triggers", { accountId }, { jobKey: jobKeys.appTriggers(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
+		onInbox: (accountId: string, item: InboxItem) => appendAccountEvent(database.pool, accountId, { kind: "inbox", item }),
 	};
 	const events = eventSettingsFrom(env);
 	const push = pushKeysFrom(env);

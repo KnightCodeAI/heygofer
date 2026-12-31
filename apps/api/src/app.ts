@@ -7,7 +7,6 @@ import { type FakeSeed, PAGE_CSP, pageDocument, parse, ProtocolError, type Route
 import type { DeletionReport } from "@heygofer/core/account";
 import {
 	addInboxItem,
-	appSignInEnded,
 	applyStripeEvent,
 	beginPasskey,
 	finishPasskey,
@@ -423,8 +422,7 @@ function mountHooks(app: Hono, routes: Routes): void {
 		const owner = await routes.database.system("app event: owner", (sql) => connectionOwner(sql, delivery.connectedAccount));
 		if (!owner) return c.json({ ok: true, fired: 0 });
 		const connectors = routes.routines.connectors(owner.accountId);
-		if (delivery.kind === "expired" && (await connectors.appSignInExpired(owner.appId, delivery.connectedAccount)))
-			await appSignInEnded(routes.inbox, owner.accountId, { id: owner.appId, name: await connectors.appEventTitle(owner.appId) });
+		if (delivery.kind === "expired") await connectors.appSignInEnded(owner.appId, delivery.connectedAccount);
 		if (delivery.kind === "disabled")
 			await addInboxItem(routes.inbox, owner.accountId, {
 				kind: "review",

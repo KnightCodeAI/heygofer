@@ -1,9 +1,9 @@
-import type { CatalogEntry, ServerAuth, SecurityEvent } from "@heygofer/protocol";
+import type { CatalogEntry, InboxItem, ServerAuth, SecurityEvent } from "@heygofer/protocol";
 import type { CredentialStore } from "@knightcode/ai";
 import type { Database, IntegrationKeyField, IntegrationProvider, ObjectStorage, Sql } from "@heygofer/ports";
 import { markOnboarding } from "../account/account.ts";
 import { recordSecurityEvent } from "../account/audit.ts";
-import { readDoc, updateDoc, writeDoc } from "../account/docs.ts";
+import { readDoc, updateDoc } from "../account/docs.ts";
 import {
 	appKey,
 	appSkills,
@@ -21,13 +21,14 @@ import { outcomeUnknown } from "./app-tools.ts";
 import { SignInNeeded } from "./mcp-failures.ts";
 import { McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
 import { DEFAULT_PERMISSIONS, permissionFor } from "./permissions.ts";
-import { latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
+import { cachedAppEvents, latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
 import { CATALOG_CACHE, integrationEntries, readGlobal } from "./catalog-cache.ts";
 import { addAppSkills, addPluginParts, HELPER_PRESETS, type HelperPreset } from "./plugin-parts.ts";
 import { pluginEntries, pluginParts } from "./plugin-index.ts";
 import { SkillLibrary } from "../skills/library.ts";
 import { giveAppToBots } from "../bots/bots.ts";
 import { type AppSignIn, newAppSignIn } from "./app-sign-in.ts";
+import { CONNECTIONS, MAIN_LABEL, NoticeWork } from "./sign-in-notices.ts";
 
 export interface Connection {
 	status: "connected" | "reconnect";
@@ -47,10 +48,9 @@ export interface ConnectorsConfig {
 	retryRevokes?(accountId: string): Promise<void>;
 	retryAppTriggers?(accountId: string): Promise<void>;
 	onConnected?(accountId: string, appId: string): void;
+	onInbox?(accountId: string, item: InboxItem): Promise<void>;
 }
 
-const CONNECTIONS = "connections";
-export const MAIN_LABEL = "Main";
 const APP_ACCOUNTS_MAX = 5;
 const ENDED_STATES = new Set(["EXPIRED", "FAILED", "INACTIVE"]);
 
@@ -70,7 +70,6 @@ const extraStatus = (row: Pick<AppAccount, "status"> & { approved: boolean; open
 
 const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
 	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
-const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
 
 const notRevoked = (error: unknown) => console.error("revoke superseded", error);
 
@@ -109,8 +108,29 @@ export class AccountConnectors {
 			},
 			...(this.#config.transport ? { transport: this.#config.transport } : {}),
 			readYaml: this.#config.readYaml,
+			signInSeen: async (sql, id, works) => {
+				const notices = new NoticeWork(sql, this.#accountId);
+				await (works ? notices.close(id) : notices.serverRefused(id, () => this.#appName(id, sql)));
+				return () => this.#tell(notices);
+			},
 		});
 		return this.#servers;
+	}
+
+	#tell({ changed }: NoticeWork): void {
+		for (const item of changed)
+			void this.#config
+				.onInbox?.(this.#accountId, item)
+				.catch((error: unknown) => console.error("app sign-in: an open Inbox was not refreshed", error));
+	}
+
+	async #noticing<T>(work: (sql: Sql, notices: NoticeWork) => Promise<T>): Promise<T> {
+		const { done, notices } = await this.#scope(async (sql) => {
+			const notices = new NoticeWork(sql, this.#accountId);
+			return { done: await work(sql, notices), notices };
+		});
+		this.#tell(notices);
+		return done;
 	}
 
 	connections(): Promise<Record<string, Connection>> {
@@ -152,7 +172,7 @@ export class AccountConnectors {
 			for (const row of await this.#scope((sql) => latestIntegrationAccounts(sql))) {
 				if (connections[row.app_id]?.status !== "reconnect" || !row.approved) continue;
 				if ((await provider.connectionStatus(row.connected_account_id, signal).catch(() => "")) !== "ACTIVE") continue;
-				const promoted = await this.#scope(async (sql) => {
+				const promoted = await this.#noticing(async (sql, notices) => {
 					const { rowCount } = await sql.query(
 						"SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 AND approved FOR SHARE",
 						[row.connected_account_id],
@@ -169,6 +189,7 @@ export class AccountConnectors {
 					);
 					await markOnboarding(sql, this.#accountId, "app");
 					await giveAppToBots(sql, this.#accountId, row.app_id);
+					await notices.close(row.app_id);
 					return true;
 				});
 				if (!promoted) continue;
@@ -316,7 +337,7 @@ export class AccountConnectors {
 			);
 			authorizeUrl = started.redirectUrl;
 		}
-		await this.#scope(async (sql) => {
+		await this.#noticing(async (sql, notices) => {
 			await updateDoc(
 				sql,
 				this.#accountId,
@@ -331,6 +352,7 @@ export class AccountConnectors {
 				},
 			);
 			if (!authorizeUrl) await markOnboarding(sql, this.#accountId, "app");
+			if (!authorizeUrl) await notices.close(appId);
 		});
 		if (!(source === "plugins" && options.skills && (await addPluginParts(this.#config, this.#accountId, appId))))
 			await addAppSkills(this.#config, this.#accountId, entry, options.skills);
@@ -340,7 +362,7 @@ export class AccountConnectors {
 	async #setConnection(appId: string, status: "connected" | "reconnect"): Promise<void> {
 		const first = status === "connected" && (await this.connections())[appId]?.status !== "connected";
 		if (first) await this.#log("app", `Connected ${await this.#appName(appId)}`);
-		await this.#scope(async (sql) => {
+		await this.#noticing(async (sql, notices) => {
 			await updateDoc(
 				sql,
 				this.#accountId,
@@ -355,13 +377,15 @@ export class AccountConnectors {
 				},
 			);
 			if (status === "connected") await markOnboarding(sql, this.#accountId, "app");
+			if (status === "connected") await notices.close(appId);
 			if (first) await giveAppToBots(sql, this.#accountId, appId);
 		});
 		if (first) this.#config.onConnected?.(this.#accountId, appId);
 	}
 
-	async #appName(appId: string): Promise<string> {
-		const custom = await this.#scope((sql) => readDoc(sql, this.#accountId, CUSTOM, () => [] as CatalogEntry[]));
+	async #appName(appId: string, within?: Sql): Promise<string> {
+		const ownServers = (sql: Sql) => readDoc(sql, this.#accountId, CUSTOM, () => [] as CatalogEntry[]);
+		const custom = await (within ? ownServers(within) : this.#scope(ownServers));
 		return (
 			CURATED.find((server) => server.id === appId)?.name ?? custom.find((entry) => entry.id === appId)?.name ?? appId
 		);
@@ -442,7 +466,7 @@ export class AccountConnectors {
 
 	async disconnectApp(appId: string) {
 		if ((await this.connections())[appId]) await this.#log("app", `Disconnected ${await this.#appName(appId)}`);
-		await this.#scope(async (sql) => {
+		await this.#noticing(async (sql, notices) => {
 			await updateDoc(
 				sql,
 				this.#accountId,
@@ -456,6 +480,7 @@ export class AccountConnectors {
 				"UPDATE integration_accounts SET approved = false, state_hash = NULL, state_until = NULL WHERE app_id = $1",
 				[appId],
 			);
+			await notices.closeAll(appId);
 		});
 		await this.syncAppTriggers();
 		const revoked = await this.revokeLeftovers();
@@ -898,7 +923,10 @@ export class AccountConnectors {
 		const provider = this.#config.integration;
 		if (provider && !(await provider.deleteConnection(id).catch(() => false)))
 			throw new Error("The account could not be signed out at the provider. Try again in a minute.");
-		await this.#scope((sql) => sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]));
+		await this.#noticing(async (sql, notices) => {
+			await sql.query("DELETE FROM integration_accounts WHERE connected_account_id = $1", [id]);
+			await notices.close(appId, id);
+		});
 		await this.#log("app", `Removed the ${await this.#appName(appId)} account ${account.label}`);
 	}
 
@@ -932,24 +960,7 @@ export class AccountConnectors {
 	async appEvents(appId: string): Promise<{ id: string; name: string; description: string }[]> {
 		const provider = this.#config.integration;
 		if (!provider || sourceOf(await this.#sources(), appId) !== "composio") return [];
-		const key = `app-events:${appId}`;
-		type Cached = { at: number; events: { id: string; name: string; description: string }[] } | undefined;
-		const cached = await this.#scope((sql) => readDoc<Cached>(sql, this.#accountId, key, () => undefined));
-		if (cached && Date.now() - cached.at < APP_EVENTS_TTL_MS) return cached.events;
-		try {
-			const events = (await provider.triggerTypes(appId))
-				.filter((type) => !type.requiresConfig)
-				.map((type) => ({
-					id: type.slug,
-					name: type.name,
-					description: type.description.replace(/\s+/g, " ").trim().slice(0, 300),
-				}));
-			await this.#scope((sql) => writeDoc(sql, this.#accountId, key, { at: Date.now(), events }));
-			return events;
-		} catch (error) {
-			console.error("app events", error);
-			return cached?.events ?? [];
-		}
+		return cachedAppEvents((work) => this.#scope(work), this.#accountId, provider, appId);
 	}
 
 	async appEventTitle(appId: string, slug?: string): Promise<string> {
@@ -975,24 +986,9 @@ export class AccountConnectors {
 		);
 	}
 
-	async appSignInExpired(appId: string, connectedAccountId: string): Promise<boolean> {
-		const extra = await this.#scope(
-			async (sql) =>
-				(
-					await sql.query(
-						"UPDATE integration_accounts SET status = 'reconnect' WHERE connected_account_id = $1 AND extra AND status <> 'reconnect'",
-						[connectedAccountId],
-					)
-				).rowCount ?? 0,
-		);
-		if (extra > 0) return true;
-		if (
-			(await this.latestConnection(appId)) !== connectedAccountId ||
-			(await this.connections())[appId]?.status !== "connected"
-		)
-			return false;
-		await this.#setConnection(appId, "reconnect");
-		return true;
+	async appSignInEnded(appId: string, connectionId?: string): Promise<void> {
+		const name = await this.appEventTitle(appId);
+		await this.#noticing((_sql, notices) => notices.appEnded({ id: appId, name }, connectionId));
 	}
 }
 

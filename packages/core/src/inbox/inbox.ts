@@ -151,6 +151,14 @@ export class Inbox {
 		return rows.map((row) => row.bot_id);
 	}
 
+	async closeEntries(entryIds: string[]): Promise<InboxItem[]> {
+		const { rows } = await this.#sql.query<ItemRow>(
+			"UPDATE inbox_items SET done = true, read = true WHERE entry_id IN (SELECT jsonb_array_elements_text($1::jsonb)) AND NOT done RETURNING *",
+			[JSON.stringify(entryIds)],
+		);
+		return rows.map(toItem);
+	}
+
 	async waiting(): Promise<Set<string>> {
 		await this.#closeExpired();
 		const { rows } = await this.#sql.query<{ bot_id: string }>(
