@@ -463,10 +463,10 @@ describe.skipIf(!testServerUrl)("channels", () => {
 			await postTelegramUpdate(front, room, "Mail them for us", undefined, { type: "group", from: 977 });
 			await expect.poll(() => sent(room), { timeout: 30_000 }).toEqual(["Waiting for the owner's answer in HeyGofer."]);
 		}
+		await expect.poll(async () => (await query("SELECT 1 FROM channel_replies WHERE bot_id = $1 AND parked")).rowCount, { timeout: 10_000 }).toBe(2);
 		const { approvals } = (await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] };
 		expect((await client.post(`/api/approvals/${approvals.find((one) => one.action.title.includes("a@example.com"))!.id}`, { decision: "deny" })).status).toBe(200);
 		await query("UPDATE approvals SET expires_at = 0 WHERE bot_id = $1 AND state = 'pending'");
-		expect(await rows()).toBe(2);
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "submit", botId: bot.id, text: "Read my bank statement", requestId: `r-${crypto.randomUUID()}` });
 		socket.send({ type: "subscribe", botId: bot.id });

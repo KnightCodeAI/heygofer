@@ -56,7 +56,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await made.client.post("/api/account/handle", { handle });
 		return { ...made, handle, address: `${handle}+${name.toLowerCase()}@bots.knightcode.dev` };
 	};
-	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number })[]) =>
+	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number; hold?: string })[]) =>
 		harness.models.script({ forBot: { [bot]: replies } });
 	const create = async (client: Browser, botId: string, fields: Omit<Routine, "id" | "botId" | "active" | "updatedAt" | "color"> & { active?: boolean; color?: Routine["color"] }) =>
 		(await (await client.post("/api/routines", { botId, active: true, ...fields })).json()) as Routine;
@@ -226,7 +226,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const routine = await create(client, bot.id, { name: "Price check", prompt: "Check the flight price.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant });
 		await answering("Beside", [
 			{ tool: "set_status", args: { status: "Starting the long job" } },
-			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
+			{ tool: "set_status", args: { status: "Still on the long job" }, hold: "the long job of Beside" },
 			"Finished the long job.",
 		]);
 		await harness.models.script({ forText: { 'Routine "Price check" is running now': "The flight is \u0000now $412, down from $455." } });
@@ -244,6 +244,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			.toMatchObject({ status: "done", messages: [{ text: "The flight is now $412, down from $455." }] });
 		expect(socket.view(bot.id)?.running).toBe(true);
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'routine_handover_at' AND value <> ''", [bot.id])).rowCount).toBe(0);
+		harness.models.release("the long job of Beside");
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
 		const said = (socket.view(bot.id)?.entries ?? []).flatMap((entry) =>
 			entry.kind === "message" ? [entry.text] : entry.kind === "routine-run" ? [`run: ${entry.name}`] : [],
@@ -265,10 +266,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const routine = await create(client, bot.id, { name: "Mail check", prompt: "Look for urgent mail.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: reviewGrant });
 		await answering("Besideunread", [
 			{ tool: "set_status", args: { status: "Starting the long job" } },
-			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 8_000 },
+			{ tool: "set_status", args: { status: "Still on the long job" }, hold: "the long job of Besideunread" },
 			"Finished the long job.",
 		]);
-		await harness.models.script({ forText: { 'Routine "Mail check" is running now': "PASS" } });
+		await harness.models.script({ forText: { 'Routine "Mail check" is running now': { text: "PASS", hold: "the mail check" } } });
 		await harness.database.query(`
 			CREATE FUNCTION unread_run() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
 				IF NEW.request_id LIKE 'routine:${routine.id}:%' THEN
@@ -289,6 +290,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await fireDue(routines, accountId, bot.id);
 			const requestId = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1", [routine.id])).rows[0]!.request_id;
 			await holder.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`settle:${requestId}`]);
+			harness.models.release("the mail check");
 			const waiting = async () => (await harness.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).rowCount;
 			await expect.poll(waiting, { timeout: 20_000 }).toBe(1);
 			const held = routines.runner().held(bot.id)!;
@@ -299,11 +301,13 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(waiting, { timeout: 10_000 }).toBe(0);
 			const row = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "routine-run" && entry.name === "Mail check");
 			await expect.poll(() => row(), { timeout: 15_000 }).toMatchObject({ status: "failed", messages: [] });
+			harness.models.release("the long job of Besideunread");
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
 			expect(row()).toMatchObject({ status: "failed", messages: [] });
 			expect((socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []))).toEqual(['Routine "Mail check" could not check everything. Gmail: the sign-in ended.']);
 			expect((await runsOf(client, routine.id))[0]).toMatchObject({ status: "failed", summary: "Could not check everything. Gmail: the sign-in ended." });
-			expect((await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows).toEqual([{ kind: "input", topic: "routines" }]);
+			const pushes = async () => (await harness.database.query("SELECT kind, topic FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows;
+			await expect.poll(pushes, { timeout: 10_000 }).toEqual([{ kind: "input", topic: "routines" }]);
 			socket.ws.close();
 		} finally {
 			holder.release(true);
@@ -1301,7 +1305,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const routine = await create(client, bot.id, { name: "Fare check", prompt: "Check the fare.", triggers: [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }], grant: noGrant });
 		const longJob = [
 			{ tool: "set_status", args: { status: "Starting the long job" } },
-			{ tool: "set_status", args: { status: "Still on the long job" }, delayMs: 25_000 },
+			{ tool: "set_status", args: { status: "Still on the long job" }, hold: "the long job of Besideend" },
 			"Finished the long job.",
 		];
 		await harness.models.script({ reset: true, forBot: { Besideend: longJob }, forText: { 'Routine "Fare check" is running now': "The fare is $90." } });
@@ -1323,6 +1327,8 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 20_000 }).toBeDefined();
 			expect(socket.view(bot.id)?.running).toBe(true);
 			expect(Number((await harness.database.query<{ n: string }>("SELECT last_value AS n FROM end_tries")).rows[0]!.n)).toBeGreaterThan(1);
+			harness.models.release("the long job of Besideend");
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
 			socket.ws.close();
 		} finally {
 			logged.mockRestore();

@@ -124,12 +124,13 @@ describe.skipIf(!testServerUrl)("threads", () => {
 
 	it("says which of the owner's messages a Stop dropped unread, and never answers them", async () => {
 		const { client, bot } = await accountWithBot(front, "Stopper");
-		await harness.models.script({ forBot: { Stopper: [{ text: "The long answer.", delayMs: 15_000 }, "An answer nobody should get."] } });
+		await harness.models.script({ forBot: { Stopper: [{ text: "The long answer.", hold: "the long answer" }, "An answer nobody should get."] } });
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 		socket.send({ type: "submit", botId: bot.id, text: "Start the review", requestId: "r-start" });
-		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		await expect.poll(async () => (await requests("Stopper")).length, { timeout: 20_000 }).toBe(1);
+		await expect.poll(() => socket.messages(bot.id), { timeout: 10_000 }).toEqual(["user: Start the review"]);
 		const started = socket.view(bot.id)!.entries.find((entry) => entry.kind === "message")!;
 		socket.send({ type: "submit", botId: bot.id, text: "Then read the tests", requestId: "r-later", later: true, replyTo: started.id, quote: "review" });
 		socket.send({ type: "submit", botId: bot.id, text: "Use the new branch", requestId: "r-steer" });

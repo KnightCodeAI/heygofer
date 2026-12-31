@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures.ts";
+import { finishTransitions, holdTransition } from "./held-transition.ts";
 
 for (const pane of [
 	{ path: "/bots/reviewer", label: "Conversation details", trigger: "View conversation details" },
@@ -22,16 +23,8 @@ for (const pane of [
 				};
 			});
 			for (const closing of [true, false]) {
-				if (closing) await surface.getByRole("button", { name: "Close", exact: true }).click();
-				else await page.getByRole("button", { name: pane.trigger }).click();
-				await surface.evaluate((element) => {
-					const transition = element.getAnimations().find((animation) =>
-						animation instanceof CSSTransition && animation.transitionProperty === "width",
-					);
-					if (!transition) throw new Error("The pane did not start its width transition");
-					transition.pause();
-					transition.currentTime = Number(transition.effect!.getTiming().duration) / 2;
-				});
+				const button = closing ? surface.getByRole("button", { name: "Close", exact: true }) : page.getByRole("button", { name: pane.trigger });
+				await holdTransition(page, surface, "width", () => button.click());
 				const bounds = (await surface.boundingBox())!;
 				expect(bounds.width).toBeGreaterThan(0);
 				expect(bounds.width).toBeLessThan(before.width);
@@ -40,9 +33,7 @@ for (const pane of [
 					expect(box.width, child.selector).toBeCloseTo(child.width, 0);
 					expect(box.x - bounds.x, child.selector).toBeCloseTo(child.x, 0);
 				}
-				await surface.evaluate((element) => {
-					for (const animation of element.getAnimations()) animation.finish();
-				});
+				await finishTransitions(surface);
 			}
 		});
 
