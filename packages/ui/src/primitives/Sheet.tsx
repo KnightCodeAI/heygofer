@@ -5,6 +5,7 @@ import { cx } from "./cx.ts";
 import { IconButton } from "./IconButton.tsx";
 import { closeTopEscapeLayer, useEscapeLayer } from "../framework/escape.ts";
 import { LayerProvider, useTopLayer } from "../framework/layer.tsx";
+import { useReturnFocus } from "../framework/return-focus.ts";
 
 export interface SheetProps {
 	open: boolean;
@@ -30,6 +31,7 @@ export function Sheet({
 	dataRef,
 }: SheetProps) {
 	const layer = useTopLayer(open);
+	const returnFocus = useReturnFocus(open, layer);
 	useEscapeLayer(() => onOpenChange(false), open);
 	return (
 		<DialogPrimitive.Root open={open && layer !== undefined} onOpenChange={onOpenChange}>
@@ -40,6 +42,7 @@ export function Sheet({
 					style={{ "--kb-sheet-width": `${width}px` } as CSSProperties}
 					data-ref={dataRef}
 					aria-describedby={undefined}
+					onCloseAutoFocus={returnFocus}
 					onEscapeKeyDown={(event) => {
 						event.preventDefault();
 						closeTopEscapeLayer(event);

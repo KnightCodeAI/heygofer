@@ -31,9 +31,12 @@ export function Menu({
 }: MenuProps) {
 	const layer = useLayer();
 	const chosenRef = useRef<() => void>(undefined);
+	const triggerRef = useRef<HTMLButtonElement>(null);
 	return (
 		<DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
-			<DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
+			<DropdownMenu.Trigger asChild ref={triggerRef}>
+				{trigger}
+			</DropdownMenu.Trigger>
 			<DropdownMenu.Portal container={layer}>
 				<DropdownMenu.Content
 					aria-label={label}
@@ -47,6 +50,7 @@ export function Menu({
 						if (chosen) {
 							chosenRef.current = undefined;
 							event.preventDefault();
+							triggerRef.current?.focus({ preventScroll: true });
 							chosen();
 						}
 						onCloseAutoFocus?.(event);
