@@ -1,6 +1,6 @@
 import { type ApiClient, ApiError, checkName, safeNext } from "@heygofer/protocol";
 import { Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import "./signin.css";
 
 const next = () => safeNext(viewParam("next") ?? (location.pathname === "/signin" ? "/" : currentHref()));
@@ -40,6 +40,7 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 	const [error, setError] = useState(() => ERRORS.get(reason ?? "") ?? "");
 	const [busy, setBusy] = useState<"passkey" | "send" | "verify">();
 	const pending = busy !== undefined;
+	const codeField = useRef<HTMLInputElement>(null);
 	const post = (path: string, body: unknown) =>
 		fetch(path, { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify(body) });
 	const submit = async (which: "passkey" | "send" | "verify", work: () => Promise<void>) => {
@@ -52,6 +53,8 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 			setError("Could not reach HeyGofer. Check your connection and try again.");
 		} finally {
 			setBusy(undefined);
+			const focused = document.activeElement;
+			if (which !== "passkey" && (!focused || focused === document.body || focused.matches(":disabled"))) codeField.current?.focus();
 		}
 	};
 	const sendCode = (event: { preventDefault: () => void }) => {
@@ -130,7 +133,7 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 								This server has no mail service set up, so the code is in the API's log, on a line starting “No mail service is set up”.
 							</p>
 						)}
-						<Input id="kb-signin-code" inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="6-digit code" required value={code} onChange={(event) => setCode(event.target.value)} />
+						<Input ref={codeField} id="kb-signin-code" inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="6-digit code" required value={code} onChange={(event) => setCode(event.target.value)} />
 						<Button type="submit" disabled={pending}>
 							{busy === "verify" ? "Signing in…" : "Sign in"}
 						</Button>

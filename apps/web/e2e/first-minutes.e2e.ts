@@ -42,19 +42,22 @@ test.describe("a new account's first minutes", () => {
 		test("after too many wrong ones says when to ask for another", async ({ page }) => {
 			const refused = { status: 429, json: { error: "too_many_tries", retryAt: new Date(2027, 0, 5, 17, 41, 20).getTime() } };
 			for (const path of ["**/auth/email/verify", "**/auth/email"]) await page.route(path, (route) => route.fulfill(refused));
-			await page.getByRole("textbox", { name: "The code we sent to ada@example.com" }).fill("111111");
+			const code = page.getByRole("textbox", { name: "The code we sent to ada@example.com" });
+			await code.fill("111111");
 			for (const name of ["Sign in", "Send a new code"]) {
-				await page.getByRole("button", { name, exact: true }).click();
+				await page.getByRole("button", { name, exact: true }).press("Enter");
 				await expect(page.getByRole("alert")).toHaveText("Too many wrong codes. Ask for a new code after 5:42 PM, or sign in another way.");
+				await expect(code).toBeFocused();
 			}
 		});
 
 		test("is asked for again with a word about it, and going back returns to the email", async ({ page }) => {
 			const code = page.getByRole("textbox", { name: "The code we sent to ada@example.com" });
 			await code.fill("111111");
-			await page.getByRole("button", { name: "Send a new code" }).click();
+			await page.getByRole("button", { name: "Send a new code" }).press("Enter");
 			await expect(page.getByRole("status")).toContainText("We sent a new code.");
 			await expect(code).toHaveValue("");
+			await expect(code).toBeFocused();
 			await page.getByRole("button", { name: "Use a different email" }).click();
 			await expect(page.getByLabel("Email")).toBeFocused();
 			await expect(page.getByLabel("Email")).toHaveValue("ada@example.com");

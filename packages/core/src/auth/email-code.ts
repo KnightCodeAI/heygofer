@@ -102,9 +102,9 @@ export async function verifyEmailCode(
 	signups: Signups = { open: true },
 ): Promise<string | undefined> {
 	const address = normalize(email);
-	if (!/^\d{6}$/.test(code)) return undefined;
 	const now = Date.now();
 	const outcome = await db.system("verify email code", async (sql) => {
+		if (!/^\d{6}$/.test(code)) return lockedUntil(sql, address, now);
 		const { rows } = await sql.query<{ code_hash: string }>(
 			"UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 AND attempts < $2 AND expires_at > $3 RETURNING code_hash",
 			[address, MAX_ATTEMPTS, now],

@@ -133,6 +133,21 @@ test.describe("a view over the chat takes the keyboard and gives it back", () =>
 		await page.keyboard.press("Escape");
 		await expect(opener).toBeFocused();
 	});
+
+	test("a page opened from one of two cards of it goes back to that card", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const openers = page.getByRole("button", { name: "Open Roadmap" });
+		for (const count of [1, 2]) {
+			await ask(page, "Show me the roadmap");
+			await expect(openers).toHaveCount(count);
+		}
+		for (const which of [1, 0]) {
+			await openers.nth(which).press("Enter");
+			await expect(page.getByRole("dialog", { name: "Roadmap" })).toBeFocused();
+			await page.keyboard.press("Escape");
+			await expect(openers.nth(which)).toBeFocused();
+		}
+	});
 });
 
 async function comeBackToTheTab(page: Page) {

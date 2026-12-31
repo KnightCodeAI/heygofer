@@ -51,11 +51,13 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 			expect((await client.post("/auth/email", { email: address })).status).toBe(200);
 			const code = codeFor(address);
 			const wrong = code === "000000" ? "111111" : "000000";
+			const verify = (entered: string) => client.post("/auth/email/verify", { email: address, code: entered });
+			expect((await verify("12345")).status).toBe(401);
 			const tries = [];
-			for (let i = 0; i < 6; i++) tries.push(await client.post("/auth/email/verify", { email: address, code: wrong }));
+			for (let i = 0; i < 6; i++) tries.push(await verify(wrong));
 			await harness.database.query("UPDATE email_codes SET sent_at = sent_at - 120000 WHERE email = $1", [address]);
 			const sent = mail.length;
-			const locked = [...tries.slice(4), await client.post("/auth/email/verify", { email: address, code }), await client.post("/auth/email", { email: address })];
+			const locked = [...tries.slice(4), await verify(code), await verify("12345"), await client.post("/auth/email", { email: address })];
 			expect(mail).toHaveLength(sent);
 			const bodies = await Promise.all(locked.map((response) => json<{ error: string; retryAt: number }>(response)));
 			for (const { retryAt } of bodies) {
@@ -68,7 +70,7 @@ describe.skipIf(!testServerUrl)("sign-in", () => {
 			return [tries.map((response) => response.status), locked.map((response) => response.status), bodies.map(({ error }) => error)];
 		};
 		const said = await answered(known);
-		expect(said).toEqual([[401, 401, 401, 401, 429, 429], [429, 429, 429, 429], Array(4).fill("too_many_tries")]);
+		expect(said).toEqual([[401, 401, 401, 401, 429, 429], Array(5).fill(429), Array(5).fill("too_many_tries")]);
 		expect(await answered(unknown)).toEqual(said);
 	});
 
