@@ -430,8 +430,8 @@ export class McpServers {
 			return { ...current, oauth, signIn: current.signIn ?? signIn };
 		});
 		if (!replacedBy) return true;
-		if (provider.storingTokens)
-			await this.#endUnstored(id, config, began.clientSecret, { ...began.oauth, ...state }, replacedBy.oauth);
+		if (provider.storingTokens && provider.issued)
+			await this.#endUnstored(id, config, began.clientSecret, provider.issued, replacedBy.oauth);
 		return false;
 	}
 
@@ -508,13 +508,11 @@ export class McpServers {
 		if (!config) throw new Error(`no server ${id}`);
 		let redirect: URL | undefined;
 		const secret = await this.#secret(id);
-		let known = secret.oauth;
 		const started = crypto.randomUUID();
 		const provider: RotationSafeProvider = this.#oauth(id, config, secret, {
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
 				save: async (state) => {
-					known = { ...known, ...state };
 					if (!provider.storingTokens)
 						return this.#saveSecret(id, (current) => ({
 							...current,
@@ -522,8 +520,7 @@ export class McpServers {
 							oauth: provider.merged(state, current),
 						}));
 					const signIn = secret.signIn ?? crypto.randomUUID();
-					const began = { ...secret, oauth: known };
-					const store = () => this.#storeRenewed(id, config, began, state, provider, signIn, provider.spent);
+					const store = () => this.#storeRenewed(id, config, secret, state, provider, signIn, provider.spent);
 					if (!(await patiently(store))) await this.#stillSignedIn(id);
 				},
 			},
@@ -535,8 +532,7 @@ export class McpServers {
 			serverUrl: config.url,
 			fetch: guardedFetcher(this.policy()),
 		}).catch(async (error: unknown) => {
-			if (fromDatabase(error) && provider.issued)
-				await this.#endLost(id, config, secret, { serverUrl: config.url, ...known, tokens: provider.issued });
+			if (fromDatabase(error) && provider.issued) await this.#endLost(id, config, secret, provider.issued);
 			if (fromDatabase(error) || this.#deps.builtin(id)) throw error;
 			const said = describeFailure(error, `app ${id}: its sign-in`);
 			throw new Error(said, failedOnOurSide(error) ? {} : { cause: error });
@@ -582,12 +578,10 @@ export class McpServers {
 		const secret = await this.#secret(id);
 		if (!awaitsSignIn(secret, state)) throw new Error(ENDED_MEANWHILE);
 		const signIn = crypto.randomUUID();
-		let saved: McpOAuthState | undefined;
 		const provider: RotationSafeProvider = this.#oauth(id, config, secret, {
 			store: {
 				load: async () => (await this.#secret(id)).oauth,
 				save: async (next) => {
-					saved = { ...saved, ...next };
 					let ended = false;
 					await this.#saveSecret(id, (current) => {
 						ended = !awaitsSignIn(current, state);
@@ -600,10 +594,8 @@ export class McpServers {
 				},
 			},
 		});
-		const issued = (): McpOAuthState | undefined =>
-			provider.issued && { serverUrl: config.url, ...secret.oauth, ...saved, tokens: provider.issued };
 		const endAll = async (states: readonly (McpOAuthState | undefined)[]) => {
-			const known: Partial<McpOAuthState> = Object.assign({}, secret.oauth, saved, ...states);
+			const known: Partial<McpOAuthState> = Object.assign({}, secret.oauth, ...states);
 			const byTokens = new Map(
 				states.flatMap((state) =>
 					state?.tokens ? [[JSON.stringify([state.tokens.access_token, state.tokens.refresh_token]), state]] : [],
@@ -617,7 +609,7 @@ export class McpServers {
 		};
 		const removeAll = async () => {
 			const stored = await this.#takeSecret(id, () => ({})).catch(() => undefined);
-			await endAll([secret.oauth, stored?.oauth, issued()]);
+			await endAll([secret.oauth, stored?.oauth, provider.issued]);
 			await this.#deps.credentials().delete(`app:${id}`);
 		};
 		const accountDeleted = () =>
@@ -630,7 +622,7 @@ export class McpServers {
 				fetch: guardedFetcher(this.policy()),
 			});
 		} catch (error) {
-			const given = issued();
+			const given = provider.issued;
 			if (!given) throw (await this.#secret(id).catch(() => secret)).oauth ? error : new Error(ENDED_MEANWHILE);
 			if (await accountDeleted().catch(() => false)) {
 				await removeAll().catch((left: unknown) => console.error(`app ${id}: its sign-in was not removed`, left));

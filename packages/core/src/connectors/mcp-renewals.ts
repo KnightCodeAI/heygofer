@@ -2,6 +2,7 @@ import { type AuthProvider, McpTimeoutError } from "@knightcode/mcp";
 import {
 	adaptOAuthProvider,
 	McpOAuthProvider,
+	type McpOAuthProviderOptions,
 	type McpOAuthState,
 	type McpOAuthStateStore,
 } from "@knightcode/mcp/oauth";
@@ -10,9 +11,17 @@ import { type ServerSecret, withStoredTokens } from "./mcp-secrets.ts";
 
 export class RotationSafeProvider extends McpOAuthProvider {
 	#seen: string | undefined;
+	#issuedBy: McpOAuthState;
+	readonly #registers: boolean;
 	storingTokens = false;
 	droppingTokens = false;
-	issued: Parameters<McpOAuthProvider["saveTokens"]>[0] | undefined;
+	issued: McpOAuthState | undefined;
+
+	constructor(options: McpOAuthProviderOptions) {
+		super(options);
+		this.#issuedBy = { serverUrl: String(options.serverUrl) };
+		this.#registers = !options.clientId;
+	}
 
 	get spent(): string | undefined {
 		return this.#seen;
@@ -26,12 +35,32 @@ export class RotationSafeProvider extends McpOAuthProvider {
 
 	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
 		this.storingTokens = true;
-		this.issued = tokens;
+		this.issued = { ...this.#issuedBy, tokens };
 		try {
 			await super.saveTokens(tokens);
 		} finally {
 			this.storingTokens = false;
 		}
+	}
+
+	#usesClient(clientInformation: McpOAuthState["clientInformation"]): void {
+		if (this.#registers && clientInformation) this.#issuedBy = { ...this.#issuedBy, clientInformation };
+	}
+
+	override async clientInformation() {
+		const client = await super.clientInformation();
+		this.#usesClient(client);
+		return client;
+	}
+
+	override async saveClientInformation(client: NonNullable<McpOAuthState["clientInformation"]>): Promise<void> {
+		this.#usesClient(client);
+		await super.saveClientInformation(client);
+	}
+
+	override async saveDiscoveryState(discovery: NonNullable<McpOAuthState["discovery"]>): Promise<void> {
+		this.#issuedBy = { ...this.#issuedBy, discovery };
+		await super.saveDiscoveryState(discovery);
 	}
 
 	override async tokens() {

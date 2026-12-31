@@ -37,6 +37,7 @@ function world(name: string) {
 	const world = {
 		renewals: [] as string[],
 		revoked: [] as string[],
+		revokedBy: {} as Record<string, string | null>,
 		registered: 0,
 		revocation: 200,
 		deleted: false,
@@ -97,7 +98,9 @@ function world(name: string) {
 			return json({ client_id: "client-9", redirect_uris: [] }, 201);
 		}
 		if (url.pathname === "/revoke") {
-			world.revoked.push(new URLSearchParams(String(init.body)).get("token") ?? "");
+			const sent = new URLSearchParams(String(init.body));
+			world.revoked.push(sent.get("token") ?? "");
+			world.revokedBy[sent.get("token") ?? ""] = sent.get("client_id");
 			return new Response(null, { status: world.revocation });
 		}
 		if (init.method !== "POST") return new Response(null, { status: 405 });
@@ -358,6 +361,26 @@ it("ends what a sign-in without an id renews when the owner disconnected and pre
 		await asked.catch(() => undefined);
 		expect([app.renewals, app.tokens()]).toEqual([["refresh-1"], undefined]);
 		expect(app.revoked).toEqual(expect.arrayContaining(["refresh-1", "access-2", "refresh-2"]));
+	}
+});
+
+it("ends late tokens as the client they were given to, also when a new Connect registered another one", async () => {
+	for (const ask of ["check", "startSignIn", "finishSignIn"] as const) {
+		const app = world(`late-client-${ask}`);
+		app.discover();
+		app.beforeTokens = async () => {
+			await app.servers.signOut("mine");
+			expect(await app.servers.startSignIn("mine")).toContain("client_id=client-9");
+		};
+		const asked = ask === "finishSignIn" ? app.servers.finishSignIn("state-1", "code-1") : app.servers[ask]("mine");
+		if (ask !== "check") await expect(asked).rejects.toThrow("This app was disconnected");
+		await asked.catch(() => undefined);
+		expect(app.revokedBy).toEqual({
+			"access-1": "client-1",
+			"refresh-1": "client-1",
+			"access-2": "client-1",
+			"refresh-2": "client-1",
+		});
 	}
 });
 
