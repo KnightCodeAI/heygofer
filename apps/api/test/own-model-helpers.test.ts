@@ -164,7 +164,7 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		computer.close();
 	}, 120_000);
 
-	it("tells the owner that the work is done, and takes their next answer to them, without waiting long for a slow finish check", async () => {
+	it("tells the owner that the work is done without waiting long for a slow finish check", async () => {
 		const { client, accountId, botId, computer, socket, say, asked } = await open("Slowcheck");
 		await client.patch(`/api/bots/${botId}`, { notify: "finish" });
 		const real = AbortSignal.timeout.bind(AbortSignal);
