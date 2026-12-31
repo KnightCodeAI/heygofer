@@ -6,7 +6,7 @@ import { answeredCard } from "../inbox/owner-cards.ts";
 import { hostEntries, patchCard } from "../threads/host-entries.ts";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
 import { forgetCardTurns } from "./card-turns.ts";
-import type { AnsweringChat, AskedChat, ChannelLink, InboundMessage } from "./contract.ts";
+import { type AnsweringChat, type AskedChat, type ChannelLink, type InboundMessage, isOwnersChat } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
 	telegram: "Telegram",
@@ -28,6 +28,7 @@ export interface WaitingReply {
 	references?: string[];
 	subject?: string;
 	createdAt?: number;
+	cards: string[];
 }
 
 export const channelRequestId = (link: ChannelLink, inbound: InboundMessage) =>
@@ -119,20 +120,25 @@ export async function cardAsked(
 		]);
 }
 
-const ROUTINE_CARD = "routine-card:";
+const CARD_ROW = "card:";
 
-export async function routineAsked(sql: Sql, link: ChannelLink, cards: readonly string[]): Promise<boolean> {
+export async function waitForCards(sql: Sql, link: ChannelLink, cards: readonly string[]): Promise<boolean> {
 	const { rowCount } = await sql.query(
 		"INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at, cards, parked) VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT DO NOTHING",
-		[`${ROUTINE_CARD}${cards[0]}`, link.accountId, link.botId, jsonbText(link), Date.now(), JSON.stringify(cards)],
+		[
+			`${CARD_ROW}${cards[0]}:${link.channel}:${link.externalChat}`,
+			link.accountId,
+			link.botId,
+			jsonbText(link),
+			Date.now(),
+			JSON.stringify(cards),
+		],
 	);
 	return rowCount === 1;
 }
 
 const readerOf = (link: ChannelLink | null) =>
-	!link || (link.mode === "direct" && link.channel !== "email" && link.channel !== "api")
-		? "owner"
-		: `${link.channel}:${link.externalChat}`;
+	!link || isOwnersChat(link) ? "owner" : `${link.channel}:${link.externalChat}`;
 
 const requestReader = (fromBot: string) => `bot:${fromBot}`;
 
@@ -184,7 +190,7 @@ async function waitNoMore(sql: Sql, botId: string, cards: readonly string[]): Pr
 		);
 	await sql.query(
 		"DELETE FROM channel_replies WHERE bot_id = $1 AND starts_with(request_id, $2) AND submission_id IS NULL AND NOT parked",
-		[botId, ROUTINE_CARD],
+		[botId, CARD_ROW],
 	);
 }
 
@@ -293,6 +299,15 @@ export async function replyDone(sql: Sql, botId: string, requestId: string): Pro
 	await sql.query("DELETE FROM channel_replies WHERE bot_id = $1 AND request_id = $2", [botId, requestId]);
 }
 
+export async function afterWords(sql: Sql, row: WaitingReply): Promise<"moved" | "over"> {
+	const { botId } = row.link;
+	const next = isOwnersChat(row.link) ? await moveToCardRun(sql, "channel_replies", botId, row.requestId) : "over";
+	if (next === "moved") return "moved";
+	if (next === "waits") await waitForCards(sql, row.link, row.cards);
+	await replyDone(sql, botId, row.requestId);
+	return "over";
+}
+
 export async function pendingReplies(sql: Sql, botId: string): Promise<WaitingReply[]> {
 	const { rows } = await sql.query<{
 		request_id: string;
@@ -302,8 +317,9 @@ export async function pendingReplies(sql: Sql, botId: string): Promise<WaitingRe
 		refs: string[] | null;
 		subject: string | null;
 		created_at: string;
+		cards: string[];
 	}>(
-		"SELECT request_id, submission_id, link, reply_to, refs, subject, created_at FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked ORDER BY created_at",
+		"SELECT request_id, submission_id, link, reply_to, refs, subject, created_at, cards FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked ORDER BY created_at",
 		[botId],
 	);
 	return rows.map((row) => ({
@@ -314,6 +330,7 @@ export async function pendingReplies(sql: Sql, botId: string): Promise<WaitingRe
 		...(row.refs ? { references: row.refs } : {}),
 		...(row.subject ? { subject: row.subject } : {}),
 		createdAt: Number(row.created_at),
+		cards: row.cards,
 	}));
 }
 

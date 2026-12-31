@@ -12,6 +12,9 @@ import {
 	BOT_TURNS_MAX,
 	CARD_ENDED,
 	OLD_BUTTON,
+	otherWordsCame,
+	afterWords,
+	isOwnersChat,
 	type CardChoices,
 	botTurn,
 	type ChannelCommand,
@@ -45,7 +48,6 @@ import {
 	recordChannelReply,
 	replyAdmitted,
 	replyAfterCard,
-	replyDone,
 	tappedCard,
 	typedAnswer,
 	waitingChats,
@@ -148,8 +150,7 @@ async function takeMessage(
 	const tapped = tap && (await database.account(accountId, (sql) => tappedCard(sql, tap)));
 	const inbound = tapped?.words ? { ...heard, text: tapped.words } : heard;
 	const answers = !options.outside && !inbound.forwarded && !inbound.shared;
-	const inOwnChat =
-		!options.outside && link.mode === "direct" && inbound.channel !== "email" && inbound.channel !== "api";
+	const inOwnChat = !options.outside && isOwnersChat(link);
 	const { name, typed } = await database.account(accountId, async (sql) => {
 		const { name } = await new SettingsStore(sql, accountId, botId).read();
 		const where = `${commands?.appOrigin ?? ""}/bots/${encodeURIComponent(botId)}`;
@@ -182,7 +183,10 @@ async function takeMessage(
 			.catch((error: unknown) => console.error(`bot ${botId}: approval reply`, error));
 		return;
 	}
-	const resting = await database.account(accountId, (sql) => restingText(sql, accountId, botId));
+	const resting = await database.account(accountId, async (sql) => {
+		if (inOwnChat) await otherWordsCame(sql, link);
+		return restingText(sql, accountId, botId);
+	});
 	if (resting !== undefined) {
 		if (commands && link.mode === "direct" && inbound.channel !== "email")
 			await commands.senders[link.channel]
@@ -464,7 +468,7 @@ export async function deliverReplies(
 			if (next === "moved") again = true;
 			if (next !== "over") continue;
 		}
-		await database.account(accountId, (sql) => replyDone(sql, botId, row.requestId));
+		if ((await database.account(accountId, (sql) => afterWords(sql, row))) === "moved") again = true;
 		const once =
 			answer && row.link.channel !== "api"
 				? `${row.link.channel}:${row.link.externalChat}:${String(answer.id)}`
@@ -513,6 +517,7 @@ export async function deliverReplies(
 			...(row.references ? { references: row.references } : {}),
 			...(row.subject ? { subject: row.subject } : {}),
 			...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}),
+			cards: row.cards,
 			attempt: 1,
 		};
 		if (await sendReply(database, config, jobs, bot, reply, audio)) undelivered = true;
@@ -533,6 +538,7 @@ export interface OutgoingReply {
 	subject?: string;
 	createdAt?: number;
 	byItself?: boolean;
+	cards?: string[];
 	attempt: number;
 }
 
@@ -565,6 +571,10 @@ export async function sendReply(
 		return undefined;
 	});
 	if (made === "gone") return false;
+	if (isOwnersChat(link))
+		await database
+			.account(accountId, (sql) => otherWordsCame(sql, link, reply.cards))
+			.catch((error: unknown) => console.error(`bot ${botId}: noting words in ${link.channel}`, error));
 	const sent: ChannelDelivery = !made
 		? { ok: false, error: "it could not be made ready", retryable: true, waitMs: REPLY_READ_AGAIN_MS }
 		: await config.senders[link.channel]
