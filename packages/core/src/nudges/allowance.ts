@@ -40,10 +40,10 @@ export function inputCost(prices: Prices, sent: string): number {
 	return (tokens * (reached[0] ?? prices).input) / 1_000_000;
 }
 
-export async function lockSpend(sql: Sql, accountId: string): Promise<void> {
+export async function lockSpend(sql: Sql, accountId: string, now = Date.now()): Promise<void> {
 	await sql.query("INSERT INTO nudge_spend (account_id, month) VALUES ($1, $2) ON CONFLICT DO NOTHING", [
 		accountId,
-		monthOf(),
+		monthOf(now),
 	]);
 	await sql.query("SELECT 1 FROM nudge_spend WHERE account_id = $1 ORDER BY month FOR UPDATE", [accountId]);
 }

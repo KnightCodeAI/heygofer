@@ -23,13 +23,19 @@ ever fit.
 
 A request that does not fit, or arrives while preparation is paused, does not run, and its check fails. The engine sends
 a request whose hook throws, so the hook stops the check's conversation first; the engine sends nothing for a stopped
-one.
+one. A request whose cost could not be written down is stopped the same way.
+
+Checks within an hour share a conversation, which grows with each one. Counted at one token a character, it stops
+fitting the allowance long before the engine shortens it. So after a refused request the next check starts a new
+conversation. Example: a model of $10 and $40 a million tokens and $5 left refuses from about 436,000 characters on,
+which one busy hour can reach.
 
 A failed check leaves its open matters due, so the next one would start about six minutes later and fail again, day
 and night. Instead the bot waits 5 minutes after the first failure and twice as long after each further one, up to 4
 hours (`failedWait`). A source that changed or sent an event starts a check anyway, which takes the due matters along.
 A check that succeeds ends the wait, and so does the owner changing anything in Settings, Preparation, such as the
-allowance. Choosing another model or repairing a key does not.
+allowance, or a bot writing the owner's watch rule there. Choosing another model or repairing a key does not. A server
+that restarts during a check fails it too, so its matters wait 5 minutes.
 
 What is reserved is also written down for the bot, in the same transaction, in one row for each request that holds it:
 the engine's task, or the call that screens the sources. A request can end without an answer: the owner stops the bot,

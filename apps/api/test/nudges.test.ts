@@ -296,6 +296,25 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		await received(["INBOX", "UNREAD"]);
 	}, 120_000);
 
+	it("starts the next check in a new conversation when the old one has grown past the allowance", async () => {
+		await received(["INBOX", "UNREAD"]);
+		const { client, bot, accountId } = await watcher("Grown");
+		await client.patch("/api/settings/preparation", { allowanceUsd: 1 });
+		const next = async (labels: string[], script: Reply[]) => {
+			await received(labels);
+			await nudgeAppEvent(process().nudges, accountId, "gmail", `New email from Ana ${labels.join(" ")}`);
+			await harness.models.script({ reset: true, forBot: { Grown: script } });
+			const before = (await checks(bot.id)).rows.length;
+			await runNudges(process().nudges, accountId, bot.id);
+			await expect.poll(async () => (await checks(bot.id)).rows.slice(before).some((row) => row.status !== "running"), { timeout: 30_000 }).toBe(true);
+			return { status: (await checks(bot.id)).rows.at(-1)!.status, asked: await asked("Grown") };
+		};
+		expect(await next(["INBOX", "UNREAD"], ["x".repeat(200_000)])).toEqual({ status: "succeeded", asked: 1 });
+		expect(await next(["INBOX"], ["Nothing to prepare."])).toEqual({ status: "failed", asked: 0 });
+		expect(await next(["INBOX", "IMPORTANT"], ["Nothing to prepare."])).toEqual({ status: "succeeded", asked: 1 });
+		await received(["INBOX", "UNREAD"]);
+	}, 120_000);
+
 	it("starts a task in the chat only for work the owner's notification rule asks for", async () => {
 		await received(["INBOX", "UNREAD"]);
 		const { client, bot, accountId } = await watcher("Tasker");

@@ -222,6 +222,13 @@ async function stopRefused(
 	conversationId: ConversationId,
 	signal: AbortSignal,
 ): Promise<void> {
+	await config.database
+		.account(accountId, async (sql) => {
+			const saved = await meta(sql, botId, OBSERVER_KEY);
+			if (saved && readObserverConversation(saved)?.id === conversationId)
+				await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2", [botId, OBSERVER_KEY]);
+		})
+		.catch((error: unknown) => console.error(`bot ${botId}: leave the conversation of a refused check`, error));
 	const stopped = new Promise<void>((resolve) => {
 		if (signal.aborted) resolve();
 		else signal.addEventListener("abort", () => resolve(), { once: true });
@@ -271,15 +278,18 @@ export function observerExtension(
 						JSON.stringify(payload),
 						maxTokens,
 						sent.has(signal),
-					);
+					).catch((error: unknown) => {
+						console.error(`bot ${botId}: hold the cost of a preparation request`, error);
+						return false;
+					});
 					sent.add(signal);
 					if (fits) return { payload };
 					await stopRefused(config, accountId, botId, api.conversationId, signal);
-					throw new Error("Automatic preparation is paused or its monthly allowance is used up.");
+					throw new Error("Automatic preparation is paused, or its monthly allowance has no room for this request.");
 				},
 				afterResponse: async (message, api) => {
-					await persona.onResponse?.(message);
 					await settleHold(database, { accountId, botId, owner: `task:${api.taskId}` }, reportedCost(message));
+					await persona.onResponse?.(message);
 				},
 			}),
 		],

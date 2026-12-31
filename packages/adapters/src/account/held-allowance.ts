@@ -42,10 +42,16 @@ export async function holdSpend(
 	rebuilt = false,
 ): Promise<boolean> {
 	return database.account(by.accountId, async (sql) => {
-		await lockSpend(sql, by.accountId);
+		const now = Date.now();
+		await lockSpend(sql, by.accountId, now);
 		const earlier = await release(sql, by);
 		if (earlier) await settleSpend(sql, by.accountId, earlier, rebuilt ? 0 : earlier.sentUsd);
-		const reservation = await reserveSpend(sql, by.accountId, maxRequestCost(prices, sent.length, maxOutputTokens));
+		const reservation = await reserveSpend(
+			sql,
+			by.accountId,
+			maxRequestCost(prices, sent.length, maxOutputTokens),
+			now,
+		);
 		if (!reservation) return false;
 		const held: Held = { ...reservation, sentUsd: inputCost(prices, sent) };
 		await sql.query("INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4)", [
