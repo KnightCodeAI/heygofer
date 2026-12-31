@@ -27,7 +27,7 @@ function metaSql(): { sql: Sql; rows: Map<string, string> } {
 
 it("leaves a short result whole and keeps nothing", async () => {
 	const { sql, rows } = metaSql();
-	expect(await shownResult(sql, "a", "b", "act1", '{"ok":true}')).toBe('{"ok":true}');
+	expect(await shownResult(sql, "a", "b", "act1", '{"ok":true}')).toEqual({ text: '{"ok":true}', readOn: "" });
 	expect(rows.size).toBe(0);
 });
 
@@ -35,9 +35,9 @@ it("cuts a long result with a line saying how to read on, and reads on to the en
 	const { sql } = metaSql();
 	const full = `${"x".repeat(RESULT_SHOWN)}${"y".repeat(RESULT_SHOWN)}"next_page":"tok-9"`;
 	const shown = await shownResult(sql, "a", "b", "act1", full);
-	expect(shown.startsWith("x".repeat(RESULT_SHOWN))).toBe(true);
-	expect(shown).toContain(`cut at character ${RESULT_SHOWN} of ${full.length}`);
-	expect(shown).toContain('read_result with id "act1" and offset 40000');
+	expect(shown.text).toBe("x".repeat(RESULT_SHOWN));
+	expect(shown.readOn).toContain(`cut at character ${RESULT_SHOWN} of ${full.length}`);
+	expect(shown.readOn).toContain('read_result with id "act1" and offset 40000');
 	const second = await readKeptResult(sql, "b", "act1", RESULT_SHOWN);
 	expect(second.text.startsWith("y".repeat(RESULT_SHOWN))).toBe(true);
 	expect(second.text).toContain(`offset ${RESULT_SHOWN * 2}`);

@@ -6,7 +6,15 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
-import { callingLane, inItsConversation, lockSettling, routineRunIn, runGrant, runningBeside } from "./lane.ts";
+import {
+	callingLane,
+	inItsConversation,
+	lockSettling,
+	routineRunIn,
+	runGrant,
+	runningBeside,
+	turnInputs,
+} from "./lane.ts";
 import { checkedComputerTool, computerAllowed } from "./bot-computer.ts";
 import { sendProgress } from "./channels.ts";
 import { followComputerUse } from "./computer-model.ts";
@@ -153,11 +161,17 @@ export function hostExtensions(ctx: HostContext) {
 				presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 				card: async (helperId, card) => {
 					const id = `helper-${botId}-${helperId}`;
-					await database.account(accountId, async (sql) => {
-						if (!(await patchCard(sql, botId, id, () => ({ type: "helper", ...card }))))
-							await addCard(sql, accountId, botId, { type: "helper", ...card }, Date.now(), id);
-					});
-					await cardsChanged(pool, botId);
+					await database
+						.account(accountId, async (sql) => {
+							if (!(await patchCard(sql, botId, id, () => ({ type: "helper", ...card }))))
+								await addCard(sql, accountId, botId, { type: "helper", ...card }, Date.now(), id);
+						})
+						.catch((error: unknown) => {
+							throw new Error(`bot ${botId}: the card was not stored`, { cause: error });
+						});
+					await cardsChanged(pool, botId).catch((error: unknown) =>
+						console.error(`bot ${botId}: helper ${helperId}, refresh`, error),
+					);
 				},
 			}),
 			deferred: true as const,
@@ -436,15 +450,16 @@ export function hostExtensions(ctx: HostContext) {
 				}
 				const line = progressLine(message);
 				const channels = config.channels;
-				if (line && channels && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
-					progressAt.set(botId, Date.now());
-					void sendProgress(database, channels, accountId, botId, line).catch((error: unknown) =>
-						console.error(`bot ${botId}: progress`, error),
-					);
-				}
 				const entry = hosted.get(botId);
-				if (!entry) return;
 				const harness = config.runner().held(botId)?.harness;
+				const inChat = harness && conversationId === entry?.root;
+				if (line && channels && inChat && Date.now() - (progressAt.get(botId) ?? 0) >= PROGRESS_GAP_MS) {
+					progressAt.set(botId, Date.now());
+					void turnInputs(harness)
+						.then((turn) => sendProgress(database, channels, accountId, botId, turn, line))
+						.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
+				}
+				if (!entry) return;
 				const side =
 					conversationId === entry.root || !harness
 						? undefined

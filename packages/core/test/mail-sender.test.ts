@@ -31,6 +31,10 @@ describe("whether a mail is really from its sender", () => {
 			`${FIELD} dkim=pass header.d=${domain}; dmarc=none header.from=acme.test; spf=pass smtp.mailfrom=b@desk.test`;
 		expect(genuine([signed("acme.test")], { envelope: "b@desk.test" })).toBe(true);
 		expect(genuine([signed("desk.test")], { envelope: "b@desk.test" })).toBe(false);
+		expect(genuine([signed("acme.test").replace("; dmarc", "; arc=none; dmarc")])).toBe(true);
+		const forwarded =
+			"spf=pass (mx.cloudflare.net: domain of john.doe=acme.test@fwd.test) smtp.mailfrom=john.doe=acme.test@fwd.test";
+		expect(genuine([`${FIELD} dmarc=pass header.from=acme.test; ${HELO}; ${forwarded}`])).toBe(true);
 		expect(genuine(["Authentication-Results: MX.Cloudflare.net 1; DMARC=pass header.from=acme.test; SPF=none"])).toBe(
 			true,
 		);
@@ -115,6 +119,22 @@ describe("whether a mail is really from its sender", () => {
 		'dkim=pass header.d=acme.test".attacker.test header.s="; dmarc=none header.from=acme.test',
 		"dkim=pass header.d=acme.test(x)policy.a=b.attacker.test; dmarc=none header.from=acme.test",
 		"dkim=pass header.i=a(b@attacker.test header.d=attacker.test header.s=c) header.d=acme.test; dmarc=none header.from=acme.test",
+		"dkim=pass header.i=a (b header.d=attacker.test header.s=c) header.d=acme.test; dmarc=none header.from=acme.test",
+		'dkim=pass header.i="a header.d=attacker.test header.s=b" header.d=acme.test; dmarc=none header.from=acme.test',
+		"dkim=pass header.d=acme.test\u00a0policy.a=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test\u0085policy.a=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test policy.a=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test header.i=b.attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test (x.attacker.test header.s=k1) header.b=QHc4nkAf; dmarc=none header.from=acme.test",
+		'dkim=pass header.d=acme.test header.s="x.attacker.test header.s=k1" header.b=QHc4nkAf; dmarc=none header.from=acme.test',
+		"dkim=pass header.d=acme.test (x.attacker.test header.b=QHc4nkAf) header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=acme.test header.i=x@attacker.test@acme.test header.s=k1; dmarc=none header.from=acme.test",
+		'dkim=pass header.d="x"acme.test; dmarc=none header.from=acme.test',
+		"dkim=pass header.d=attacker.test header.i=a;dkim=pass header.d=acme.test;dkim=neutral header.i=@attacker.test header.s=k1 header.b=QHc4nkAf; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=attacker.test header.i=a;dkim=pass header.d=acme.test header.s=k1;x=y z.w=@attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.i=@acme.test header.d=acme.test;arc=none z.w=@attacker.test header.d=attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.i=@acme.test header.d=acme.test;x=y z.w=@attacker.test header.d=attacker.test header.s=k1; dmarc=none header.from=acme.test",
+		"dkim=pass header.d=attacker.test header.s=k1 header.i=a;dkim=pass header.d=acme.test;arc=none z.w=@attacker.test; dmarc=none header.from=acme.test",
 	])("does not count %j", (result) => {
 		expect(genuine([`${FIELD} ${result}`])).toBe(false);
 		expect(genuine([`${FIELD} ${result}; ${HELO}`])).toBe(false);
@@ -131,13 +151,19 @@ describe("whether a mail is really from its sender", () => {
 		const field = `${FIELD} dmarc=none header.from=acme.test`;
 		expect(genuine([field, "\t; dkim=pass header.d=acme.test"])).toBe(false);
 		expect(genuine([field, `\t; dkim=pass header.d=acme.test; ${HELO}`])).toBe(true);
-		expect(genuine([`${FIELD} dkim=pass header.d=acme.test; dmarc=none header.from=acme.test; ${HELO}`])).toBe(true);
+		const signature = 'dkim=pass header.d=acme.test header.i=@mail.acme.test header.s=k1 header.b="U2/u26SV"';
+		expect(genuine([`${FIELD} ${signature}; dmarc=none header.from=acme.test; ${HELO}`])).toBe(true);
+		const oneResult = `${FIELD} dmarc=fail header.from=acme.test; spf=pass smtp.helo=x.attacker.test`;
+		expect(genuine([oneResult, "\t; spf=pass smtp.mailfrom=boss@acme.test"])).toBe(true);
 	});
 
 	it("does not read a From or a result field too long to be real", () => {
 		const start = performance.now();
 		expect(genuine([PASS], { from: `From: "${'\\"'.repeat(150_000)}` })).toBe(false);
 		expect(genuine([`${FIELD} ${'\\"'.repeat(150_000)}`])).toBe(false);
+		for (const end of ["", "\\"])
+			for (let mails = 0; mails < 20; mails++)
+				expect(genuine([PASS], { from: `From: "${'\\"'.repeat(4_000)}${end}` })).toBe(false);
 		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 

@@ -19,10 +19,19 @@ import { useDerivedState } from "../../framework/hooks.ts";
 
 type Action = NonNullable<ComputerState["job"]>["action"];
 
-export function Maintenance({ computer, bot }: { computer: ComputerState | undefined; bot: Bot }) {
+export function Maintenance({
+	computer,
+	bot,
+	confirmReset,
+	setConfirmReset,
+}: {
+	computer: ComputerState | undefined;
+	bot: Bot;
+	confirmReset: boolean;
+	setConfirmReset: (open: boolean) => void;
+}) {
 	const store = useStore();
 	const scope = bot.privateComputer ? { botId: bot.id } : {};
-	const [confirmReset, setConfirmReset] = useState(false);
 	const [script, setScript] = useState<string>();
 	const [signIns, setSignIns] = useState<SignIn[]>();
 	const busy = computer?.status === "maintenance";
@@ -96,9 +105,9 @@ export function Maintenance({ computer, bot }: { computer: ComputerState | undef
 					}
 				>
 					<p className="kb-dialog__body kb-dialog__text">
-						The computer goes back to its last save
-						{computer?.lastSavedAt ? ` (${formatDay(computer.lastSavedAt)} ${formatTime(computer.lastSavedAt)})` : ""}.
-						Anything changed since then is lost.
+						{computer?.saveUnreadable
+							? "The computer goes back to the newest save that can be read, or starts empty when there is none. Work since that save is lost."
+							: `The computer goes back to its last save${computer?.lastSavedAt ? ` (${formatDay(computer.lastSavedAt)} ${formatTime(computer.lastSavedAt)})` : ""}. Anything changed since then is lost.`}
 					</p>
 				</Dialog>
 			)}

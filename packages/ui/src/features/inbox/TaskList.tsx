@@ -34,7 +34,7 @@ export function TaskList({ tasks, bots }: { tasks: Task[]; bots: Bot[] }) {
 									{task.title}
 									<span className="kb-list__meta">
 										{" "}
-										· {owner ? owner.name : "You"}
+										· {task.ownerBotId ? (owner?.name ?? "A bot") : "You"}
 										{task.source === "open-work" ? " · open work" : ""}
 										{task.due ? ` · due ${formatDay(task.due)}` : ""}
 									</span>

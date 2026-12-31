@@ -17,14 +17,15 @@ export function ConnectorPermissions({
 }: {
 	value: Permissions;
 	tools?: { name: string; description: string; read: boolean; destructive?: boolean }[];
-	onChange: (value: Permissions) => void;
+	onChange: (change: (now: Permissions) => Permissions) => void;
 }) {
-	const setTool = (tool: string, level: string) => {
-		const next = { ...value.tools };
-		if (level === "default") delete next[tool];
-		else next[tool] = level as PermissionLevel;
-		onChange({ ...value, tools: next });
-	};
+	const setTool = (tool: string, level: string) =>
+		onChange((now) => {
+			const next = { ...now.tools };
+			if (level === "default") delete next[tool];
+			else next[tool] = level as PermissionLevel;
+			return { ...now, tools: next };
+		});
 	if (tools && tools.length > 0)
 		return (
 			<>
@@ -34,7 +35,7 @@ export function ConnectorPermissions({
 						<Select
 							label="Reads"
 							value={value.reads}
-							onValueChange={(reads) => onChange({ ...value, reads: reads as PermissionLevel })}
+							onValueChange={(reads) => onChange((now) => ({ ...now, reads: reads as PermissionLevel }))}
 							options={LEVELS}
 						/>
 					</li>
@@ -43,7 +44,7 @@ export function ConnectorPermissions({
 						<Select
 							label="Writes"
 							value={value.writes}
-							onValueChange={(writes) => onChange({ ...value, writes: writes as PermissionLevel })}
+							onValueChange={(writes) => onChange((now) => ({ ...now, writes: writes as PermissionLevel }))}
 							options={LEVELS}
 						/>
 					</li>
@@ -87,11 +88,9 @@ export function ConnectorPermissions({
 	);
 	return (
 		<ul className="kb-group__list kb-permissions">
-			{row("Reads", value.reads, (reads) => onChange({ ...value, reads }))}
-			{row("Writes", value.writes, (writes) => onChange({ ...value, writes }))}
-			{Object.entries(value.tools).map(([tool, level]) =>
-				row(tool, level, (next) => onChange({ ...value, tools: { ...value.tools, [tool]: next } })),
-			)}
+			{row("Reads", value.reads, (reads) => onChange((now) => ({ ...now, reads })))}
+			{row("Writes", value.writes, (writes) => onChange((now) => ({ ...now, writes })))}
+			{Object.entries(value.tools).map(([tool, level]) => row(tool, level, (next) => setTool(tool, next)))}
 		</ul>
 	);
 }
