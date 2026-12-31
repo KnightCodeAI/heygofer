@@ -101,6 +101,11 @@ export interface AnsweringChat {
 	messageId?: string;
 }
 
+export const isOwnersChat = (link: Pick<ChannelLink, "channel" | "mode">) =>
+	link.mode === "direct" && link.channel !== "email" && link.channel !== "api";
+
+export const DRAWS_BUTTONS: readonly ChannelId[] = ["telegram", "slack", "whatsapp"];
+
 export type ChannelSenders = Record<ChannelId, ChannelSender>;
 
 export const notSetUp = (error: string): ChannelSender => ({

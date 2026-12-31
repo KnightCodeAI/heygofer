@@ -22,7 +22,9 @@ import {
 	forgetCardTurns,
 	noteSpokeUp,
 	ownersChat,
-	routineAsked,
+	isOwnersChat,
+	waitForCards,
+	yesIsFor,
 	waitingChats,
 	waitingOnCard,
 	YES_OR_NO,
@@ -284,20 +286,25 @@ export async function noteCard(
 	const harness = config.harnessOf?.(botId);
 	const asking = await askingTurn(harness);
 	const routine = harness && (await callingRoutine(config.database, harness, accountId, botId));
-	return config.database.account(accountId, async (sql) => {
+	const chats = async (sql: Sql): Promise<AskedChat[]> => {
 		await keepForCards(sql, accountId, botId, cards, asking.length > 0 ? await chainOf(sql, botId) : undefined);
 		if (asking.length === 0 && !routine) return [];
 		if (asking.length) await cardAsked(sql, botId, asking, cards);
 		const { name } = await new SettingsStore(sql, accountId, botId).read();
 		const named = (chat: ChannelLink): AskedChat =>
 			chat.routed && chat.mode === "direct" ? { ...chat, called: name } : chat;
-		const chats = asking.length ? (await waitingChats(sql, botId, asking)).map(named) : [];
+		const waiting = asking.length ? (await waitingChats(sql, botId, asking)).map(named) : [];
 		const link = routine && !routine.test ? await ownersChat(sql, accountId, botId) : undefined;
-		if (!link || chats.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
-			return chats;
-		if (!(await routineAsked(sql, link, cards))) return chats;
+		if (!link || waiting.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
+			return waiting;
+		if (!(await waitForCards(sql, link, cards))) return waiting;
 		if (link.routed) await noteSpokeUp(sql, link);
-		return [...chats, named(link)];
+		return [...waiting, named(link)];
+	};
+	return config.database.account(accountId, async (sql) => {
+		const shown = await chats(sql);
+		for (const chat of shown) if (isOwnersChat(chat)) await yesIsFor(sql, chat, cards);
+		return shown;
 	});
 }
 

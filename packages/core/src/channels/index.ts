@@ -33,6 +33,7 @@ export {
 	FileWithheld,
 	type InboundAttachment,
 	type InboundMessage,
+	isOwnersChat,
 	notSetUp,
 	type OutboundAudio,
 	type OutboundImage,
@@ -103,8 +104,10 @@ export {
 	noteHeard,
 	noteSpokeUp,
 	OLD_BUTTON,
+	otherWordsCame,
 	ownersChat,
 	typedAnswer,
+	yesIsFor,
 } from "./owners-chat.ts";
 export { readTap, tapData, tappedCard, YES_OR_NO } from "./taps.ts";
 export {
@@ -124,7 +127,8 @@ export {
 	replyDone,
 	cardAsked,
 	cardsEnded,
-	routineAsked,
+	waitForCards,
+	afterWords,
 	moveToCardRun,
 	readerOfInput,
 	readersOf,
