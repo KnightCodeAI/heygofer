@@ -326,8 +326,10 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
      before, an earlier start may have moved the keys, or no account has a key yet. Do not swap the two settings. Make
      another new key and do steps 2 to 4 once more, with `PREVIOUS_ENCRYPTION_KEY` set to the value `ENCRYPTION_KEY` has
      in the settings, not to one of your copies. Go on to step 6 once the first name in the log is the one of the key
-     you just made, even if again no start you can read moved any. If it is another name, `ENCRYPTION_KEY` is not that
-     key: do this point again. Keep a copy of every key.
+     you just made, even if again no start you can read moved any. If it is another name, look at the second one. When
+     it is not the name of the value `PREVIOUS_ENCRYPTION_KEY` has in the settings, the service still runs with the
+     settings from before: start both as in step 4 and read the log again. When it is, `ENCRYPTION_KEY` is not the key
+     you just made: do this point again. Keep a copy of every key.
    - A copy gives neither name: it is not the key in the settings. Keep the value from the settings as your copy before
      you change anything.
    - There is no such line and no error: the settings did not reach the service.
@@ -336,9 +338,12 @@ When your policy asks for a new `ENCRYPTION_KEY`, or someone else may have read 
 6. When no process with the old settings is left, restart both until both say "moved 0". On Kubernetes, on Railway and
    in a panel an old one may run on for a minute. If no line says that accounts open with neither key, remove
    `PREVIOUS_ENCRYPTION_KEY`, on Railway from `api` and `worker`, and start them as in step 4. If a line does say so,
-   an old process made an account with an earlier key: set `PREVIOUS_ENCRYPTION_KEY` to a key you kept whose name is not
-   in that log, start both as in step 4, and do this step again. Keep your copy of the old key as long as you keep
-   backups made with it.
+   an old process made an account with an earlier key. The line before it names the two keys just tried. Set
+   `PREVIOUS_ENCRYPTION_KEY` to another key you kept, start both as in step 4, and do this step again, with each key you
+   kept once. If none of them moves the account, its key is damaged or was made with a key you no longer have, and its
+   files and secrets cannot be read. For a damaged one, a backup from before may still have it whole. The other accounts
+   work, so remove `PREVIOUS_ENCRYPTION_KEY` as above. Keep your copy of the old key as long as you keep backups made
+   with it.
 
 A service that finds the wrong keys does not start, says why, and changes nothing. While an old process runs beside the
 new ones it cannot read what they moved, and an account it makes still gets the old key; the restart in step 6 moves it.
