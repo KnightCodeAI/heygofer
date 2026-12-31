@@ -2,8 +2,8 @@
 
 - Status: accepted
 - Code: `packages/core/src/channels/heard.ts` (`hearOnce`), `packages/adapters/src/bots/channels.ts` (`channelToBot`),
-  `packages/core/src/channels/inbound.ts` (`receiveMail`), `apps/api/src/app.ts` (`heardOrBusy`, `/hooks/imessage`),
-  `apps/api/src/server.ts` (`stop`),
+  `packages/core/src/channels/inbound.ts` (`receiveMail`), `packages/core/src/channels/mail.ts` (`recordMailRoute`),
+  `apps/api/src/app.ts` (`heardOrBusy`, `/hooks/imessage`), `apps/api/src/server.ts` (`stop`),
   `packages/adapters/src/channels/discord-gateway.ts` (`holdDiscordGateway`),
   `packages/adapters/src/providers/messaging/imessage/photon.ts` (`read`)
 
@@ -38,7 +38,26 @@ without its type, or not at all.
   twice. A mail a routine took counts as heard from that moment.
 - A sender who may not start a bot is never handed over this way, also when a routine took their mail (ADR 0113).
 - A kept mail that started nothing does not hide one that may. Example: Mallory's copy arrives before Alice's own mail
-  with that Message-ID. Alice's mail then takes its place in the inbox and is heard as a new one.
+  with that Message-ID. Alice's mail then takes its place in the inbox and is heard as a new one. This is for another
+  sender only: a kept mail from a stranger who has become a known sender meanwhile is not heard when that same mail
+  comes again.
+- At the account's own address, a mail's route (`mail_routes`) is settled when a bot sent the mail or a known sender's
+  copy picked the bot, and nothing moves it after that. A route that a stranger's copy picked is not settled: the first
+  known sender's copy picks the bot again, moves the route and settles it. That is so too when the stranger's copy was
+  not kept because the inbox was full for the day. `settled` is its own column, since a report that names the mail as
+  returned takes `sent` off, and anyone can send such a report. A route from before that column counts as settled. A
+  mail that reaches two accounts has a route in each.
+- A known sender's mail follows settled routes only, by its references and by its sender. Example: Mallory got a copy of
+  Alice's mail, sends her own with that Message-ID and "@Ada" in it, and Alice then replies in the thread. Her reply
+  goes where her own words say, not to Ada. So a known sender's answer to a stranger's mail is routed by its words too.
+  The same goes for mail somebody sent before they became a known sender: what they send next follows its own words.
+- Two copies that arrive at the same moment both pick a bot. The one whose route is written second goes to the bot of
+  the first. When two known senders sent them, the bot hears only the one that was kept first, as it does when they come
+  one after the other.
+- A copy that a routine took does hide the later one, also from a known sender. Counted per sender, a mail that comes
+  both directly and through a mailing list would be handled by the routine and then heard by the bot as well. The
+  routine itself would not run twice: it remembers the Message-ID. The price is that a stranger's copy which a routine
+  takes first hides a known sender's mail.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
   server that stops waits up to 20 seconds for such messages, and for Discord's.

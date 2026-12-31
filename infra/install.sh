@@ -145,6 +145,7 @@ if [ -z "$(value_of VAPID_PUBLIC_KEY)" ] || [ -z "$(value_of VAPID_PRIVATE_KEY)"
 	set_key VAPID_PRIVATE_KEY "${keys##* }"
 	echo "Made a Web Push key pair (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY): browsers and the desktop app get notifications."
 fi
+$compose stop api worker
 $compose up -d
 if [ "$docker_computers" = true ]; then
 	if [ "$(id -u)" = 0 ]; then

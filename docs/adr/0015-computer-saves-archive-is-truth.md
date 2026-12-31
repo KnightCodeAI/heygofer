@@ -11,8 +11,9 @@ break, and the provider may not keep them.
 
 ## Decision
 
-- Waking tries resume, then the snapshot of the newest completed save, then a fresh machine from that save's archive.
-  A failed snapshot restore falls through to the archive of the same generation.
+- Waking tries resume, then the snapshot of the newest completed save, then a fresh machine from that save's archive. A
+  failed snapshot restore falls through to the archive of the same generation. A computer whose files were not put back
+  is not resumed: its machine is destroyed first (0256).
 - A save always uploads the archive; recording a snapshot is attempted after it and its failure is ignored.
 - Sleeping saves first unless the provider pauses with memory: saving closes every browser, while a pause keeps open
   tabs and sign-ins as they are.

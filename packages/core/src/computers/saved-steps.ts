@@ -1,6 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { map, num, obj, opt, str } from "@knightcode/schema";
 import { END_TURN } from "../actions/action-tools.ts";
+import { ownWords, splitOwnWords, withOwnWords } from "../web/own-words.ts";
 import type { Sql } from "@heygofer/ports";
 import type { SavedSteps as SavedStepsView } from "@heygofer/protocol";
 import { meta, setMeta } from "../bots/bots.ts";
@@ -216,12 +217,17 @@ export type ReplayTools = Partial<
 	Record<"browser_navigate" | "browser_snapshot" | "browser_act" | "browser_page", ToolRegistration>
 >;
 
-type ToolResult = { output?: { type: string; text?: string }[]; isError?: boolean; control?: unknown };
+type ToolResult = {
+	output?: { type: string; text?: string }[];
+	isError?: boolean;
+	control?: unknown;
+	details?: unknown;
+};
 
 export type ReplayOutcome =
 	| { ok: true; ran: number; page: string }
 	| { ok: false; paused: true; ran: number; step: number; ref: string; page: string }
-	| { ok: false; ran: number; step: number; reason: string; page: string; waits?: ToolResult };
+	| { ok: false; ran: number; step: number; reason: string; page: string; refused?: string; waits?: ToolResult };
 
 function refFor(refs: Map<string, StepTarget>, target: StepTarget): string | undefined {
 	const all = [...refs.entries()].reverse();
@@ -259,13 +265,13 @@ export async function replaySteps(
 	const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name] ?? "");
 	for (const [index, step] of saved.steps.entries()) {
 		if (index < first) continue;
-		const stopped = (reason: string, waits?: ToolResult): ReplayOutcome => ({
+		const stopped = (reason: string, by: { refused?: string; waits?: ToolResult } = {}): ReplayOutcome => ({
 			ok: false,
 			ran: index - first,
 			step: index + 1,
 			reason,
 			page,
-			...(waits ? { waits } : {}),
+			...by,
 		});
 		let result: ToolResult;
 		if (step.kind === "open") result = await call("browser_navigate", { url: step.url });
@@ -299,11 +305,15 @@ export async function replaySteps(
 				...(step.field ? { field: step.field } : {}),
 			});
 		}
-		if (result.control === END_TURN) return stopped("this step waits for the owner.", result);
+		if (result.control === END_TURN) return stopped("this step waits for the owner.", { waits: result });
 		const text = textOf(result);
 		if (result.isError) {
 			see(text);
-			return stopped(`${stepLine(step)}: ${text.split("\n")[0]?.slice(0, 300) || "it failed."}`);
+			const { before } = splitOwnWords(result);
+			return stopped(
+				`${stepLine(step)}: ${text.split("\n")[0]?.slice(0, 300) || "it failed."}`,
+				before ? { refused: before } : {},
+			);
 		}
 		see(text);
 	}
@@ -326,10 +336,7 @@ export function savedStepsTool(
 	tools: () => ReplayTools,
 	onSaved?: (saved: SavedSteps, replaced: boolean) => Promise<void>,
 ): ToolRegistration {
-	const say = (text: string, isError = false) => ({
-		output: [{ type: "text" as const, text }],
-		...(isError ? { isError: true } : {}),
-	});
+	const say = (text: string) => ({ output: [{ type: "text" as const, text }] });
 	return defineTool({
 		name: "saved_steps",
 		description: SAVED_STEPS_DESCRIPTION,
@@ -355,15 +362,15 @@ export function savedStepsTool(
 						.join("\n"),
 				);
 			}
-			if (!label?.trim()) return say("Give the label.", true);
+			if (!label?.trim()) return ownWords("Give the label.");
 			if (action === "save") {
 				const made = newSavedSteps(label, recorder().steps(), {
 					...(description ? { description } : {}),
 					...(inputs ? { inputs } : {}),
 				});
-				if ("error" in made) return say(made.error, true);
+				if ("error" in made) return ownWords(made.error);
 				const kept = await store.save(made);
-				if ("error" in kept) return say(kept.error, true);
+				if ("error" in kept) return ownWords(kept.error);
 				await onSaved?.(made, kept.replaced);
 				return say(
 					`Saved "${made.label}": ${made.steps.length} steps${made.placeholders.length ? `, filled at replay: ${made.placeholders.join(", ")}` : ""}.\n${made.steps.map((step, index) => `${index + 1}. ${stepLine(step)}`).join("\n")}`,
@@ -371,17 +378,16 @@ export function savedStepsTool(
 			}
 			const saved = findSaved(list, label);
 			if (!saved)
-				return say(
+				return ownWords(
 					`No saved steps called "${label}". ${list.length ? `There are: ${list.map((item) => item.label).join(", ")}.` : "There are none yet."}`,
-					true,
 				);
 			if (action === "forget") {
 				await store.forget(saved.id);
 				return say(`Forgot "${saved.label}".`);
 			}
-			if (action !== "replay") return say("action is save, replay, list or forget.", true);
+			if (action !== "replay") return ownWords("action is save, replay, list or forget.");
 			const missing = saved.placeholders.filter((name) => !values?.[name]);
-			if (missing.length) return say(`"${saved.label}" needs values for: ${missing.join(", ")}.`, true);
+			if (missing.length) return ownWords(`"${saved.label}" needs values for: ${missing.join(", ")}.`);
 			const outcome = await replaySteps(saved, values ?? {}, tools(), from ?? 1);
 			if (!outcome.ok && "paused" in outcome)
 				return say(
@@ -398,16 +404,12 @@ export function savedStepsTool(
 				);
 			if (outcome.waits)
 				return {
-					...outcome.waits,
-					output: [
-						{
-							type: "text" as const,
-							text: `Replaying "${saved.label}", ${outcome.ran} steps ran; the next waits for the owner.\n${textOf(outcome.waits)}`,
-						},
-					],
+					...withOwnWords(say(textOf({ output: splitOwnWords(outcome.waits).outside })), {
+						before: `Replaying "${saved.label}", ${outcome.ran} steps ran; the next waits for the owner.\n${splitOwnWords(outcome.waits).before}`,
+					}),
 					control: END_TURN,
 				};
-			return say(
+			const stopped = say(
 				`Replaying "${saved.label}" stopped at step ${outcome.step} of ${saved.steps.length}: ${outcome.reason} Carry on by hand from here${
 					saved.steps.length > outcome.step
 						? `; the steps left were:\n${saved.steps
@@ -416,8 +418,8 @@ export function savedStepsTool(
 								.join("\n")}`
 						: "."
 				}\n\nThe page now:\n${outcome.page || "(not read yet)"}`,
-				true,
 			);
+			return withOwnWords({ ...stopped, isError: true }, outcome.refused ? { before: outcome.refused } : {});
 		},
 	}) as ToolRegistration;
 }

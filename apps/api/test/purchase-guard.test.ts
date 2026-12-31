@@ -65,7 +65,7 @@ describe.skipIf(!testServerUrl)("a purchase's last step", () => {
 			);
 		await expect.poll(async () => (await pending()).length, { timeout: 40_000 }).toBe(1);
 		const refused = (await requests("Shopper")).map((request) => request.tool ?? "").find((text) => text.startsWith("Not done:"));
-		expect(refused).toMatch(/^Not done: clicking "Place your order" looks like the last step of a purchase/);
+		expect(refused).toMatch(/^Not done: clicking this control looks like the last step of a purchase[\s\S]*\n~~~ outside text from the browser_act tool[^\n]*\nThe control: "Place your order"\n/);
 		const fake = [...fakes.values()].find((machine) => machine.browserRequests.length > 0)!;
 		expect(fake.checkoutActs).toEqual([]);
 		const [card] = await pending();

@@ -3,6 +3,10 @@ import type { Sql } from "@heygofer/ports";
 
 export const APPROVAL_TTL_MS = 24 * 60 * 60_000;
 
+export function lastDayEverywhere(now = Date.now()): string {
+	return new Date(now - 12 * 3_600_000).toISOString().slice(0, 10);
+}
+
 type ItemRow = {
 	id: string;
 	kind: InboxKind;
@@ -102,11 +106,18 @@ export class Inbox {
 	}
 
 	async list(options: { includeDone?: boolean } = {}): Promise<InboxItem[]> {
-		await this.#closeExpired();
-		const { rows } = await this.#sql.query<ItemRow>(
-			`SELECT * FROM inbox_items ${options.includeDone ? "" : "WHERE NOT done"} ORDER BY pinned DESC, created_at DESC`,
+		const now = Date.now();
+		await this.#closeExpired(now);
+		const { rows } = await this.#sql.query<ItemRow & { settled: boolean }>(
+			`SELECT item.*, NOT done AND entry_id LIKE 'note:%' AND NOT EXISTS (
+			   SELECT 1 FROM notes WHERE notes.bot_id = item.bot_id AND notes.name = substr(item.entry_id, length('note:' || item.bot_id) + 2)
+			   AND pending AND archived_at IS NULL AND (ends_on IS NULL OR ends_on >= $1)) AS settled
+			 FROM inbox_items item ${options.includeDone ? "" : "WHERE NOT done"} ORDER BY pinned DESC, created_at DESC`,
+			[lastDayEverywhere(now)],
 		);
-		return rows.map(toItem);
+		return rows
+			.map((row) => toItem(row.settled ? { ...row, done: true, read: true } : row))
+			.filter((item) => options.includeDone || !item.done);
 	}
 
 	async get(id: string): Promise<InboxItem | undefined> {

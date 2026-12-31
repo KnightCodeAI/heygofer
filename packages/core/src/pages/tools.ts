@@ -3,6 +3,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { obj, opt, str, unknown as anyJson } from "@knightcode/schema";
 import { addCard } from "../threads/host-entries.ts";
+import { ownWords } from "../web/own-words.ts";
 import { PAGE_TOOL_DESCRIPTION, PageStore } from "./pages.ts";
 
 export interface PageToolsContext {
@@ -113,7 +114,7 @@ export function pageTools(context: PageToolsContext): ToolRegistration[] {
 							.map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
 					);
 				const page = await pages((store) => store.get(pageId));
-				if (!page) return text("No page with that id.", true);
+				if (!page) return ownWords("No page with that id.");
 				const code = page.blocks.find((block) => block.type === "html");
 				return text(
 					code

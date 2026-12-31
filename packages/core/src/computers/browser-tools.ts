@@ -2,6 +2,7 @@ import { defineTool } from "@knightcode/durable";
 import { arr, lit, num, obj, opt, str, union } from "@knightcode/schema";
 import { siteOf } from "../memory/notes.ts";
 import { AUTHENTICATOR_FIELD } from "../vault/authenticator.ts";
+import { ownWords, withOwnWords } from "../web/own-words.ts";
 import { blockedAdvice, otherRoutesHint } from "./site-routes.ts";
 
 export type BrowserRequest =
@@ -73,6 +74,8 @@ export type BrowserResult = {
 	title?: string;
 	snapshot?: string;
 	error?: string;
+	own?: true;
+	about?: string;
 	pointer?: { x: number; y: number };
 	dialog?: { type: string; message: string };
 	tabs?: BrowserTab[];
@@ -117,7 +120,19 @@ export type DesktopRequest =
 
 export const DRAG_POINTS_MAX = 50;
 
-export type DesktopResult = { image?: { data: string; mimeType: string }; unchanged?: boolean; error?: string };
+export type DesktopResult = {
+	image?: { data: string; mimeType: string };
+	unchanged?: boolean;
+	error?: string;
+	own?: true;
+	about?: string;
+};
+
+export const ownRefusal = (error: string, about?: string): { error: string; own: true; about?: string } => ({
+	error,
+	own: true,
+	...(about ? { about } : {}),
+});
 
 export type ComputerRefusal = { text: string; asked: boolean };
 
@@ -140,6 +155,7 @@ const text = (value: unknown, isError = false) => ({
 export type BrowserOutput = {
 	output: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
 	isError?: boolean;
+	details?: ReturnType<typeof ownWords>["details"];
 };
 
 export const outputText = (result: BrowserOutput) =>
@@ -150,8 +166,9 @@ export const tabLines = (tabs: readonly BrowserTab[]) =>
 		.map((tab) => `[${tab.id}] ${tab.title || "(no title)"} — ${tab.url}${tab.active ? " (current)" : ""}`)
 		.join("\n");
 
-export const browserOutput = (result: BrowserResult): BrowserOutput => {
-	const page = [
+const pageText = (result: BrowserResult): string =>
+	[
+		result.about,
 		result.tabNote,
 		result.url && `URL: ${result.url}`,
 		result.title && `Title: ${result.title}`,
@@ -170,6 +187,12 @@ export const browserOutput = (result: BrowserResult): BrowserOutput => {
 	]
 		.filter(Boolean)
 		.join("\n");
+
+const refused = (said: string, outside: string): BrowserOutput =>
+	outside ? withOwnWords(text(outside, true), { before: said }) : ownWords(said);
+
+export const browserOutput = (result: BrowserResult): BrowserOutput => {
+	const page = pageText(result);
 	if (!result.error) {
 		const shown = text(page || "Done.");
 		return result.image
@@ -181,14 +204,16 @@ export const browserOutput = (result: BrowserResult): BrowserOutput => {
 				}
 			: shown;
 	}
-	const said = result.uncertain
-		? `${result.error} The step may have happened: look at the page before doing it again.`
-		: result.error;
+	const said = failure(result);
+	if (result.own) return refused(said, page);
 	return text(page ? `${said}\n\n${page}` : said, true);
 };
 
+const failure = ({ error = "", uncertain }: BrowserResult) =>
+	uncertain ? `${error} The step may have happened: look at the page before doing it again.` : error;
+
 const desktopOutput = (result: DesktopResult) => {
-	if (result.error) return text(result.error, true);
+	if (result.error) return result.own ? refused(result.error, result.about ?? "") : text(result.error, true);
 	if (result.unchanged) return text("The screen has not changed since the last screenshot.");
 	if (!result.image) return text("Done.");
 	return { output: [{ type: "image" as const, data: result.image.data, mimeType: result.image.mimeType }] };
@@ -226,7 +251,7 @@ async function actOnce(computer: ComputerAccess, step: BrowserStep): Promise<Bro
 	const ref = refOf(step.ref);
 	if (step.vaultItem) {
 		if (!step.field)
-			return { error: "Say which field (username, password, or another the login has) to fill from the vault." };
+			return ownRefusal("Say which field (username, password, or another the login has) to fill from the vault.");
 		return computer.fillLogin(ref, step.vaultItem, step.field);
 	}
 	if (step.do === "accept" || step.do === "dismiss")
@@ -236,8 +261,9 @@ async function actOnce(computer: ComputerAccess, step: BrowserStep): Promise<Bro
 			...(step.text === undefined ? {} : { text: step.text }),
 		});
 	const kind = ACT_KINDS.find((known) => known === step.do);
-	if (!kind) return { error: `Unknown do "${step.do}": use one of ${[...ACT_KINDS, "accept", "dismiss"].join(", ")}.` };
-	if (kind === "drag" && !step.to) return { error: "Say where the drag ends with to (a ref)." };
+	if (!kind)
+		return ownRefusal(`Unknown do "${step.do}": use one of ${[...ACT_KINDS, "accept", "dismiss"].join(", ")}.`);
+	if (kind === "drag" && !step.to) return ownRefusal("Say where the drag ends with to (a ref).");
 	return computer.browser({
 		action: "act",
 		ref,
@@ -250,10 +276,9 @@ async function actOnce(computer: ComputerAccess, step: BrowserStep): Promise<Bro
 const stepName = (index: number, step: BrowserStep) =>
 	`${index + 1} (${step.do}${step.ref === "page" || step.ref === "dialog" ? ` the ${step.ref}` : ` ${refOf(step.ref)}`})`;
 
-export async function browserSteps(computer: ComputerAccess, steps: readonly BrowserStep[]) {
-	if (steps.length === 0) return text("Give at least one step.", true);
-	if (steps.length > BROWSER_STEPS_MAX)
-		return text(`At most ${BROWSER_STEPS_MAX} steps in one call; split them.`, true);
+export async function browserSteps(computer: ComputerAccess, steps: readonly BrowserStep[]): Promise<BrowserOutput> {
+	if (steps.length === 0) return ownWords("Give at least one step.");
+	if (steps.length > BROWSER_STEPS_MAX) return ownWords(`At most ${BROWSER_STEPS_MAX} steps in one call; split them.`);
 	let address = (await computer.browser({ action: "location" })).url;
 	for (const [index, step] of steps.entries()) {
 		const result = await actOnce(computer, step);
@@ -261,16 +286,19 @@ export async function browserSteps(computer: ComputerAccess, steps: readonly Bro
 			const done = index === 0 ? "No step was done." : `Steps 1 to ${index} were done.`;
 			const rest = index + 1 < steps.length ? " The steps after it were not run." : "";
 			const page = result.snapshot ? result : await computer.browser({ action: "snapshot" });
-			return browserOutput({ ...page, error: `Step ${stepName(index, step)} failed: ${result.error} ${done}${rest}` });
+			return refused(
+				`Step ${stepName(index, step)} failed${result.own ? `: ${result.error}` : "."} ${done}${rest}`,
+				[result.own ? result.about : failure(result), pageText(page)].filter(Boolean).join("\n\n"),
+			);
 		}
 		const moved = address !== undefined && result.url !== undefined && result.url !== address;
 		address = result.url ?? address;
 		if (moved && index + 1 < steps.length) {
 			const page = await computer.browser({ action: "snapshot" });
-			return browserOutput({
-				...page,
-				error: `The page changed to ${result.url} after step ${stepName(index, step)}, so steps ${index + 2} to ${steps.length} were not run: take them from the page below.`,
-			});
+			return refused(
+				`The page changed to another address after step ${stepName(index, step)}, so steps ${index + 2} to ${steps.length} were not run: take them from the page below.`,
+				[page.error, pageText(page)].filter(Boolean).join("\n\n"),
+			);
 		}
 	}
 	const page = await computer.browser({ action: "snapshot" });
@@ -316,7 +344,7 @@ export const WAIT_MAX_MS = 30_000;
 
 async function browserPage(computer: ComputerAccess, args: PageArgs): Promise<BrowserResult> {
 	const need = (value: unknown, what: string) =>
-		value === undefined || value === "" ? { error: `${args.action} needs ${what}.` } : undefined;
+		value === undefined || value === "" ? ownRefusal(`${args.action} needs ${what}.`) : undefined;
 	switch (args.action) {
 		case "tabs":
 			return computer.browser({ action: "tabs" });
@@ -330,7 +358,7 @@ async function browserPage(computer: ComputerAccess, args: PageArgs): Promise<Br
 			const missing = need(args.url, "url");
 			if (missing) return missing;
 			const refused = await computer.checkSite?.(args.url!);
-			return refused ? { error: refused } : computer.browser({ action: "navigate", url: args.url!, newTab: true });
+			return refused ? ownRefusal(refused) : computer.browser({ action: "navigate", url: args.url!, newTab: true });
 		}
 		case "wait":
 			return computer.browser({
@@ -352,7 +380,7 @@ async function browserPage(computer: ComputerAccess, args: PageArgs): Promise<Br
 		case "upload":
 			return (
 				need(args.ref, "ref (the file field)") ??
-				(args.paths?.length ? undefined : { error: "upload needs paths (files on your computer)." }) ??
+				(args.paths?.length ? undefined : ownRefusal("upload needs paths (files on your computer).")) ??
 				computer.browser({ action: "upload", ref: refOf(args.ref!), paths: args.paths! })
 			);
 		case "downloads":
@@ -362,9 +390,9 @@ async function browserPage(computer: ComputerAccess, args: PageArgs): Promise<Br
 		case "stop_recording":
 			return computer.browser({ action: "record", stop: true });
 		default:
-			return {
-				error: `Unknown action "${args.action}": use tabs, switch, close, new_tab, wait, read, screenshot, evaluate, upload or downloads.`,
-			};
+			return ownRefusal(
+				`Unknown action "${args.action}": use tabs, switch, close, new_tab, wait, read, screenshot, evaluate, upload or downloads.`,
+			);
 	}
 }
 
@@ -383,7 +411,7 @@ export function computerTools(computer: ComputerAccess) {
 			parameters: obj({ url: str() }),
 			execute: async ({ url }) => {
 				const refused = url === "back" ? undefined : await computer.checkSite?.(url);
-				if (refused) return text(refused, true);
+				if (refused) return ownWords(refused);
 				const opened = await computer.browser({ action: "navigate", url });
 				const page = opened.error || opened.dialog ? opened : await computer.browser({ action: "snapshot" });
 				return withSiteNotes(browserOutput(page), page.url ?? opened.url);
@@ -493,7 +521,7 @@ export function computerTools(computer: ComputerAccess) {
 									: action === "scroll"
 										? { action, x: args.x, y: args.y, dy: args.dy ?? 3 }
 										: { action, x: args.x, y: args.y };
-				if (!request) return text("Missing arguments for that action.", true);
+				if (!request) return ownWords("Missing arguments for that action.");
 				return desktopOutput(await computer.desktop(request));
 			},
 		}),

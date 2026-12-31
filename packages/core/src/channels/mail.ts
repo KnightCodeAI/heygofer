@@ -393,13 +393,37 @@ export async function botSender(
 
 export async function recordMailRoute(
 	sql: Sql,
-	input: { messageId: string; accountId: string; botId: string; correspondent: string; sent?: boolean },
+	input: {
+		messageId: string;
+		accountId: string;
+		botId: string;
+		correspondent: string;
+		settled: boolean;
+		sent?: boolean;
+	},
 	now = Date.now(),
-): Promise<void> {
-	await sql.query(
-		"INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id) DO NOTHING",
-		[input.messageId, input.accountId, input.botId, input.correspondent.toLowerCase(), now, input.sent ?? false],
+): Promise<string> {
+	const { rows: written } = await sql.query<{ bot_id: string }>(
+		`INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent, settled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (account_id, message_id) DO UPDATE SET bot_id = excluded.bot_id, correspondent = excluded.correspondent, settled = true
+		 WHERE excluded.settled AND NOT mail_routes.settled RETURNING bot_id`,
+		[
+			input.messageId,
+			input.accountId,
+			input.botId,
+			input.correspondent.toLowerCase(),
+			now,
+			input.sent ?? false,
+			input.settled,
+		],
 	);
+	if (written[0]) return written[0].bot_id;
+	const { rows } = await sql.query<{ bot_id: string }>(
+		"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND message_id = $2",
+		[input.accountId, input.messageId],
+	);
+	return rows[0]?.bot_id ?? input.botId;
 }
 
 export const MAIL_CONVERSATION_MS = 30 * 24 * 60 * 60_000;
@@ -409,18 +433,18 @@ export async function mailConversationBot(
 	accountId: string,
 	from: string,
 	references: readonly string[],
-	now = Date.now(),
+	{ settledOnly = false, now = Date.now() }: { settledOnly?: boolean; now?: number } = {},
 ): Promise<string | undefined> {
 	if (references.length) {
 		const { rows } = await sql.query<{ bot_id: string }>(
-			"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY created_at DESC LIMIT 1",
-			[accountId, jsonbText(references)],
+			"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND message_id = ANY(SELECT jsonb_array_elements_text($2::jsonb)) AND (settled OR NOT $3) ORDER BY created_at DESC LIMIT 1",
+			[accountId, jsonbText(references), settledOnly],
 		);
 		if (rows[0]) return rows[0].bot_id;
 	}
 	const { rows } = await sql.query<{ bot_id: string }>(
-		"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND correspondent = $2 AND created_at > $3 ORDER BY created_at DESC LIMIT 1",
-		[accountId, from.toLowerCase(), now - MAIL_CONVERSATION_MS],
+		"SELECT bot_id FROM mail_routes WHERE account_id = $1 AND correspondent = $2 AND created_at > $3 AND (settled OR NOT $4) ORDER BY created_at DESC LIMIT 1",
+		[accountId, from.toLowerCase(), now - MAIL_CONVERSATION_MS, settledOnly],
 	);
 	return rows[0]?.bot_id;
 }
@@ -458,6 +482,7 @@ export function emailSender(config: MailConfig): ChannelSender {
 							accountId: link.accountId,
 							botId: link.botId,
 							correspondent: link.externalChat,
+							settled: true,
 							sent: true,
 						}),
 					)

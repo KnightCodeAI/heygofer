@@ -183,13 +183,17 @@ export async function receiveMail(
 			? await database.account(
 					accountId,
 					async (sql) =>
-						(await sql.query<{ bot_id: string }>("SELECT bot_id FROM mail_routes WHERE message_id = $1", [messageId]))
-							.rows[0]?.bot_id,
+						(
+							await sql.query<{ bot_id: string; settled: boolean }>(
+								"SELECT bot_id, settled FROM mail_routes WHERE account_id = $1 AND message_id = $2",
+								[accountId, messageId],
+							)
+						).rows[0],
 				)
 			: undefined;
-	const earlier = owner.botId ?? routedBefore;
+	const reached = owner.botId ?? routedBefore?.bot_id;
 	const kept =
-		messageId && earlier ? await database.account(accountId, (sql) => mailKept(sql, earlier, messageId)) : undefined;
+		messageId && reached ? await database.account(accountId, (sql) => mailKept(sql, reached, messageId)) : undefined;
 	const routed = !owner.botId;
 	const heardBy = (
 		botId: string,
@@ -207,11 +211,12 @@ export async function receiveMail(
 		},
 	];
 	const known = await database.account(accountId, (sql) => mayStartBot(sql, accountId, from));
-	if (kept && earlier && (kept.started || !known)) {
-		if (known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
-			await routing.toBot(...heardBy(earlier, kept), { outside: true });
+	if (kept && reached && (kept.started || !known || kept.from === from)) {
+		if (kept.started && known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
+			await routing.toBot(...heardBy(reached, kept), { outside: true });
 		return true;
 	}
+	const earlier = known && routedBefore?.settled === false ? undefined : reached;
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
@@ -219,10 +224,12 @@ export async function receiveMail(
 	const talked = earlier
 		? undefined
 		: await database.account(accountId, async (sql) => {
-				const id = await mailConversationBot(sql, accountId, from, [...inReplyTo, ...references]);
+				const id = await mailConversationBot(sql, accountId, from, [...inReplyTo, ...references], {
+					settledOnly: known,
+				});
 				return id ? { id, archived: await isArchived(sql, accountId, id) } : undefined;
 			});
-	const botId =
+	const picked =
 		earlier ??
 		(talked && !talked.archived
 			? talked.id
@@ -235,12 +242,14 @@ export async function receiveMail(
 					})
 				)?.botId) ??
 		talked?.id;
-	if (!botId) return false;
+	if (!picked) return false;
+	const botId =
+		routed && messageId
+			? await database.account(accountId, (sql) =>
+					recordMailRoute(sql, { messageId, accountId, botId: picked, correspondent: from, settled: known }),
+				)
+			: picked;
 	const bot = { accountId, botId };
-	if (routed && messageId)
-		await database.account(accountId, (sql) =>
-			recordMailRoute(sql, { messageId, accountId, botId, correspondent: from }),
-		);
 	const byRoutine = routing.mailRoutines ? (await routing.mailRoutines(bot.botId, mail)) > 0 : false;
 	if (byRoutine)
 		await hearOnce(
@@ -266,6 +275,8 @@ export async function receiveMail(
 		.mailArrived?.(bot.botId)
 		.catch((error: unknown) => console.error("mail arrived: a waiting read_email answers at its deadline", error));
 	if (!started || byRoutine) return true;
+	const first = messageId ? await database.account(accountId, (sql) => mailKept(sql, botId, messageId)) : undefined;
+	if (first?.started && first.from !== from) return true;
 	await routing.toBot(...heardBy(botId, { text, subject, references, files }), { outside: true });
 	return true;
 }

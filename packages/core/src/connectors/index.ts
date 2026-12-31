@@ -9,6 +9,7 @@ export {
 	readResultTool,
 	RESULT_KEEP_MS,
 	RESULT_SHOWN,
+	type ShownResult,
 	shownResult,
 } from "./long-results.ts";
 export { REGISTRY_QUERY, type RegistryServer, registryServers, registrySearchUrl } from "./registry.ts";

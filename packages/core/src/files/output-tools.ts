@@ -1,4 +1,5 @@
 import { fenceSafe } from "../web/outside-fence.ts";
+import { ownWords } from "../web/own-words.ts";
 import type { ImageApi, ImageModel as AnyImageModel, Models } from "@knightcode/ai";
 import type { FileRef } from "@heygofer/protocol";
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
@@ -123,11 +124,11 @@ export function voiceNoteTool(input: {
 		parameters: obj({ text: str({ description: `What to say, at most ${VOICE_NOTE_MAX} characters` }) }),
 		execute: async ({ text }, api) => {
 			const said = text.trim();
-			if (!said) return say("Give the words to say.", true);
+			if (!said) return ownWords("Give the words to say.");
 			if (said.length > VOICE_NOTE_MAX)
-				return say(`A voice note says at most ${VOICE_NOTE_MAX} characters; make it shorter.`, true);
+				return ownWords(`A voice note says at most ${VOICE_NOTE_MAX} characters; make it shorter.`);
 			const spoken = await input.speak(said);
-			if ("error" in spoken) return say(`No voice note was sent: ${spoken.error} Answer in text.`, true);
+			if ("error" in spoken) return ownWords(`No voice note was sent: ${spoken.error} Answer in text.`);
 			const file = await input.save({
 				name: `Voice note ${new Date().toISOString().slice(0, 16).replace("T", " ")}.mp3`,
 				mime: "audio/mpeg",
