@@ -300,6 +300,10 @@ it("takes a longer name whose last part is a password, secret, token or key for 
 		["Smtp__Password=x this._token = y z", "Smtp__Password=[redacted] this._token = [redacted] z"],
 		["primary_api_key: abc", "primary_api_key: [redacted]"],
 		["backend_token: abc", "backend_token: [redacted]"],
+		["AZURE_STORAGE_KEY=a INNGEST_EVENT_KEY=b c", "AZURE_STORAGE_KEY=[redacted] INNGEST_EVENT_KEY=[redacted] c"],
+		["SECRET_KEY_BASE=a OPENAI_API_KEY_2=b", "SECRET_KEY_BASE=[redacted] OPENAI_API_KEY_2=[redacted]"],
+		["DB_PASSWORD2=a password_1: b", "DB_PASSWORD2=[redacted] password_1: [redacted]"],
+		['{"api_key_2":"a b","sort_key_2":"name"}', '{"api_key_2":"[redacted]","sort_key_2":"name"}'],
 		['{"db_password":"a b","user_token":12,"n":1}', '{"db_password":"[redacted]","user_token":"[redacted]","n":1}'],
 		[
 			String.raw`{"out":"password: one\nDB_PASSWORD: two three"}`,
@@ -314,6 +318,7 @@ it("takes a longer name whose last part is a password, secret, token or key for 
 	for (const kept of [
 		"primary_key: id",
 		"primary_key=True",
+		"storage_key = $1 AND event_key: click",
 		"token_count: 5",
 		"max_tokens: 5",
 		"next_page_token: abc",
@@ -392,12 +397,18 @@ it("lets a skill name a value to fill in, but no value that could be real", () =
 		"(password: <password>) hunter2",
 		"API_KEY=your-key # x7Gk29QpLm4v",
 		"password=your-password hunter2",
+		"API_KEY=your-key # wJalrXUtnFEMI/K7MDENG/bPxRfiCYEX",
+		"Set `password: your-password` to wJalrXUtnFEMI/K7MDENG",
+		'{"password": "your-password"} Ab3=.:/Ab3=.:/Ab3',
 		"GITHUB_TOKEN=ghp_...hunter2",
 	])
 		expect(holdsSecret(text), text).toBe(true);
 	for (const text of [
 		"password: <your password>.\nnext: x",
 		"API_KEY=your-key python run.py",
+		"API_KEY=your-key python tools/Report2026.py",
+		"API_KEY=your-key ./bin/Report2026/start",
+		"API_KEY=your-key # from https://x.test/Keys/2026/New",
 		'curl -H "X-Api-Key: your-api-key" https://x.test',
 		'client = Client(api_key="your-key", model="x")',
 		'auth: { "auth_token": "<credential>" } # see above',

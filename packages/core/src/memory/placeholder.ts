@@ -27,6 +27,8 @@ const NEXT_WORD = /^[\s,;&|]/;
 const LINE_END = /[\r\n]|\\+[nr]/;
 const AROUND_WORD = /^[\\"'`.,;:!?#()[\]{}<>]+|[\\"'`.,;:!?#()[\]{}<>]+$/g;
 const MAYBE_SECRET = /^(?=.*\d)(?=.*[a-z])[^-=/.:\\"'`][^=/.:\\"'`]{5,}$/i;
+const RANDOM = /^(?![~./]|\w+:\/\/)(?=.*\d)(?=.*[a-z])(?=.*[A-Z])\S{16,}$/;
+const FILE = /\.[a-z]{1,5}$/;
 const PROGRAM = /^(?:python|pip|node|sha|base|oauth|http|ipv|utf-?)\d+$/i;
 const PUT_IN = /^\W*(?:to|with|is|by|->|=>|=|→)\s+(["'`])(?!your|x{3}|\.{3})[^\s"'`=$<{]{4,}\1/i;
 
@@ -36,7 +38,7 @@ function realValueNear(rest: string): boolean {
 	const words = line.trim().split(/\s+/).slice(0, 4);
 	return words
 		.map((word) => word.replace(AROUND_WORD, ""))
-		.some((word) => MAYBE_SECRET.test(word) && !PROGRAM.test(word));
+		.some((word) => (MAYBE_SECRET.test(word) && !PROGRAM.test(word)) || (RANDOM.test(word) && !FILE.test(word)));
 }
 
 export function isPlaceholder(text: string, start: number, end: number): boolean {

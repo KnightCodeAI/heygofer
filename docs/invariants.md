@@ -152,7 +152,8 @@ both kinds of quote, with the number of backslashes each kind has inside it. So 
 log and JSON in a Python string all end where they should. An apostrophe in a word opens and closes nothing.
 
 A longer name joined with `_` is a label when its last part is one, or is `key`: `DB_PASSWORD=`, `GITHUB_TOKEN:`,
-`STRIPE_KEY=`, `Smtp__Password=`. Before, `_` hid the label and the value stayed. What comes last decides, so
+`STRIPE_KEY=`, `Smtp__Password=`. A number may follow, as in `OPENAI_API_KEY_2=`, and `SECRET_KEY_BASE=` counts too.
+Before, `_` hid the label and the value stayed. What comes last decides, so
 `token_count: 5` and `AWS_ACCESS_KEY_ID=` are kept. So are names that say the value is no secret: a `key` or `token`
 after a word such as `primary`, `sort`, `cache`, `public`, `next` or `page` (`primary_key: id`, `next_page_token:`), and
 `is_secret: true`. The words are listed in `redact-labelled.ts`; a harmless name that is not among them, such as
@@ -183,10 +184,13 @@ real password in places.
 
 After the value the line, the string or the pair must end; only after `=` may another word follow, as in
 `API_KEY=your-key python run.py`. When the string ends or a word follows, the next four words are looked at too: a word
-of six or more with a letter and a digit in it is refused, and so is a quoted one after "to" or "with", as in "set
+of six or more with a letter and a digit in it is refused. A word with `=`, `/`, `.` or `:` in it is more often a path
+or a link, so it is refused only from 16 characters on, with a capital, a small letter and a digit, when it does not
+start like a path or a link or end like a file. Also refused is a quoted one after "to" or "with", as in "set
 `password: your-password` to hunter2". Not seen are a real secret made of letters only there, one on the next line, one
-after a comma (`password: your-password, really: hunter2`), and one made of plain words that end like a name for it
-(`<dragon password>`). Stored text loses such a value like any other.
+after a comma (`password: your-password, really: hunter2`), one made of plain words that end like a name for it
+(`<dragon password>`), and a short one with a `/` or a dot in it (`sword.fish.99`). Stored text loses such a value like
+any other.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
