@@ -366,6 +366,7 @@ database keeps its old password and refuses the one in the `.env` of the backup.
 ```sh
 $compose --profile docker-computers down -v
 docker ps -aq --filter label=dev.knightcode.bots.computer | xargs -r docker rm -f
+docker network ls -q --filter label=dev.knightcode.bots.computer | xargs -r docker network rm
 ```
 
 Put the `.env` of the backup in place, then let the installer fetch the rest (from a clone, only copy the `.env`):
@@ -377,13 +378,14 @@ curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/in
 
 For a dump from before a change of `ENCRYPTION_KEY`, also set `PREVIOUS_ENCRYPTION_KEY` to the key of that time, and
 remove it afterwards as in step 6 there. Then, with the two files of the backup in this folder. The first line keeps
-HeyGofer from working on a database that is half restored:
+HeyGofer from working on a database that is half restored. Both files are read to their end before anything is deleted,
+so a cut-off copy stops there:
 
 ```sh
 $compose stop api worker
 $compose up -d postgres storage
 $compose run --rm migrate
-test -s bots-<date>.dump &&
+$compose exec -T postgres pg_restore -f /dev/null < bots-<date>.dump &&
   $compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots'
 $compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bots --no-owner' < bots-<date>.dump
 $compose stop storage
