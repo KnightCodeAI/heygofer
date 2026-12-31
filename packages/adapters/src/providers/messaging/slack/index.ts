@@ -99,7 +99,7 @@ export function slack(config: SlackConfig) {
 	const running = new Map<string, Promise<{ found: unknown; used: SlackLearned }>>();
 	const keep = <T>(key: string, found: T, asked: number, keepMs: number, late = false): T => {
 		const held = answers.get(key);
-		if (held && held.asked > asked) return held.found as T;
+		if (held && held.asked > asked && (late || !held.late)) return held.found as T;
 		answers.delete(key);
 		if (answers.size >= SLACK_NAMES_HELD) answers.delete(answers.keys().next().value!);
 		answers.set(key, { asked, until: asked + (late ? OUT_OF_TIME_TTL_MS : keepMs), found, late });
