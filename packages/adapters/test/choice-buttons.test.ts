@@ -31,6 +31,8 @@ const link = (channel: "slack" | "whatsapp", externalChat: string) => ({
 	mode: "direct" as const,
 });
 
+const CARD = `card-${crypto.randomUUID()}`;
+
 describe("Slack choice buttons", () => {
 	it("puts a question's choices on buttons under the text, and a tap turns into the owner's answer with the buttons gone", async () => {
 		const { origin, calls } = await recorder();
@@ -40,7 +42,12 @@ describe("Slack choice buttons", () => {
 			appOrigin: "https://bots.example",
 			token: async () => "xoxb-test",
 		});
-		expect(await app.sender.send(link("slack", "T1:U1"), { text: "Which city?", choices: ["Paris", "Rome"] })).toEqual({
+		expect(
+			await app.sender.send(link("slack", "T1:U1"), {
+				text: "Which city?",
+				choices: { card: CARD, words: ["Paris", "Rome"] },
+			}),
+		).toEqual({
 			ok: true,
 			messageId: "1.1",
 		});
@@ -54,8 +61,13 @@ describe("Slack choice buttons", () => {
 					{
 						type: "actions",
 						elements: [
-							{ type: "button", action_id: "choice-0", text: { type: "plain_text", text: "Paris" }, value: "Paris" },
-							{ type: "button", action_id: "choice-1", text: { type: "plain_text", text: "Rome" }, value: "Rome" },
+							{
+								type: "button",
+								action_id: "choice-0",
+								text: { type: "plain_text", text: "Paris" },
+								value: `0:${CARD}`,
+							},
+							{ type: "button", action_id: "choice-1", text: { type: "plain_text", text: "Rome" }, value: `1:${CARD}` },
 						],
 					},
 				],
@@ -63,7 +75,10 @@ describe("Slack choice buttons", () => {
 		});
 		await app.sender.send(link("slack", "T1:U1"), { text: "Done." });
 		expect(calls[1]!.body).not.toHaveProperty("blocks");
-		await app.sender.send(link("slack", "T1:U1"), { text: `${"R&D ".repeat(700)}end`, choices: ["Yes", "No"] });
+		await app.sender.send(link("slack", "T1:U1"), {
+			text: `${"R&D ".repeat(700)}end`,
+			choices: { card: CARD, words: ["Yes", "No"] },
+		});
 		const long = calls.splice(2);
 		expect(long.map((call) => [String(call.body.text).length, "blocks" in call.body])).toEqual([
 			[5_603, false],
@@ -83,15 +98,21 @@ describe("Slack choice buttons", () => {
 			container: { message_ts: "1.1", channel_id: "D9" },
 			message: { ts: "1.1", text: "Which city?", blocks: calls[0]!.body.blocks as unknown[] },
 			response_url: `${origin}/api/response/1`,
-			actions: [{ action_id: "choice-1", value: "Rome" }],
+			actions: [{ action_id: "choice-1", value: `1:${CARD}` }],
 		};
 		const tapped = slackChoice(new URLSearchParams({ payload: JSON.stringify(payload) }).toString());
 		expect(tapped?.message).toEqual({
 			channel: "slack",
 			externalChat: "T1:U1",
 			externalUser: "U1",
-			text: "Rome",
+			text: "",
+			tap: { card: CARD, choice: 1 },
 			messageId: "D9:1.1",
+		});
+		const before = { ...payload, actions: [{ value: "Rome" }] };
+		expect(slackChoice(new URLSearchParams({ payload: JSON.stringify(before) }).toString())?.message).toMatchObject({
+			text: "Rome",
+			tap: "bare",
 		});
 		await app.clearChoices(tapped!);
 		expect(calls[2]).toEqual({
@@ -133,7 +154,7 @@ describe("WhatsApp choice buttons", () => {
 		});
 		await app.sender.send(link("whatsapp", "15551234567"), {
 			text: "Which city?",
-			choices: ["Paris", "Rome"],
+			choices: { card: CARD, words: ["Paris", "Rome"] },
 			replyTo: "w1",
 		});
 		expect(calls[0]!.body).toMatchObject({
@@ -145,14 +166,17 @@ describe("WhatsApp choice buttons", () => {
 				body: { text: "Which city?" },
 				action: {
 					buttons: [
-						{ type: "reply", reply: { id: "Paris", title: "Paris" } },
-						{ type: "reply", reply: { id: "Rome", title: "Rome" } },
+						{ type: "reply", reply: { id: `0:${CARD}`, title: "Paris" } },
+						{ type: "reply", reply: { id: `1:${CARD}`, title: "Rome" } },
 					],
 				},
 			},
 		});
 		const long = "The second-floor meeting room by the kitchen";
-		await app.sender.send(link("whatsapp", "15551234567"), { text: "Where?", choices: ["Lobby", long] });
+		await app.sender.send(link("whatsapp", "15551234567"), {
+			text: "Where?",
+			choices: { card: CARD, words: ["Lobby", long] },
+		});
 		expect(calls[1]!.body).toMatchObject({
 			type: "interactive",
 			interactive: {
@@ -163,15 +187,18 @@ describe("WhatsApp choice buttons", () => {
 					sections: [
 						{
 							rows: [
-								{ id: "Lobby", title: "Lobby" },
-								{ id: long, title: "The second-floor meetin…", description: long },
+								{ id: `0:${CARD}`, title: "Lobby" },
+								{ id: `1:${CARD}`, title: "The second-floor meetin…", description: long },
 							],
 						},
 					],
 				},
 			},
 		});
-		await app.sender.send(link("whatsapp", "15551234567"), { text: `${"a".repeat(1_100)}`, choices: ["Yes", "No"] });
+		await app.sender.send(link("whatsapp", "15551234567"), {
+			text: `${"a".repeat(1_100)}`,
+			choices: { card: CARD, words: ["Yes", "No"] },
+		});
 		expect(calls.slice(2).map((call) => call.body.type)).toEqual(["text", "interactive"]);
 		expect(calls[3]!.body).toMatchObject({ interactive: { body: { text: "Tap an answer." } } });
 
@@ -192,7 +219,10 @@ describe("WhatsApp choice buttons", () => {
 										from: "15551234567",
 										id: "w3",
 										type: "interactive",
-										interactive: { type: "list_reply", list_reply: { id: long, title: "The second-floor meetin…" } },
+										interactive: {
+											type: "list_reply",
+											list_reply: { id: `1:${CARD}`, title: "The second-floor meetin…" },
+										},
 									},
 								],
 							},
@@ -206,9 +236,9 @@ describe("WhatsApp choice buttons", () => {
 			headers: { "x-hub-signature-256": `sha256=${await hmacHex("wa-secret", raw)}` },
 			body: raw,
 		});
-		expect((await app.verify(request))?.map((message) => [message.messageId, message.text])).toEqual([
-			["w2", "Rome"],
-			["w3", long],
+		expect((await app.verify(request))?.map((message) => [message.messageId, message.text, message.tap])).toEqual([
+			["w2", "Rome", "bare"],
+			["w3", "", { card: CARD, choice: 1 }],
 		]);
 	});
 });

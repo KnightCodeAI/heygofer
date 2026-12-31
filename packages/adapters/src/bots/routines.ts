@@ -599,7 +599,8 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 					? await fireIn(sql, accountId, routine, again, retry.failures, move)
 					: { ran: false };
 			if (fired.ran || fired.noted) count++;
-			else if (fired.tooOften && waits < RATE_WAITS_MAX)
+			if (fired.ran) continue;
+			if (fired.tooOften && waits < RATE_WAITS_MAX)
 				await sql.query("UPDATE routine_retries SET due_at = $3, run = $4 WHERE routine_id = $1 AND request_id = $2", [
 					...row,
 					now + RATE_WAIT_MS,
@@ -855,7 +856,7 @@ export async function routineOutcome(
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
 	const answer = record ? await answerText(harness, record) : "";
-	const toOwner = answer !== "" && (await answersOwner(harness, record!, pending.typed ?? []));
+	const toOwner = answer !== "" && (await answersOwner(harness, record!, pending));
 	const report = toOwner ? "" : answer;
 	let said: string | undefined;
 	let gaveUp: GaveUp | undefined;

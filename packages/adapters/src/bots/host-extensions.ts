@@ -183,6 +183,15 @@ export function hostExtensions(ctx: HostContext) {
 			}),
 			deferred: true as const,
 		} as ToolRegistration;
+		const gateNoted: BotAgent["gate"] = async (intent, options) => {
+			const result = await gate(gateContext(actions, accountId, botId), intent, options);
+			if (result.decision === "run")
+				await writeDone(
+					{ tool: intent.tool === "vault.call" ? intent.title : intent.tool, what: intent.title },
+					writeFailure(result.state, result.error?.replace(/\s+/g, " ")),
+				);
+			return result;
+		};
 		const agent: BotAgent = {
 			...(apps ? { apps } : {}),
 			settings: () => settingsOf(botId, accountId),
@@ -208,15 +217,7 @@ export function hostExtensions(ctx: HostContext) {
 			onCompacted: () => forgetPageOf(botId),
 			shortenOld: shorteners.get(botId) ?? shorteners.set(botId, oldMessageShortener()).get(botId)!,
 			knowledge: botKnowledge(files, accountId, botId),
-			gate: async (intent, options) => {
-				const result = await gate(gateContext(actions, accountId, botId), intent, options);
-				if (result.decision === "run")
-					await writeDone(
-						{ tool: intent.tool, what: intent.title },
-						writeFailure(result.state, result.error?.replace(/\s+/g, " ")),
-					);
-				return result;
-			},
+			gate: gateNoted,
 			memory: memory.memory,
 			skills: skills.section,
 			...(settings.computerAccess && config.computers
@@ -390,7 +391,7 @@ export function hostExtensions(ctx: HostContext) {
 				}),
 				helper,
 				...ownerCards(actions, settings.computerAccess ? config.computers : undefined, accountId, botId),
-				...botVaultTools(actions, accountId, botId),
+				...botVaultTools(actions, accountId, botId, gateNoted),
 				...(fleetTools(fleetDeps(actions, accountId, botId)) as ToolRegistration[]),
 				transcribeTool({
 					transcribe: (fileId) =>

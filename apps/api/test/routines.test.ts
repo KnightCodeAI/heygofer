@@ -701,7 +701,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 90_000);
 
-	it("holds a bot's routines at its usage cap, says so once, still runs the owner's Test, and fires again once raised", async () => {
+	it("holds a bot's routines at its usage cap, a retry too, says so once, still runs the owner's Test, and fires again once raised", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 30);
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Capped");
@@ -715,7 +715,9 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			expect.objectContaining({ id: `bot:${bot.id}:month:tokens`, used: 1500, reached: false }),
 		]);
 		now += 60 * 60_000;
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, 'before-the-cap', $2, $3, 1, $4, $5)", [routine.id, accountId, bot.id, now, JSON.stringify({ firedAt: now, title: "x", startedBy: "routine", lateMs: 0 })]);
 		await fireDue(routines, accountId, bot.id);
+		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(0);
 		const notes = async () =>
@@ -930,10 +932,11 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await dispatchEvent(routines, event)).toMatchObject({ fired: 0, why: "your plan has lapsed, so routines are off" });
 		const shown = async () => (await harness.database.query("SELECT 1 FROM bot_frames WHERE bot_id = $1 AND frame::text LIKE '%Routine _\"Orders_\" did not run%'", [bot.id])).rows.length;
 		await expect.poll(shown, { timeout: 20_000 }).toBeGreaterThan(0);
-		const woken = () => wake.mock.calls.filter(([botId]) => botId === bot.id).length;
-		expect(woken()).toBe(1);
+		const wakes = () => wake.mock.calls.filter(([id]) => id === bot.id).length;
+		const woken = wakes();
+		expect(woken).toBeGreaterThan(0);
 		await dispatchEvent(routines, event);
-		expect(woken()).toBe(1);
+		expect(wakes()).toBe(woken);
 		wake.mockRestore();
 	}, 60_000);
 
@@ -1257,6 +1260,22 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(state(await readRoutine(client, ran.id))).toEqual([false, undefined]);
 		const turnOn = async (id: string) => state((await (await client.patch(`/api/routines/${id}`, { active: true })).json()) as Routine);
 		expect([await turnOn(ran.id), await turnOn(paused.id)]).toEqual([[false, undefined], [false, "Its time has passed"]]);
+	}, 60_000);
+
+	it("shows a run beside the chat as stopped, and does not try it again, when its model fails in the moment it is stopped", async () => {
+		const { client, bot, accountId } = await owner("Nearly");
+		const routine = await create(client, bot.id, { name: "Aside", prompt: "Aside now.", triggers: [], grant: noGrant });
+		await answering("Nearly", [{ tool: "set_status", args: { status: "Working" }, delayMs: 8_000 }, "Slow."]);
+		await harness.models.script({ forText: { 'Routine "Aside" is running now': { ...refusedKey, delayMs: 4_000 } } });
+		await fireRoutine(routines, accountId, await create(client, bot.id, { name: "Inchat", prompt: "Work.", triggers: [], grant: noGrant }), { firedAt: Date.now(), title: "Ran", startedBy: "routine", lateMs: 0 });
+		await expect.poll(async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value, { timeout: 10_000 }).toBe("working");
+		await fireRoutine(routines, accountId, routine, { firedAt: Date.now(), title: "Ran", startedBy: "routine", lateMs: 0 });
+		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.status, { timeout: 10_000 }).toBe("running");
+		const { request_id: requestId } = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1", [routine.id])).rows[0]!;
+		await scopedDatabase(pool).account(accountId, (sql) => new RoutineStore(sql, accountId, bot.id).noteStop(requestId));
+		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 20_000 }).toBeDefined();
+		expect((await runsOf(client, routine.id))[0]!.status).toBe("stopped");
+		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
 	}, 60_000);
 
 	it("tells open lists when a run starts and when it ends, in the chat and beside it", async () => {

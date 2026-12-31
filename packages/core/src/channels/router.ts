@@ -4,8 +4,9 @@ import { AccountState } from "../account/state.ts";
 import { accountBotIds, botModel } from "../bots/bots.ts";
 import { SettingsStore } from "../bots/settings.ts";
 import { fenceSafe } from "../web/outside-fence.ts";
-import type { ChannelLink, StoredLink } from "./contract.ts";
+import type { ChannelLink, InboundMessage, StoredLink } from "./contract.ts";
 import { noteRouted } from "./linking.ts";
+import { tappedCard } from "./taps.ts";
 
 export const FOLLOW_UP_MS = 2 * 60_000;
 export const ROUTER_MIN_CONFIDENCE = 0.6;
@@ -31,7 +32,7 @@ export interface RouteCandidate {
 	manager: boolean;
 }
 
-export type RouteHow = "pinned" | "named" | "follow-up" | "router" | "only" | "main";
+export type RouteHow = "pinned" | "named" | "follow-up" | "router" | "only" | "main" | "card";
 
 export interface RoutePick {
 	botId: string;
@@ -58,6 +59,9 @@ export async function routeCandidates(sql: Sql, accountId: string): Promise<Rout
 	}
 	return out;
 }
+
+export const sharedByBots = async (sql: Sql, accountId: string) =>
+	(await routeCandidates(sql, accountId)).filter((bot) => !bot.paused).length > 1;
 
 export function mainBot(candidates: readonly RouteCandidate[]): RouteCandidate | undefined {
 	const awake = candidates.filter((bot) => !bot.paused);
@@ -236,28 +240,45 @@ export async function pickBot(
 	return unsure(decided.undecided);
 }
 
+async function cardsBot(
+	database: Database,
+	stored: StoredLink,
+	{ tap }: Pick<InboundMessage, "tap">,
+): Promise<RoutePick | undefined> {
+	if (!tap || tap === "bare") return undefined;
+	return database.account(stored.accountId, async (sql) => {
+		const tapped = await tappedCard(sql, tap);
+		if (!tapped) return undefined;
+		const shared = !stored.botId && (await sharedByBots(sql, stored.accountId));
+		return { botId: tapped.botId, how: shared ? "card" : "only" };
+	});
+}
+
 export async function routeChat(
 	database: Database,
 	judge: RouteJudge | undefined,
 	stored: StoredLink,
-	text: string,
+	message: Pick<InboundMessage, "text" | "tap">,
 	outside: boolean,
 	now = Date.now(),
 ): Promise<ChannelLink | undefined> {
-	const pick = await pickBot(
-		database,
-		judge,
-		{
-			accountId: stored.accountId,
-			text,
-			outside,
-			...(stored.botId ? { pinned: stored.botId } : {}),
-			...(stored.lastBotId && stored.lastRoutedAt
-				? { last: { botId: stored.lastBotId, at: stored.lastRoutedAt } }
-				: {}),
-		},
-		now,
-	);
+	const pick =
+		(await cardsBot(database, stored, message)) ??
+		(await pickBot(
+			database,
+			judge,
+			{
+				accountId: stored.accountId,
+				text: message.text,
+				outside,
+				...(message.tap ? { ask: false } : {}),
+				...(stored.botId ? { pinned: stored.botId } : {}),
+				...(stored.lastBotId && stored.lastRoutedAt
+					? { last: { botId: stored.lastBotId, at: stored.lastRoutedAt } }
+					: {}),
+			},
+			now,
+		));
 	if (!pick) return undefined;
 	const link: ChannelLink = {
 		channel: stored.channel,

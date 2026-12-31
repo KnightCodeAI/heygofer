@@ -8,7 +8,7 @@ import {
 	markOutside,
 	siteChecker,
 } from "@heygofer/core/approvals";
-import { cardsEnded } from "@heygofer/core/channels";
+import { cardsEnded, YES_OR_NO } from "@heygofer/core/channels";
 import { END_TURN, type WriteAdapter } from "@heygofer/core/actions";
 import { botEntity, meta, SettingsStore, setMeta, TAB_RECORDING_KEY } from "@heygofer/core/bots";
 
@@ -391,7 +391,10 @@ async function askForComputer(
 	if (asked) {
 		const chats = await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
 		if (actions.channels)
-			await tellWaitingChats(actions.channels, botId, chats, asked.action.title, "approval", ["Yes", "No"]);
+			await tellWaitingChats(actions.channels, botId, chats, asked.action.title, "approval", {
+				card: asked.id,
+				words: YES_OR_NO,
+			});
 		return waiting;
 	}
 	for (const stale of pending) {
