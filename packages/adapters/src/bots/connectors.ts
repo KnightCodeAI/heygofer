@@ -19,6 +19,7 @@ import {
 	appTools,
 	CURATED,
 	type ConnectorsConfig,
+	appToolTarget,
 	executeAppTool,
 	failedOnOurSide,
 	logOurFailure,
@@ -29,6 +30,7 @@ import {
 	type ReadLibraryFile,
 	type ShownResult,
 	shownResult,
+	STOPPED_UNSENT,
 	toolName,
 	useAppTool,
 } from "@heygofer/core/connectors";
@@ -313,7 +315,7 @@ export function connectorAdapter(
 					ruleMatches(rule, action.intent, botId),
 				);
 			const stopped = action.approvalId ? undefined : callingRunStopped();
-			if (stopped?.aborted) return failed(new Error("The run was stopped, so this was not sent to the app."));
+			if (stopped?.aborted) return failed(new Error(STOPPED_UNSENT));
 			const approval = action.approvalId || (await allowed()) ? "approved" : "automatic";
 			const args = action.intent.args as Record<string, unknown>;
 			const current = account();
@@ -321,6 +323,7 @@ export function connectorAdapter(
 			let result: string;
 			if ((await current.mcpPermission(appId, name)) !== undefined) {
 				if (!(await appIds()).includes(appId)) return failed(new Error(`This bot has no access to ${appId}.`));
+				if (stopped?.aborted) return failed(new Error(STOPPED_UNSENT));
 				const called = await current.mcpCall(appId, name, args, approval).catch((error: unknown) => ({ error }));
 				if ("error" in called) return failed(called.error);
 				result = called.isError ? `${TOOL_ERROR}:\n${called.text}` : called.text;
@@ -338,7 +341,7 @@ export function connectorAdapter(
 					await cardsChanged(actions.pool, botId);
 				}
 			} else {
-				const data = await executeAppTool(appId, name, args, approval, {
+				const data = await executeAppTool(appId, name, args, action.intent.target, approval, {
 					provider: connectors.integration,
 					connectors: current,
 					accountId,
@@ -367,6 +370,24 @@ export function connectorAdapter(
 			return { ok: true, confirmed: true };
 		},
 	};
+}
+
+export async function appActionTarget(
+	connectors: ConnectorsConfig,
+	kek: CryptoKey,
+	accountId: string,
+	botId: string,
+	action: { appId: string; tool: string; args: Record<string, unknown> },
+): Promise<string> {
+	const { appId, tool, args } = action;
+	const current = accountConnectors(connectors, kek, accountId);
+	if ((await current.mcpPermission(appId, tool)) !== undefined) return appId;
+	return appToolTarget(appId, tool, args, {
+		provider: connectors.integration,
+		connectors: current,
+		accountId,
+		appIds: async () => (await readSettings(connectors, accountId, botId)).appIds ?? [],
+	});
 }
 
 function readSettings(connectors: ConnectorsConfig, accountId: string, botId: string): Promise<BotSettings> {
