@@ -53,6 +53,17 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   signed in as that person. Sign-ins that are open during the upgrade have to be started again. In your GitHub OAuth
   app's settings, turn wildcard matching of the callback address off if it is on, and at GitHub and Google remove any
   callback address other than your server's.
+- After `--prepare-only`, the next run of `install.sh` left the `.env` with all its secrets readable by every user of
+  the server. On a server installed that way run `chmod 600 heygofer/compose/.env` once.
+
+### Fixed
+
+- `heygofer/install.sh` runs by its own name. The script that 0.1.1 left there answers "Permission denied", and with `sh`
+  in front it still upgrades the old way. From the folder that holds `heygofer`, upgrade this once with the new script,
+  which keeps your `.env`:
+  `curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh`
+- The first install finishes on systems where `sh` is bash, such as Fedora, RHEL and Amazon Linux. Before, the script
+  stopped after it made the Web Push keys, without an error, and the server was not started.
 
 ## [0.1.1] - 2026-12-18
 
