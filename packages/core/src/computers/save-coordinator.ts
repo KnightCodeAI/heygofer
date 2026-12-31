@@ -124,13 +124,11 @@ export class SaveCoordinator {
 		);
 	}
 
-	async giveUpUnreadable(open: (generation: number) => AsyncIterable<Uint8Array>): Promise<void> {
+	async giveUpUnreadable(check: (generation: number) => Promise<void>): Promise<void> {
 		for (let latest = await this.latestCompleted(); latest; latest = await this.latestCompleted()) {
 			const { generation } = latest;
 			try {
-				const pieces = open(generation)[Symbol.asyncIterator]();
-				while (!(await pieces.next()).done);
-				return;
+				return await check(generation);
 			} catch (error) {
 				if (!(error instanceof UnreadableSave)) throw error;
 				console.error(`computer ${this.#computer}: save ${generation} given up, since it can't be read`, error);

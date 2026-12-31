@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	deliveryTime,
 	isQuietTime,
+	inputCost,
 	maxRequestCost,
 	ownerTimes,
 	parseSnapshot,
@@ -56,6 +57,15 @@ describe("the cost a reservation takes", () => {
 			28.5,
 		);
 		expect(maxRequestCost({ input: 0, output: 0 }, 10_000, 1000)).toBe(0);
+		const tiered = {
+			input: 1.25,
+			output: 10,
+			cacheWrite: 1.6,
+			tiers: [{ input: 2.5, output: 15, inputTokensAbove: 200_000 }],
+		};
+		expect(inputCost(tiered, "x".repeat(400_000))).toBeCloseTo(0.125);
+		expect(inputCost(tiered, "x".repeat(1_000_000))).toBeCloseTo(0.625);
+		expect(inputCost(tiered, "\u8a18".repeat(100_000))).toBeCloseTo(0.125);
 	});
 });
 

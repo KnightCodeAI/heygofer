@@ -9,6 +9,12 @@ back when it wakes.
 
 - Computer time is metered in five-minute blocks. At your spending limit the
   computer stops; chat keeps working.
+- On a server you run yourself, a sleeping computer keeps only what was saved.
+  If the save before sleep fails, the computer stays awake and tries again
+  every ten minutes, and tells you in the chat of the bot that used it last.
+  Once a day has passed since the first failure, it sleeps the next time it
+  is idle; at your spending limit it sleeps at once. The work since its last
+  save is then lost, and the chat tells you so.
 - Two-step sign-ins: add the site's authenticator key to its login in the
   vault as a field named "one-time code" (the otpauth:// link in the site's
   setup QR code, or the setup key shown beside it). The bot fills the current
