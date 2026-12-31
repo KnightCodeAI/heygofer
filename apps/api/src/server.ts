@@ -170,12 +170,10 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		...push,
 		devVaultOrigins: composition.devVaultOrigins,
 	};
-	const answerFromChat = async (accountId: string, botId: string, decision: "allow" | "deny", card?: string): Promise<string | undefined> => {
-		const pending = (await database.account(accountId, (sql) => botApprovals(sql, botId, "pending"))).filter((one) => !card || one.id === card);
-		if (pending.length === 0) return card && CARD_ENDED;
+	const answerFromChat = async (accountId: string, botId: string, decision: "allow" | "deny", card: string): Promise<string> => {
+		const approval = (await database.account(accountId, (sql) => botApprovals(sql, botId, "pending"))).find((one) => one.id === card);
+		if (!approval) return CARD_ENDED;
 		const where = `${composition.appOrigin}/bots/${encodeURIComponent(botId)}`;
-		if (pending.length > 1) return `${pending.length} cards wait for you; answer them in HeyGofer: ${where}`;
-		const approval = pending[0]!;
 		if (approval.action.spend !== undefined || approval.why?.kind === "spend")
 			return `"${approval.action.title}" is a purchase: confirm it with your passkey in HeyGofer: ${where}`;
 		const { result } = await answerClientApproval(gateContext(actions, accountId, botId), approval.id, decision);

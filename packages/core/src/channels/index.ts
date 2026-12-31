@@ -97,7 +97,15 @@ export {
 	saveCardTurn,
 } from "./card-turns.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
-export { CARD_ENDED, noteAnswered, noteHeard, noteSpokeUp, ownersChat, unclearAnswer } from "./owners-chat.ts";
+export {
+	CARD_ENDED,
+	noteAnswered,
+	noteHeard,
+	noteSpokeUp,
+	OLD_BUTTON,
+	ownersChat,
+	typedAnswer,
+} from "./owners-chat.ts";
 export { readTap, tapData, tappedCard, YES_OR_NO } from "./taps.ts";
 export {
 	channelInputText,
