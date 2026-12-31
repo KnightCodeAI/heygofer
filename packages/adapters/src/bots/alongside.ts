@@ -377,13 +377,15 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			ok && !(verdict && "failed" in verdict),
 		);
 		quiet = verdict !== undefined && "quiet" in verdict;
-		if (quiet || (verdict && "failed" in verdict && verdict.unread)) text = "";
-		if (verdict && "failed" in verdict && verdict.unread)
-			unread = await tellUnread(sql, accountId, botId, running, verdict.unread);
+		if (quiet || (verdict && "failed" in verdict && verdict.tell)) text = "";
+		if (verdict && "failed" in verdict && verdict.tell)
+			unread = await tellUnread(sql, accountId, botId, running, verdict.failed);
 		if (ok) {
 			await store.markEnded(running.requestId, false, Date.now(), !text);
 			if (verdict && "failed" in verdict) await store.markFailed(running.requestId, verdict.failed);
-			else if (text && !running.test) followUp = await config.reported?.(sql, store, running, text);
+			else if (verdict && "note" in verdict) await store.noteOnRun(running.requestId, verdict.note);
+			if (text && !running.test && !(verdict && "failed" in verdict))
+				followUp = await config.reported?.(sql, store, running, text);
 		} else {
 			await store.markEnded(running.requestId, stopped);
 			if (!stopped) await store.markFailed(running.requestId);

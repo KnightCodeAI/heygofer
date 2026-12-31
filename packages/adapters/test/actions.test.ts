@@ -603,6 +603,13 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect((await notes(answered.id))[0]!.input).toContain("no such page");
 		expect(woken).toEqual([BOT, BOT]);
 
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "never" }));
+		const inCall = await gate(deliver, { tool: "test.refused", title: "Post the page", target: "x", args: {} });
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask" }));
+		if (inCall.decision !== "run") throw new Error(inCall.decision);
+		expect(inCall).toMatchObject({ state: "failed", error: "no such page" });
+		expect([await notes(inCall.actionId), woken.length]).toEqual([[], 2]);
+
 		answer = { ok: true };
 		const done = await refused();
 		expect(await deliverAction(deliver, done.id)).toBe("sent");

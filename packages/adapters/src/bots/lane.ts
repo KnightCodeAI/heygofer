@@ -120,9 +120,9 @@ export async function tellUnread(
 	accountId: string,
 	botId: string,
 	run: { requestId: string; name: string },
-	unread: string,
+	reason: string,
 ): Promise<string> {
-	const text = `Routine "${run.name}" could not check everything. ${unread}`;
+	const text = `Routine "${run.name}" ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 	await addHostEntry(sql, accountId, botId, {
 		kind: "event",
 		id: `${UNREAD_EVENT}${run.requestId}`,

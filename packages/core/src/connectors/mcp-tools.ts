@@ -2,7 +2,7 @@ import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
 import { toldFailure } from "./mcp-failures.ts";
-import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
+import { gateMessage, type GateResult, gateResult, readFailure, writeFailure } from "../actions/action-tools.ts";
 import { cleanSchema, type ServerTool } from "./mcp-servers.ts";
 
 export interface McpToolDeps {
@@ -15,6 +15,7 @@ export interface McpToolDeps {
 	): Promise<GateResult>;
 	takeResult(actionId: string): string | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
+	writeDone?(write: { tool: string; what: string }, failure?: string): Promise<void>;
 }
 
 /** Providers accept letters, digits, "_" and "-" in a tool name, up to 64 characters. */
@@ -41,9 +42,9 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 			const name = toolName(server.appId, tool.name);
 			if (taken.has(name)) continue;
 			taken.add(name);
-			const readDone = async (failure?: string) => {
-				if (tool.read) await deps.readDone?.(server.name, failure);
-			};
+			const write = { tool: `${server.appId}.${tool.name}`, what: `${server.name}, ${tool.name}` };
+			const done = (failure?: string) =>
+				tool.read ? deps.readDone?.(server.name, failure) : deps.writeDone?.(write, failure);
 			tools.push(
 				defineTool({
 					name,
@@ -60,7 +61,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 								);
 							const permission = await deps.permission(server.appId, tool.name);
 							if (permission === undefined) {
-								await readDone("it needs to be connected again.");
+								await done("it needs to be connected again.");
 								return text(`${server.name} needs to be connected again.`, true);
 							}
 							if (permission === "blocked")
@@ -80,11 +81,11 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await readDone(readFailure(result.state, response));
+							await done((tool.read ? readFailure : writeFailure)(result.state, response));
 							return response === undefined ? text(gateMessage(result).text, true) : text(response);
 						} catch (error) {
 							const said = toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error);
-							await readDone(said);
+							await done(said);
 							return text(said, true);
 						}
 					},

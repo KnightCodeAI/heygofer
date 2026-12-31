@@ -28,7 +28,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 	beforeAll(async () => {
 		harness = await openApiHarness();
 		telegram = await startTelegram();
-		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => (mailed.push((action.intent.args as { to: string }).to), { ok: true }) };
+		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => (action.intent.args as { to: string }).to.startsWith("refused@") ? { ok: false, error: "that mailbox does not exist", retryable: false } : (mailed.push((action.intent.args as { to: string }).to), { ok: true }) };
 		const channels = { telegram: { token: TELEGRAM_TEST_TOKEN, webhookSecret: TELEGRAM_TEST_SECRET, apiUrl: telegram.url }, slack: {} };
 		const started = await harness.start({ idleMs: 30_000, channels, adapters: new Map([["email.send", mail]]) });
 		front = started.base;
@@ -129,6 +129,29 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
 		await run(accountId, routine);
 		await expect.poll(async () => (await texts(chat)).filter((text) => text !== "Working").slice(1), { timeout: 30_000 }).toEqual(["The parcel is here.", "Finished the long job."]);
+		socket.ws.close();
+	}, 90_000);
+
+	it("says there what a routine could not send, in the chat and beside it, and not that all is quiet", async () => {
+		const { client, bot, accountId } = await owner("Postie");
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		const chat = await linked(client);
+		const routine = (await (await client.post("/api/routines", { botId: bot.id, active: true, name: "Morning mail", prompt: "Mail the team.", triggers: [], grant: { ...noGrant, actions: ["email.send"] } })).json()) as Routine;
+		const refused = { tool: "send_email", args: { to: "refused@example.com", subject: "Hi", body: "Report" } };
+		const notice = 'Routine "Morning mail" could not do everything. Email refused@example.com: Hi: that mailbox does not exist';
+		await script("Postie", [refused, "PASS"]);
+		await run(accountId, routine);
+		await expect.poll(async () => (await texts(chat)).slice(1), { timeout: 30_000 }).toEqual([notice]);
+		await ended(client, routine, 1);
+		await script("Postie", [{ tool: "set_status", args: { status: "Working" } }, { text: "Finished the long job.", delayMs: 8_000 }]);
+		await harness.models.script({ forText: { 'Routine "Morning mail" is running now': refused, '"Morning mail" is running now': "PASS" } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await write(chat, "Do the long job");
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		await run(accountId, routine);
+		await expect.poll(async () => (await texts(chat)).filter((text) => text !== "Working").slice(2), { timeout: 30_000 }).toEqual([notice, "Finished the long job."]);
 		socket.ws.close();
 	}, 90_000);
 

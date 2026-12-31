@@ -33,7 +33,7 @@ import { rearmBot, routinesChanged } from "./routines.ts";
 import { updateOwnSettings } from "./self-settings.ts";
 import { botVaultTools } from "./vault.ts";
 import { AccountState, readAccount } from "@heygofer/core/account";
-import { actionsTool, recentActions } from "@heygofer/core/actions";
+import { actionsTool, recentActions, writeFailure } from "@heygofer/core/actions";
 import {
 	approvalSettings,
 	computerChecker,
@@ -62,7 +62,8 @@ import {
 } from "@heygofer/core/files";
 import { fleetTools, messageBotTool, startHelperTool, teamText } from "@heygofer/core/groups";
 import { pageTools } from "@heygofer/core/pages";
-import { myRoutinesTool, noteAppRead } from "@heygofer/core/routines";
+import type { Sql } from "@heygofer/ports";
+import { myRoutinesTool, noteAppRead, noteAppWrite } from "@heygofer/core/routines";
 import { prepareSkill, skillTools } from "@heygofer/core/skills";
 import { addCard, addReaction, isKept, isQuiet, latestOwnerEntry, patchCard, reactTool } from "@heygofer/core/threads";
 import { accountCredentials } from "@heygofer/core/vault";
@@ -92,7 +93,7 @@ export function hostExtensions(ctx: HostContext) {
 	} = ctx;
 	const shorteners = new Map<string, ReturnType<typeof oldMessageShortener>>();
 	const extensionsOf = async (botId: string, accountId: string) => {
-		const readDone = async (app: string, failure?: string) => {
+		const noteInRun = async (note: (sql: Sql, requestId: string) => Promise<void>) => {
 			const harness = config.runner().held(botId)?.harness;
 			const lane = harness && (await callingLane(harness));
 			if (!harness || lane === undefined) return;
@@ -101,16 +102,21 @@ export function hostExtensions(ctx: HostContext) {
 				const run = await routineRunIn(sql, botId, lane, chat);
 				if (!run) return;
 				await lockSettling(sql, run.requestId);
-				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId)
-					await noteAppRead(sql, accountId, botId, run.requestId, app, failure);
+				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId) await note(sql, run.requestId);
 			});
 		};
+		const writeDone = (write: { tool: string; what: string }, failure?: string) =>
+			noteInRun((sql, requestId) => noteAppWrite(sql, accountId, botId, requestId, write, failure)).catch(
+				(error: unknown) => console.error(`bot ${botId}: noting ${write.tool}`, error),
+			);
 		const apps = connectors
-			? await botApps(connectors, actions, accountId, botId, (app, failure) =>
-					readDone(app, failure).catch((error: unknown) =>
-						console.error(`bot ${botId}: noting a read of ${app}`, error),
-					),
-				).catch((error: unknown) => {
+			? await botApps(connectors, actions, accountId, botId, {
+					readDone: (app, failure) =>
+						noteInRun((sql, requestId) => noteAppRead(sql, accountId, botId, requestId, app, failure)).catch(
+							(error: unknown) => console.error(`bot ${botId}: noting a read of ${app}`, error),
+						),
+					writeDone,
+				}).catch((error: unknown) => {
 					console.error(`bot ${botId}: its apps were not loaded`, error);
 					return undefined;
 				})
@@ -202,7 +208,15 @@ export function hostExtensions(ctx: HostContext) {
 			onCompacted: () => forgetPageOf(botId),
 			shortenOld: shorteners.get(botId) ?? shorteners.set(botId, oldMessageShortener()).get(botId)!,
 			knowledge: botKnowledge(files, accountId, botId),
-			gate: (intent, options) => gate(gateContext(actions, accountId, botId), intent, options),
+			gate: async (intent, options) => {
+				const result = await gate(gateContext(actions, accountId, botId), intent, options);
+				if (result.decision === "run")
+					await writeDone(
+						{ tool: intent.tool, what: intent.title },
+						writeFailure(result.state, result.error?.replace(/\s+/g, " ")),
+					);
+				return result;
+			},
 			memory: memory.memory,
 			skills: skills.section,
 			...(settings.computerAccess && config.computers
