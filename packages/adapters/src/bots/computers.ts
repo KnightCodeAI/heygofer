@@ -20,7 +20,7 @@ import {
 	noteRunning,
 	noteUnfilled,
 	lossToTell,
-	noteLossTold,
+	noteLoss,
 	noteSaved,
 	noteUnsavable,
 	noteUnsaved,
@@ -36,7 +36,6 @@ import {
 	saveWorkspace,
 	setComputerMeta,
 	type SleepReason,
-	WORK_LOST,
 	checkWorkspace,
 	storesWorkspace,
 	restoreWorkspace,
@@ -383,20 +382,23 @@ async function tellLoss(config: BotComputersConfig, computer: string): Promise<v
 	const now = clock(config);
 	const loss = await inAccount(config, accountId, (sql) => lossToTell(sql, computer, now));
 	if (!loss) return;
-	await tellOwner(config, computer, WORK_LOST, loss.push ? "push" : undefined);
-	await inAccount(config, accountId, (sql) => noteLossTold(sql, accountId, computer, loss.push ? now : undefined));
+	const told = await tellOwner(config, computer, loss.text, loss.push ? "push" : undefined);
+	await inAccount(config, accountId, (sql) => noteLoss(sql, accountId, computer, { told, push: loss.push, now }));
 }
 
-async function tellOwner(config: BotComputersConfig, computer: string, text: string, push?: "push"): Promise<void> {
+async function tellOwner(config: BotComputersConfig, computer: string, text: string, push?: "push"): Promise<boolean> {
 	const { accountId, botId: privateBot } = parseComputerName(computer);
+	let told = false;
 	try {
 		const botId = privateBot ?? (await inAccount(config, accountId, (sql) => lastBotOf(sql, accountId, computer)));
-		if (!botId) return;
+		if (!botId) return true;
 		await addChatEvent(config, accountId, botId, text, clock(config));
+		told = true;
 		if (push) await notifyOwner(config, accountId, botId, "input", text, "problems");
 	} catch (error) {
 		console.error(`computer ${computer}: telling the owner`, error);
 	}
+	return told;
 }
 
 export const inAccount = <T>(
