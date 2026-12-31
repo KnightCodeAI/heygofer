@@ -540,6 +540,7 @@ jobs:
         shell: bash
     steps:
       - name: Exclude workspace from Windows Defender
+        continue-on-error: true
         shell: pwsh
         run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:USERPROFILE\.bun", "$env:RUNNER_TEMP"
 

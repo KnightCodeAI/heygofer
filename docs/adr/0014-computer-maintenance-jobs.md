@@ -17,7 +17,8 @@ compute was reserved; viewers and runs try to wake the computer while a job work
 - The state stays `maintenance` while the workspace is restored, so no viewer or run wakes a half-restored machine.
 - A computer that slept when the job began is stopped again after the rebuild; a Stop revokes the screens, since an
   open screen would wake the computer next time its page is shown.
-- A failed start stops the partial machine before returning its unused reservation.
+- A failed start stops the partial machine before returning its unused reservation. One whose files were not put back is
+  removed instead (ADR 0256).
 
 ## Consequences
 
