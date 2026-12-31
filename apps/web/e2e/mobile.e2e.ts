@@ -109,11 +109,13 @@ async function putInChat(page: Page, tag: "input" | "iframe"): Promise<Locator> 
 }
 
 async function expectBetweenBars(page: Page, field: Locator) {
-	const box = (await field.boundingBox())!;
-	const toolbar = (await page.locator(".kb-toolbar").first().boundingBox())!;
-	const composer = (await page.locator(".kb-composer__frame").boundingBox())!;
-	expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
-	expect(box.y + box.height).toBeLessThanOrEqual(composer.y);
+	await expect(async () => {
+		const box = (await field.boundingBox())!;
+		const toolbar = (await page.locator(".kb-toolbar").first().boundingBox())!;
+		const composer = (await page.locator(".kb-composer__frame").boundingBox())!;
+		expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
+		expect(box.y + box.height).toBeLessThanOrEqual(composer.y);
+	}).toPass({ timeout: 3_000 });
 }
 
 test.describe("the message box and the chat", () => {
