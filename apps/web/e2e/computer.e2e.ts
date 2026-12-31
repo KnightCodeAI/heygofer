@@ -1,4 +1,5 @@
 import { defaultSeed } from "@heygofer/protocol";
+import type { Locator } from "@playwright/test";
 import { expect, REAL, shownView, test } from "./fixtures.ts";
 import { compareToReference } from "./reference/compare.ts";
 test("take control, release, maintenance and teach", async ({ page }) => {
@@ -29,6 +30,50 @@ test("take control, release, maintenance and teach", async ({ page }) => {
 	for (const name of ["Stop computer", "Update computer", "Recover computer", "Reset computer"])
 		await expect(page.getByRole("menuitem", { name })).toBeVisible();
 	await page.keyboard.press("Escape");
+});
+function coveredPoints(screen: Locator) {
+	return screen.evaluate((frame) => {
+		const box = frame.getBoundingClientRect();
+		const over = new Set<string>();
+		for (let across = 1; across < 40; across++)
+			for (let down = 1; down < 40; down++) {
+				const top = document.elementFromPoint(box.x + (box.width * across) / 40, box.y + (box.height * down) / 40);
+				if (top !== frame) over.add(top?.className.toString() ?? "nothing");
+			}
+		return [...over];
+	});
+}
+test("in control, the mouse and the keys reach every part of the screen", async ({ page }) => {
+	test.skip(REAL, "the real backend seeds no running computer and serves no fake screen viewer");
+	await page.goto("/bots/reviewer/computer?control=1");
+	await expect(page.getByText("You're in control")).toBeVisible();
+	const screen = page.locator("[data-ref=screen-layer] iframe");
+	await expect(screen).toBeVisible();
+	expect(await coveredPoints(screen)).toEqual([]);
+	const box = (await screen.boundingBox())!;
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await page.keyboard.type("hello");
+	await expect(screen.contentFrame().getByText("Pressed by mouse.hello")).toBeVisible();
+	await page.getByRole("button", { name: "Return to Reviewer" }).click();
+	await expect(page.getByText("Watching")).toBeVisible();
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await expect(page.locator(".kb-computer-full__hint[data-shown]")).toHaveCount(1);
+	await expect(screen.contentFrame().locator("#content")).toHaveText("A page the bot is working on. Pressed by mouse.hello");
+});
+test.describe("on a phone", () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test("in control, a tap and the keys reach every part of the screen", async ({ page }) => {
+		test.skip(REAL, "the real backend seeds no running computer and serves no fake screen viewer");
+		await page.goto("/bots/reviewer/computer?control=1");
+		await expect(page.getByText("You're in control")).toBeVisible();
+		const screen = page.locator("[data-ref=screen-layer] iframe");
+		await expect(screen).toBeVisible();
+		expect(await coveredPoints(screen)).toEqual([]);
+		const box = (await screen.boundingBox())!;
+		await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+		await page.keyboard.type("hello");
+		await expect(screen.contentFrame().getByText("Pressed by touch.hello")).toBeVisible();
+	});
 });
 test("pressing the screen while watching pulses Take control and says how to click", async ({ page }) => {
 	await page.goto("/bots/reviewer/computer?full=1");

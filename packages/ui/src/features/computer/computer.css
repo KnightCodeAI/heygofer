@@ -518,6 +518,7 @@
 
 .kb-computer__cursor-box {
 	position: absolute;
+	pointer-events: none;
 }
 .kb-bot-cursor {
 	position: absolute;
