@@ -337,6 +337,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const REPORT = `${SHARED_DIR}/report.md`;
 		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes. If no save works within 24 hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST = "The computer stopped without a save. The work since its last save is lost.";
+		const LOST_EARLIER = "Earlier the computer stopped without a save, and you could not be told then. The work between that stop and the save before it is lost.";
 		const working = async (name: string, cents = 1_000) => {
 			const made = await account(name, cents);
 			const hold = await acquire(made.accountId, "b1");
@@ -362,6 +363,12 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const later = async (computer: string, ms: number) => {
 			now += ms;
 			await alarm(computer);
+		};
+		const refuseChatEvents = async (refused: boolean) => {
+			await harness.database.query("DROP TRIGGER IF EXISTS refuse_events ON host_entries");
+			if (!refused) return;
+			await harness.database.query("CREATE OR REPLACE FUNCTION refuse_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no chat'; END $$");
+			await harness.database.query("CREATE TRIGGER refuse_events BEFORE INSERT ON host_entries FOR EACH ROW EXECUTE FUNCTION refuse_event()");
 		};
 		const report = async (computer: string) => {
 			await acquire(computer, "b1");
@@ -467,7 +474,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			}
 			expect(await told()).toEqual([TRYING, LOST, LOST, LOST]);
 			expect(await pushes()).toBe(2);
-			now += 24 * HOUR;
+			now += 23.5 * HOUR;
 			await releaseHold(config, computer, await acquire(computer, "b1"));
 			await idleUntilGivenUp(computer, fake);
 			expect(await pushes()).toBe(3);
@@ -487,9 +494,9 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			for (let hour = 0; hour < 24; hour++) await later(computer, HOUR);
 			expect(fake.running).toBe(false);
 			mendStorage();
-			now += 7 * 24 * HOUR;
+			now += 5 * HOUR;
 			const again = await acquire(computer, "b1");
-			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "a week later" });
+			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "hours later" });
 			await releaseHold(config, computer, again);
 			breakStorage();
 			await later(computer, 10 * MINUTE);
@@ -498,7 +505,48 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			await later(computer, 10 * MINUTE);
 			expect(fake.running).toBe(false);
 			expect(await told()).toEqual([TRYING, LOST, "The computer is saved again."]);
-			expect(await report(computer)).toBe("a week later");
+			expect(await report(computer)).toBe("hours later");
+		});
+
+		it("gives a new day to a save that fails more than a day after the last loss", async () => {
+			const { computer, fake, hold, told, pushes } = await working("Weekslater", 100_000);
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			for (let hour = 0; hour < 24; hour++) await later(computer, HOUR);
+			expect(await told()).toEqual([TRYING, LOST]);
+			now += 21 * 24 * HOUR;
+			await useThenIdle(computer);
+			for (let hour = 0; hour < 23; hour++) await later(computer, HOUR);
+			expect(fake.running).toBe(true);
+			expect(await told()).toEqual([TRYING, LOST, TRYING]);
+			expect(await pushes()).toBe(3);
+			await later(computer, HOUR);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([TRYING, LOST, TRYING, LOST]);
+		});
+
+		it("tells a loss the next time when the chat could not be written, also after a new start and a save", async () => {
+			const { computer, fake, hold, told, pushes } = await working("Untold");
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			for (let hour = 0; hour < 23; hour++) await later(computer, HOUR);
+			await refuseChatEvents(true);
+			await later(computer, HOUR);
+			expect(fake.running).toBe(false);
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			await refuseChatEvents(false);
+			expect(await told()).toEqual([TRYING]);
+			expect(await pushes()).toBe(1);
+			mendStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+			expect(new Set(await told())).toEqual(new Set([TRYING, "The computer is saved again.", LOST_EARLIER]));
+			expect(await pushes()).toBe(2);
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			await later(computer, 10 * MINUTE);
+			expect(await told()).toHaveLength(3);
 		});
 
 		it("does not start the day again when the machine can't be stopped at its end", async () => {

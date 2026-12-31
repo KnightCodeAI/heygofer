@@ -119,7 +119,10 @@ export const NOT_RESET =
 
 export const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes. If no save works within ${UNSAVED_MS / 3_600_000} hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.`;
 
-export const WORK_LOST = "The computer stopped without a save. The work since its last save is lost.";
+const WORK_LOST = "The computer stopped without a save. The work since its last save is lost.";
+
+const WORK_LOST_EARLIER =
+	"Earlier the computer stopped without a save, and you could not be told then. The work between that stop and the save before it is lost.";
 
 const lockMark = (sql: Sql, computer: string) =>
 	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`computer-mark:${computer}`]);
@@ -155,10 +158,12 @@ export async function noteUnsaved(
 	reason: SleepReason,
 	now: number,
 ): Promise<{ stays: boolean; begins: boolean; first: boolean }> {
-	const failing = await computerMeta(sql, computer, "unsaved_since");
+	const due = await saveAgainAt(sql, computer);
+	const lost = await computerMeta(sql, computer, "loss_told_at");
+	const longAgo = due === 0 && lost !== undefined && now - Number(lost) >= UNSAVED_MS;
+	const failing = longAgo ? undefined : await computerMeta(sql, computer, "unsaved_since");
 	const first = failing === undefined;
 	const inTime = now - Number(failing ?? now) < UNSAVED_MS;
-	const due = await saveAgainAt(sql, computer);
 	if (first && reason !== "provider") await setComputerMeta(sql, accountId, computer, "unsaved_since", String(now));
 	const stays = (reason === "idle" || reason === "uptime") && (inTime || now - due >= LAST_TRIES_MS);
 	await setComputerMeta(sql, accountId, computer, "save_again_at", String(stays ? now + SAVE_AGAIN_MS : now));
@@ -175,18 +180,28 @@ export async function noteSaved(sql: Sql, accountId: string, computer: string): 
 	return { failed };
 }
 
-export async function lossToTell(sql: Sql, computer: string, now: number): Promise<{ push: boolean } | undefined> {
-	if ((await saveAgainAt(sql, computer)) === 0) return undefined;
-	return { push: now - Number((await computerMeta(sql, computer, "loss_pushed_at")) ?? 0) >= UNSAVED_MS };
+export async function lossToTell(
+	sql: Sql,
+	computer: string,
+	now: number,
+): Promise<{ text: string; push: boolean } | undefined> {
+	const lost = (await saveAgainAt(sql, computer)) !== 0;
+	if (!lost && (await computerMeta(sql, computer, "loss_untold")) === undefined) return undefined;
+	return {
+		text: lost ? WORK_LOST : WORK_LOST_EARLIER,
+		push: now - Number((await computerMeta(sql, computer, "loss_pushed_at")) ?? 0) >= UNSAVED_MS,
+	};
 }
 
-export async function noteLossTold(
+export async function noteLoss(
 	sql: Sql,
 	accountId: string,
 	computer: string,
-	pushedAt: number | undefined,
+	{ told, push, now }: { told: boolean; push: boolean; now: number },
 ): Promise<void> {
-	if (pushedAt !== undefined) await setComputerMeta(sql, accountId, computer, "loss_pushed_at", String(pushedAt));
+	if (told) await setComputerMeta(sql, accountId, computer, "loss_told_at", String(now));
+	if (told && push) await setComputerMeta(sql, accountId, computer, "loss_pushed_at", String(now));
+	await setComputerMeta(sql, accountId, computer, "loss_untold", told ? undefined : "yes");
 	await setComputerMeta(sql, accountId, computer, "save_again_at", undefined);
 }
 
