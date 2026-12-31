@@ -15,11 +15,15 @@ was told.
 ## Decision
 
 - After a failed save, a computer that keeps nothing stays awake. It tries again every ten minutes, until 24 hours
-  after the first save that failed (`unsaved_since`). Then it sleeps without a save the next time it is idle. Work that
-  runs at that moment is not cut off. Using the computer does not move the limit: with a routine every hour and a
+  after the first save that failed (`unsaved_since`). Then it sleeps without a save the next time it is idle and two
+  tries in a row have failed. Work that runs at that moment is not cut off. Using the computer does not move the limit: with a routine every hour and a
   storage that stays broken, it would never sleep.
 - `unsaved_since` goes only when a save works, not when the computer sleeps or a stop of it fails. On a storage that
-  stays broken, each later use therefore ends in a sleep at its first idle moment, instead of another day awake.
+  stays broken, each later use therefore ends in a sleep ten minutes after its first idle moment, instead of another
+  day awake. The second try is for a storage that works again: the first failure may be weeks old then, and one save
+  that fails by chance would lose the work.
+- A try counts as the one before when it was due less than an hour ago (`LAST_TRIES_MS`). "Not used since" would not do:
+  an open screen counts as use, so a tab left open would earn one more try for ever.
   A save that failed because the machine is gone does not set it, since it says nothing about the storage.
 - It sleeps at once when there is nothing to keep or nothing to pay with: the machine is gone (`provider.reconnect`
   says so), its files were never put back (0256), so no save of it can work, or the spending limit is reached. The
@@ -49,8 +53,9 @@ The rule of 0014, that no failure leaves paid compute running, has one exception
 moment after a day. For that day the owner cannot stop such a computer from the app: a second press of Stop does not
 discard the work, because it is easily pressed twice by mistake.
 
-A computer that gave up once and is not used for a week still has its `unsaved_since`. If the first save after that
-fails by chance, the work of that use is lost without a second try.
+Past the day, two saves that fail ten minutes apart lose the work of that use, also when the first failure was weeks
+ago. While storage is broken, a computer that is used again within ten minutes of each try, and for an hour or so each
+time, gets one more try at every pause and stays on. It is in use most of that time anyway.
 
 When storage takes the small write but not the rest of the save, each try closes the browsers. At that time nobody
 uses the computer, or only a viewer does, or the owner pressed Stop.

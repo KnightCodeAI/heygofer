@@ -435,6 +435,13 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			await later(computer, 10 * MINUTE);
 		};
 
+		const idleUntilGivenUp = async (computer: string, fake: FakeComputerProvider) => {
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(true);
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+		};
+
 		it("ends the day while a routine uses it every hour, waits for the use to end, and then sleeps at every idle moment", async () => {
 			const { computer, fake, hold, told, pushes } = await working("Hourly", 100_000);
 			await releaseHold(config, computer, hold);
@@ -451,17 +458,18 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			await alarm(computer);
 			expect(fake.running).toBe(true);
 			await releaseHold(config, computer, long);
-			await later(computer, 10 * MINUTE);
-			expect(fake.running).toBe(false);
+			await idleUntilGivenUp(computer, fake);
 			expect(await told()).toEqual([TRYING, LOST]);
 			expect(await pushes()).toBe(2);
-			await useThenIdle(computer);
-			await useThenIdle(computer);
-			expect(fake.running).toBe(false);
+			for (let use = 0; use < 2; use++) {
+				await releaseHold(config, computer, await acquire(computer, "b1"));
+				await idleUntilGivenUp(computer, fake);
+			}
 			expect(await told()).toEqual([TRYING, LOST, LOST, LOST]);
 			expect(await pushes()).toBe(2);
 			now += 24 * HOUR;
-			await useThenIdle(computer);
+			await releaseHold(config, computer, await acquire(computer, "b1"));
+			await idleUntilGivenUp(computer, fake);
 			expect(await pushes()).toBe(3);
 			mendStorage();
 			await useThenIdle(computer);
@@ -469,6 +477,28 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			await useThenIdle(computer);
 			expect(fake.running).toBe(true);
 			expect((await told()).slice(4)).toEqual([LOST, "The computer is saved again.", TRYING]);
+		});
+
+		it("past the day, does not lose the work of a later use to one save that fails by chance", async () => {
+			const { computer, fake, hold, told } = await working("Bychance");
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			for (let hour = 0; hour < 24; hour++) await later(computer, HOUR);
+			expect(fake.running).toBe(false);
+			mendStorage();
+			now += 7 * 24 * HOUR;
+			const again = await acquire(computer, "b1");
+			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "a week later" });
+			await releaseHold(config, computer, again);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(true);
+			mendStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([TRYING, LOST, "The computer is saved again."]);
+			expect(await report(computer)).toBe("a week later");
 		});
 
 		it("does not start the day again when the machine can't be stopped at its end", async () => {
@@ -494,6 +524,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			await later(computer, 10 * MINUTE);
 			fake.running = false;
 			mendStorage();
+			now += MINUTE;
 			await acquire(computer, "b1");
 			expect(fake.running).toBe(true);
 			expect(await told()).toEqual([TRYING, LOST]);
@@ -506,6 +537,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			breakStorage();
 			await later(computer, 10 * MINUTE);
 			fake.running = false;
+			now += MINUTE;
 			await useThenIdle(computer);
 			expect(fake.running).toBe(true);
 			expect(await told()).toEqual([TRYING, LOST, TRYING]);
@@ -645,7 +677,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect((await computerStatus(config, computer)).holds).toBe(0);
 		});
 
-		it("past its two hours with only a viewer, tries every ten minutes for a day", async () => {
+		it("past its two hours with only a viewer, tries every ten minutes for a day, and once more when the last try was long ago", async () => {
 			const { computer, fake, hold } = await working("Watched", 100_000);
 			await releaseHold(config, computer, hold);
 			const viewer = await acquireComputer(config, computer, "b1", "viewer");
@@ -659,10 +691,12 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			await later(computer, 5 * MINUTE);
 			expect(has).toHaveBeenCalledTimes(1);
 			has.mockRestore();
-			now += 24 * HOUR;
-			await heartbeatHold(config, computer, viewer.holdId);
-			await alarm(computer);
-			expect(fake.running).toBe(false);
+			for (const [wait, running] of [[24 * HOUR, true], [10 * MINUTE, false]] as const) {
+				now += wait;
+				await heartbeatHold(config, computer, viewer.holdId);
+				await alarm(computer);
+				expect(fake.running).toBe(running);
+			}
 		});
 
 		it("a Stop keeps the computer on with its holds and its time, and the next save stops it", async () => {

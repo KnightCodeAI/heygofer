@@ -7,6 +7,7 @@ export const HOLD_TTL_MS = 15 * 60_000;
 export const MAX_AWAKE_MS = 2 * 60 * 60_000;
 export const SAVE_AGAIN_MS = 10 * 60_000;
 export const UNSAVED_MS = 24 * 60 * 60_000;
+export const LAST_TRIES_MS = 60 * 60_000;
 
 export type HoldKind = "run" | "control" | "viewer";
 export type ComputerState = "stopped" | "running" | "maintenance";
@@ -156,11 +157,12 @@ export async function noteUnsaved(
 ): Promise<{ stays: boolean; begins: boolean; first: boolean }> {
 	const failing = await computerMeta(sql, computer, "unsaved_since");
 	const first = failing === undefined;
-	const begins = (await saveAgainAt(sql, computer)) === 0;
+	const inTime = now - Number(failing ?? now) < UNSAVED_MS;
+	const due = await saveAgainAt(sql, computer);
 	if (first && reason !== "provider") await setComputerMeta(sql, accountId, computer, "unsaved_since", String(now));
-	const stays = (reason === "idle" || reason === "uptime") && now - Number(failing ?? now) < UNSAVED_MS;
+	const stays = (reason === "idle" || reason === "uptime") && (inTime || now - due >= LAST_TRIES_MS);
 	await setComputerMeta(sql, accountId, computer, "save_again_at", String(stays ? now + SAVE_AGAIN_MS : now));
-	return { stays, begins, first };
+	return { stays, begins: inTime && due === 0, first };
 }
 
 export const noteUnsavable = (sql: Sql, accountId: string, computer: string, now: number) =>
