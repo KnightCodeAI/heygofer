@@ -869,7 +869,8 @@ export async function routineOutcome(
 		const store = new RoutineStore(sql, accountId, botId);
 		await setMeta(sql, accountId, botId, ROUTINE_INPUT, "");
 		if (failed && (await store.stopNoted(pending.requestId))) [stopped, failed] = [true, false];
-		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
+		const silent = record?.status === "done" && !report;
+		const verdict = await takeRunVerdict(sql, botId, pending.requestId, silent, stopped);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;
 		await settleRunItems(

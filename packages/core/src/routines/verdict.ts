@@ -118,6 +118,7 @@ export async function takeRunVerdict(
 	botId: string,
 	requestId: string,
 	silent: boolean,
+	stopped = false,
 ): Promise<RunVerdict | undefined> {
 	const verdict = await runVerdict(sql, botId, requestId);
 	const undone = await failedWrites(sql, botId, requestId);
@@ -128,7 +129,7 @@ export async function takeRunVerdict(
 		readsOf(requestId),
 		writesOf(requestId),
 	]);
-	if (verdict && "failed" in verdict) return verdict;
+	if (stopped || (verdict && "failed" in verdict)) return verdict;
 	if (!verdict && !silent) return undone.length > 0 ? { note: reasons(UNDONE_REASON, undone) } : undefined;
 	const failed = [...undone, ...unread];
 	if (failed.length === 0) return verdict;

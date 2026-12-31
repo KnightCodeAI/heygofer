@@ -126,7 +126,7 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
 							await done((isReading ? readFailure : writeFailure)(result.state, response?.text));
-							return response ? resultOutput(response) : { ...gateResult(result), isError: true };
+							return response ? resultOutput(response) : gateResult(result);
 						} catch (error) {
 							const said = error instanceof Error ? error.message : String(error);
 							if (!(error instanceof NotAllowed)) await done(said);

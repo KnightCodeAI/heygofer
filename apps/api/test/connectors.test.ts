@@ -1232,6 +1232,34 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 120_000);
 
+	it("leaves a run quiet when a tool its server did not mark failed and another worked, and fails it for one marked or named as a write", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Wiki checker");
+		await client.post("/api/connections", { name: "Wiki", url: mcp.url.replace("/mcp", "/wiki"), auth: { kind: "token", token: MCP_TEST_TOKEN } });
+		await client.patch("/api/connections/wiki", { permissions: { reads: "auto", writes: "auto", tools: { delete_page: "auto" } } });
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["wiki"] });
+		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
+		const database = scopedDatabase(pool);
+		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
+		const calls = ["get_page", "search_pages", "save_page", "delete_page"];
+		const routine = await store((routines) => routines.create({ name: "Page check", prompt: "Tell me when the page changed.", triggers: [], grant: { actions: calls.map((name) => `wiki.${name}`), targets: ["wiki"], limits: {} } } as never));
+		const run = async (...names: string[]) => {
+			const before = (await store((routines) => routines.runs(routine.id))).length;
+			await harness.models.script({ reset: true, forBot: { "Wiki checker": [...calls.map((name) => ({ tool: "tool_search", args: { query: `wiki_${name}` } })), ...names.map((name) => ({ tool: `wiki_${name}`, args: {} })), "PASS"] } });
+			await fireRoutine({ pool, database, runner: () => firstApi.runner, jobs: first.composition.jobs }, accountId, routine, { firedAt: Date.now(), title: "Ran on its schedule", startedBy: "routine", lateMs: 0 });
+			await expect.poll(async () => (await store((routines) => routines.runs(routine.id))).filter((one) => one.endedAt !== undefined).length, { timeout: 30_000 }).toBe(before + 1);
+			const { failed, failReason } = (await store((routines) => routines.runs(routine.id))).toSorted((a, b) => b.firedAt - a.firedAt)[0]!;
+			return { failed: failed === true, failReason };
+		};
+		try {
+			expect(await run("get_page", "search_pages")).toEqual({ failed: false, failReason: undefined });
+			expect(await run("get_page")).toEqual({ failed: true, failReason: "Could not check everything. Wiki: get_page refused" });
+			expect(await run("save_page", "delete_page", "search_pages")).toEqual({ failed: true, failReason: "Could not do everything. Wiki, save_page: save_page refused; Wiki, delete_page: delete_page refused" });
+		} finally {
+			await pool.end();
+		}
+	}, 90_000);
+
 	it("keeps a server's answer when its panel cannot be saved, instead of calling the write not done", async () => {
 		const { client, accountId } = await accountWithBot(front, "Panel down");
 		await client.post("/api/connections", { name: "Issues", url: mcp.url, auth: { kind: "token", token: MCP_TEST_TOKEN } });

@@ -375,7 +375,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		expect(await take(true)).toEqual({ failed: "I could not sign in." });
 	});
 
-	it("keeps a write that failed with the run: a silent run fails, one that reported says so, and a later try that worked clears it", async () => {
+	it("keeps a write that failed with the run: a silent run fails, one that reported says so, one that was stopped does not, and a later try that worked clears it", async () => {
 		const mail = { tool: "gmail.SEND", what: "Gmail, Send email" };
 		const label = { tool: "gmail.LABEL", what: "Gmail, Add label" };
 		const writes = (...notes: [write: typeof mail, failure?: string][]) =>
@@ -401,6 +401,11 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 				"Could not do everything. Gmail, Send email: timed out; Gmail, Add label: no reason given; Calendar: the sign-in ended",
 			tell: true,
 		});
+
+		await writes([mail, "timed out"]);
+		await database.account(ACCOUNT, (sql) => setRunVerdict(sql, ACCOUNT, "lanes", "run-w", { quiet: true }));
+		const stopped = await database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-w", false, true));
+		expect(stopped).toEqual({ quiet: true });
 	});
 
 	it("counts work in the chat to a routine only while its own turn runs, not the turn that follows it", async () => {
