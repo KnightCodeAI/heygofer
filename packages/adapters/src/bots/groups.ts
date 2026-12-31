@@ -216,9 +216,9 @@ async function takeTurns(
 				}),
 		);
 		if (turn.outcome === "sent")
-			await config.database.account(accountId, (sql) =>
-				new AccountState(sql, accountId).raiseUnread("groups", groupId),
-			);
+			await config.database
+				.account(accountId, (sql) => new AccountState(sql, accountId).raiseUnread("groups", groupId))
+				.catch((error: unknown) => console.error(`group ${groupId}: its unread mark was not raised`, error));
 		if (turn.outcome === "error")
 			await say(`${names.get(member) ?? member} could not answer. Try again, or choose another model in its settings.`);
 		const next = turn.handoff ? handoffTarget(turn.handoff, member, members) : undefined;

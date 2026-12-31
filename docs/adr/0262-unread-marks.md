@@ -11,21 +11,30 @@ who looked away could not see which of them had answered.
 
 ## Decision
 
-- The mark goes up where the owner would be notified: at a finished answer, a card that waits, and the report of a
-  routine. It does not depend on the notification settings. Steps before the answer, and a routine run that found
-  nothing new, do not raise it. In a group, each member's answer does.
+- The mark goes up at a finished answer, a card that waits, and the report of a routine. It does not depend on the
+  notification settings. Steps before the answer, and a routine run that found nothing new, do not raise it. In a
+  group, each member's answer does.
+- An answer raises it as soon as it is shown. The notification waits for the check of the answer, which asks a model
+  and takes seconds. A mark that waited as well would come after the owner had read the answer and gone, or on a chat
+  they had cleared meanwhile. A routine's report still waits for the verdict of its run. An answer that the check sends
+  back to work is in the chat too, so it counts, and so does the next one.
 - The number is stored in the account's sidebar state, so it is the same on every device and outlives a restart.
-- The browser clears it, because only the browser knows that a chat is on a screen: the chat is open, the tab is
-  visible, and on a phone no pane covers it. The server sends the change to every other screen.
+- The browser clears it, because only the browser knows that a chat is on a screen: its messages have loaded, the tab
+  is visible, no routine or bot-to-bot page covers it, and on a phone no pane does. The chat has to stay there for a
+  second, so stepping through the list with the keyboard clears nothing. The server sends the change to every other
+  screen.
 - The screen that shows the chat never draws that chat's mark, so no mark flashes up at each answer.
 - The messages of a chat get their bots without the mark (`chatBots` in `packages/ui/src/client/chat-bots.ts`), so a
   mark that goes up or down draws no message of a long chat again.
-- A clear that fails, or was not heard back because the connection was not up yet, is made good: the browser asks
-  again after ten seconds, and reads the list again when its own copy still shows a mark.
-- "Mark unread" on the open chat stays until the owner leaves that chat and comes back to it.
+- A clear that fails or is not heard back is made good: after ten seconds the browser asks again and reads the list
+  again.
+- "Mark unread" on the open chat stays until the owner leaves that chat and comes back to it. A dialog over the chat
+  is not leaving it. The tab keeps this in its memory only.
 
 ## Consequences
 
 - A chat left open on a visible screen counts as seen, also when nobody sits there.
+- A chat marked unread by hand loses the mark when the tab is loaded again on that chat, or when another device shows
+  it. Keeping it would need a second kind of mark on the server.
 - An answer read in a chat app stays marked in HeyGofer: the chat apps do not tell when a message was read.
 - Answers from before this change have no mark.

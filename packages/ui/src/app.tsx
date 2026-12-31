@@ -37,6 +37,7 @@ import { type DesktopHost, DesktopHostContext, PlatformContext } from "./framewo
 import { MobileNav, useIsPhone } from "./shell/MobileNav.tsx";
 import {
 	formatRoute,
+	isOverlay,
 	navigate,
 	type Route,
 	routeInMemory,
@@ -135,7 +136,8 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const phone = useIsPhone();
 	const shownPane = phone && route.name !== "bot" ? "closed" : pane;
 	const groupPane = route.name === "group" ? (route.pane ?? "closed") : "closed";
-	const covered = phone && (shownPane !== "closed" || groupPane !== "closed");
+	const sheet = [useViewParam("exchange"), useViewParam("routine")].some((param) => param !== null);
+	const covered = sheet || (phone && (shownPane !== "closed" || groupPane !== "closed"));
 	const seen = useReadMarks(covered ? undefined : (group ?? (route.name === "bot" ? bot : undefined)));
 	const present = (data?.bots ?? []).filter((b) => !b.archived);
 	const waiting = present.filter((b) => b.needsYou).length;
@@ -281,17 +283,6 @@ function useCatchUp(home: boolean): CatchUpData | null | undefined {
 	if (!isAway(away ? awayFor(away) : gap)) return null;
 	if (data === undefined) return error && !retrying ? null : undefined;
 	return data.catchUp;
-}
-
-function isOverlay(route: Route): boolean {
-	return (
-		route.name === "new" ||
-		route.name === "connectors" ||
-		route.name === "skills" ||
-		route.name === "routines" ||
-		route.name === "settings" ||
-		route.name === "activity"
-	);
 }
 
 function MainView({

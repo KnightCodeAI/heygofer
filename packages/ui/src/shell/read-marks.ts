@@ -1,12 +1,13 @@
 import type { Bot, Group } from "@heygofer/protocol";
-import { BOTS, type BotList, useStore } from "../client/store.ts";
+import { BOTS, useChatLoaded, useStore } from "../client/store.ts";
 import { usePageVisible } from "../framework/document.ts";
-import { pageWindow, useEventListener, useInterval, usePromise } from "../framework/hooks.ts";
-import { currentHref, parseRoute } from "../framework/routes.ts";
+import { pageWindow, useEventListener, useInterval, usePromise, useStayed } from "../framework/hooks.ts";
+import { currentHref, isOverlay, parseRoute } from "../framework/routes.ts";
 
 export const KEPT_UNREAD = "kept-unread";
 
 const ASK_AGAIN_MS = 10_000;
+const LOOKED_AT_MS = 1_000;
 
 export function useReadMarks(open: Bot | Group | undefined): string | undefined {
 	const store = useStore();
@@ -16,24 +17,28 @@ export function useReadMarks(open: Bot | Group | undefined): string | undefined 
 		if (kept === undefined) return;
 		const url = new URL(currentHref(), "http://local");
 		const route = parseRoute(url.pathname, url.search);
-		if (route.name !== "bot" || route.botId !== kept) store.set<string>(KEPT_UNREAD, () => undefined);
+		if (!isOverlay(route) && (route.name !== "bot" || route.botId !== kept))
+			store.set<string>(KEPT_UNREAD, () => undefined);
 	};
 	useEventListener(pageWindow, "kb:navigate", letGo);
 	useEventListener(pageWindow, "popstate", letGo);
-	const seen = open && visible && store.peek<string>(KEPT_UNREAD) !== open.id ? open : undefined;
-	const marked = seen !== undefined && seen.unread > 0;
+	const loaded = useChatLoaded(open && ("memberIds" in open ? { groupId: open.id } : { botId: open.id }));
+	const seen = open && loaded && visible && store.peek<string>(KEPT_UNREAD) !== open.id ? open : undefined;
+	const lookedAt = useStayed(seen?.id, LOOKED_AT_MS);
+	const marked = seen !== undefined && lookedAt && seen.unread > 0;
 	const { retry } = usePromise(
 		async () => {
 			if (!seen) return;
 			await ("memberIds" in seen
 				? store.api.markGroupRead({ groupId: seen.id })
 				: store.api.markUnread({ botId: seen.id, unread: false }));
-			const list = store.peek<BotList>(BOTS);
-			if ([...(list?.bots ?? []), ...(list?.groups ?? [])].some(({ id, unread }) => id === seen.id && unread > 0))
-				store.reload(BOTS);
 		},
 		marked ? [seen.id, seen.unread] : null,
 	);
-	useInterval(retry, marked ? ASK_AGAIN_MS : null);
+	const askAgain = () => {
+		retry();
+		store.reload(BOTS);
+	};
+	useInterval(askAgain, marked ? ASK_AGAIN_MS : null);
 	return seen?.id;
 }

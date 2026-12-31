@@ -350,7 +350,14 @@ export function useBot(id: string | undefined): Bot | undefined {
 	return useBots().data?.bots.find((bot) => bot.id === id);
 }
 
-export function useConversation(target: ThreadTarget | undefined): ConversationView | undefined {
+export const useConversation = (target: ThreadTarget | undefined) => useThread(target, whole);
+
+export const useChatLoaded = (target: ThreadTarget | undefined) => useThread(target, isThere);
+
+const whole = (view: ConversationView | undefined) => view;
+const isThere = (view: ConversationView | undefined) => view !== undefined;
+
+function useThread<T>(target: ThreadTarget | undefined, part: (view: ConversationView | undefined) => T): T {
 	const store = useStore();
 	const botId = target && "botId" in target ? target.botId : undefined;
 	const groupId = target && "groupId" in target ? target.groupId : undefined;
@@ -362,7 +369,7 @@ export function useConversation(target: ThreadTarget | undefined): ConversationV
 		(onChange: () => void) => (thread ? store.socket.watch(thread, onChange) : () => undefined),
 		[store, thread],
 	);
-	const read = useCallback(() => (thread ? store.socket.view(thread) : undefined), [store, thread]);
+	const read = useCallback(() => part(thread ? store.socket.view(thread) : undefined), [store, thread, part]);
 	return useSyncExternalStore(subscribe, read, read);
 }
 

@@ -15,6 +15,7 @@ export type FakeScript = {
 	memoryDelayMs?: number;
 	forText?: Record<string, string>;
 	finishFor?: Record<string, string>;
+	finishDelayMs?: number;
 	routeFor?: Record<string, string>;
 	beatsFor?: Record<string, string[]>;
 	reset?: boolean;
@@ -56,6 +57,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 	const forBot = new Map<string, Reply[]>();
 	const memoryFor = new Map<string, string>();
 	let memoryDelayMs = 0;
+	let finishDelayMs = 0;
 	const takeMemory = (body: string) => {
 		const text = [...memoryFor.keys()].find((key) => body.includes(key));
 		if (text === undefined) return undefined;
@@ -79,18 +81,20 @@ export async function startFakeModelServer(port = 0): Promise<{
 		const url = new URL(request.url ?? "/", "http://fake");
 		const json = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 		if (request.method === "POST" && url.pathname === "/__script") {
-			const script = JSON.parse(await read(request)) as { replies?: Reply[]; forBot?: Record<string, Reply[]>; byBot?: Record<string, string>; passInGroups?: string[]; memoryFor?: Record<string, string>; memoryDelayMs?: number; forText?: Record<string, string>; reset?: boolean };
+			const script = JSON.parse(await read(request)) as { replies?: Reply[]; forBot?: Record<string, Reply[]>; byBot?: Record<string, string>; passInGroups?: string[]; memoryFor?: Record<string, string>; memoryDelayMs?: number; finishDelayMs?: number; forText?: Record<string, string>; reset?: boolean };
 			if (script.reset) {
 				scripted.length = 0;
 				forBot.clear();
 				memoryFor.clear();
 				memoryDelayMs = 0;
+				finishDelayMs = 0;
 				learned.length = 0;
 				requests.length = 0;
 			}
 			scripted.push(...(script.replies ?? []));
 			for (const [text, reply] of Object.entries(script.memoryFor ?? {})) memoryFor.set(text, reply);
 			memoryDelayMs = script.memoryDelayMs ?? memoryDelayMs;
+			finishDelayMs = script.finishDelayMs ?? finishDelayMs;
 			for (const [name, replies] of Object.entries(script.forBot ?? {})) forBot.set(name, [...(forBot.get(name) ?? []), ...replies]);
 			for (const [name, reply] of Object.entries(script.byBot ?? {})) byBot.set(name, reply);
 			for (const [text, reply] of Object.entries(script.forText ?? {})) forText.set(text, reply);
@@ -126,6 +130,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 			const answer = key === undefined ? '{"verdict": "done"}' : finishFor.get(key)!;
 			if (key !== undefined) finishFor.delete(key);
 			finishChecks.push({ input, answer });
+			await new Promise((resolve) => setTimeout(resolve, finishDelayMs));
 			if (body.stream) {
 				response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 				const chunk = (delta: unknown, finish: string | null) => response.write(`data: ${JSON.stringify({ id: "chatcmpl-finish", object: "chat.completion.chunk", model: body.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } : {}) })}\n\n`);

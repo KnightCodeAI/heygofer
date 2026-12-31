@@ -1,11 +1,22 @@
-import { fireDue, type BotRoutinesConfig } from "@heygofer/adapters";
+import { fireDue, ownerPresence, type BotRoutinesConfig } from "@heygofer/adapters";
+import { AccountState } from "@heygofer/core/account";
+import { base64url } from "@heygofer/core/auth";
+import { setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
+import { preparationState, updatePreparationSettings } from "@heygofer/core/nudges";
 import { setRoutineClock } from "@heygofer/core/routines";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Bot, Group, InboxItem, Routine, Run } from "@heygofer/protocol";
 import pg from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
+import { pushSubscriber } from "./support/push-subscriber.ts";
+
+const VAPID = {
+	publicKey: "BLtNfT_HbYjlAJeSSN1IjVrICQmZ2Znziz4jjHPJpULIhKlS0_2uTcl_iSQdIerJOcTmWH4658kCIXfzeNvIiWI",
+	privateKey: "e_yON4PMcfC5CstZ_Aye7dvjIitnKezFUJ0amJbNK-o",
+	subject: "mailto:support@knightcode.dev",
+};
 
 describe.skipIf(!testServerUrl)("unread marks", () => {
 	let harness: ApiHarness;
@@ -15,13 +26,17 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const started = await harness.start({ idleMs: 30_000 });
+		const started = await harness.start({ idleMs: 30_000, push: VAPID });
 		front = started.base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 4 });
 		routines = { pool, database: scopedDatabase(pool), runner: () => started.api.runner, jobs: started.composition.jobs };
 	}, 180_000);
 
-	afterEach(() => setRoutineClock(undefined));
+	afterEach(() => {
+		setRoutineClock(undefined);
+		setPushTransport(undefined);
+		vi.restoreAllMocks();
+	});
 
 	afterAll(async () => {
 		await pool?.end();
@@ -66,6 +81,24 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		socket.ws.close();
 		elsewhere.ws.close();
 	}, 90_000);
+
+	it("marks an answer as soon as it is shown, not after the check of it, so a chat read or cleared meanwhile stays clean", async () => {
+		const { client, bot } = await accountWithBot(front, "Prompt");
+		const checked = async () =>
+			((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__finish`)).json()) as { checks: { input: string }[] }).checks.filter(({ input }) => input.includes("The price is 40.")).length;
+		await harness.models.script({ finishDelayMs: 4_000, forBot: { Prompt: ["The price is 40."] } });
+		const socket = await chat(client, { botId: bot.id });
+		socket.submit("Look up the price");
+		await expect.poll(() => socket.now()?.running === false && socket.messages(bot.id).includes("assistant: The price is 40."), { timeout: 20_000 }).toBe(true);
+		await expect.poll(() => unreadOf(client, bot.id), { timeout: 2_000 }).toBe(1);
+		expect((await client.post(`/api/bots/${bot.id}/clear`, {})).ok).toBe(true);
+		expect(await unreadOf(client, bot.id)).toBe(0);
+		await expect.poll(checked, { timeout: 5_000 }).toBe(1);
+		await new Promise((resolve) => setTimeout(resolve, 5_500));
+		expect(await unreadOf(client, bot.id)).toBe(0);
+		await harness.models.script({ finishDelayMs: 0 });
+		socket.ws.close();
+	}, 60_000);
 
 	it("marks a chat whose card waits for the owner, and clearing the chat takes the mark away", async () => {
 		const { client, bot } = await accountWithBot(front, "Waiter");
@@ -116,6 +149,59 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 			socket.ws.close();
 		}
 	}, 120_000);
+
+	it("notifies of a report from beside the chat as a routine's report, which quiet hours hold back", async () => {
+		const subscriber = await pushSubscriber();
+		const sent: string[] = [];
+		setPushTransport((async (_to: RequestInfo | URL, init?: RequestInit) => {
+			sent.push(JSON.stringify(await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))));
+			return new Response(null, { status: 201 });
+		}) as typeof fetch);
+		for (const [name, quiet] of [["Teller", false], ["Hush", true]] as const) {
+			let now = Date.UTC(2026, 0, 5, 10, 58);
+			setRoutineClock(() => now);
+			const { client, bot, accountId } = await accountWithBot(front, name);
+			await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+			const subscription = { endpoint: `https://push.example/send/${accountId}`, keys: { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) } };
+			expect((await client.post("/api/push", { subscription })).status).toBe(200);
+			await routines.database.account(accountId, async (sql) => {
+				await setPreviewsAllowed(sql, accountId, true);
+				const { timeZone } = await preparationState(sql, accountId);
+				const at = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(Date.now() + ms));
+				await updatePreparationSettings(sql, accountId, { quietHours: { enabled: quiet, start: at(-60_000), end: at(3_600_000) } });
+			});
+			const routine = await create(client, bot.id, `${name} stock`, [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }]);
+			await harness.models.script({
+				forBot: { [name]: [{ tool: "set_status", args: { status: "Starting" } }, { tool: "set_status", args: { status: "Still on it" }, delayMs: 6_000 }, `${name} finished the long job.`] },
+				forText: { [`Routine "${name} stock" is running now`]: `${name}: the stock is low.` },
+			});
+			const socket = await chat(client, { botId: bot.id });
+			socket.submit("Do the long job");
+			await expect.poll(() => socket.now()?.running, { timeout: 10_000 }).toBe(true);
+			await ownerPresence({ ...routines, push: VAPID }, accountId, false);
+			now = Date.UTC(2026, 0, 5, 11, 0, 30);
+			await fireDue(routines, accountId, bot.id);
+			await expect.poll(ended(client, routine.id), { timeout: 20_000 }).toBe(1);
+			await expect.poll(() => sent.filter((push) => push.includes(`${name} finished the long job.`)).length, { timeout: 30_000 }).toBe(1);
+			expect(sent.filter((push) => push.includes(`${name}: the stock is low.`))).toHaveLength(quiet ? 0 : 1);
+			expect(await unreadOf(client, bot.id)).toBe(2);
+			socket.ws.close();
+		}
+	}, 120_000);
+
+	it("goes on with a group's next member when the mark cannot be raised", async () => {
+		await harness.models.script({ byBot: { Orla: "ok", Pim: "ok" } });
+		const { client, bot } = await accountWithBot(front, "Orla");
+		const second = (await (await client.post("/api/bots", { name: "Pim" })).json()) as Bot;
+		const group = (await (await client.post("/api/groups", { name: "Plan", memberIds: [bot.id, second.id], leadId: bot.id })).json()) as Group;
+		await harness.models.script({ forBot: { Orla: ["The plan is ready.\nHANDOFF: Pim"], Pim: ["The plan holds."] } });
+		vi.spyOn(AccountState.prototype, "raiseUnread").mockRejectedValue(new Error("the database is away"));
+		const socket = await chat(client, { groupId: group.id });
+		socket.submit("Draft the plan");
+		await expect.poll(() => JSON.stringify(socket.now()), { timeout: 20_000 }).toContain("The plan holds.");
+		expect(await unreadOf(client, group.id)).toBe(0);
+		socket.ws.close();
+	}, 60_000);
 
 	it("marks a group for each member's answer, clears it when read, and refuses another account", async () => {
 		await harness.models.script({ byBot: { Mara: "ok", Nils: "ok" } });

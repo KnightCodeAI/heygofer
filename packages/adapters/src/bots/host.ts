@@ -16,7 +16,7 @@ import { checkFinished } from "./finish-check.ts";
 import { offerFleet } from "./fleet.ts";
 import { type Hosted, context, hostContext, lastMaskValues } from "./host-context.ts";
 import { hostExtensions } from "./host-extensions.ts";
-import { type PushKeys, notifyOwner } from "./inbox.ts";
+import { type PushKeys, notifyOwner, pushOwner, raiseUnread } from "./inbox.ts";
 import { learnFromRun, recallBeforeInput, runToLearnFrom } from "./memory.ts";
 import { botRequestAdmitted, chainHop, noteChain, returnResults } from "./messages.ts";
 import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObserver } from "./nudges.ts";
@@ -29,7 +29,7 @@ import {
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { placedRunInputs, turnInputs } from "./lane.ts";
+import { pendingRoutine, placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { noteChecker } from "@heygofer/core/approvals";
 import {
@@ -353,6 +353,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			});
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
 			const reply = wake.active ? undefined : entry?.lastReply;
+			const stopReason = (entry?.responses.at(-1) as { stopReason?: string } | undefined)?.stopReason;
+			let marked = false;
 			const bySomeBot =
 				reply !== undefined &&
 				(await chainHop(database, accountId, botId)) > 0 &&
@@ -375,9 +377,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					.account(accountId, async (sql) => {
 						await noteActivity(sql, accountId, botId, preview, at);
 						await noteBotSaid(sql, accountId, botId, reply);
+						marked = stopReason === "stop" && !(await pendingRoutine(sql, botId));
 					})
 					.then(() => appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at }))
 					.catch((error: unknown) => console.error(`bot ${botId}: its last words were not noted`, error));
+				if (marked) await raiseUnread({ pool, database }, accountId, botId);
 			}
 			await storeWake(database, accountId, botId, wake);
 			await rearmBot(routines, accountId, botId);
@@ -401,7 +405,6 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.catch((error: unknown) => console.error(`bot ${botId}: end of work`, error));
 			const responses = entry?.responses.splice(0) ?? [];
 			const steps = stepLines(responses);
-			const stopReason = (responses.at(-1) as { stopReason?: string } | undefined)?.stopReason;
 			await countUsage(
 				{ database, kek: config.kek },
 				accountId,
@@ -455,7 +458,14 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.then(() => {
 					const said = routine ? routine.report : reply;
 					return said && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
+						? (marked ? pushOwner : notifyOwner)(
+								actions,
+								accountId,
+								botId,
+								"finish",
+								said,
+								routine ? "routines" : "replies",
+							)
 						: undefined;
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))

@@ -9,6 +9,12 @@ const say = async (page: Page, text: string) => {
 	await box.press("Enter");
 	await expect(box).toHaveText("");
 };
+const look = (page: Page) => page.waitForTimeout(1_300);
+const markUnread = async (page: Page, name: string) => {
+	await row(page, name).click({ button: "right" });
+	await page.getByRole("menuitem", { name: "Mark unread" }).click();
+	await expect(row(page, name)).toHaveAccessibleDescription("1 unread");
+};
 const hide = (page: Page, hidden: boolean) =>
 	page.evaluate((value) => {
 		Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
@@ -20,6 +26,7 @@ test("opening a chat takes its mark off, and only an answer in another chat puts
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
 	await row(page, "Reviewer").click();
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("");
+	await look(page);
 	await row(page, "Designer").click();
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("");
 	await say(page, "Plan the week");
@@ -35,14 +42,19 @@ test("a chat left open in a hidden tab keeps its mark until the tab is looked at
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("1 unread", { timeout: 20_000 });
 	await hide(page, false);
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
+	await look(page);
 	await row(page, "Reviewer").click();
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
 });
 
 test("a chat marked unread by hand while open stays marked until the owner comes back to it", async ({ page }) => {
 	await page.goto("/bots/designer");
-	await row(page, "Designer").click({ button: "right" });
-	await page.getByRole("menuitem", { name: "Mark unread" }).click();
+	await markUnread(page, "Designer");
+	await page.getByRole("button", { name: /Connect apps/ }).click();
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await look(page);
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("1 unread");
 	await row(page, "Reviewer").click();
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("1 unread");
@@ -60,12 +72,34 @@ test("on a phone, a pane over the chat keeps its mark until the chat shows again
 	await expect(mark).not.toHaveAttribute("aria-description");
 });
 
-test("a chat opened before its connection is up loses its mark all the same", async ({ page }) => {
+test("a chat whose messages have not loaded keeps its mark", async ({ page }) => {
 	await page.goto("/bots/reviewer?pane=closed&refuse=auth:8000");
 	await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
-	await page.waitForTimeout(500);
+	await look(page);
+	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
 	await row(page, "Designer").click();
 	await expect(row(page, "Designer")).toHaveAttribute("aria-current", "page");
+	await look(page);
+	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
+});
+
+test("stepping past a chat with the keyboard leaves its mark", async ({ page }) => {
+	await page.goto("/bots/designer");
+	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
+	const at = () => new URL(page.url()).pathname;
+	for (let step = 0; step < 12 && at() !== "/bots/reviewer"; step++) await page.keyboard.press("Alt+ArrowDown");
+	expect(at()).toBe("/bots/reviewer");
+	await page.keyboard.press("Alt+ArrowDown");
+	await look(page);
+	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
+});
+
+test("a routine's page over the chat keeps the mark until the chat shows", async ({ page }) => {
+	await page.goto("/bots/reviewer?pane=closed&routine=rt-pr");
+	await expect(page.getByRole("heading", { name: "Review new pull requests" }).first()).toBeVisible();
+	await look(page);
+	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
+	await row(page, "Reviewer").click();
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("");
 });
 
@@ -78,6 +112,7 @@ test("opening a group takes its mark off", async ({ page }) => {
 	await expect(row(page, "Launch, group of 3 bots")).toHaveAccessibleDescription("3 unread");
 	await row(page, "Launch, group of 3 bots").click();
 	await expect(row(page, "Launch, group of 3 bots")).toHaveAccessibleDescription("");
+	await look(page);
 	await row(page, "Designer").click();
 	await expect(row(page, "Launch, group of 3 bots")).toHaveAccessibleDescription("");
 });
