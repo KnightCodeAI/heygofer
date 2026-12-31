@@ -30,8 +30,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   stranger's as if it were yours. `install.sh` stops them itself. In a panel, stop both services. On Kubernetes, scale
   both to 0 and wait until the old pods are gone before you apply; `infra/README.md` has the commands. On Railway,
   remove both services' running deployments, and deploy when they have stopped. To go back to an older release, stop
-  both, run `DELETE FROM bot_inputs WHERE input::json->>'outside' IS NOT NULL` as the database's owner, and start both
-  on the older one. This drops the messages from other people that no bot has read yet.
+  both, run `DELETE FROM bot_inputs WHERE input LIKE '%"outside":"%'` as the database's owner, and start both on the
+  older one. This drops the messages from other people that no bot has read yet.
 
 ### Security
 
