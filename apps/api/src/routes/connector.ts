@@ -13,6 +13,7 @@ import { refusing } from "./refusal.ts";
 export interface ConnectorRoutes {
 	connectors(accountId: string): AccountConnectors;
 	toolsChanged(botId: string): Promise<void>;
+	actionTarget(accountId: string, botId: string, action: { appId: string; tool: string; args: Record<string, unknown> }): Promise<string>;
 	sandboxOrigin: string;
 }
 

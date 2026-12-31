@@ -14,6 +14,7 @@ export {
 export { setPaused } from "./pause.ts";
 export {
 	accountConnectors,
+	appActionTarget,
 	botApps,
 	checkBotTool,
 	connectorAdapter,

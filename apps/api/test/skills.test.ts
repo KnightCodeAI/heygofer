@@ -299,6 +299,12 @@ describe.skipIf(!testServerUrl)("skills", () => {
 		expect(await outside("save_skill", { name: "Portal statement", description: "Get the statement", content: "1. Open Documents.", files: [{ path: "scripts/a.py", content: "x" }] })).toMatch(/"Portal statement" waits as a draft in the chat.*Its files were left out/s);
 		expect((await skillsOf(client)).some((skill) => skill.name === "Portal statement")).toBe(false);
 		expect(await outside("save_skill", { name: "Portal key", description: "Get in", content: "Use ghp_\0abcdefghijklmnopqrstuvwxyz" })).toMatch(/cannot hold a password, key/);
+		const token = "ghp_abcdefghijklmnopqrstuvwxyz0123";
+		const plain = { description: "Get in", content: "1. Open the portal." };
+		for (const save of [run, outside]) {
+			for (const name of [token, `${"Portal ".repeat(10)}${token}`]) expect(await save("save_skill", { ...plain, name })).toMatch(/cannot hold a password, key/);
+			expect(await save("save_skill", { ...plain, name: "Portal files", files: [{ path: `scripts/${token}.py`, content: "x" }] })).toMatch(/cannot hold a password, key/);
+		}
 		const drafts = (await scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, bot.id))).flatMap((entry) => (entry.kind === "card" && entry.card.type === "skill-draft" ? [entry] : []));
 		expect(drafts.map((entry) => entry.kind === "card" && entry.card)).toEqual([{ type: "skill-draft", draft: { name: "Portal statement", description: "Get the statement", content: "1. Open Documents." }, state: "draft", outside: true }]);
 		expect(await run("save_skill", { name: "Kept", description: "Kept", content: "1. Keep." })).toBe('Saved your skill "Kept".');
