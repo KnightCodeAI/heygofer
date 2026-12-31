@@ -49,9 +49,18 @@ const SECTIONS = new Set<string>([
 	"voice",
 ]);
 
+export function decoded(part: string): string | undefined {
+	try {
+		return decodeURIComponent(part);
+	} catch {
+		return undefined;
+	}
+}
+
 export function parseRoute(pathname: string, search = ""): Route {
 	const query = new URLSearchParams(search);
-	const parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+	const parts = pathname.split("/").filter(Boolean).map(decoded);
+	if (parts.includes(undefined)) return { name: "not-found", path: pathname };
 	const [first, second, third, fourth] = parts;
 	if (!first) return { name: "home" };
 	if (first === "bots" && second) {

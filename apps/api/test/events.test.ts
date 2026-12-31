@@ -217,7 +217,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		const inPrivate = { channel: "CHR", user: "U-ELSE", text: "<@UAPP> a complaint", ts: "17.1" };
 		expect(await post({ type: "message", channel_type: "group", ...inPrivate })).toBe(2);
 		const scans = (channel: string) => slackAsked.filter((asked) => asked === `/conversations.members ${channel}`).length;
-		expect(scans("CHR")).toBe(4);
+		expect(scans("CHR")).toBe(2);
 		expect(await post({ type: "app_mention", ...inPrivate })).toBe(0);
 		expect(await post({ type: "app_mention", ...inPrivate, ts: "17.2" })).toBe(2);
 		expect(await outsider.titles()).toEqual([]);
@@ -229,7 +229,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await post({ type: "message", channel_type: "channel", channel: "C7", user: "U7", text: "to all", ts: "19.1" })).toBe(3);
 		const eyes = (user: string, channel?: string) => post({ type: "reaction_added", user, reaction: "eyes", item: { channel } });
 		expect([await eyes("U7", "CHR"), await eyes("U7", "C7"), await eyes("U-OUT", "CHR"), await eyes("U-OUT", "CUNREADABLE"), await eyes("U-OUT")]).toEqual([2, 3, 3, 1, 1]);
-		expect(scans("CHR")).toBe(4);
+		expect(scans("CHR")).toBe(2);
 		const plans = { type: "message", channel: "CPLANS", user: "U7" };
 		expect(await post({ ...plans, channel_type: "channel", text: "public", ts: "20.1" })).toBe(3);
 		expect(await post({ ...plans, channel_type: "group", text: "now private", ts: "20.2" })).toBe(0);

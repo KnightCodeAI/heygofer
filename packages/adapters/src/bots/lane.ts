@@ -340,7 +340,7 @@ export async function placedRunInputs(
 				...(record?.status === "done" ? { answer: String(record.answer) } : {}),
 			};
 			await database.account(accountId, async (sql) => {
-				await sql.query("DELETE FROM run_inputs WHERE request_id = $1", [row.request_id]);
+				await sql.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [row.request_id, botId]);
 				if (record?.status === "unanswered" && MODEL_FAILURES.has(record.reason))
 					await setMeta(sql, accountId, botId, `${FAILED_RUN}${submissionId}`, JSON.stringify(limitsOf(row)));
 				await publish(sql, { topic: topics.runInput(row.request_id), detail: JSON.stringify(settled) });

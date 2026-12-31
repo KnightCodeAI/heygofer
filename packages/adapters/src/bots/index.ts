@@ -3,6 +3,7 @@ export {
 	adapterFor,
 	type BotActionsConfig,
 	cardsChanged,
+	DELIVERY_FAILURES_MAX,
 	gateContext,
 	markFromOthers,
 	OTHERS_KEY,

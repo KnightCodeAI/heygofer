@@ -23,6 +23,7 @@ export async function startTelegram(): Promise<{ url: string; close(): Promise<v
 	const photos: { chat_id: string; caption: string; name: string; bytes: number; png: boolean }[] = [];
 	const voices: { chat_id: string; name: string; mime: string; body: string }[] = [];
 	const reactions: { chat_id: string | number; message_id: number; reaction: { type: string; emoji: string }[] }[] = [];
+	const typing: { chat_id: string; at: number }[] = [];
 	let nextId = 1000;
 	const refusals: number[] = [];
 	const files = new Map<string, Buffer>();
@@ -65,6 +66,12 @@ export async function startTelegram(): Promise<{ url: string; close(): Promise<v
 			return void response.writeHead(200, { "content-type": "audio/mpeg" }).end(Buffer.from("ID3 fake mp3"));
 		}
 		if (request.method === "GET" && url.pathname === "/test/voices") return json(200, voices);
+		if (request.method === "GET" && url.pathname === "/test/typing") return json(200, typing);
+		if (request.method === "POST" && url.pathname === `/bot${TELEGRAM_TEST_TOKEN}/sendChatAction`) {
+			const body = JSON.parse(await read(request)) as { chat_id: string; action: string };
+			if (body.action === "typing") typing.push({ chat_id: String(body.chat_id), at: Date.now() });
+			return json(200, { ok: true, result: true });
+		}
 		if (request.method === "GET" && url.pathname === "/test/reactions") return json(200, reactions);
 		if (request.method === "POST" && url.pathname === `/bot${TELEGRAM_TEST_TOKEN}/setMessageReaction`) {
 			const body = JSON.parse(await read(request)) as (typeof reactions)[number];

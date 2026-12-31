@@ -44,8 +44,6 @@ const accountOf = (object: StripeObject): string | undefined => {
 	return object.metadata?.account ?? details?.metadata?.account;
 };
 
-const paidWith = ({ payment_intent: intent }: StripeObject) => (typeof intent === "string" ? { intent } : {});
-
 const planStatus = (status: unknown): PlanStatus =>
 	status === "trialing"
 		? "trialing"
@@ -113,8 +111,9 @@ export async function billingChanges(
 		}
 		case "customer.subscription.deleted":
 			return { accountId, changes: [{ type: "plan", status: "lapsed", at }] };
-		case "invoice.paid":
+		case "invoice.paid": {
 			if (Number(object.amount_paid) <= 0) return undefined;
+			const named = typeof object.payment_intent === "string" ? { intent: object.payment_intent } : {};
 			return {
 				accountId,
 				changes: [
@@ -123,10 +122,11 @@ export async function billingChanges(
 						type: "grant",
 						cents: computerHoursCredits(PLAN.includedComputerHours),
 						key: `invoice:${object.id}`,
-						...(event.created !== undefined ? { payment: { at, invoice: object.id, ...paidWith(object) } } : {}),
+						...(event.created !== undefined ? { payment: { at, invoice: object.id, ...named } } : {}),
 					},
 				],
 			};
+		}
 		case "invoice.payment_failed":
 			return { accountId, changes: [{ type: "plan", status: "lapsed", at }] };
 		case "charge.refunded": {

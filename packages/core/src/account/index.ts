@@ -9,5 +9,6 @@ export {
 	eachOf,
 	type DeletionReport,
 	revokeIntegrations,
+	staysOpen,
 } from "./deletion.ts";
 export { listSecurityEvents, recordSecurityEvent } from "./audit.ts";
