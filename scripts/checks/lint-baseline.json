@@ -147,7 +147,7 @@
 		"bots(no-comments)": 3
 	},
 	"packages/core/src/connectors/mcp-servers.ts": {
-		"bots(no-comments)": 2
+		"bots(no-comments)": 1
 	},
 	"packages/core/src/connectors/mcp-tools.ts": {
 		"bots(no-comments)": 1
