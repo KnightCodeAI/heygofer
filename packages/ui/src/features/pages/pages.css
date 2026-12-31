@@ -488,10 +488,6 @@
 .kb-page-card__open:hover {
 	background-color: var(--kb-color-sheen);
 }
-.kb-page-card__open:focus-visible {
-	outline: var(--kb-focus-outline);
-	outline-offset: 2px;
-}
 
 .kb-page-stage {
 	position: absolute;

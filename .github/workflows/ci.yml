@@ -177,7 +177,7 @@ jobs:
       - name: Test unit packages
         run: >-
           bun run --filter '@heygofer/core' --filter '@heygofer/ui' --filter '@heygofer/protocol'
-          --filter '@heygofer/desktop' --filter '@heygofer/site' --no-exit-on-error test
+          --filter '@heygofer/desktop' --filter '@heygofer/site' --filter '@heygofer/infra' --no-exit-on-error test
 
   test-server:
     runs-on: ubuntu-latest
@@ -593,7 +593,7 @@ jobs:
         if: matrix.group == 'unit'
         run: >-
           bun run --sequential --filter '@heygofer/core' --filter '@heygofer/ui'
-          --filter '@heygofer/protocol' --filter '@heygofer/desktop' --filter '@heygofer/site'
+          --filter '@heygofer/protocol' --filter '@heygofer/desktop' --filter '@heygofer/site' --filter '@heygofer/infra'
           --no-exit-on-error test
 
       - name: Test server packages

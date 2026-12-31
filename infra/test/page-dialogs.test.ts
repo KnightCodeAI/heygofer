@@ -61,7 +61,7 @@ function fakePage(options: { clickOpens?: { type: string; message: string }; lea
 				if (page.dialog) await new Promise<void>((resolve) => (release = resolve));
 				if (args.expression?.includes("location.href"))
 					return { result: { value: JSON.stringify([page.url, "Shop"]) } };
-				if (args.expression === "document.readyState") return { result: { value: "complete" } };
+				if (args.expression?.startsWith("document.readyState")) return { result: { value: true } };
 				return { result: { value: JSON.stringify([0, 0, 0, 0, 1]) } };
 			case "DOM.resolveNode":
 				return { object: { objectId: "11" } };

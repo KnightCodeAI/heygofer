@@ -673,6 +673,94 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 60_000);
 
+	it("stays disconnected when Disconnect is pressed while a sign-in is being finished, whichever step it is at", async () => {
+		const { client, accountId } = await accountWithBot(front, "Two tabs owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Two tabs hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const start = async () => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			return () => client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-t`);
+		};
+		const left = async () => (await harness.database.query("SELECT provider FROM provider_credentials WHERE account_id = $1", [accountId])).rows;
+		let listed = 0;
+		const steps = [
+			{ hold: oauth.expireUntil, reached: () => oauth.seen.token?.get("code") === "code-t", endedAfter: ["refresh-1", "access-1"] },
+			{ hold: oauth.listToolsAfter, reached: () => oauth.listed() > listed, endedAfter: [] },
+		];
+		for (const { hold, reached, endedAfter } of steps) {
+			const finish = await start();
+			const answer = Promise.withResolvers<void>();
+			listed = oauth.listed();
+			delete oauth.seen.token;
+			hold(answer.promise);
+			try {
+				const finished = finish();
+				await expect.poll(reached, { timeout: 15_000 }).toBe(true);
+				expect(await (await client.delete(`/api/connections/${id}`)).json()).toEqual({ ok: true });
+				oauth.seen.revoked.length = 0;
+				answer.resolve();
+				expect(decodeURIComponent((await finished).headers.get("location")!).replaceAll("+", " ")).toContain("This app was disconnected before its sign-in was finished");
+			} finally {
+				answer.resolve();
+				hold(undefined);
+			}
+			expect((await entryOf(client, id))!.connection).toBeUndefined();
+			expect(await left()).toEqual([]);
+			expect(oauth.seen.revoked.map(({ token }) => token)).toEqual(endedAfter);
+		}
+	}, 60_000);
+
+	it("stays disconnected when Connect renews the sign-in while Disconnect is between its two steps", async () => {
+		const { client, accountId } = await accountWithBot(front, "Renewing owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Renewed hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+		await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-n`);
+		expect((await entryOf(client, id))!.connection?.status).toBe("connected");
+		const answer = Promise.withResolvers<void>();
+		const listed = oauth.listed();
+		oauth.listToolsAfter(answer.promise);
+		try {
+			const connecting = client.post(`/api/connections/${id}`, { skills: false });
+			await expect.poll(() => oauth.listed(), { timeout: 15_000 }).toBeGreaterThan(listed);
+			await harness.database.query("UPDATE account_docs SET value = value - $2 WHERE account_id = $1 AND key = 'connections'", [accountId, id]);
+			answer.resolve();
+			expect(await (await connecting).text()).toContain("This app was disconnected before its sign-in was finished");
+		} finally {
+			answer.resolve();
+			oauth.listToolsAfter(undefined);
+		}
+		expect((await entryOf(client, id))!.connection).toBeUndefined();
+		expect((await harness.database.query("SELECT provider FROM provider_credentials WHERE account_id = $1", [accountId])).rows).toEqual([]);
+	}, 60_000);
+
+	it("does not call an app connected by an old sign-in when it was disconnected and a new one was started meanwhile", async () => {
+		const { client } = await accountWithBot(front, "Restarting owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Restarted hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const start = async () => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			const state = new URL(authorizeUrl).searchParams.get("state")!;
+			return async () => decodeURIComponent((await client.get(`/api/mcp/callback?state=${encodeURIComponent(state)}&code=code-r`)).headers.get("location")!).replaceAll("+", " ");
+		};
+		const status = async () => (await entryOf(client, id))!.connection?.status;
+		const answer = Promise.withResolvers<void>();
+		const listed = oauth.listed();
+		const old = await start();
+		oauth.listToolsAfter(answer.promise);
+		try {
+			const finished = old();
+			await expect.poll(() => oauth.listed(), { timeout: 15_000 }).toBeGreaterThan(listed);
+			await client.delete(`/api/connections/${id}`);
+			const again = await start();
+			answer.resolve();
+			expect(await finished).toContain("This app was disconnected before its sign-in was finished");
+			expect(await status()).toBe("reconnect");
+			expect(await again()).not.toContain("disconnected");
+			expect(await status()).toBe("connected");
+		} finally {
+			answer.resolve();
+			oauth.listToolsAfter(undefined);
+		}
+	}, 60_000);
+
 	it("disconnects an app whose sign-in cannot be read, takes a new client ID for it, and changes nothing when the database fails", async () => {
 		const { client, accountId } = await accountWithBot(front, "Damaged owner");
 		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
@@ -1232,7 +1320,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			release.resolve();
 			const sends = async () =>
 				(await harness.database.query<{ state: string; error: string }>("SELECT state, error FROM actions WHERE account_id = $1", [accountId])).rows;
-			await expect.poll(sends, { timeout: 10_000 }).toEqual([{ state: "failed", error: "The run was stopped, so this was not sent to the app." }]);
+			await expect.poll(sends, { timeout: 10_000 }).toEqual([{ state: "failed", error: "The run was stopped or interrupted, so this was not sent to the app." }]);
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
 			const { executed } = (await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { arguments: { to?: string } }[] };
 			expect(executed.filter((call) => call.arguments.to === `halted-${held}@example.com`)).toEqual([]);

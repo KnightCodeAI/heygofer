@@ -11,20 +11,24 @@ export interface WorkspacePackage {
 
 export function testWorkspaces(repoRoot = root): WorkspacePackage[] {
 	const found: WorkspacePackage[] = [];
-	for (const group of ["apps", "packages"]) {
-		const base = join(repoRoot, group);
-		for (const entry of readdirSync(base, { withFileTypes: true })) {
-			if (!entry.isDirectory()) continue;
-			const manifestPath = join(base, entry.name, "package.json");
-			if (!existsSync(manifestPath)) continue;
-			const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-				name?: string;
-				scripts?: Record<string, string>;
-			};
-			if (manifest.name && manifest.scripts?.test?.trim()) {
-				found.push({ name: manifest.name, dir: `${group}/${entry.name}` });
-			}
-		}
+	const { workspaces } = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { workspaces: string[] };
+	const dirs = workspaces
+		.filter((pattern) => !pattern.startsWith("vendor/"))
+		.flatMap((pattern) => {
+			if (!pattern.endsWith("/*")) return [pattern];
+			const group = pattern.slice(0, -2);
+			return readdirSync(join(repoRoot, group), { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.map((entry) => `${group}/${entry.name}`);
+		});
+	for (const dir of dirs) {
+		const manifestPath = join(repoRoot, dir, "package.json");
+		if (!existsSync(manifestPath)) continue;
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+			name?: string;
+			scripts?: Record<string, string>;
+		};
+		if (manifest.name && manifest.scripts?.test?.trim()) found.push({ name: manifest.name, dir });
 	}
 	return found.sort((a, b) => a.name.localeCompare(b.name));
 }

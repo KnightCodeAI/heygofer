@@ -246,6 +246,7 @@ test.describe("search", () => {
 	] as const)
 		test(`keeps the highlight when the results scroll under a pointer that rests ${place}`, async ({ page }) => {
 			await page.goto("/bots/reviewer");
+			await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 			await page.keyboard.press("Control+k");
 			await scrollsUnder(page, page.getByRole("listbox", { name: "Results" }), page.getByRole("option", { selected: true }), rest);
 		});
@@ -256,6 +257,7 @@ test.describe("search", () => {
 	] as const)
 		test(`keeps the highlight when the pointer moved while the window was in the background, with the keyboard in ${left}`, async ({ page }) => {
 			await page.goto("/bots/reviewer");
+			await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 			await page.keyboard.press("Control+k");
 			const list = page.getByRole("listbox", { name: "Results" });
 			await expect(list).toBeVisible();
@@ -332,6 +334,7 @@ test.describe("search", () => {
 
 	test("keeps the highlighted result in view", async ({ page }) => {
 		await page.goto("/bots/reviewer");
+		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 		await page.keyboard.press("Control+k");
 		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
 		for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");

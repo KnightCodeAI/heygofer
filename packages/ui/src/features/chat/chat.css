@@ -1,3 +1,11 @@
+@property --kb-composer-body {
+	syntax: "*";
+	inherits: false;
+}
+@property --kb-transcript-end {
+	syntax: "*";
+	inherits: false;
+}
 .kb-transcript {
 	position: absolute;
 	inset: 0;
@@ -12,6 +20,7 @@
 	flex-direction: column;
 	max-width: var(--kb-layout-transcript);
 	margin: 0 auto;
+	--kb-transcript-end: inherit;
 	padding: 61px 0 var(--kb-transcript-end);
 }
 
@@ -1823,7 +1832,7 @@
 	animation: kb-exchange-out 300ms var(--kb-ease-out) both;
 	pointer-events: none;
 }
-.kb-chat:has(.kb-exchange-sheet) .kb-toolbar {
+.kb-toolbar:has(~ .kb-exchange-sheet) {
 	z-index: 4;
 }
 @keyframes kb-exchange-in {
@@ -1896,10 +1905,10 @@
 	min-width: 0;
 	overflow: hidden;
 }
-.kb-chat:has(.kb-exchange-sheet[data-closing]) .kb-exchange-head {
+.kb-toolbar:has(~ .kb-exchange-sheet[data-closing]) .kb-exchange-head {
 	pointer-events: none;
 }
-.kb-chat:has(.kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
+.kb-toolbar:has(~ .kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
 	animation-name: kb-exchange-tail-out;
 }
 @keyframes kb-exchange-tail-in {
@@ -1934,7 +1943,7 @@
 		animation-timing-function: ease-out;
 		animation-name: kb-fade-in;
 	}
-	.kb-chat:has(.kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
+	.kb-toolbar:has(~ .kb-exchange-sheet[data-closing]) .kb-exchange-head__tail {
 		animation-name: kb-fade-out;
 	}
 }
@@ -2293,10 +2302,6 @@
 	color: var(--kb-color-text-secondary);
 	font-size: var(--kb-font-size-sm);
 	cursor: default;
-}
-.kb-shot:focus-visible {
-	outline: var(--kb-focus-outline);
-	outline-offset: 2px;
 }
 .kb-lightbox__scrim {
 	position: fixed;

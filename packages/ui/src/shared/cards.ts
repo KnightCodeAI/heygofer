@@ -19,7 +19,6 @@ export interface CardActions {
 	answer: (entryId: string, value: string) => void;
 	connectApp: (appId: string) => void;
 	answerApproval: (approval: Approval, decision: ApprovalDecision) => Promise<void>;
-	botName: (botId: string) => string;
 	openApprovalSettings: () => void;
 	takeControl: (entryId: string) => void;
 	openComputer: () => void;
