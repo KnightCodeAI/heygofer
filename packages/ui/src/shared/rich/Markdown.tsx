@@ -2,6 +2,7 @@ import { type Token, type Tokens, lexer } from "marked";
 import { type ReactNode, useMemo, useState } from "react";
 import { parseAnswerCard } from "@heygofer/protocol";
 import { Check, Copy, FileText } from "../../primitives/icons/index.ts";
+import { useCopy } from "../../primitives/use-copy.ts";
 import { AnswerCard } from "./AnswerCard.tsx";
 import { Chart, parseChartSpec } from "./Chart.tsx";
 import { tableCsv, tableMarkdown } from "./copy-text.ts";
@@ -107,6 +108,7 @@ function CopyButton({
 	icon?: ReactNode;
 }) {
 	const [copied, tick] = useMoment(1500);
+	const copyText = useCopy();
 	const check = <Check size={14} aria-hidden />;
 	return (
 		<button
@@ -115,7 +117,7 @@ function CopyButton({
 			data-copied={copied ? "" : undefined}
 			aria-label={icon ? (copied ? done : label) : undefined}
 			title={icon ? label : undefined}
-			onClick={() => void navigator.clipboard?.writeText(text()).then(tick)}
+			onClick={() => void copyText(text()).then((done) => done && tick())}
 		>
 			{icon ? (
 				copied ? (

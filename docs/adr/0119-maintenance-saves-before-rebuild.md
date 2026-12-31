@@ -13,8 +13,8 @@ save and the edits are gone.
 ## Decision
 
 Update saves when the machine is running, and when it is asleep with memory kept it is woken (`steps.wake`) and saved
-before the rebuild. Recover and Reset destroy and provision without a save: a broken computer cannot be saved, and
-Reset exists to discard unsaved changes.
+before the rebuild. A computer whose files were not put back is neither woken nor saved (0256). Recover and Reset
+destroy and provision without a save: a broken computer cannot be saved, and Reset exists to discard unsaved changes.
 
 ## Consequences
 

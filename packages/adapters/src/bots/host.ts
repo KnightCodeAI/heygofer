@@ -8,6 +8,7 @@ import { type BotActionsConfig, RUN_KEY, cardsChanged, gateContext, viewExtras }
 import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
+import { showTyping } from "../channels/typing.ts";
 import { returnFromComputer } from "./computer-model.ts";
 import type { BotComputersConfig } from "./computers.ts";
 import { checkFinished } from "./finish-check.ts";
@@ -27,7 +28,7 @@ import {
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { placedRunInputs } from "./lane.ts";
+import { placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { isOutside, noteChecker } from "@heygofer/core/approvals";
 import {
@@ -41,12 +42,13 @@ import {
 	setBotStatus,
 	setMeta,
 } from "@heygofer/core/bots";
-import type { ConnectorsConfig } from "@heygofer/core/connectors";
+import { type ConnectorsConfig, dropOldResults } from "@heygofer/core/connectors";
 import { refreshRoutineWidgets } from "@heygofer/core/pages";
 import { stepLines } from "@heygofer/core/skills";
 import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
 import { scrub, vaultDelete } from "@heygofer/core/vault";
 import type { WebAccess } from "@heygofer/core/web";
+import { answeringChats } from "@heygofer/core/channels";
 import {
 	type Fanout,
 	appendAccountEvent,
@@ -322,12 +324,22 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 
 		async onWake(bot, wake) {
 			const { botId, accountId } = bot;
+			const entry = hosted.get(botId);
+			if (entry && !wake.active) {
+				entry.stopTyping?.();
+				entry.stopTyping = undefined;
+			} else if (entry && config.channels)
+				entry.stopTyping ??= showTyping(async () => {
+					const turn = await turnInputs(bot.harness);
+					return turn.length === 0
+						? "starting"
+						: database.account(accountId, (sql) => answeringChats(sql, botId, turn));
+				}, config.channels.senders);
 			const status = wake.active ? "working" : "idle";
 			const changed = await database.account(accountId, (sql) =>
 				setBotStatus(sql, accountId, botId, status, wake.at !== undefined),
 			);
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
-			const entry = hosted.get(botId);
 			const reply = wake.active ? undefined : entry?.lastReply;
 			const bySomeBot =
 				reply !== undefined &&
@@ -341,7 +353,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				entry.stopUpdates = undefined;
 				entry.runsEnded = (entry.runsEnded ?? 0) + 1;
 			}
-			if (entry && wake.active && !entry.stopUpdates && entry.view)
+			if (entry && hosted.get(botId) === entry && wake.active && !entry.stopUpdates && entry.view)
 				await startQuickUpdates(entry, accountId, botId).catch((error: unknown) =>
 					console.error(`bot ${botId}: quick updates`, error),
 				);
@@ -446,6 +458,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					),
 				)
 				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))
+				.then(() => database.account(accountId, (sql) => dropOldResults(sql, botId)))
+				.catch((error: unknown) => console.error(`bot ${botId}: old results were not dropped`, error))
 				.then(async () => void (await reviewSkills({ ...memoryConfig, pool }, accountId, botId, steps)))
 				.catch((error: unknown) => console.error(`bot ${botId}: skill review`, error))
 				.then(async () => {
@@ -474,6 +488,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			entry.stopUpdates?.();
 			entry.stopUpdates = undefined;
 			entry.runsEnded = (entry.runsEnded ?? 0) + 1;
+			entry.stopTyping?.();
+			entry.stopTyping = undefined;
 			entry.stopCards();
 			entry.stopTools();
 			await entry.stopWatch();

@@ -147,6 +147,25 @@ export function whatsapp(config: WhatsAppConfig) {
 			}).catch(() => undefined);
 			return Boolean(response?.ok);
 		},
+		typing: {
+			everyMs: 20_000,
+			open:
+				async ({ messageId }) =>
+				async (signal) => {
+					if (!messageId) return;
+					await fetch(api, {
+						method: "POST",
+						headers: { authorization: `Bearer ${config.accessToken}`, "content-type": "application/json" },
+						body: JSON.stringify({
+							messaging_product: "whatsapp",
+							status: "read",
+							message_id: messageId,
+							typing_indicator: { type: "text" },
+						}),
+						signal,
+					});
+				},
+		},
 	};
 
 	const mediaFile = (type: string, media: Media & { filename?: string; voice?: boolean }): InboundAttachment => {

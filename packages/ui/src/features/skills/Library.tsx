@@ -3,6 +3,7 @@ import { ArrowUpRight, Plus, Sparkles, Upload } from "../../primitives/icons/ind
 import { useState } from "react";
 import { BrowserDialog, Chips, Row, SearchRow, Section } from "../../primitives/browser.tsx";
 import { BotAvatar } from "../../primitives/avatar/BotAvatar.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useBots, useResource, useStore } from "../../client/store.ts";
 import { FromGitHub } from "./FromGitHub.tsx";
 import { SkillEditor } from "./SkillEditor.tsx";
@@ -27,7 +28,7 @@ export function SkillsLibrary({ onClose }: { onClose: () => void }) {
 				? (botList?.bots.find((bot) => bot.id === skill.botId)?.name ?? "A bot")
 				: undefined;
 	const store = useStore();
-	const { data } = useResource("skills:all", (api) => api.listSkills({}));
+	const { data, error, reload } = useResource("skills:all", (api) => api.listSkills({}));
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<Filter>("all");
 	const [editing, setEditing] = useState<Skill | "new">();
@@ -73,7 +74,8 @@ export function SkillsLibrary({ onClose }: { onClose: () => void }) {
 				items={[{ value: "all", label: "All" }, ...GROUPS.map((g) => ({ value: g.id, label: g.title }))]}
 			/>
 			<div className="kb-browser__scroll">
-				{GROUPS.filter((g) => filter === "all" || filter === g.id).map((group) => (
+				{!data && <NotLoaded error={error} onRetry={reload} />}
+				{GROUPS.filter((g) => data && (filter === "all" || filter === g.id)).map((group) => (
 					<Section key={group.id} title={group.title} empty={filter === group.id ? "Nothing here yet." : undefined}>
 						{skills.filter(group.matches).map((skill) => (
 							<Row

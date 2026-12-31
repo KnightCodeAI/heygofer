@@ -11,6 +11,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { useBots, useResource, useStore } from "../../client/store.ts";
+import { useLeave } from "../../framework/hooks.ts";
 import { ChatApps } from "./ChatApps.tsx";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 const CHANNEL_NAMES: Record<ChannelLink["channel"], string> = {
@@ -232,12 +233,13 @@ function CopyAddress({ text }: { text: string }) {
 function RouterModel({ bots }: { bots: Bot[] }) {
 	const store = useStore();
 	const models = useModels();
-	const { data: account } = useResource("account", (api) => api.getAccount({}));
-	const current = account?.helperModels.router;
+	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
+	if (!account) return <NotLoaded error={error} onRetry={reload} what="the model that picks the bot" />;
+	const current = account.helperModels.router;
 	const main = bots.find((bot) => bot.main) ?? bots[0];
 	const option = current ? models.find((model) => modelKey(model) === modelKey(current)) : undefined;
 	const save = async (router: ModelRef | undefined) => {
-		const { router: _, ...others } = account?.helperModels ?? {};
+		const { router: _, ...others } = account.helperModels;
 		await store.api.updateAccount({ helperModels: router ? { ...others, router } : others });
 		store.reload("account");
 	};
@@ -292,6 +294,11 @@ function LinkRow({
 }) {
 	const store = useStore();
 	const [rules, setRules] = useState(link.rules ?? "");
+	const leaveRules = useLeave<HTMLInputElement>((gone) => {
+		const links = store.peek<{ links: ChannelLink[] }>("channels")?.links ?? [];
+		if (gone && !links.some((other) => other.id === link.id)) return;
+		if (rules !== (link.rules ?? "")) void store.api.updateChannelLink({ id: link.id, rules }).then(onChange);
+	});
 	const channel = CHANNEL_NAMES[link.channel];
 	const choices =
 		link.botId && !bots.some((bot) => bot.id === link.botId)
@@ -347,9 +354,7 @@ function LinkRow({
 					placeholder="Room rules in plain words (optional)"
 					value={rules}
 					onChange={(e) => setRules(e.target.value)}
-					onBlur={() =>
-						rules !== (link.rules ?? "") && void store.api.updateChannelLink({ id: link.id, rules }).then(onChange)
-					}
+					{...leaveRules}
 				/>
 			)}
 		</div>

@@ -1,6 +1,7 @@
 import type { Database, ObjectStorage } from "@heygofer/ports";
 import { type ArchiveManifest, openArchive, sealArchive } from "../vault/archive.ts";
 import { accountDataKey } from "../vault/keys.ts";
+import type { ComputerProvider } from "./provider.ts";
 
 export interface WorkspaceStore {
 	database: Database;
@@ -38,6 +39,13 @@ export async function saveWorkspace(
 	return manifest;
 }
 
+export class UnreadableSave extends Error {
+	constructor(reason: string, options?: ErrorOptions) {
+		super(reason, options);
+		this.name = "UnreadableSave";
+	}
+}
+
 export async function* openWorkspace(
 	store: WorkspaceStore,
 	accountId: string,
@@ -45,18 +53,51 @@ export async function* openWorkspace(
 	botId?: string,
 ): AsyncIterable<Uint8Array> {
 	const prefix = prefixOf(accountId, generation, botId);
+	const key = await keyOf(store, accountId);
 	const stored = await store.storage.get(`${prefix}manifest`);
-	if (!stored) throw new Error(`no workspace generation ${generation}`);
-	const manifest = JSON.parse(new TextDecoder().decode(await collect(stored))) as ArchiveManifest;
+	if (!stored) throw new UnreadableSave(`no workspace generation ${generation}`);
+	const manifest = new TextDecoder().decode(await collect(stored));
 	const storage = store.storage;
+	let answered = true;
 	async function* segments(): AsyncIterable<Uint8Array> {
 		for (let index = 0; ; index++) {
+			answered = false;
 			const object = await storage.get(`${prefix}${String(index).padStart(8, "0")}`);
-			if (!object) return;
-			yield await collect(object);
+			const segment = object && (await collect(object));
+			answered = true;
+			if (!segment) return;
+			yield segment;
 		}
 	}
-	yield* openArchive(await keyOf(store, accountId), segments(), manifest);
+	try {
+		yield* openArchive(key, segments(), JSON.parse(manifest) as ArchiveManifest);
+	} catch (error) {
+		throw answered ? new UnreadableSave((error as Error).message, { cause: error }) : error;
+	}
+}
+
+export async function restoreWorkspace(
+	store: WorkspaceStore,
+	provider: Pick<ComputerProvider, "importWorkspace">,
+	computer: string,
+	accountId: string,
+	generation: number,
+	botId?: string,
+): Promise<void> {
+	let unreadable: UnreadableSave | undefined;
+	async function* files() {
+		try {
+			yield* openWorkspace(store, accountId, generation, botId);
+		} catch (error) {
+			if (error instanceof UnreadableSave) unreadable = error;
+			throw error;
+		}
+	}
+	try {
+		await provider.importWorkspace(computer, files());
+	} catch (error) {
+		throw unreadable ?? error;
+	}
 }
 
 async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
