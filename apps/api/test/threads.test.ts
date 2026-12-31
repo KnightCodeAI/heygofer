@@ -14,7 +14,7 @@ describe.skipIf(!testServerUrl)("threads", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		front = (await harness.start({ idleMs: 30_000 })).base;
+		front = (await harness.start({ idleMs: 120_000 })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 	}, 180_000);
 

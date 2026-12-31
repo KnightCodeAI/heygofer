@@ -460,6 +460,11 @@ export interface OwnerWords {
 	answered?: string;
 }
 
+export const ownerSaid = async (sql: Sql, botId: string, text: string, answered?: string) => ({
+	text: text.slice(0, OWNER_TEXT_MAX),
+	answered: answered ?? (await meta(sql, botId, "bot_said")) ?? "",
+});
+
 export async function noteOwnerRequest(
 	sql: Sql,
 	accountId: string,

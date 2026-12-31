@@ -13,6 +13,8 @@ export interface SilentModelWatch {
 	onSilent(model: { provider: string; id: string; name: string }, waitedMs: number): Promise<"switch" | "wait">;
 }
 
+export const silenced = new WeakSet<object>();
+
 type Model = { provider: string; id: string; name: string; api: string };
 
 const failed = (model: Model, errorMessage: string): AssistantMessage =>
@@ -63,11 +65,9 @@ function watched(
 				if (decision !== "switch" || answered || ended) return;
 				ended = true;
 				controller.abort(new Error("silent"));
-				out.push({
-					type: "error",
-					reason: "error",
-					error: failed(model, `${model.name} sent nothing for ${Math.round(waitMs / 1000)} seconds.`),
-				});
+				const error = failed(model, `${model.name} sent nothing for ${Math.round(waitMs / 1000)} seconds.`);
+				silenced.add(error);
+				out.push({ type: "error", reason: "error", error });
 				out.end();
 			})
 			.catch(() => undefined);

@@ -458,10 +458,8 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		else socket.send({ type: "submit", botId: made.bot.id, text, requestId: `r-${name}` });
 		return { ...made, socket };
 	};
-	const othersSay = async (accountId: string, botId: string, text: string, requestId: string) => {
-		await inAccount(accountId, (sql) => markFromOthers(sql, accountId, botId, "email"));
-		await wakeRun(pool, runner(), accountId, botId, { requestId, content: text });
-	};
+	const othersSay = (accountId: string, botId: string, text: string, requestId: string) =>
+		wakeRun(pool, runner(), accountId, botId, { requestId, content: text, outside: "email" });
 	const idle = async (client: Browser, botId: string) =>
 		expect.poll(async () => ((await (await client.get(`/api/bots/${botId}`)).json()) as { status: string }).status, { timeout: 30_000 }).toBe("idle");
 	const said = (socket: Awaited<ReturnType<typeof asking>>["socket"], botId: string) =>

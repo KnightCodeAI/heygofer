@@ -104,6 +104,8 @@ export {
 	cardAsked,
 	cardsEnded,
 	moveToCardRun,
+	readerOfInput,
+	readersOf,
 	waitingOnCard,
 	type WaitingReply,
 	answeringChats,

@@ -59,6 +59,7 @@ export {
 	NUDGE_ENTRY,
 	preparationChanged,
 	preparedView,
+	resumeObserverCheck,
 	runNudges,
 } from "./nudges.ts";
 export {

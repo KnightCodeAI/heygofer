@@ -284,6 +284,60 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		}
 	});
 
+	it("does not send a known sender's reply to the bot a stranger named with the thread's Message-ID", async () => {
+		const [stolen, reply] = [`<${crypto.randomUUID()}@example.com>`, `<${crypto.randomUUID()}@example.com>`];
+		await receiveMail(routing(), {
+			from: "mallory@else.com",
+			to: "box@bots.example",
+			raw: raw("mallory@else.com", "Lease", "@Scout the lease", stolen),
+		});
+		expect(await routeOf(stolen)).toMatchObject([{ bot_id: "other" }]);
+		await receiveMail(routing(), {
+			from: OWNER,
+			to: "box@bots.example",
+			raw: raw(OWNER, "Re: Lease", "@mb see below", reply).replace(
+				"Message-ID:",
+				`In-Reply-To: ${stolen}\r\nMessage-ID:`,
+			),
+		});
+		expect(await routeOf(reply)).toMatchObject([{ bot_id: "mb", correspondent: OWNER }]);
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id IN ($1, $2)", [stolen, reply]));
+	});
+
+	it("gives the second of two copies that arrive at once to the bot of the first", async () => {
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		const route = (botId: string) =>
+			db.account(ACCOUNT, (sql) =>
+				recordMailRoute(sql, { messageId: id, accountId: ACCOUNT, botId, correspondent: OWNER, settled: true }),
+			);
+		expect([await route("mb"), await route("other")]).toEqual(["mb", "mb"]);
+	});
+
+	it("hears one of two known senders' copies that arrive at once, as when they come one after the other", async () => {
+		const bob = "bob-copies@else.com";
+		await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, bob));
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		const heard: string[] = [];
+		const both = Promise.withResolvers<void>();
+		let picked = 0;
+		const together = {
+			...routing(),
+			mailRoutines: async () => {
+				if (++picked === 2) both.resolve();
+				await both.promise;
+				return 0;
+			},
+			toBot: async (_link: ChannelLink, message: InboundMessage) => void heard.push(message.externalUser),
+		};
+		await Promise.all(
+			[OWNER, bob].map((from) =>
+				receiveMail(together, { from, to: "box@bots.example", raw: raw(from, "Lease", "@mb the lease", id) }),
+			),
+		);
+		expect(heard).toHaveLength(1);
+		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [id]));
+	});
+
 	it("leaves the thread of a mail a bot sent with that bot, also after a report says it bounced", async () => {
 		const bob = "bob@else.com";
 		await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, bob));
