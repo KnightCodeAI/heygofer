@@ -11,6 +11,7 @@ export { BOT_TURNS_MAX, botTurn } from "./bot-turns.ts";
 export { contactText, placeText, pollText, type SharedPlace, stickerText } from "./described.ts";
 export {
 	approvalReply,
+	isOnlyNo,
 	type ChannelCommand,
 	channelCommand,
 	COMMANDS_HELP,

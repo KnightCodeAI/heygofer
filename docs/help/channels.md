@@ -42,6 +42,7 @@ desktop apps.
   the same time.
 - In your direct chat with a bot, reply yes or no to answer the approval it
   asked for there. When something else could be meant, it asks you first.
+  "No, send it to Eve instead" declines it and gives the bot those words.
   /status, /stop, /pause, /resume, /usage and /memory answer at once. Rooms
   never answer cards.
 - What a routine finds, or needs your yes for, comes to the direct chat you

@@ -1,4 +1,4 @@
-import { type Card, jsonbText } from "@heygofer/protocol";
+import { answerCardsAsText, type Card, jsonbText } from "@heygofer/protocol";
 import { fenceSafe, fenceSource } from "../web/outside-fence.ts";
 import type { AssistantMessage } from "@knightcode/ai";
 import type { Sql } from "@heygofer/ports";
@@ -6,6 +6,8 @@ import { answeredCard } from "../inbox/owner-cards.ts";
 import { hostEntries, patchCard } from "../threads/host-entries.ts";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
 import { forgetCardTurns } from "./card-turns.ts";
+import { extractCharts } from "./chart-svg.ts";
+import { otherWordsCame } from "./owners-chat.ts";
 import { type AnsweringChat, type AskedChat, type ChannelLink, type InboundMessage, isOwnersChat } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
@@ -243,6 +245,7 @@ export async function replyAfterCard(
 				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
 			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, JSON.stringify(ended)],
 		);
+	for (const { link } of answered) if (link && isOwnersChat(link)) await otherWordsCame(sql, link);
 	if (answered.length < waiting.length) return "others wait";
 	await forgetCardTurns(sql, botId, ended);
 	return "answered";
@@ -443,7 +446,7 @@ Waiting for the owner's answer in HeyGofer: ${where}`;
 
 const PROGRESS_MAX = 300;
 
-export function progressLine(message: Pick<AssistantMessage, "content">): string | undefined {
+export function progressLine(message: Pick<AssistantMessage, "content">): { line: string; whole: boolean } | undefined {
 	const calls = message.content.filter((block) => block.type === "toolCall");
 	if (calls.length === 0) return undefined;
 	const status = calls.find((call) => call.name === "set_status")?.arguments.status;
@@ -453,5 +456,7 @@ export function progressLine(message: Pick<AssistantMessage, "content">): string
 		.trim();
 	const line = said || (typeof status === "string" ? status.trim() : "");
 	if (!line || isQuiet(line)) return undefined;
-	return line.length > PROGRESS_MAX ? `${line.slice(0, PROGRESS_MAX - 1)}…` : line;
+	return line.length > PROGRESS_MAX
+		? { line: `${line.slice(0, PROGRESS_MAX - 1)}…`, whole: false }
+		: { line, whole: extractCharts(answerCardsAsText(said), () => "").text === line };
 }
