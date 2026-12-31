@@ -73,6 +73,7 @@ test("on a phone, a pane over the chat keeps its mark until the chat shows again
 });
 
 test("a chat whose messages have not loaded keeps its mark", async ({ page }) => {
+	test.skip(REAL, "only the fake backend can refuse the connection");
 	await page.goto("/bots/reviewer?pane=closed&refuse=auth:8000");
 	await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 	await look(page);
@@ -95,6 +96,7 @@ test("stepping past a chat with the keyboard leaves its mark", async ({ page }) 
 });
 
 test("a routine's page over the chat keeps the mark until the chat shows", async ({ page }) => {
+	test.skip(REAL, "the real backend gives the routine another id");
 	await page.goto("/bots/reviewer?pane=closed&routine=rt-pr");
 	await expect(page.getByRole("heading", { name: "Review new pull requests" }).first()).toBeVisible();
 	await look(page);
