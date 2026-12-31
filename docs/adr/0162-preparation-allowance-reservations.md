@@ -3,7 +3,8 @@
 - Status: accepted
 - Code: `packages/core/src/nudges/allowance.ts` (`maxRequestCost`, `inputCost`, `lockSpend`, `reserveSpend`,
   `settleSpend`), `packages/adapters/src/account/held-allowance.ts` (`holdSpend`, `settleHold`, `settleLeft`,
-  `limitOutput`), `packages/adapters/src/bots/nudges.ts` (`holdsGone`, `stopRefused`)
+  `limitOutput`), `packages/core/src/nudges/engine-due.ts` (`waitsAfterFailure`),
+  `packages/adapters/src/bots/nudges.ts` (`holdsGone`, `stopRefused`)
 
 ## Context
 
@@ -23,6 +24,12 @@ ever fit.
 A request that does not fit, or arrives while preparation is paused, does not run, and its check fails. The engine sends
 a request whose hook throws, so the hook stops the check's conversation first; the engine sends nothing for a stopped
 one.
+
+A failed check leaves its open matters due, so the next one would start about six minutes later and fail again, day
+and night. Instead the bot waits 5 minutes after the first failure and twice as long after each further one, up to 4
+hours (`failedWait`). A source that changed or sent an event starts a check anyway, which takes the due matters along.
+A check that succeeds ends the wait, and so does the owner changing anything in Settings, Preparation, such as the
+allowance. Choosing another model or repairing a key does not.
 
 What is reserved is also written down for the bot, in the same transaction, in one row for each request that holds it:
 the engine's task, or the call that screens the sources. A request can end without an answer: the owner stops the bot,

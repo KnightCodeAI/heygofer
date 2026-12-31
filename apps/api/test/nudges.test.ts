@@ -257,6 +257,45 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		await received(["INBOX", "UNREAD"]);
 	}, 120_000);
 
+	it.each([
+		["Badkey", "the model fails"],
+		["Noroom", "the allowance has no room"],
+	])("waits longer after each failed check of an open matter when %s: %s", async (name) => {
+		await received(["INBOX", "UNREAD"]);
+		const { client, bot, accountId } = await watcher(name);
+		await check(name, accountId, bot.id, saveFor(["INBOX", "UNREAD"], "none"));
+		const { spent } = await spend(accountId);
+		const allow = async (usd: number) => {
+			const saved = await client.patch("/api/settings/preparation", { allowanceUsd: name === "Noroom" ? spent + usd : 5 + usd });
+			expect(saved.status).toBe(200);
+		};
+		await allow(0.1);
+		await harness.models.script({ reset: true, forBot: { [name]: Array.from({ length: 10 }, () => ({ error: "bad key", status: 401 })) } });
+		await harness.database.query("UPDATE nudge_matters SET next_check = now() WHERE bot_id = $1", [bot.id]);
+		const failedAfter = async (minutes: number) => {
+			await harness.database.query("UPDATE nudge_checks SET finished_at = finished_at - $2 * interval '1 minute' WHERE bot_id = $1 AND status = 'failed'", [bot.id, minutes]);
+			await harness.database.query("UPDATE account_docs SET value = to_jsonb(value::text::float8 - $2 * 60000) WHERE account_id = $1 AND key = 'preparation_changed'", [accountId, minutes]);
+			for (let pass = 0; pass < 2; pass++) await runNudges(process().nudges, accountId, bot.id);
+			await expect.poll(async () => (await checks(bot.id)).rows.some((row) => row.status === "running"), { timeout: 30_000 }).toBe(false);
+			return (await checks(bot.id)).rows.filter((row) => row.status === "failed").length;
+		};
+		expect(await failedAfter(0)).toBe(1);
+		expect(await failedAfter(4)).toBe(1);
+		expect(await failedAfter(2)).toBe(2);
+		expect(await failedAfter(9)).toBe(2);
+		expect(await failedAfter(2)).toBe(3);
+		expect(await failedAfter(19)).toBe(3);
+		await allow(0.11);
+		expect(await failedAfter(0)).toBe(4);
+		expect(await failedAfter(4)).toBe(4);
+		await received(["INBOX"]);
+		await nudgeAppEvent(process().nudges, accountId, "gmail", "New email from Ana");
+		expect(await failedAfter(0)).toBe(5);
+		expect(await asked(name)).toBe(name === "Noroom" ? 0 : 5);
+		expect((await spend(accountId)).spent).toBeCloseTo(spent, 8);
+		await received(["INBOX", "UNREAD"]);
+	}, 120_000);
+
 	it("starts a task in the chat only for work the owner's notification rule asks for", async () => {
 		await received(["INBOX", "UNREAD"]);
 		const { client, bot, accountId } = await watcher("Tasker");
