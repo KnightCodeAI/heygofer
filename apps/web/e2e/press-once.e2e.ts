@@ -199,7 +199,33 @@ test.describe("search", () => {
 			await scrollsUnder(page, page.getByRole("listbox", { name: "Results" }), page.getByRole("option", { selected: true }), rest);
 		});
 
+	test("keeps the highlight when the results open and scroll over an embedded page that the pointer rests on", async ({ page }) => {
+		test.skip(REAL, "the fake backend's seed loading");
+		const seed = defaultSeed();
+		seed.pages.find((one) => one.id === "weekly")!.blocks = [{ id: "app", type: "html", html: "<p>Report</p>".repeat(60) }];
+		await page.route("**/__seed/embedded-page.json", (route) => route.fulfill({ json: seed }));
+		await page.goto("/pages/weekly?seed=embedded-page");
+		const frame = (await page.locator("iframe").boundingBox())!;
+		const [clientX, clientY] = [Math.round(frame.x + 400), Math.round(frame.y + 300)];
+		await page.mouse.move(100, 100);
+		await page.mouse.move(clientX, clientY, { steps: 4 });
+		await page.keyboard.press("Control+k");
+		const list = page.getByRole("listbox", { name: "Results" });
+		await expect(list).toBeVisible();
+		for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
+		expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+		await page.evaluate(
+			(at) => document.elementFromPoint(at.clientX, at.clientY)!.closest("[role=listbox] [role=option]")!.dispatchEvent(new MouseEvent("mousemove", { ...at, bubbles: true })),
+			{ clientX, clientY },
+		);
+		await page.waitForTimeout(100);
+		await expect(page.getByRole("option", { selected: true })).toHaveAttribute("id", "kb-hit-15");
+		await page.mouse.move(clientX, clientY - 60, { steps: 3 });
+		await expect(page.getByRole("option", { selected: true })).not.toHaveAttribute("id", "kb-hit-15");
+	});
+
 	test("keeps the highlighted model when the models scroll under a pointer that rests at the edge of the list", async ({ page }) => {
+		test.skip(REAL, "the fake backend's seed loading");
 		const seed = defaultSeed();
 		seed.models = Array.from({ length: 30 }, (_, i) => ({ provider: "fake", modelId: `m${i}`, name: `Model ${i}`, thinking: [], images: true }));
 		await page.route("**/__seed/many-models.json", (route) => route.fulfill({ json: seed }));

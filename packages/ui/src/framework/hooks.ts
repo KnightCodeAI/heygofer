@@ -77,6 +77,14 @@ export function usePointerMoved(): () => boolean {
 		},
 		{ capture: true },
 	);
+	useEventListener<MouseEvent>(
+		pageWindow,
+		"mouseover",
+		({ target }) => {
+			if (target instanceof HTMLIFrameElement) last.current = undefined;
+		},
+		{ capture: true },
+	);
 	return () => last.current?.moved === true;
 }
 
