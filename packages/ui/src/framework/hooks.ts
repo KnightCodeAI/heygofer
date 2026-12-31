@@ -25,7 +25,10 @@ export function useLatest<T>(value: T): RefObject<T> {
 	return ref;
 }
 
-export function useSteady<T extends object>(handlers: T): T {
+type Handler = (...given: never[]) => unknown;
+type HandlersOf<T> = { [Name in keyof T as NonNullable<T[Name]> extends Handler ? Name : never]: T[Name] };
+
+export function useSteady<T extends object>(handlers: T): HandlersOf<T> {
 	const latest = useLatest(handlers);
 	const names = Object.keys(handlers)
 		.filter((name) => typeof handlers[name as keyof T] === "function")
@@ -34,13 +37,14 @@ export function useSteady<T extends object>(handlers: T): T {
 		const steady = Object.fromEntries(
 			names
 				.split(",")
+				.filter(Boolean)
 				.map((name) => [
 					name,
 					(...given: unknown[]) =>
 						(latest.current as Record<string, (...args: unknown[]) => unknown>)[name]?.(...given),
 				]),
 		);
-		return steady as T;
+		return steady as HandlersOf<T>;
 	}, [names, latest]);
 }
 

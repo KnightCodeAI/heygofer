@@ -4,7 +4,7 @@ import { useMemo, useRef } from "react";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
 import { BotIntro } from "./BotIntro.tsx";
 import { layoutEntries } from "./layout.ts";
-import { formatStamp, zoneOffset } from "../../framework/time.ts";
+import { formatStamp, timeZoneName } from "../../framework/time.ts";
 import { type ChatActions, Message, type MessageFacts } from "./Message.tsx";
 import { SelectionQuote } from "./SelectionQuote.tsx";
 import { useLayoutMeasure, useResizeObserver, useSteady } from "../../framework/hooks.ts";
@@ -132,7 +132,7 @@ export function Transcript({
 		if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight))
 			follow(el as HTMLElement, `${FIELDS}, iframe`);
 	});
-	const offset = zoneOffset();
+	const timeZone = timeZoneName();
 	return (
 		<div
 			ref={scroller}
@@ -183,7 +183,7 @@ export function Transcript({
 								updatedBelow={updatedBelow.has(row.entry.id)}
 								run={row.run}
 								runs={row.runs}
-								zoneOffset={offset}
+								timeZone={timeZone}
 								{...factsOf(row.entry, facts)}
 							/>
 						</ErrorBoundary>

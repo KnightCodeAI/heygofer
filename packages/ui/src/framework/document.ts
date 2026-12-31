@@ -29,24 +29,37 @@ export function useScrollHover(): void {
 	useEffect(() => trackScrollHover(), []);
 }
 
-/** Keeps `data-kb-input` on the root as "pointer" or "keyboard", by the last input. Programmatic focus restoration can
- * match :focus-visible after a mouse click, especially on a fresh page; tracking input on the document lets chat
- * controls and portalled menus share one fallback-ring policy. */
+/** Marks the focused element with `data-kb-pointed` while the last input was a pointer. Programmatic focus restoration
+ * can match :focus-visible after a mouse click, especially on a fresh page; tracking input on the document lets chat
+ * controls and portalled menus share one fallback-ring policy. The mark is not on the root: there, each change made the
+ * browser style the whole page again. */
 export function useInputModality(): void {
 	useEffect(() => {
-		const root = document.documentElement;
+		let pointed = false;
+		const mark = (element: EventTarget | null, on: boolean) => {
+			if (element instanceof Element) element.toggleAttribute("data-kb-pointed", on);
+		};
 		const pointer = () => {
-			root.dataset.kbInput = "pointer";
+			pointed = true;
+			mark(document.activeElement, true);
 		};
 		const keyboard = (event: KeyboardEvent) => {
-			if (!event.metaKey && !event.altKey && !event.ctrlKey) root.dataset.kbInput = "keyboard";
+			if (event.metaKey || event.altKey || event.ctrlKey) return;
+			pointed = false;
+			mark(document.activeElement, false);
 		};
+		const focus = (event: FocusEvent) => mark(event.target, pointed);
+		const blur = (event: FocusEvent) => mark(event.target, false);
 		document.addEventListener("pointerdown", pointer, true);
 		document.addEventListener("keydown", keyboard, true);
+		document.addEventListener("focusin", focus, true);
+		document.addEventListener("focusout", blur, true);
 		return () => {
 			document.removeEventListener("pointerdown", pointer, true);
 			document.removeEventListener("keydown", keyboard, true);
-			delete root.dataset.kbInput;
+			document.removeEventListener("focusin", focus, true);
+			document.removeEventListener("focusout", blur, true);
+			mark(document.activeElement, false);
 		};
 	}, []);
 }

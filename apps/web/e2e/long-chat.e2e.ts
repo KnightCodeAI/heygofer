@@ -48,10 +48,13 @@ test("a streamed reply draws only itself again, and typing draws no message", as
 	const old = await page.locator(".kb-transcript [data-entry]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-entry")!));
 	expect(old.length).toBeGreaterThan(2);
 	const box = page.getByRole("textbox", { name: "Message" });
-	await box.fill("Carry on");
+	await box.click();
 	await page.waitForTimeout(500);
 	await draws.reset();
-	await box.pressSequentially(" now, please");
+	await box.pressSequentially("Carry on");
+	await box.press("Shift+Enter");
+	await box.pressSequentially("now, please");
+	await expect(box).toHaveValue(/now, please$/);
 	expect(await draws.read()).toEqual({});
 	await box.press("Enter");
 	await expect(page.getByTestId("streaming")).toBeVisible();
@@ -95,7 +98,6 @@ test("a message's time follows the computer to another time zone, like the day o
 		Intl.DateTimeFormat = function (locale?: string, options?: Intl.DateTimeFormatOptions) {
 			return new Real(locale, { ...options, timeZone: options?.timeZone ?? zone() });
 		} as typeof Real;
-		Date.prototype.getTimezoneOffset = () => (zone() === "Asia/Kolkata" ? -330 : 300);
 	});
 	await page.goto("/bots/reviewer?pane=closed");
 	const chat = page.locator(".kb-transcript");
@@ -106,4 +108,22 @@ test("a message's time follows the computer to another time zone, like the day o
 	await page.getByRole("textbox", { name: "Message" }).fill("Carry on");
 	await expect(chat.locator('[data-ref="day-stamp"]').first()).toHaveText(/8:00 AM$/);
 	await expect(time).toHaveText("8:00 AM");
+});
+
+test("a focused button shows its ring after a key, and not after a click", async ({ page }) => {
+	await page.goto("/bots/reviewer?pane=closed");
+	const button = page.getByRole("button", { name: "Connect apps" });
+	const ring = () => button.evaluate((element) => getComputedStyle(element).outlineStyle);
+	const chat = page.getByRole("log");
+	await chat.click({ position: { x: 5, y: 200 } });
+	await button.evaluate((element: HTMLElement) => element.focus());
+	expect(await ring()).toBe("none");
+	await page.keyboard.press("Shift");
+	expect(await ring()).toBe("solid");
+	await page.keyboard.press("Tab");
+	await page.keyboard.press("Shift+Tab");
+	await expect(button).toBeFocused();
+	expect(await ring()).toBe("solid");
+	await chat.dispatchEvent("pointerdown");
+	expect(await ring()).toBe("none");
 });
