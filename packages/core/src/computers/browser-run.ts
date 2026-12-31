@@ -218,7 +218,7 @@ export function browserRunTool(
 					return {
 						...withOwnWords(
 							{ output: extra ? [{ type: "text" as const, text: cut(extra) }] : [] },
-							{ before: [told, before, unknown && STILL_RUNNING].filter(Boolean).join("\n") },
+							{ before: [told, ...refusals, before, unknown && STILL_RUNNING].filter(Boolean).join("\n") },
 						),
 						control: END_TURN,
 					};

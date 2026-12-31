@@ -5,11 +5,17 @@ import { obj, opt, str } from "@knightcode/schema";
 import { describe, expect, it } from "vitest";
 import { END_TURN } from "../src/actions/action-tools.ts";
 import { BROWSER_RUN_STEPS, browserRunTool, findRef } from "../src/computers/browser-run.ts";
+import { ownWords } from "../src/web/own-words.ts";
 
 const PAGE =
 	'URL: https://shop.example/\nTitle: Shop\nElements:\n[11] searchbox "Search products"\n[12] button "Search"';
 
-type ToolAnswer = { text: string; isError?: boolean; control?: typeof END_TURN };
+type ToolAnswer = {
+	text: string;
+	isError?: boolean;
+	control?: typeof END_TURN;
+	details?: Record<string, { first: number; last: number }>;
+};
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -35,11 +41,12 @@ function tools(
 			parameters: obj({ url: opt(str()), ref: opt(str()), do: opt(str()), text: opt(str()), action: opt(str()) }),
 			execute: async (args) => {
 				calls.push(`${name} ${JSON.stringify(args)}`);
-				const { text, isError, control } = await answer(name, args as Record<string, unknown>);
+				const { text, isError, control, details } = await answer(name, args as Record<string, unknown>);
 				return {
 					output: [{ type: "text" as const, text }],
 					...(isError ? { isError } : {}),
 					...(control ? { control } : {}),
+					...(details ? { details } : {}),
 				};
 			},
 		}) as ToolRegistration;
@@ -140,6 +147,22 @@ describe("browser_run", () => {
 		expect(result.control).toBe(END_TURN);
 		expect(result.output.map((part) => part.text).join("\n")).toContain("The owner was asked");
 		expect(calls.some((call) => call.includes("/never"))).toBe(false);
+	});
+
+	it("still says that an earlier step may have happened when a later one waits for the owner", async () => {
+		const doubt = "The step may have happened: look at the page before doing it again.";
+		const { execute } = tools((name) => {
+			if (name === "browser_act") return { ...ownWords(doubt), text: doubt };
+			return name === "browser_navigate"
+				? { text: "The owner was asked to let you keep using the computer.", control: END_TURN }
+				: { text: PAGE };
+		});
+		const result = await execute(`
+			try { await page.click("12"); } catch {}
+			await page.open("https://shop.example/cart");
+		`);
+		expect(result.control).toBe(END_TURN);
+		expect(result.output[0]!.text).toContain(doubt);
 	});
 
 	it("holds the step limit", async () => {

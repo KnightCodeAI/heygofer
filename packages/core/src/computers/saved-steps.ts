@@ -309,12 +309,10 @@ export async function replaySteps(
 		const text = textOf(result);
 		if (result.isError) {
 			see(text);
-			const { before, after } = splitOwnWords(result);
+			const { before, outside, after } = splitOwnWords(result);
 			const refused = [before, after].filter(Boolean).join("\n");
-			return stopped(
-				`${stepLine(step)}: ${text.split("\n")[0]?.slice(0, 300) || "it failed."}`,
-				refused ? { refused } : {},
-			);
+			const why = [before, textOf({ output: outside })].map((said) => said.split("\n")[0]!.slice(0, 300));
+			return stopped(`${stepLine(step)}: ${why.filter(Boolean).join(" ") || "it failed."}`, refused ? { refused } : {});
 		}
 		see(text);
 	}
