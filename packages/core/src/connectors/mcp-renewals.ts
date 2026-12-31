@@ -5,9 +5,11 @@ import { fromDatabase, patiently, streamFailed } from "./mcp-failures.ts";
 export class RotationSafeProvider extends McpOAuthProvider {
 	#seen: string | undefined;
 	storingTokens = false;
+	issued: Parameters<McpOAuthProvider["saveTokens"]>[0] | undefined;
 
 	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
 		this.storingTokens = true;
+		this.issued = tokens;
 		try {
 			await super.saveTokens(tokens);
 		} finally {

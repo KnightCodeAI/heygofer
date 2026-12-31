@@ -59,6 +59,10 @@
 	line-height: var(--kb-line-height-xs);
 	letter-spacing: var(--kb-tracking-base);
 }
+.kb-sidebar__note {
+	margin: 0;
+	padding: var(--kb-space-4) var(--kb-space-8);
+}
 .kb-sidebar__section--toggle {
 	display: flex;
 	align-items: center;

@@ -13,6 +13,7 @@ import {
 import { useState } from "react";
 import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { Tooltip } from "../../primitives/Tooltip.tsx";
+import { useCopy } from "../../primitives/use-copy.ts";
 import { ReactionPicker } from "./ReactionPicker.tsx";
 import { stopSpeaking, useSpeaking } from "./voice/speaker.ts";
 
@@ -48,6 +49,7 @@ export function MessageActions({
 		return text && bubble ? text : undefined;
 	};
 	const [selected, setSelected] = useState<string>();
+	const copyText = useCopy();
 	const reading = useSpeaking()?.id === entry.id;
 	return (
 		<div
@@ -84,17 +86,11 @@ export function MessageActions({
 					</button>
 				}
 			>
-				<MenuItem
-					icon={<Copy size={14} />}
-					onSelect={() => void navigator.clipboard?.writeText(bubbles(entry.text).join("\n\n"))}
-				>
+				<MenuItem icon={<Copy size={14} />} onSelect={() => void copyText(bubbles(entry.text).join("\n\n"))}>
 					Copy
 				</MenuItem>
 				{entry.requestId && (
-					<MenuItem
-						icon={<Copy size={14} />}
-						onSelect={() => void navigator.clipboard?.writeText(entry.requestId ?? "")}
-					>
+					<MenuItem icon={<Copy size={14} />} onSelect={() => void copyText(entry.requestId ?? "", entry.requestId)}>
 						Copy request ID
 					</MenuItem>
 				)}

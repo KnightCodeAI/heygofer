@@ -25,8 +25,8 @@ export async function shownResult(
 	id: string,
 	text: string,
 	now = Date.now(),
-): Promise<string> {
-	if (text.length <= RESULT_SHOWN) return text;
+): Promise<{ text: string; readOn: string }> {
+	if (text.length <= RESULT_SHOWN) return { text, readOn: "" };
 	const kept: Kept = { text: text.slice(0, KEPT_MAX), at: now, length: text.length };
 	await sql.query(
 		"INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4) ON CONFLICT (bot_id, key) DO UPDATE SET value = excluded.value",
@@ -43,7 +43,14 @@ export async function shownResult(
 		.filter((row, index) => index >= KEPT_PER_BOT || now - row.at > RESULT_KEEP_MS)
 		.map((row) => row.key);
 	for (const key of stale) await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2", [botId, key]);
-	return `${text.slice(0, RESULT_SHOWN)}${nextLine(id, RESULT_SHOWN, text.length)}`;
+	return { text: text.slice(0, RESULT_SHOWN), readOn: nextLine(id, RESULT_SHOWN, text.length) };
+}
+
+export async function dropOldResults(sql: Sql, botId: string, now = Date.now()): Promise<void> {
+	await sql.query(
+		'DELETE FROM bot_meta WHERE bot_id = $1 AND key LIKE $2 AND substring(value from \'"at":([0-9]+),"length":[0-9]+}$\')::bigint < $3',
+		[botId, `${PREFIX}%`, now - RESULT_KEEP_MS],
+	);
 }
 
 export async function readKeptResult(

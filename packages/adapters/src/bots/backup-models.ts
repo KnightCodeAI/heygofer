@@ -1,6 +1,6 @@
 import { readDoc, writeDoc } from "@heygofer/core/account";
 import { meta, type ModelsConfig, SettingsStore, setMeta, THINKING_CHOICES } from "@heygofer/core/bots";
-import { moveReplies, pendingReplies } from "@heygofer/core/channels";
+import { runsWaitedOn, waitOnRunInstead } from "@heygofer/core/channels";
 import { redactSecrets } from "@heygofer/core/memory";
 import { addHostEntry } from "@heygofer/core/threads";
 import { LiveDoc } from "@knightcode/durable";
@@ -156,14 +156,18 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 	}
 	const requestId = `backup:${botId}:${String(failure.taskId)}`;
 	const routine = await failedRoutine(database, bot, failure.inputs);
-	try {
-		await database.account(accountId, async (sql) => {
+	const keepRun = () =>
+		database.account(accountId, async (sql) => {
 			await keepLimits(sql, accountId, botId, requestId, limits);
 			if (routine)
 				await setMeta(sql, accountId, botId, ROUTINE_INPUT, JSON.stringify({ ...routine, carriedOn: requestId }));
 		});
+	try {
+		await keepRun().catch(keepRun);
 	} catch (error) {
-		await giveUp(`${failedName} ${why}${detail}.`);
+		await giveUp(`${failedName} ${why}${detail}.`).catch((giving: unknown) =>
+			console.error(`bot ${botId}: a failed model was not reported`, giving),
+		);
 		throw error;
 	}
 	await say(`${failedName} ${why}. Carrying on with ${nameOf(next)}.`);
@@ -176,24 +180,18 @@ export async function fallBack(config: FallBackConfig, bot: RunningBot): Promise
 		context,
 	);
 	await cardsChanged(config.pool, botId);
-	const waiting = await unansweredReplies(database, bot);
+	const unanswered: string[] = [];
+	for (const run of await database.account(accountId, (sql) => runsWaitedOn(sql, botId))) {
+		const record = await (await bot.harness.submission(run as never, context))?.status(context);
+		if (record?.status === "unanswered" && MODEL_FAILURES.has(record.reason)) unanswered.push(run);
+	}
 	const resumed = await root.submit({ type: "continue", requestId }, context);
 	await database.account(accountId, async (sql) => {
 		await limitsAdmitted(sql, botId, requestId, String(resumed.id));
 		await forgetFailedRuns(sql, botId);
-		await moveReplies(sql, botId, waiting, String(resumed.id));
+		await waitOnRunInstead(sql, botId, unanswered, String(resumed.id));
 	});
 	return true;
-}
-
-async function unansweredReplies(database: Database, bot: RunningBot): Promise<string[]> {
-	const rows = await database.account(bot.accountId, (sql) => pendingReplies(sql, bot.botId));
-	const failed: string[] = [];
-	for (const row of rows) {
-		const record = await (await bot.harness.submission(row.submissionId as never, context))?.status(context);
-		if (record?.status === "unanswered" && MODEL_FAILURES.has(record.reason)) failed.push(row.requestId);
-	}
-	return failed;
 }
 
 const REFUSED = /content filter blocked this reply|does not serve this region/;

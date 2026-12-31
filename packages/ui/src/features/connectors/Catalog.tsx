@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, CircleAlert, Plus } from "../../primitives/
 import { useState } from "react";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { AppTile, BrowserDialog, Chips, Row, SearchRow, Section } from "../../primitives/browser.tsx";
+import { NotLoaded } from "../../primitives/settings-parts.tsx";
 import { navigate, setViewParam, useViewParam, currentHref } from "../../framework/routes.ts";
 import { useResource } from "../../client/store.ts";
 import { AddServer } from "./AddServer.tsx";
@@ -25,11 +26,19 @@ export const CATEGORY_LABELS: Record<CatalogCategory, string> = {
 const SECTION_ROWS = 6;
 
 export function Catalog({ appId, onClose }: { appId?: string; onClose: () => void }) {
-	const { data } = useResource("catalog", (api) => api.listCatalog({}));
+	const { data, error, reload } = useResource("catalog", (api) => api.listCatalog({}));
 	const entries = data?.entries ?? [];
 	return (
 		<BrowserDialog title="Connect apps" onClose={onClose} side={data && <ConnectedButton entries={entries} />}>
-			{appId ? <ConnectorPage appId={appId} /> : data && <CatalogBrowser entries={entries} />}
+			{appId ? (
+				<ConnectorPage appId={appId} />
+			) : data ? (
+				<CatalogBrowser entries={entries} />
+			) : (
+				<div className="kb-browser__scroll">
+					<NotLoaded error={error} onRetry={reload} />
+				</div>
+			)}
 		</BrowserDialog>
 	);
 }
