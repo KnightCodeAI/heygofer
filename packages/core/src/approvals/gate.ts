@@ -62,7 +62,7 @@ export interface GateContext {
 	waiting(title: string, approval: Approval, actionId: string): Promise<void>;
 	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
 	told?(): void;
-	queueDelivery?(actionId: string, failures?: number): Promise<void>;
+	queueDelivery?(actionId: string, failures?: number, backOff?: boolean): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 }
 
@@ -199,7 +199,10 @@ export async function gate(
 		await recordAction(sql, accountId, botId, intent, { id });
 		await markApproved(sql, id, allowedBy);
 	});
-	return { decision: "run", actionId: id, state: await deliverAction(context, id, { answersCall: true }) };
+	const state = await deliverAction(context, id, { answersCall: true });
+	if (state !== "failed" && state !== "unknown") return { decision: "run", actionId: id, state };
+	const error = (await database.account(accountId, (sql) => getAction(sql, id)))?.error;
+	return { decision: "run", actionId: id, state, ...(error ? { error } : {}) };
 }
 
 export type Explained =
@@ -411,7 +414,8 @@ export async function deliverAction(
 		adapter,
 		async (sql, ended, afterCutOff) => {
 			if (ended.state === "unknown" && options.answersCall) return;
-			if (ended.state === "failed" && !ended.approvalId && adapter.answersCall && !afterCutOff) return;
+			const answered = options.answersCall || (!ended.approvalId && adapter.answersCall);
+			if (ended.state === "failed" && answered && !afterCutOff) return;
 			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
 		},
 	);
@@ -427,14 +431,23 @@ export async function deliverAction(
 	return state;
 }
 
-export async function giveUpDelivery(context: GateContext, actionId: string, error: unknown): Promise<void> {
+export async function giveUpDelivery(
+	context: GateContext,
+	actionId: string,
+	failures: number,
+	error?: unknown,
+): Promise<void> {
 	const { told, sending } = await context.database.account(context.accountId, async (sql) => {
-		const ended = await giveUp(sql, actionId, error instanceof Error ? error.message : String(error));
+		const ended = await giveUp(
+			sql,
+			actionId,
+			error === undefined ? undefined : error instanceof Error ? error.message : String(error),
+		);
 		if (ended) return { told: (await context.tell?.(sql, ended)) ?? false, sending: false };
 		return { told: false, sending: (await getAction(sql, actionId))?.state === "unknown" };
 	});
 	if (told) context.told?.();
-	await (sending ? context.queueDelivery?.(actionId) : context.settled?.(actionId));
+	await (sending ? context.queueDelivery?.(actionId, failures) : context.settled?.(actionId));
 }
 
 export function siteChecker(

@@ -56,8 +56,9 @@ import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts";
-import { cardsChanged } from "./actions.ts";
+import { reportId, type RoutineSaid } from "../channels/routine-chat.ts";
 import { markFromOthers } from "../channels/turn-marks.ts";
+import { cardsChanged } from "./actions.ts";
 import {
 	answersOwner,
 	answerText,
@@ -85,6 +86,7 @@ export interface BotRoutinesConfig {
 	appEventsChanged?(accountId: string): Promise<void>;
 	push?: PushKeys;
 	readPage?(url: string): Promise<string>;
+	inOwnersChat?(bot: { accountId: string; botId: string }, said: RoutineSaid): Promise<void>;
 }
 
 const WATCH_MAX_BYTES = 2 * 1024 * 1024;
@@ -807,21 +809,38 @@ export async function giveUpFailing(
 
 const whyFailed = (detail: string | undefined) => (detail ? ` (${detail.replace(/\s+/g, " ").slice(0, 160)})` : "");
 
+type RunOfBot = { requestId: string; test?: boolean };
+
+async function tellOwner(
+	config: BotRoutinesConfig,
+	{ accountId, botId }: { accountId: string; botId: string },
+	{ requestId, test }: RunOfBot,
+	what: "unread" | "paused" | "given-up",
+	text: string,
+): Promise<void> {
+	await notifyOwner(config, accountId, botId, "input", text, "routines");
+	if (!test)
+		await config
+			.inOwnersChat?.({ accountId, botId }, { requestId: `${what}:${requestId}`, text })
+			.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error));
+}
+
 export async function tellGaveUp(
 	config: BotRoutinesConfig,
-	accountId: string,
-	botId: string,
+	bot: { accountId: string; botId: string },
+	run: RunOfBot,
 	{ notice, paused, appEvents }: GaveUp,
 ): Promise<void> {
+	const { accountId, botId } = bot;
 	if (paused) await needsYouChanged(config, accountId, [botId]);
-	await notifyOwner(config, accountId, botId, "input", notice, "routines");
+	await tellOwner(config, bot, run, paused ? "paused" : "given-up", notice);
 	if (appEvents) await config.appEventsChanged?.(accountId);
 }
 
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-): Promise<{ routineId: string; report: string; toOwner?: string } | undefined> {
+): Promise<{ routineId: string; report: string; toOwner?: string; inChat?: RoutineSaid } | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -838,7 +857,7 @@ export async function routineOutcome(
 	const answer = record ? await answerText(harness, record) : "";
 	const toOwner = answer !== "" && (await answersOwner(harness, record!, pending.typed ?? []));
 	const report = toOwner ? "" : answer;
-	let said = "";
+	let said: string | undefined;
 	let gaveUp: GaveUp | undefined;
 	let chained: ChainFollowUp | undefined;
 	let unread: string | undefined;
@@ -867,9 +886,10 @@ export async function routineOutcome(
 		const routine = await store.get(pending.routineId);
 		if (!failed && verdict && "failed" in verdict) {
 			await store.markFailed(pending.requestId, verdict.failed);
-			if (verdict.unread && routine)
-				unread = await tellUnread(sql, accountId, botId, { ...pending, name: routine.name }, verdict.unread);
+			if (verdict.tell && routine)
+				unread = await tellUnread(sql, accountId, botId, { ...pending, name: routine.name }, verdict.failed);
 		}
+		if (!failed && !stopped && verdict && "note" in verdict) await store.noteOnRun(pending.requestId, verdict.note);
 		if (!failed || !routine) return undefined;
 		await store.markFailed(pending.requestId);
 		const why = whyFailed(detail);
@@ -895,14 +915,31 @@ export async function routineOutcome(
 	});
 	await routinesChanged(config.pool, accountId, botId);
 	if (chained) await followChain(config, accountId, chained);
+	const run: RunOfBot = { requestId: pending.requestId, ...(pending.run.test ? { test: true } : {}) };
 	if (unread) {
 		await cardsChanged(config.pool, botId);
-		await notifyOwner(config, accountId, botId, "input", unread, "routines");
+		await tellOwner(config, bot, run, "unread", unread);
 	}
-	const outcome = { routineId: pending.routineId, report: said, ...(toOwner ? { toOwner: answer } : {}) };
+	const outcome = {
+		routineId: pending.routineId,
+		report: said ?? "",
+		...(toOwner ? { toOwner: answer } : {}),
+		...(said !== undefined && !toOwner && !failed && !stopped && !pending.run.test
+			? {
+					inChat: {
+						requestId: reportId(pending.requestId),
+						text: said,
+						result: {
+							answer: record?.status === "done" && "answer" in record ? String(record.answer) : undefined,
+							since: pending.run.firedAt,
+						},
+					},
+				}
+			: {}),
+	};
 	if (!failed) return outcome;
 	await cardsChanged(config.pool, botId);
-	if (gaveUp) await tellGaveUp(config, accountId, botId, gaveUp);
+	if (gaveUp) await tellGaveUp(config, bot, run, gaveUp);
 	if (retryAt !== undefined) await rearmBot(config, accountId, botId);
 	return outcome;
 }

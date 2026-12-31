@@ -23,6 +23,7 @@ export type RunningBeside = {
 	routineId: string;
 	name: string;
 	grant?: Grant & { tellOnly?: boolean };
+	test?: boolean;
 	startedAt?: number;
 	submissionId?: number;
 	conversationId?: string;
@@ -69,12 +70,24 @@ export async function routineRunIn(
 ): Promise<RoutineRunHere | undefined> {
 	const beside = await runningBeside(sql, botId);
 	if (beside?.conversationId === conversationId)
-		return { requestId: beside.requestId, routineId: beside.routineId, test: false, lane: "alongside" };
+		return { requestId: beside.requestId, routineId: beside.routineId, test: beside.test === true, lane: "alongside" };
 	if (chat !== undefined && conversationId !== chat) return undefined;
 	const pending = await pendingRoutine(sql, botId);
 	if (!pending?.submission) return undefined;
 	const { requestId, routineId } = pending;
 	return { requestId, routineId, test: pending.run?.test === true, lane: "chat" };
+}
+
+export async function callingRoutine(
+	database: Database,
+	harness: Harness,
+	accountId: string,
+	botId: string,
+): Promise<RoutineRunHere | undefined> {
+	const lane = await callingLane(harness);
+	if (lane === undefined) return undefined;
+	const chat = String((await harness.root(BACKGROUND_CONTEXT)).id);
+	return database.account(accountId, (sql) => routineRunIn(sql, botId, lane, chat));
 }
 
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
@@ -121,9 +134,9 @@ export async function tellUnread(
 	accountId: string,
 	botId: string,
 	run: { requestId: string; name: string },
-	unread: string,
+	reason: string,
 ): Promise<string> {
-	const text = `Routine "${run.name}" could not check everything. ${unread}`;
+	const text = `Routine "${run.name}" ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 	await addHostEntry(sql, accountId, botId, {
 		kind: "event",
 		id: `${UNREAD_EVENT}${run.requestId}`,

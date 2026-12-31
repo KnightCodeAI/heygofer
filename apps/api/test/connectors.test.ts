@@ -838,6 +838,9 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(api.calls.at(-1)).toEqual({ method: "GET", url: "/api/items?q=red", auth: "Bearer oa-token", body: "" });
 		const long = await turn(client, bot.id, "List every item", "items-api_listItems", { q: "every" });
 		expect(long.result).toMatch(/cut at character 40000 of \d+\. To read on, call read_result/);
+		const huge = await turn(client, bot.id, "List the huge one", "items-api_listItems", { q: "huge" });
+		const [, length, id] = /cut at character 15\d+ of (\d+)\. To read on, call read_result with id "([^"]+)"/.exec(huge.result) ?? [];
+		expect((await turn(client, bot.id, "And its end", "read_result", { id, offset: Number(length) - 100 })).result).toContain("(the answer was longer than 5 MB; only its first 5 MB were read.)");
 		const write = await turn(client, bot.id, "Add a blue item", "items-api_createItem", { body: { name: "blue" } }, { waits: true });
 		expect(write.card).toMatchObject({ card: { approval: { state: "pending", action: { tool: "items-api.createItem" } } } });
 		expect(api.calls.some((call) => call.method === "POST")).toBe(false);
@@ -1069,7 +1072,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		const database = scopedDatabase(pool);
 		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
-		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: [], targets: [], limits: {} } } as never));
+		const routine = await store((routines) => routines.create({ name: "Inbox check", prompt: "Tell me about urgent mail.", triggers: [], grant: { actions: ["gmail.GMAIL_SEND_EMAIL"], targets: ["gmail"], limits: {} } } as never));
 		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
 		await database.account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
 		const widget = { type: "widget", id: "w1", title: "Inbox", source: { kind: "routine", ref: `${bot.id}/${routine.id}` }, view: "list" };
@@ -1116,6 +1119,25 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await client.patch("/api/connections/gmail", { permissions: { reads: "blocked", writes: "blocked", tools: {} } });
 			expect((await run(read("me"), "PASS")).failed).toBeFalsy();
 			expect(told()).toHaveLength(1);
+
+			await client.patch("/api/connections/gmail", { permissions: { reads: "auto", writes: "auto", tools: {} } });
+			const send = (to: string) => ({ tool: "GMAIL_SEND_EMAIL", args: { to } });
+			const undone = /^Could not do everything\. Gmail, Send Email: it may have gone through\. .*Invalid To header/;
+			const reported = await run(send("not an address"), "Your summary is ready, but I could not mail it.");
+			expect(reported.failed).toBeFalsy();
+			expect(reported.failReason).toMatch(undone);
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "done" });
+			expect(((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: { id: string; status: string; summary?: string }[] }).runs.find((one) => one.id === reported.id)).toMatchObject({ status: "succeeded", summary: expect.stringMatching(undone) });
+			expect(told()).toHaveLength(1);
+
+			const mended = await run(send("not an address"), send("team@example.com"), "Mailed it.");
+			expect(mended.failReason).toBeUndefined();
+
+			const unsaid = await run(read("me"), send("not an address"), nothingNew, "PASS");
+			expect(unsaid).toMatchObject({ failed: true, failReason: expect.stringMatching(undone) });
+			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
+			expect(told().at(-1)).toMatch(/^Routine "Inbox check" could not do everything\. Gmail, Send Email: /);
+			expect(((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests.findLast((request) => request.bot === "Checker" && request.tool?.includes("nothing is new"))?.tool).toMatch(/This run could not do this: Gmail, Send Email, so it cannot say that nothing is new\./);
 		} finally {
 			socket.ws.close();
 			await pool.end();
@@ -1608,7 +1630,7 @@ async function startOpenApi() {
 				return;
 			}
 			calls.push({ method: request.method ?? "", url: request.url ?? "", auth, body });
-			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : "red apple"] }));
+			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [request.url?.endsWith("q=every") ? "apple ".repeat(8_000) : request.url?.endsWith("q=huge") ? "\u6bcf".repeat(1_800_000) : "red apple"] }));
 		});
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

@@ -16,7 +16,16 @@ without asking.
 
 A run with nothing to tell you stays quiet. That does not hide a broken
 sign-in: when it could not read one of your apps and has nothing to report,
-it shows as failed with the app's reason.
+it shows as failed with the app's reason. The same goes for something it was to
+do in an app, such as sending an email, that failed. If the run did report to
+you, it shows as done, with what failed under it in the run history.
+
+If you talk to your bots in a chat app such as Telegram or WhatsApp, a routine's
+result also goes to your direct chat there: the one you wrote from last. So does
+a question it needs your yes for, and a note when a routine is paused or could
+not read an app. In your quiet hours a result waits until they end. Quiet runs
+and tests send nothing, and nothing goes to a room. Turn it off in Settings,
+Chat apps, under Routines.
 
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes

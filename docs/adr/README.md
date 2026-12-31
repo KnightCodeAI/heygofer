@@ -77,6 +77,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0230. iMessage through Photon uses its REST API, not the gRPC SDK, and stays beside BlueBubbles](0230-photon-imessage-rest.md)
 - [0231. A routine run in the chat starts only when the bot is idle and has its wake to itself](0231-chat-lane-routine-runs-alone.md)
 - [0255. A turn of the chat answers one reader](0255-a-turn-answers-one-reader.md)
+- [0257. A routine's words go to the owner's own chat, and never take that chat over](0257-routine-results-in-the-owners-chat.md)
 - [0232. A live call's delegation takes the words before its point on the session timeline](0232-live-call-delegation-words-by-timeline.md)
 - [0233. A chart picture is drawn in one bundled font family that holds every character it shows](0233-chart-one-font-family-per-chart.md)
 - [0234. Devanagari chart text is shaped by HarfBuzz and drawn as glyph outlines](0234-chart-devanagari-shaped-by-harfbuzz.md)
@@ -278,6 +279,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0178. Webhook and calendar-feed URLs are shown once and stored only as hashes](0178-secret-urls-stored-as-hashes.md)
 - [0247. A private Slack post reaches only the routines of accounts that may read it](0247-private-slack-posts.md)
 - [0242. A routine's run is named by its sender's id, or by its time, and an unnamed event is always new](0242-routine-events-named-by-their-sender.md)
+- [0254. A routine run shows the app write that failed](0254-failed-app-write-shows-on-the-run.md)
 - [0252. A retry belongs to the run that failed, not to its routine](0252-a-retry-belongs-to-its-failed-run.md)
 - [0251. A routine run that stays quiet after it could not read an app is a failed run](0251-silent-run-after-a-failed-read-failed.md)
 

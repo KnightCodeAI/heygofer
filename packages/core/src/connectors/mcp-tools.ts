@@ -2,7 +2,9 @@ import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
 import { toldFailure } from "./mcp-failures.ts";
-import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
+import { type GateResult, gateResult, readFailure, writeFailure } from "../actions/action-tools.ts";
+import { resultOutput, type ShownResult } from "./long-results.ts";
+import { ownWords } from "../web/own-words.ts";
 import { cleanSchema, type ServerTool } from "./mcp-servers.ts";
 
 export interface McpToolDeps {
@@ -13,19 +15,15 @@ export interface McpToolDeps {
 		intent: ActionIntent,
 		options: { alwaysAsk: boolean | "app"; reason?: string; read?: boolean },
 	): Promise<GateResult>;
-	takeResult(actionId: string): string | undefined;
+	takeResult(actionId: string): ShownResult | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
+	writeDone?(write: { tool: string; what: string }, failure?: string): Promise<void>;
 }
 
 /** Providers accept letters, digits, "_" and "-" in a tool name, up to 64 characters. */
 export function toolName(appId: string, tool: string): string {
 	return `${appId}_${tool}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
 }
-
-const text = (value: string, isError = false) => ({
-	output: [{ type: "text" as const, text: value }],
-	...(isError ? { isError } : {}),
-});
 
 export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistration[]> {
 	if ((await deps.appIds()).length === 0) return [];
@@ -41,9 +39,9 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 			const name = toolName(server.appId, tool.name);
 			if (taken.has(name)) continue;
 			taken.add(name);
-			const readDone = async (failure?: string) => {
-				if (tool.read) await deps.readDone?.(server.name, failure);
-			};
+			const write = { tool: `${server.appId}.${tool.name}`, what: `${server.name}, ${tool.name}` };
+			const done = (failure?: string) =>
+				tool.read ? deps.readDone?.(server.name, failure) : deps.writeDone?.(write, failure);
 			tools.push(
 				defineTool({
 					name,
@@ -54,17 +52,15 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 						const args = input as Record<string, unknown>;
 						try {
 							if (!(await deps.appIds()).includes(server.appId))
-								return text(
+								return ownWords(
 									`This bot has no access to ${server.name}. The owner enables it in the bot's settings.`,
-									true,
 								);
 							const permission = await deps.permission(server.appId, tool.name);
 							if (permission === undefined) {
-								await readDone("it needs to be connected again.");
-								return text(`${server.name} needs to be connected again.`, true);
+								await done("it needs to be connected again.");
+								return ownWords(`${server.name} needs to be connected again.`);
 							}
-							if (permission === "blocked")
-								return text(`${tool.name} is blocked in ${server.name}'s permissions.`, true);
+							if (permission === "blocked") return ownWords(`${name} is blocked in ${server.name}'s permissions.`);
 							const result = await deps.gate(
 								{
 									tool: `${server.appId}.${tool.name}`,
@@ -80,12 +76,12 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await readDone(readFailure(result.state, response));
-							return response === undefined ? text(gateMessage(result).text, true) : text(response);
+							await done((tool.read ? readFailure : writeFailure)(result.state, response?.text));
+							return response ? resultOutput(response) : { ...gateResult(result), isError: true };
 						} catch (error) {
 							const said = toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error);
-							await readDone(said);
-							return text(said, true);
+							await done(said);
+							return { output: [{ type: "text" as const, text: said }], isError: true };
 						}
 					},
 				}) as ToolRegistration,

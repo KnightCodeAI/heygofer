@@ -22,5 +22,6 @@ export {
 	githubCommentTool,
 	sendEmailTool,
 	TOOL_ERROR,
+	writeFailure,
 } from "./action-tools.ts";
 export { type ActionOutcome, actionsTool, type RecentAction, recentActions } from "./history-tool.ts";

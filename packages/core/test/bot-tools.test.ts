@@ -188,7 +188,7 @@ it("an unavailable search points the bot at pages it knows first, and asks the o
 			id: 1,
 			result: { isError: true, content: [{ type: "text", text: "quota exceeded" }] },
 		})) as unknown as typeof fetch;
-	await expect(webSearch("x", { fetch: refused })).rejects.toThrow(/quota exceeded/);
+	await expect(webSearch("x", { fetch: refused })).rejects.toThrow(/\(the search service reported an error\)/);
 });
 
 it("decodes the charset the page declares, drops HTML comments and never cuts a surrogate pair", () => {

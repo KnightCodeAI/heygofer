@@ -39,6 +39,10 @@ export interface ChannelLink {
 	routed?: boolean;
 }
 
+export interface AskedChat extends ChannelLink {
+	called?: string;
+}
+
 export interface StoredLink extends Omit<ChannelLink, "botId" | "routed"> {
 	botId?: string;
 	lastBotId?: string;
