@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { createBotRunner, registerSignInFlows, startRecovery } from "@heygofer/adapters";
 import { ensureE2BTemplate } from "@heygofer/adapters/providers/computer/e2b";
 import { startWorker } from "@heygofer/adapters/providers/jobs/graphile";
-import { loginIsBound, UNBOUND_LOGIN_WARNING } from "@heygofer/db";
+import { databasePackageDir, loginIsBound, migrationFolders, UNBOUND_LOGIN_WARNING, waitForMigrations } from "@heygofer/db";
 import { composeWorker } from "./composition.ts";
 import { createHealthApp } from "./health.ts";
 import { CRONTAB, jobHandlers } from "./jobs.ts";
@@ -10,6 +10,9 @@ import { CRONTAB, jobHandlers } from "./jobs.ts";
 registerSignInFlows();
 const composition = await composeWorker(process.env);
 if (!(await loginIsBound(composition.pool).catch(() => true))) console.warn(`WARNING: ${UNBOUND_LOGIN_WARNING}`);
+await waitForMigrations(composition.pool, migrationFolders(databasePackageDir(process.env)), () =>
+	console.info("bots-worker: waiting for the migrations of this release; they run before the api starts"),
+);
 if (composition.computerTemplate) {
 	const template = composition.computerTemplate;
 	void ensureE2BTemplate({ ...template, log: (line) => console.info(`e2b template: ${line}`) }).then(

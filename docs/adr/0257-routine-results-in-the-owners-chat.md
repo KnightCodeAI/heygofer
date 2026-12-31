@@ -40,9 +40,13 @@ that it waited for a yes, or that it was paused.
    a notice that something stopped is sent at once, as its push notification is.
 7. Nothing is sent for a quiet run or a Test. When the owner's own message joined the run and its chat already got the
    same answer, it is not sent there twice.
-8. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat is stored under the
-   card (`card:<card>:<chat>`), not under the run, because the run has ended by then. The same row is kept when a bot
-   answers the owner's message with words and a card: its reply is sent, and the card still belongs to the chat.
+8. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat outlives the run that
+   asked. For a routine it is stored under its report and the card (`card:<report>:<card>`), which also tells which cards
+   the report's words stand beside. When a bot answers the owner's message with words and a card, the same row is changed
+   in place: it loses its message and its run, keeps its cards, and gets a new name and time. In place, because a yes that
+   is admitted at that moment waits for the row's lock and must find it again. A new name, because the job of a held-back
+   answer and the search for voice notes go by it: with the old one, the second answer replaced the first, and a voice
+   note came twice.
 
 The switch is one for the account, on unless turned off, next to the linked chats it is about.
 

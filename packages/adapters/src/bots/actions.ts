@@ -23,6 +23,7 @@ import {
 	noteSpokeUp,
 	ownersChat,
 	isOwnersChat,
+	reportId,
 	waitForCards,
 	yesIsFor,
 	waitingChats,
@@ -293,10 +294,11 @@ export async function noteCard(
 		const named = (chat: ChannelLink): AskedChat =>
 			chat.routed && chat.mode === "direct" ? { ...chat, called: name } : chat;
 		const waiting = asking.length ? (await waitingChats(sql, botId, asking)).map(named) : [];
-		const link = routine && !routine.test ? await ownersChat(sql, accountId, botId) : undefined;
+		if (!routine || routine.test) return waiting;
+		const link = await ownersChat(sql, accountId, botId);
 		if (!link || waiting.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
 			return waiting;
-		if (!(await waitForCards(sql, link, cards))) return waiting;
+		if (!(await waitForCards(sql, link, cards, reportId(routine.requestId)))) return waiting;
 		if (link.routed) await noteSpokeUp(sql, link);
 		return [...waiting, named(link)];
 	};

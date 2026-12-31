@@ -122,11 +122,18 @@ export async function cardAsked(
 
 const CARD_ROW = "card:";
 
-export async function waitForCards(sql: Sql, link: ChannelLink, cards: readonly string[]): Promise<boolean> {
+export const reportId = (runRequestId: string) => `report:${runRequestId}`;
+
+export async function waitForCards(
+	sql: Sql,
+	link: ChannelLink,
+	cards: readonly string[],
+	report: string,
+): Promise<boolean> {
 	const { rowCount } = await sql.query(
 		"INSERT INTO channel_replies (request_id, account_id, bot_id, link, created_at, cards, parked) VALUES ($1, $2, $3, $4, $5, $6, true) ON CONFLICT DO NOTHING",
 		[
-			`${CARD_ROW}${cards[0]}:${link.channel}:${link.externalChat}`,
+			`${CARD_ROW}${report}:${cards[0]}`,
 			link.accountId,
 			link.botId,
 			jsonbText(link),
@@ -135,6 +142,14 @@ export async function waitForCards(sql: Sql, link: ChannelLink, cards: readonly 
 		],
 	);
 	return rowCount === 1;
+}
+
+export async function cardsBeside(sql: Sql, botId: string, report: string): Promise<string[]> {
+	const { rows } = await sql.query<{ card: string }>(
+		"SELECT jsonb_array_elements_text(cards) AS card FROM channel_replies WHERE bot_id = $1 AND starts_with(request_id, $2)",
+		[botId, `${CARD_ROW}${report}:`],
+	);
+	return rows.map((row) => row.card);
 }
 
 const readerOf = (link: ChannelLink | null) =>
@@ -213,12 +228,18 @@ export async function replyAfterCard(
 	card: string,
 	submissionId: string,
 ): Promise<"answered" | "others wait"> {
+	for (const table of WAITING_TABLES)
+		await sql.query(`SELECT 1 FROM ${table} WHERE bot_id = $1 AND cards ? $2::text ORDER BY request_id FOR UPDATE`, [
+			botId,
+			card,
+		]);
 	const waiting = await waitingOnCard(sql, botId, card);
 	const answered = waiting.filter((row) => row.reader === waiting[0]!.reader);
 	const ended = await withItsPair(sql, [card]);
 	for (const table of WAITING_TABLES)
 		await sql.query(
-			`UPDATE ${table} SET card_run = $3, submission_id = COALESCE(submission_id, $3), cards = cards - ${inList("$4")}, parked = false
+			`UPDATE ${table} SET submission_id = CASE WHEN parked THEN $3 ELSE COALESCE(submission_id, $3) END,
+				card_run = CASE WHEN parked THEN NULL ELSE $3 END, cards = cards - ${inList("$4")}, parked = false
 				WHERE bot_id = $1 AND request_id = ANY(${inList("$2")})`,
 			[botId, JSON.stringify(answered.map((row) => row.request_id)), submissionId, JSON.stringify(ended)],
 		);
@@ -255,6 +276,16 @@ export async function readerOfInput(sql: Sql, botId: string, requestId: string, 
 	return waiting?.reader ?? readerOf(null);
 }
 
+const NO_OTHER_RUN = "(card_run IS NULL OR card_run IS NOT DISTINCT FROM submission_id)";
+
+const startAnew = (sql: Sql, botId: string, requestId: string) =>
+	sql.query("UPDATE channel_replies SET request_id = $3, created_at = $4 WHERE bot_id = $1 AND request_id = $2", [
+		botId,
+		requestId,
+		`${CARD_ROW}${crypto.randomUUID()}`,
+		Date.now(),
+	]);
+
 export async function moveToCardRun(
 	sql: Sql,
 	table: (typeof WAITING_TABLES)[number],
@@ -262,12 +293,17 @@ export async function moveToCardRun(
 	requestId: string,
 ): Promise<"moved" | "waits" | "over"> {
 	const { rows } = await sql.query<{ parked: boolean; cards: string[] }>(
-		`UPDATE ${table} SET submission_id = COALESCE(card_run, submission_id), parked = card_run IS NULL, card_run = NULL
+		`UPDATE ${table} SET submission_id = COALESCE(card_run, submission_id), parked = ${NO_OTHER_RUN}, card_run = NULL
 			WHERE bot_id = $1 AND request_id = $2 RETURNING parked, cards`,
 		[botId, requestId],
 	);
 	const [row] = rows;
-	return row && !row.parked ? "moved" : row?.cards.length ? "waits" : "over";
+	if (!row) return "over";
+	if (!row.parked) {
+		if (table === "channel_replies") await startAnew(sql, botId, requestId);
+		return "moved";
+	}
+	return row.cards.length ? "waits" : "over";
 }
 
 export async function runsWaitedOn(sql: Sql, botId: string): Promise<string[]> {
@@ -303,8 +339,14 @@ export async function afterWords(sql: Sql, row: WaitingReply): Promise<"moved" |
 	const { botId } = row.link;
 	const next = isOwnersChat(row.link) ? await moveToCardRun(sql, "channel_replies", botId, row.requestId) : "over";
 	if (next === "moved") return "moved";
-	if (next === "waits") await waitForCards(sql, row.link, row.cards);
-	await replyDone(sql, botId, row.requestId);
+	if (next === "over") await replyDone(sql, botId, row.requestId);
+	else {
+		await sql.query(
+			"UPDATE channel_replies SET submission_id = NULL, reply_to = NULL, refs = NULL, subject = NULL WHERE bot_id = $1 AND request_id = $2",
+			[botId, row.requestId],
+		);
+		await startAnew(sql, botId, row.requestId);
+	}
 	return "over";
 }
 

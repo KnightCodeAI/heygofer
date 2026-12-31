@@ -92,7 +92,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		const cleos = await card(chat, dana);
 		return { client, accountId, chat, bob, dana, adas, cleos, ada: ada.id, cleo: cleo.id };
 	};
-	const script = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number; say?: string } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
+	const script = (bot: string, replies: (string | { say?: string; calls: { tool: string; args: Record<string, unknown> }[] } | { tool: string; args: Record<string, unknown>; delayMs?: number; say?: string } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const owner = async (name: string, others: string[] = [], base = front) => {
 		const made = await accountWithBot(base, name);
 		for (const other of others) await made.client.post("/api/bots", { name: other });
@@ -293,6 +293,34 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("Tuesday it is.");
 		expect([await answersOf(bot.id), mailed.filter((to) => to === "bob@saya.example")]).toEqual([["Tuesday"], ["bob@saya.example"]]);
 	}, 120_000);
+
+	it("answers both cards of one turn, the second first, and tells the chat how each ended", async () => {
+		const { client, bot } = await owner("Dora");
+		const chat = await linked(client);
+		await script("Dora", [{ say: "Two mails to send.", calls: [mailTo("bob@dora.example"), mailTo("dana@dora.example")] }, "The mail to Dana is out.", "The mail to Bob is out."]);
+		await write(chat, "Mail both");
+		await card(chat, "bob@dora.example");
+		const dana = await card(chat, "dana@dora.example");
+		await idle(bot.id);
+		await press(chat, dana.buttons[0]!.callback_data);
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("The mail to Dana is out.");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Is that for "Email bob@dora\.example/);
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("The mail to Bob is out.");
+		expect(mailed.filter((to) => to.endsWith("@dora.example"))).toEqual(["dana@dora.example", "bob@dora.example"]);
+	}, 120_000);
+
+	it("takes the first yes for a card of a routine that wrote beside it", async () => {
+		const { client, bot, accountId } = await owner("Rhea");
+		const chat = await linked(client);
+		await script("Rhea", [{ ...mailTo("bob@rhea.example"), say: "The week is over, I will mail Bob." }, "The mail to Bob is out."]);
+		await run(accountId, await routineOf(client, bot.id, "Weekly mail"));
+		await card(chat, "bob@rhea.example");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("The week is over, I will mail Bob.");
+		await write(chat, "yes");
+		await expect.poll(async () => (await texts(chat)).slice(-2), { timeout: 30_000 }).toEqual([expect.stringMatching(/^Allowed: Email bob@rhea\.example/), "The mail to Bob is out."]);
+	}, 90_000);
 
 	it("asks what a typed yes is for when a bot spoke after the card, and takes the next yes", async () => {
 		const { client, bot: ivor, accountId } = await owner("Ivor");

@@ -24,17 +24,18 @@ export interface MessageActionHandlers {
 	reply: (entry: MessageEntry) => void;
 	quote: (text: string) => void;
 	pin?: (entry: MessageEntry, pinned: boolean) => void;
-	pinned?: (entryId: string) => boolean;
 	readAloud?: (entry: MessageEntry) => void;
 }
 
 export function MessageActions({
 	entry,
 	speaker,
+	pinned,
 	handlers,
 }: {
 	entry: MessageEntry;
 	speaker: string;
+	pinned?: boolean;
 	handlers: MessageActionHandlers;
 }) {
 	const selectionIn = () => {
@@ -109,7 +110,7 @@ export function MessageActions({
 						</MenuItem>
 					))}
 				{handlers.pin &&
-					(handlers.pinned?.(entry.id) ? (
+					(pinned ? (
 						<MenuItem icon={<PinOff size={14} />} onSelect={() => handlers.pin?.(entry, false)}>
 							Unpin
 						</MenuItem>
