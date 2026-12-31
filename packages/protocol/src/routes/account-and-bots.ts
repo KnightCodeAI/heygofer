@@ -25,7 +25,7 @@ import {
 } from "../entities.ts";
 import { RecipeSchema } from "../recipe.ts";
 import { TeamFileSchema } from "../team.ts";
-import { BotFields, Id, None, Obj, Ok, Opt, Selection, route } from "./define.ts";
+import { BotFields, Id, None, Obj, Ok, Opt, RequestId, Selection, route } from "./define.ts";
 import { Type } from "typebox";
 
 export const ACCOUNT_ROUTES = [
@@ -51,7 +51,10 @@ export const ACCOUNT_ROUTES = [
 		"claimHandle",
 		"POST",
 		"/api/account/handle",
-		Obj({ handle: Type.String() }),
+		Obj({
+			handle: Type.String(),
+			timeZone: Opt(Type.String({ description: "The device's time zone, taken when the account has none yet." })),
+		}),
 		Obj({
 			result: Type.Union([
 				Type.Literal("ok"),
@@ -224,7 +227,7 @@ export const ACCOUNT_ROUTES = [
 		"createBot",
 		"POST",
 		"/api/bots",
-		Obj({ ...BotFields, name: Type.String({ minLength: 1 }), templateId: Opt(Id) }),
+		Obj({ ...BotFields, name: Type.String({ minLength: 1 }), templateId: Opt(Id), requestId: RequestId }),
 		BotSchema,
 	),
 	route("getBot", "GET", "/api/bots/:botId", Obj({ botId: Id }), BotSchema),

@@ -25,7 +25,9 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	const [avatar, setAvatar] = useState<Avatar>(() => ({ shape: pick(PICKER_SHAPES), color: pick(AVATAR_COLORS) }));
 	const [template, setTemplate] = useState<Template>();
 	const [error, setError] = useState<string>();
+	const [noModel, setNoModel] = useState<"providers" | "models">();
 	const [busy, setBusy] = useState(false);
+	const [requestId] = useState(() => crypto.randomUUID());
 	const nameField = useRef<HTMLInputElement>(null);
 	const made = useRef(false);
 	const touch = useMediaQuery("(pointer: coarse)");
@@ -41,8 +43,9 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 		if (busy) return;
 		setBusy(true);
 		setError(undefined);
+		setNoModel(undefined);
 		try {
-			const bot = await store.api.createBot({ name: name.trim(), avatar, templateId: template?.id });
+			const bot = await store.api.createBot({ name: name.trim(), avatar, templateId: template?.id, requestId });
 			store.set<BotList>(
 				BOTS,
 				(list) => list && { ...list, bots: [...list.bots.filter((other) => other.id !== bot.id), bot] },
@@ -51,7 +54,10 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			made.current = true;
 			navigate({ name: "bot", botId: bot.id, pane: "closed" });
 		} catch (cause) {
-			setError(describeError(cause));
+			if (cause instanceof ApiError && cause.code === "model_required") {
+				const found = await store.api.listModels({}).catch(() => undefined);
+				setNoModel(found?.models.length ? "models" : "providers");
+			} else setError(describeError(cause));
 			react("confused");
 		} finally {
 			setBusy(false);
@@ -150,6 +156,22 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 								From the {template.name} template.{" "}
 								<button type="button" className="kb-link-button" onClick={() => setTemplate(undefined)}>
 									Start blank
+								</button>
+							</p>
+						)}
+						{noModel && (
+							<p className="kb-create__error" role="alert">
+								{noModel === "providers"
+									? "Bots run on your own AI provider, and none is connected yet."
+									: "New bots need a model to run on."}{" "}
+								<button
+									type="button"
+									className="kb-link-button"
+									onClick={() =>
+										navigate({ name: "settings", section: noModel === "providers" ? "providers" : "account" })
+									}
+								>
+									{noModel === "providers" ? "Connect a provider" : "Choose a model"}
 								</button>
 							</p>
 						)}
@@ -256,7 +278,8 @@ function focusChecked(group: HTMLElement, change: () => void) {
 }
 
 export function describeError(cause: unknown): string {
-	if (cause instanceof ApiError && cause.code === "model_required") return "Choose a default model in Settings first.";
+	if (cause instanceof ApiError && cause.code === "model_required")
+		return "Connect an AI provider in Settings, or choose a model for new bots there, then try again.";
 	if (cause instanceof ApiError) return cause.message;
 	return "Something went wrong. Try again.";
 }

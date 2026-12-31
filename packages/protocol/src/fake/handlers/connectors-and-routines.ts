@@ -308,10 +308,12 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 				.sort((x, y) => x.at - y.at),
 		}),
 		getRoutine: ({ id }) => find(state.routines, id, "routine"),
-		createRoutine: ({ endsAt, until, chain, watch, ...fields }) => {
+		createRoutine: ({ requestId, endsAt, until, chain, watch, ...fields }) => {
 			bot(fields.botId);
+			const id = requestId ? `rt_${requestId}` : newId("rt");
+			state.routines = state.routines.filter((r) => r.id !== id);
 			const routine = {
-				id: newId("rt"),
+				id,
 				...fields,
 				...(chain ? { chain } : {}),
 				...(watch ? { watch } : {}),

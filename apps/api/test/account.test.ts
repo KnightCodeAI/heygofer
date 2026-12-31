@@ -91,6 +91,33 @@ describe.skipIf(!testServerUrl)("account", () => {
 		expect(rows.map((row) => row.name).filter((name) => !(ACCOUNT_TABLES as readonly string[]).includes(name) && name !== "durable_storages")).toEqual([]);
 	}, 60_000);
 
+	it("takes the time zone of the device a new account is made on, and never changes one that was chosen", async () => {
+		const { client } = await accountWithBot(front, "Zoned");
+		const zone = async () => (await json<{ timeZone: string }>(await client.get("/api/account"))).timeZone;
+		const handle = `zoned${crypto.randomUUID().slice(0, 8)}`;
+		const claim = async (timeZone: string) => json<{ result: string }>(await client.post("/api/account/handle", { handle, timeZone }));
+		expect(await zone()).toBe("UTC");
+		expect(await claim("Mars/Olympus")).toEqual({ result: "ok" });
+		expect(await zone()).toBe("UTC");
+		await claim("Asia/Kolkata");
+		expect(await zone()).toBe("Asia/Kolkata");
+		await claim("Europe/Paris");
+		expect(await zone()).toBe("Asia/Kolkata");
+	}, 60_000);
+
+	it("makes a bot once when its answer was lost and the owner tries again", async () => {
+		const { client } = await accountWithBot(front, "First");
+		const requestId = crypto.randomUUID();
+		const make = async (fields: object) => client.post("/api/bots", { name: "Lost", ...fields });
+		const made = await json<{ id: string }>(await make({ requestId }));
+		const again = await json<{ id: string; purpose: string }>(await make({ requestId, purpose: "Finds things" }));
+		expect(again).toMatchObject({ id: made.id, purpose: "Finds things" });
+		expect((await make({})).status).toBe(409);
+		expect((await make({ requestId: crypto.randomUUID() })).status).toBe(409);
+		const { bots } = await json<{ bots: { name: string }[] }>(await client.post("/api/bots/query", {}));
+		expect(bots.map((bot) => bot.name).toSorted()).toEqual(["First", "Lost"]);
+	}, 60_000);
+
 	it("deletes the account from its route once the owner types their handle, computers and all", async () => {
 		const { client, accountId } = await accountWithBot(front, "Doomed");
 		const handle = `doomed${crypto.randomUUID().slice(0, 8)}`;

@@ -198,6 +198,7 @@ function Editor({
 	const shownColor =
 		color ?? freeRoutineColor((everyRoutine?.routines ?? []).filter((r) => r.id !== routine?.id).map((r) => r.color));
 	const [busy, setBusy] = useState(false);
+	const [requestId] = useState(() => crypto.randomUUID());
 	const [deleting, setDeleting] = useState(false);
 	const [today] = useState(() => dayOf(Date.now()));
 	const [version, setVersion] = useState(routine?.updatedAt);
@@ -287,7 +288,7 @@ function Editor({
 				setNewer(undefined);
 				store.reload(`routine:${routine.id}`);
 			} else {
-				await store.api.createRoutine({ botId: bot.id, ...fields });
+				await store.api.createRoutine({ botId: bot.id, ...fields, requestId });
 			}
 			store.reload(`routines:${bot.id}`);
 			store.reload("routines:all");

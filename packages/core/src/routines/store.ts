@@ -201,8 +201,15 @@ export class RoutineStore {
 		return rows.map(toRoutine);
 	}
 
-	async create(input: RoutineInput, options: { madeByBot?: boolean } = {}): Promise<Routine> {
-		const id = `rt_${crypto.randomUUID()}`;
+	static idFor(requestId: string): string {
+		return `rt_${requestId}`;
+	}
+
+	async create(
+		input: RoutineInput,
+		options: { madeByBot?: boolean; requestId?: string | undefined } = {},
+	): Promise<Routine> {
+		const id = RoutineStore.idFor(options.requestId ?? crypto.randomUUID());
 		const now = routineNow();
 		const color =
 			input.color ??

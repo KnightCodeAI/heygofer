@@ -29,13 +29,15 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		startRun,
 		message,
 	} = ctx;
+	const madeBy = new Map<string, string>();
 	return {
 		getAccount: () => state.account,
 		updateAccount: (request) => Object.assign(state.account, defined(request)),
-		claimHandle: ({ handle }) => {
+		claimHandle: ({ handle, timeZone }) => {
 			const result = checkName(handle);
 			if (result !== "ok") return { result };
 			state.account.handle = handle;
+			if (timeZone && state.account.timeZone === "UTC") state.account.timeZone = timeZone;
 			return { result: "ok" };
 		},
 		listSignInMethods: () => ({ ...state.signIn, linkable: ["github" as const, "google" as const] }),
@@ -203,7 +205,9 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			sections: state.sections,
 			pins: state.pins ?? [],
 		}),
-		createBot: ({ templateId, ...fields }) => {
+		createBot: ({ templateId, requestId, ...fields }) => {
+			const made = state.bots.find((b) => b.id === madeBy.get(requestId ?? ""));
+			if (made?.name === fields.name.trim()) return updateBot(made.id, defined(fields));
 			const template = templateId ? state.templates.find((t) => t.id === templateId) : undefined;
 			const created = makeBot({
 				...(template
@@ -232,6 +236,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 					active: false,
 				});
 			markOnboarding("bot");
+			if (requestId) madeBy.set(requestId, created.id);
 			return created;
 		},
 		getBot: ({ botId }) => bot(botId),

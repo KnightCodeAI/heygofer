@@ -105,11 +105,13 @@ export const ROUTINE_HANDLERS: Handlers = {
 			if (!routine) throw notFound(`routine ${id}`);
 			return routine;
 		}),
-	createRoutine: async (deps, principal, { botId, ...fields }) => {
+	createRoutine: async (deps, principal, { botId, requestId, ...fields }) => {
 		const routine = await inAccount(deps, principal, async (sql) => {
 			const owner = await ownedBot(sql, botId);
 			if (fields.chain) fields.chain = await checkedChain(sql, principal.accountId, owner, undefined, fields.chain);
-			const created = await new RoutineStore(sql, principal.accountId, owner).create(fields);
+			const store = new RoutineStore(sql, principal.accountId, owner);
+			const made = requestId ? await store.get(RoutineStore.idFor(requestId)) : undefined;
+			const created = made ? await store.update(made.id, fields) : await store.create(fields, { requestId });
 			return { created, appEvents: await indexRoutine(sql, created, principal.accountId) };
 		});
 		await changed(deps, principal, botId, routine.appEvents);
