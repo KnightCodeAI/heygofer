@@ -1,7 +1,10 @@
+import { BREAK_AND_LABEL, ESCAPED_BREAK, LABEL_START, REDACTED, withoutLabelled } from "./redact-labelled.ts";
+
+export { REDACTED };
+
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 const SECRET_MAX = 17_000;
 
-const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|(?:\\x1b|\\\\u001[bB])\\[[0-?]{0,64}[ -/]{0,4}[@-~])";
 const TOKENS = [
 	/sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/,
 	/(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}/,
@@ -14,13 +17,12 @@ const TOKENS = [
 	/Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/,
 ].map(({ source }) => new RegExp(`(?:\\b|${ESCAPED_BREAK})${source}`, "g"));
 
-const LABELS = /(password|passwd|passcode|pwd|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)/;
-const LABELLED = new RegExp(`(?:\\b|${ESCAPED_BREAK})${LABELS.source}(\\s*[:=]\\s*)("[^"]*"|'[^']*'|\\S+)`, "gi");
-
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
-const QUERY =
-	/([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)[^&\s"'<>]+/gi;
-const URL_LOGIN = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@"']+:)[^\s@/"']+@/gi;
+const QUERY = new RegExp(
+	`((?:[?&]|&amp;|\\\\u0026)(?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)(?:(?!(?<=\\[redacted\\])${LABEL_START}|${LABEL_START}(?:[\\s"'\\\\]|$))[^&\\s"'<>\\\\]|(?!${BREAK_AND_LABEL})\\\\+(?!["'\\\\]))+`,
+	"gi",
+);
+const URL_LOGIN = new RegExp(`(?:\\b|${ESCAPED_BREAK})([a-z][a-z0-9+.-]{0,31}://[^\\s:/@"']+:)[^\\s@/"']+@`, "gi");
 const GAP = "[ \\t\\u00a0\\u2007\\u2009\\u202f\\u3000\\u2010-\\u2014\\u2212\\uff0d.-]";
 const CARD = new RegExp(
 	[
@@ -38,8 +40,6 @@ const CARD = new RegExp(
 );
 const ISSUED =
 	/^(?:4\d{15}(?:\d{2,3})?|493698(?:\d{8,9}|\d{11})|5\d{15,18}|2[2-7]\d{14}|2131\d{12,15}|220[0-4]\d{13,15}|3[47]\d{13}|35\d{14,17}|3[0689]\d{12}(?:\d{2}|\d{5})?|6\d{15,18})$/;
-
-export const REDACTED = "[redacted]";
 
 function luhn(digits: string): boolean {
 	let sum = 0;
@@ -78,8 +78,7 @@ export function redactSecrets(text: string): string {
 				.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`),
 		);
 	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
-	const out = once === text ? once : pass(once);
-	return out.replace(LABELLED, (_match, label: string, separator: string) => `${label}${separator}${REDACTED}`);
+	return withoutLabelled(once === text ? once : pass(once));
 }
 
 export function redactedStart(text: string, max: number, read = max + 2 * SECRET_MAX): string {

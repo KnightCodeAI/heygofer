@@ -15,7 +15,11 @@ describe("cards drawn by other features", () => {
 			state: "draft",
 		};
 		const html = renderToStaticMarkup(
-			createElement(CardView, { entry: { kind: "card", id: "c1", createdAt: 0, card }, actions }),
+			createElement(CardView, {
+				entry: { kind: "card", id: "c1", createdAt: 0, card },
+				actions,
+				botName: () => "Ledger",
+			}),
 		);
 		expect(html).toContain("export-weekly-list");
 	});
