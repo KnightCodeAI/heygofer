@@ -137,7 +137,7 @@ export function spellings({ forms }: SearchTerm): string[] {
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
 	const single = !STOP_WORDS.has(base) && !/..[^s]s$/.test(base);
-	const pairs = /^\p{N}+$/u.test(base) || (single && formsOf(plural).includes(base));
+	const pairs = /\p{Nd}/u.test(base) || (single && formsOf(plural).includes(base));
 	const all = pairs ? [...new Set([...forms, plural])] : forms;
 	return [...all, ...all.filter((form) => form.endsWith("σ")).map((form) => `${form.slice(0, -1)}ς`)];
 }

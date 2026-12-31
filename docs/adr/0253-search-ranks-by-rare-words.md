@@ -23,10 +23,10 @@ matched any word of two letters or more, whole words only.
 - A word matches its singular and plural, and from five letters on also as a beginning. Only the word as written is
   matched as a beginning, not the forms made from it: "John" must not find "Johnson" through "johns", nor "passes" find
   "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
-  taken for a form of another: "WA" must not find "was", nor "wills" find "will". A number of any length is looked for
-  with an s, too: "F-35 order" finds "Two F-35s were ordered." A name and the same name with an s find each other
-  ("Pari" and "Paris"): nothing tells them from a plural. "Plus" and "iris" are taken for plurals, so they do not find
-  "pluses" and "irises".
+  taken for a form of another: "WA" must not find "was", nor "wills" find "will". A name and the same name with an s
+  find each other ("Pari" and "Paris"): nothing tells them from a plural. In messages, a word with a digit is looked for
+  with an s, too, however short it is: "F-35 order" ranks "Two F-35s were ordered." first, and "W2" finds "Both W2s
+  arrived." In messages, "plus" and "iris" are taken for plurals, so they do not find "pluses" and "irises".
 - An emoji's invisible second character is dropped, or an address written right after one is not found. After a letter
   or a digit it stays, as Postgres keeps it there.
 - A number after a hyphen is not looked for with its sign. Postgres often keeps it as a negative number ("LH-441" holds
