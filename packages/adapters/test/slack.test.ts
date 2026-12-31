@@ -296,6 +296,21 @@ describe("a Slack lookup that fails", () => {
 		expect(await during("T1:G3")).toEqual({ heard: Array(3).fill(none), requests: 3 });
 	});
 
+	it("costs an event three waits for a channel's members, however many of their pages do not come in time", async () => {
+		const times = new Map<string, number>();
+		const { app, asked } = slackThatHangs((path) => {
+			times.set(path, (times.get(path) ?? 0) + 1);
+			return times.get(path)! <= 2;
+		});
+		const event = new Map();
+		const heard: boolean[] = [];
+		for (const account of ["a", "b", "c", "d", "e", "f"])
+			heard.push(await app.isMember(account, "T1:C-ALL", account === "f" ? "U1" : "U9", event));
+		expect(heard).toEqual([false, false, false, false, false, true]);
+		const members = "conversations.members?channel=C-ALL&limit=1000";
+		expect(asked).toEqual([`a ${members}`, `b ${members}`, `c ${members}`, `c ${members}&cursor=page2`]);
+	});
+
 	it("is asked by an event that has not asked yet, beside one that got no answer", async () => {
 		let dead = true;
 		const { app } = slackThatHangs(

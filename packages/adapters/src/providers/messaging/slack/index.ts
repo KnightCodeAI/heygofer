@@ -155,11 +155,14 @@ export function slack(config: SlackConfig) {
 			running.set(own, underway);
 		}
 		const { found, used } = await underway;
+		let waits = 0;
 		for (const [path, answer] of used) {
 			const before = learned.get(path);
+			waits = Math.max(waits, before?.waits ?? 0);
 			if (settled(before)) continue;
-			const allAtOnce = answer.body === OUT_OF_TIME ? (answer.asked < joined ? 1 : EVENT_WAITS - 1) : 0;
-			learned.set(path, { ...answer, waits: (before?.waits ?? 0) + 1 + allAtOnce });
+			if (unanswered(answer)) waits++;
+			if (answer.body === OUT_OF_TIME) waits += answer.asked < joined ? 1 : EVENT_WAITS - 1;
+			learned.set(path, { ...answer, waits });
 		}
 		return found as T | undefined;
 	};
