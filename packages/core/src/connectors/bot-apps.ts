@@ -1,7 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { lit, obj, opt, str, union } from "@knightcode/schema";
 import { type Gate, gateResult } from "../actions/action-tools.ts";
-import { ownWords } from "../web/own-words.ts";
+import { brief, ownWords } from "../web/own-words.ts";
 import type { AccountConnectors } from "./account.ts";
 
 export interface AppsView {
@@ -98,7 +98,7 @@ export function useAppTool(deps: {
 							.join("; ")}. Call use_app with the exact name of the one that fits to offer it to the owner.`,
 					);
 				return ownWords(
-					`${app} is not connected to the owner's account and the catalog has nothing by that name. Tell them; they can add their own server in Connect apps.`,
+					`"${brief(app)}" is not connected to the owner's account and the catalog has nothing by that name. Tell them; they can add their own server in Connect apps.`,
 				);
 			}
 			const result = await deps.gate(

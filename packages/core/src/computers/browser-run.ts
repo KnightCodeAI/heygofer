@@ -38,6 +38,9 @@ type ToolResult = {
 	details?: unknown;
 };
 
+const STILL_RUNNING =
+	"The program ended while a page call was still running, so that call may have happened: look at the page before doing it again.";
+
 type InFlight = {
 	label: string;
 	done: Promise<void>;
@@ -66,8 +69,7 @@ function settleInFlight(entries: readonly InFlight[], ms: number): Promise<void>
 function pendingNote(entries: readonly InFlight[]): string {
 	return entries
 		.map((entry) => {
-			if (!entry.outcome)
-				return `${entry.label} is still running on the computer; its outcome is unknown. Look at the page before doing it again.`;
+			if (!entry.outcome) return `${entry.label} is still running on the computer; its outcome is unknown.`;
 			if (entry.outcome.kind === "error")
 				return `${entry.label} ended with an error after the program stopped: ${entry.outcome.message}`;
 			if (entry.outcome.kind === "ok")
@@ -121,8 +123,8 @@ export function browserRunTool(
 							inFlight.delete(entry);
 							return;
 						}
-						const { before } = splitOwnWords(result);
-						if (result.isError && before) refusals.add(before);
+						const { before, after } = splitOwnWords(result);
+						if (result.isError) for (const said of [before, after]) if (said) refusals.add(said);
 						const text = textOf(result);
 						if (result.isError) entry.outcome = { kind: "error", message: text || "The step failed." };
 						else {
@@ -216,11 +218,12 @@ export function browserRunTool(
 					return {
 						...withOwnWords(
 							{ output: extra ? [{ type: "text" as const, text: cut(extra) }] : [] },
-							{ before: before ? `${told}\n${before}` : told },
+							{ before: [told, before, unknown && STILL_RUNNING].filter(Boolean).join("\n") },
 						),
 						control: END_TURN,
 					};
 				}
+				if (unknown) refusals.add(STILL_RUNNING);
 				const refused = refusals.size ? { before: [...refusals].join("\n") } : {};
 				const said = result.output.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n");
 				const head = `Ran ${steps} page call${steps === 1 ? "" : "s"}.`;

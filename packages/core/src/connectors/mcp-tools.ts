@@ -59,7 +59,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 								await readDone("it needs to be connected again.");
 								return ownWords(`${server.name} needs to be connected again.`);
 							}
-							if (permission === "blocked") return ownWords(`${name} is blocked in ${server.name}'s permissions.`);
+							if (permission === "blocked") return ownWords(`This tool is blocked in ${server.name}'s permissions.`);
 							const result = await deps.gate(
 								{
 									tool: `${server.appId}.${tool.name}`,

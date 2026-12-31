@@ -107,7 +107,7 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							if (hasFileSlots(schema) && deps.readFile && provider.upload)
 								input = await pinFiles(schema, input, deps.readFile);
 							else if (hasFileSlots(schema) && (await givesFiles(schema, input)))
-								return ownWords(`${definition.slug} takes a file, which this bot cannot send to apps yet.`);
+								return ownWords(`This tool takes a file, which this bot cannot send to apps yet.`);
 							const other = current.account && !current.account.main ? current.account.label : undefined;
 							const result = await deps.gate(
 								{
