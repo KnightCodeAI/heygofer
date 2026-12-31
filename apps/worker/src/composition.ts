@@ -97,6 +97,7 @@ export async function composeWorker(env: Readonly<Record<string, string | undefi
 		metered: Boolean(stripeSettingsFrom(env).secretKey),
 		home: { pool: database.pool, database: scoped, kek, models: modelsConfigFrom(env), relay: desktop },
 		...(computerSettings.idleMs ? { idleMs: computerSettings.idleMs } : {}),
+		...(push ? { push } : {}),
 	};
 	const host = createBotHost(database.pool, { desktop, models: modelsConfigFrom(env), storage, kek, fanout, jobs, tellBot, wakeBot: wake, connectors: connectorConfig, channels: botChannels, runner: () => runner.current!, ...(events.githubApp ? { githubApp: events.githubApp } : {}), ...(push ? { push } : {}), computers, ...(env.EXA_API_KEY?.trim() ? { searchKey: env.EXA_API_KEY.trim() } : {}), ...(env.TRANSCRIBE_API_URL?.trim() ? { transcribeUrl: env.TRANSCRIBE_API_URL.trim() } : {}) });
 	return {

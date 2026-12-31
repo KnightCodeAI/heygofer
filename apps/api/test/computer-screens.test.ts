@@ -17,8 +17,9 @@ import {
 import { FakeComputerProvider } from "@heygofer/adapters/testing";
 import { signOutDevices } from "@heygofer/core/auth";
 import { balance, grantCredits, unitCost } from "@heygofer/core/billing";
-import { parseComputerName, setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
+import { noteRunning, noteUnfilled, parseComputerName, setComputerMeta, ViewOnlyFilter } from "@heygofer/core/computers";
 import { Teaching } from "@heygofer/core/skills";
+import { hostEntries } from "@heygofer/core/threads";
 import { type Fanout, openFanout, scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Sql } from "@heygofer/ports";
@@ -508,7 +509,7 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 				await expect(alarm(computer)).rejects.toThrow("can't be read");
 			}
 			expect((await computerStatus(config, computer)).savedGeneration).toBe(2);
-			await startMaintenance(config, computer, "reset");
+			await startMaintenance(config, computer, "reset", true);
 			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 			await alarm(computer).finally(() => logged.mockRestore());
 			await acquire(computer, "b1");
@@ -524,9 +525,99 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 
 		it("gives no save up when storage does not answer during that Reset", async () => {
 			const computer = await unreadableSaves("Not-given-up", [2]);
-			await startMaintenance(config, computer, "reset");
+			await startMaintenance(config, computer, "reset", true);
 			await whileStorageIsDown(() => expect(alarm(computer)).rejects.toThrow("storage is unreachable"));
 			expect((await computerStatus(config, computer)).savedGeneration).toBe(2);
+		});
+
+		it("gives no save up on a Reset whose dialog did not say that the last save can't be read", async () => {
+			const computer = await unreadableSaves("Not-asked", [2]);
+			await startMaintenance(config, computer, "reset");
+			await expect(alarm(computer)).rejects.toThrow("can't be read");
+			expect((await computerStatus(config, computer)).savedGeneration).toBe(2);
+			expect(await computerClientState(config, computer)).toMatchObject({ saveUnreadable: true });
+		});
+
+		it("gives no save up when storage holds nothing of the computer, and says that it was not reset", async () => {
+			const { accountId: computer } = await account("Moved-storage", 1_000);
+			await savedReport(computer);
+			fakeOf(computer).running = false;
+			const fake = Object.assign(fakeOf(computer), { restoreSnapshot: () => Promise.reject(new Error("no snapshots")) });
+			const get = vi.spyOn(config.storage, "get").mockResolvedValue(undefined);
+			const list = vi.spyOn(config.storage, "list").mockImplementation(async function* () {});
+			try {
+				await expect(acquire(computer, "b1")).rejects.toThrow("can't be read");
+				await startMaintenance(config, computer, "reset", true);
+				await expect(alarm(computer)).rejects.toThrow("holds nothing of this computer");
+			} finally {
+				get.mockRestore();
+				list.mockRestore();
+			}
+			expect((await computerStatus(config, computer)).savedGeneration).toBe(1);
+			const { rows: bots } = await harness.database.query<{ id: string }>("SELECT id FROM bots WHERE account_id = $1", [computer]);
+			const told = await config.database.account(computer, (sql) => hostEntries(sql, bots[0]!.id));
+			expect(JSON.stringify(told)).toContain("The computer was not reset");
+			await acquire(computer, "b1");
+			expect(fake.files.get(REPORT)?.data).toBe("a week of work");
+		});
+
+		it("makes no machine while the last save is known to be unreadable, and starts again once it can be read", async () => {
+			const { accountId: computer } = await account("Known-unreadable", 1_000);
+			await savedReport(computer);
+			const fake = Object.assign(fakeOf(computer), { restoreSnapshot: () => Promise.reject(new Error("no snapshots")) });
+			fake.running = false;
+			const get = vi.spyOn(config.storage, "get").mockResolvedValue(undefined);
+			try {
+				await expect(acquire(computer, "b1")).rejects.toThrow("can't be read");
+				fake.calls.length = 0;
+				await expect(acquire(computer, "b1")).rejects.toThrow("can't be read");
+				expect(fake.calls.filter((call) => call.startsWith("provision"))).toEqual([]);
+			} finally {
+				get.mockRestore();
+			}
+			await acquire(computer, "b1");
+			expect(fake.files.get(REPORT)?.data).toBe("a week of work");
+		});
+
+		it("does not call a computer filled when the import passed over a save that can't be read", async () => {
+			const { accountId: computer } = await account("Passed-over", 1_000);
+			await savedReport(computer);
+			const fake = Object.assign(fakeOf(computer), { restoreSnapshot: () => Promise.reject(new Error("no snapshots")) });
+			fake.running = false;
+			const fill = fake.importWorkspace.bind(fake);
+			fake.importWorkspace = (id, data) => fill(id, data).catch(() => undefined);
+			const get = vi.spyOn(config.storage, "get").mockResolvedValue(undefined);
+			try {
+				await expect(acquire(computer, "b1")).rejects.toThrow("can't be read");
+			} finally {
+				get.mockRestore();
+			}
+			expect((await computerStatus(config, computer)).state).toBe("stopped");
+		});
+
+		it("keeps the mark that another start sets while a computer is called running", async () => {
+			const { accountId: computer } = await account("Marked-meanwhile", 1_000);
+			let marking: Promise<void> | undefined;
+			const running = await config.database.account(computer, (sql) =>
+				noteRunning(
+					{
+						query: async (text: string, values?: Parameters<typeof sql.query>[1]) => {
+							const result = await sql.query(text, values);
+							if (!marking && values?.includes("unfilled")) {
+								marking = config.database.account(computer, (other) => noteUnfilled(other, computer, computer, "the other start"));
+								await Promise.race([marking, new Promise((resolve) => setTimeout(resolve, 500))]);
+							}
+							return result;
+						},
+					} as typeof sql,
+					computer,
+					computer,
+				),
+			);
+			await marking;
+			expect(running).toBe(true);
+			const { rows } = await harness.database.query("SELECT value FROM computer_meta WHERE computer = $1 AND key = 'unfilled'", [computer]);
+			expect(rows).toEqual([{ value: "the other start" }]);
 		});
 
 		it("runs from the route: one job at a time, shown as the computer's state", async () => {

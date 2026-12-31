@@ -345,7 +345,7 @@ export function conversationHandlers(ctx: FakeContext) {
 			hub.emit({ kind: "computer", state: state.computer });
 			return state.computer;
 		},
-		runMaintenance: ({ action }) => {
+		runMaintenance: ({ action, giveUpSaves }) => {
 			state.computer.status = "maintenance";
 			state.computer.job = { action };
 			hub.emit({ kind: "computer", state: state.computer });
@@ -372,7 +372,7 @@ export function conversationHandlers(ctx: FakeContext) {
 				state.computer.job = undefined;
 				state.computer.status = action === "stop" ? "off" : "awake";
 				if (action !== "stop") state.computer.lastSavedAt = now();
-				if (action === "reset") delete state.computer.saveUnreadable;
+				if (action === "reset" && giveUpSaves) delete state.computer.saveUnreadable;
 				hub.emit({ kind: "computer", state: state.computer });
 			}, 2_000);
 			return state.computer;
