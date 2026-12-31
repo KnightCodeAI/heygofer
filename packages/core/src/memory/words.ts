@@ -2,9 +2,8 @@ const usedIn = (...scripts: string[]) => `[${scripts.map((script) => `\\p{Script
 const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
 const RUNS = new RegExp(`${UNSPACED}+|(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`, "gv");
 const WITHOUT_SPACES = new RegExp(`^${UNSPACED}`, "v");
-const PART = `[[\\p{L}\\p{N}]--[${UNSPACED}${usedIn("Hangul")}]]`;
+const PART = `[[\\p{L}\\p{M}\\p{N}]--[${UNSPACED}${usedIn("Hangul")}]]`;
 const JOINED = new RegExp(`(?<!${PART})${PART}+(?:[@._:\\/\\-]${PART}+)+`, "gv");
-const JOINT = /[@._:/-]/;
 const PARTICLE = /^[\p{Script=Hiragana}]$/u;
 const LETTER = /[\p{L}\p{N}]/u;
 const PREFIX_FROM = 5;
@@ -12,7 +11,7 @@ const LONG_MESSAGE = 200;
 export const SEARCH_TEXT_MAX = 2_000;
 
 const STOP_WORDS = new Set(
-	"a about after all also am an and any anything are as at be been before but by can could did didn do does doesn don for from get go had has have he her here him his how i if in into is isn it its just know let like ll me more much my need no not now of on only or our out please re really said say see she should so some something tell than that the their them then there these they thing things think this those to too up us ve want was we were what when where which who why will with won would you your".split(
+	"a about after all also am an and any anything are as at be been before but by can could did didn do does doesn don for from get go had has have he her here him his how i if in into is isn it its just know let like ll me more much my need no not now of on only or our out please re really said say see she should so some something tell than that the their them then there these they thing things think this those thus to too up us ve want was we were what when where which who why will with won would you your".split(
 		" ",
 	),
 );
@@ -21,30 +20,50 @@ export interface SearchTerm {
 	word: string;
 	within: boolean;
 	forms: string[];
+	part?: boolean;
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-const normal = (text: string) => text.normalize("NFC").toLowerCase();
+const normal = (text: string) =>
+	text
+		.normalize("NFC")
+		.toLowerCase()
+		.replace(/(?<![\p{L}\p{M}\p{N}])[\p{Variation_Selector}\p{Me}]+/gu, "");
 
-function formsOf(word: string): string[] {
+function endingsOf(word: string): string[] {
 	if (word === "news") return [word];
 	if (word.length > 4 && /[^aeiou]ies$/.test(word)) return [word, `${word.slice(0, -3)}y`, word.slice(0, -1)];
 	if (/..(?:[sxz]|[cs]h)es$/.test(word)) return [word, word.slice(0, -2), word.slice(0, -1)];
-	return word.length > 3 && /[^sui]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
+	return word.length > 3 && /[^s]s$/.test(word) ? [word, word.slice(0, -1)] : [word];
+}
+
+function formsOf(word: string): string[] {
+	return STOP_WORDS.has(word) ? [word] : endingsOf(word).filter((form) => form === word || !STOP_WORDS.has(form));
 }
 
 export function searchTerms(query: string): SearchTerm[] {
 	const text = normal(query.slice(0, SEARCH_TEXT_MAX));
 	const terms: SearchTerm[] = [];
-	const taken = new Set<string>();
-	const add = (word: string, within: boolean, forms: string[]) => {
-		if (!forms.some((form) => taken.has(form))) terms.push({ word, within, forms });
-		for (const form of forms) taken.add(form);
+	const held = new Map<string, SearchTerm>();
+	const add = (word: string, within: boolean, forms: string[], part = false) => {
+		const common = STOP_WORDS.has(word);
+		const same = common ? held.get(` ${word}`) : forms.map((form) => held.get(form)).find((term) => term);
+		const term = same ?? { word, within, forms, part };
+		if (!same) terms.push(term);
+		term.forms = [...new Set([...term.forms, ...forms])];
+		term.part &&= part;
+		for (const form of common ? [` ${word}`] : forms) if (!held.has(form)) held.set(form, term);
 	};
-	for (const [joined] of text.matchAll(JOINED)) add(joined, true, [joined]);
-	for (const [run] of text.matchAll(RUNS)) {
+	const joined = [...text.matchAll(JOINED)].map(({ 0: word, index }) => ({
+		word,
+		from: index,
+		to: index + word.length,
+	}));
+	for (const { word } of joined) add(word, true, [word]);
+	for (const { 0: run, index } of text.matchAll(RUNS)) {
 		if (!WITHOUT_SPACES.test(run)) {
-			if ([...run].length > 1) add(run, false, formsOf(run));
+			const part = joined.some(({ from, to }) => index >= from && index < to);
+			if ([...run].length > 1) add(run, false, formsOf(run), part);
 			continue;
 		}
 		for (const { segment, isWordLike } of segmenter.segment(run))
@@ -62,9 +81,7 @@ export function askedTerms(query: string): SearchTerm[] {
 }
 
 export function wholeFirst(terms: readonly SearchTerm[]): SearchTerm[] {
-	const parts = new Set(terms.filter(({ word }) => JOINT.test(word)).flatMap(({ word }) => word.split(JOINT)));
-	const isPart = (term: SearchTerm) => parts.has(term.word);
-	return [...terms.filter((term) => !isPart(term)), ...terms.filter(isPart)];
+	return [...terms.filter((term) => !term.part), ...terms.filter((term) => term.part)];
 }
 
 function addTo<Key, Item>(map: Map<Key, Set<Item>>, key: Key, item: Item): void {
@@ -85,9 +102,7 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 	const matches = (term: SearchTerm): Iterable<number> => {
 		if (term.within) return texts.flatMap((text, index) => (text.includes(term.word) ? [index] : []));
 		const alike = new Set(term.forms.flatMap((form) => [...(wordsOfForm.get(form) ?? [])]));
-		const prefixes = term.forms.filter((form) => form.length >= PREFIX_FROM);
-		if (prefixes.length > 0)
-			for (const word of words) if (prefixes.some((prefix) => word.startsWith(prefix))) alike.add(word);
+		if (term.word.length >= PREFIX_FROM) for (const word of words) if (word.startsWith(term.word)) alike.add(word);
 		return new Set([...alike].flatMap((word) => [...holding.get(word)!]));
 	};
 	return (terms) => {
@@ -103,14 +118,20 @@ export function noteMatcher<Note extends { name: string; description: string; bo
 	};
 }
 
-export function tsqueryOf({ forms }: SearchTerm): string {
+export function spellings({ forms }: SearchTerm): string[] {
 	const base = forms.reduce((a, b) => (b.length < a.length ? b : a));
 	const plural = /[^aeiou]y$/.test(base)
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
-	const own = forms.map((form) => (form.length >= PREFIX_FROM ? `${form}:*` : form));
-	return (forms.includes(plural) ? own : [...own, plural]).join(" | ");
+	const single = !STOP_WORDS.has(base) && !/..[^s]s$/.test(base);
+	const pairs = /^\p{N}+$/u.test(base) || (single && formsOf(plural).includes(base));
+	return pairs ? [...new Set([...forms, plural])] : forms;
 }
+
+export const tsqueryOf = (term: SearchTerm): string =>
+	spellings(term)
+		.map((form) => (form === term.word && form.length >= PREFIX_FROM ? `${form}:*` : form))
+		.join(" | ");
 
 export function mainPoint(message: string): string | undefined {
 	if (message.length <= LONG_MESSAGE) return undefined;
