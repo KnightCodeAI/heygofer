@@ -92,7 +92,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		const cleos = await card(chat, dana);
 		return { client, accountId, chat, bob, dana, adas, cleos, ada: ada.id, cleo: cleo.id };
 	};
-	const script = (bot: string, replies: (string | { error: string } | { tool: string; args: Record<string, unknown>; delayMs?: number } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
+	const script = (bot: string, replies: (string | { error: string; delayMs?: number } | { tool: string; args: Record<string, unknown>; delayMs?: number } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const owner = async (name: string, others: string[] = [], base = front) => {
 		const made = await accountWithBot(base, name);
 		for (const other of others) await made.client.post("/api/bots", { name: other });
@@ -166,7 +166,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		socket.ws.close();
 	}, 90_000);
 
-	it.each([["Inboxer", "Reader"], ["Rescuer", "Taker"]])("keeps an answer to what the owner wrote there during a routine's turn from the report, the notification, the next routine and the bot it hands to (%s)", async (name, taker) => {
+	it.each([["Inboxer", "Reader"], ["Rescuer", "Taker"], ["Waiter", "Holder"]])("keeps an answer to what the owner wrote there during a routine's turn from the report, the notification, the next routine and the bot it hands to (%s)", async (name, taker) => {
 		const { client, bot, accountId } = await owner(name);
 		const reader = (await (await client.post("/api/bots", { name: taker })).json()) as { id: string };
 		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
@@ -184,7 +184,8 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		const working = async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value;
 		const answer = [...(name === "Rescuer" ? [{ error: "401 Unauthorized: invalid api key" }] : []), "A dentist appointment at 3."];
 		await script(taker, ["PASS"]);
-		await script(name, [{ tool: "set_status", args: { status: "Reading the inbox" }, delayMs: 4_000 }, ...answer]);
+		const refused = { error: "401 Unauthorized: invalid api key", delayMs: 4_000 };
+		await script(name, name === "Waiter" ? [refused, ...answer] : [{ tool: "set_status", args: { status: "Reading the inbox" }, delayMs: 4_000 }, ...answer]);
 		await run(accountId, routine);
 		await expect.poll(working, { timeout: 15_000 }).toBe("working");
 		await write(chat, "What is on at 3?");
