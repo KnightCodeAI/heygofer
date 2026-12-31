@@ -607,6 +607,19 @@ ${TEXTING_NOTE}`,
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
 				expect.objectContaining({ excerpt: text }),
 			]);
+		await seedMessages("namesake", [
+			{ role: "user", text: "Two F-35s were ordered.", at: 10_000 },
+			{ role: "user", text: "The order for 35 chairs is in.", at: 11_000 },
+			{ role: "user", text: "Gate 14 opens at noon.", at: 12_000 },
+			{ role: "user", text: "The gate opens on 2026-02-14.", at: 13_000 },
+		]);
+		for (const [query, first] of [
+			["F-35 order", "Two F-35s were ordered."],
+			["Gate 14 opens", "Gate 14 opens at noon."],
+		])
+			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]?.excerpt).toBe(
+				first,
+			);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");

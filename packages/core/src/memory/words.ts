@@ -124,7 +124,8 @@ export function spellings({ forms }: SearchTerm): string[] {
 		? `${base.slice(0, -1)}ies`
 		: `${base}${/(?:[sxz]|[cs]h)$/.test(base) ? "es" : "s"}`;
 	const single = !STOP_WORDS.has(base) && !/..[^s]s$/.test(base);
-	return single && formsOf(plural).includes(base) ? [...new Set([...forms, plural])] : forms;
+	const pairs = /^\p{N}+$/u.test(base) || (single && formsOf(plural).includes(base));
+	return pairs ? [...new Set([...forms, plural])] : forms;
 }
 
 export const tsqueryOf = (term: SearchTerm): string =>

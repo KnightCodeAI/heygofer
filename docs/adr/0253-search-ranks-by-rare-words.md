@@ -23,14 +23,16 @@ matched any word of two letters or more, whole words only.
 - A word matches its singular and plural, and from five letters on also as a beginning. Only the word as written is
   matched as a beginning, not the forms made from it: "John" must not find "Johnson" through "johns", nor "passes" find
   "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
-  taken for a form of another: "WA" must not find "was", nor "wills" find "will". A name and the same name with an s
-  find each other ("Pari" and "Paris"): nothing tells them from a plural.
+  taken for a form of another: "WA" must not find "was", nor "wills" find "will". A number of any length is looked for
+  with an s, too: "F-35 order" finds "Two F-35s were ordered." A name and the same name with an s find each other
+  ("Pari" and "Paris"): nothing tells them from a plural. "Plus" and "iris" are taken for plurals, so they do not find
+  "pluses" and "irises".
 - An emoji's invisible second character is dropped, or an address written right after one is not found. After a letter
   or a digit it stays, as Postgres keeps it there.
 - A number after a hyphen is not looked for with its sign. Postgres often keeps it as a negative number ("LH-441" holds
-  "-441"), and we tried to look for both. But each such number also finds every date and id that ends the same way, and
-  whether Postgres split the text is not known from the question: "db-02" in "db-02.prod.acme.example" is one word with
-  the rest, so "Is db-02 down?" ranked a date in February level with it.
+  "-441"), and we tried to look for both. But each such number also finds every date or id with the same number after a
+  hyphen, and whether Postgres split the text is not known from the question: "db-02" in "db-02.prod.acme.example" is
+  one word with the rest, so "Is db-02 down?" ranked a date in February level with it.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain
