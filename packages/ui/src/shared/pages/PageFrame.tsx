@@ -4,6 +4,7 @@ import { useToast } from "../../primitives/Toast.tsx";
 import { useBot, useStore } from "../../client/store.ts";
 import { useResolvedTheme } from "../../framework/theme.ts";
 import { useEventListener, pageWindow } from "../../framework/hooks.ts";
+import { notStarted } from "./not-started.ts";
 
 export const PAGE_SANDBOX = "allow-scripts";
 
@@ -82,9 +83,7 @@ export function PageFrame({ page, preview, className }: PageFrameProps) {
 							: { text: "Started", tone: "success" },
 					),
 				)
-				.catch(() =>
-					toast({ text: "That did not start", detail: "Ask the bot about it in the chat.", tone: "error", bot }),
-				);
+				.catch((error: unknown) => toast({ ...notStarted(error), bot }));
 	});
 	if (!code) return null;
 	return (
