@@ -11,6 +11,7 @@ import { linkOwnComputer, useOwnModel } from "./support/own-model.ts";
 
 const NOTES = "You keep a bot's long-term notes";
 const REVIEW = "You are the skill reviewer for";
+const PREPARE = "You are the skill preparer";
 
 describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the owner's computer", () => {
 	let harness: ApiHarness;
@@ -143,6 +144,19 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		expect(sent).toBe(0);
 		expect(asked("You decide whether an AI bot may take one action")).toEqual([]);
 		expect(asked("Mail Dana hello").length).toBeGreaterThan(0);
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
+
+	it("stops on the computer what a tool asked of the model when the owner presses Stop", async () => {
+		const { botId, computer, socket, asked } = await open("Saver");
+		const saved = { name: "Parcel returns", description: "When returning a parcel", content: "1. Open the order." };
+		await harness.models.script({ reset: true, forBot: { Saver: [{ tool: "tool_search", args: { query: "save_skill" } }, { tool: "save_skill", args: saved }] } });
+		computer.holds(PREPARE);
+		socket.send({ type: "submit", botId, text: "Keep how to return a parcel", requestId: "r-save" });
+		await expect.poll(() => asked(PREPARE).map(({ held, closed }) => ({ held, closed })), { timeout: 30_000 }).toEqual([{ held: true, closed: false }]);
+		socket.send({ type: "stop", botId });
+		await expect.poll(() => asked(PREPARE)[0]!.closed, { timeout: 15_000 }).toBe(true);
 		socket.ws.close();
 		computer.close();
 	}, 90_000);

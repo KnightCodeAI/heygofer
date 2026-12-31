@@ -95,8 +95,8 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId));
 	const wake = (accountId: string, botId: string) => wakeBot(pool, runner, accountId, botId);
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
-	const judge: RouteJudge = (accountId, model, system, user, botId) =>
-		countedModels(modelAccess, accountId, botId, { helper: true, routineId: null }).then((models) => modelHelper(models, model)(system, user));
+	const judge: RouteJudge = (accountId, model, system, user, botId, signal) =>
+		countedModels(modelAccess, accountId, botId, { helper: true, routineId: null }).then((models) => modelHelper(models, model)(system, user, signal));
 	const hearings = new Set<Promise<unknown>>();
 	const chatRouting: ChatAppRouting = {
 		database,

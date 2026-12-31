@@ -8,6 +8,7 @@ import { NoVoiceKey } from "../voice/index.ts";
 import { OTHERS_KEY, RUN_KEY, cardsChanged, gateContext, postFiles } from "./actions.ts";
 import {
 	callingLane,
+	callingRunStopped,
 	inItsConversation,
 	lockSettling,
 	routineRunIn,
@@ -131,7 +132,7 @@ export function hostExtensions(ctx: HostContext) {
 			outside,
 			prepare: async (draft) => {
 				const helper = await helperOf(memoryConfig, accountId, botId);
-				return helper ? prepareSkill(helper, draft) : draft;
+				return helper ? prepareSkill(helper, draft, callingRunStopped()) : draft;
 			},
 			...(settings.computerAccess && config.computers
 				? { computer: { allowed: computerAllowed(actions, accountId, botId) } }

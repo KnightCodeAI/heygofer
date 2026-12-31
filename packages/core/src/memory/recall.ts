@@ -25,9 +25,10 @@ const BYTES_PER_TOKEN = 3;
 const CUT = "\n\n[… left out, since it did not fit …]\n\n";
 
 function fitted(model: { contextWindow: number; maxTokens: number }, system: string, user: string): string {
-	const room = (model.contextWindow - model.maxTokens) * BYTES_PER_TOKEN - Buffer.byteLength(system);
+	const forAnswer = Math.min(model.maxTokens, model.contextWindow / 4);
+	const room = (model.contextWindow - forAnswer) * BYTES_PER_TOKEN - Buffer.byteLength(system);
 	const bytes = Buffer.byteLength(user);
-	if (!(bytes > room)) return user;
+	if (!(model.contextWindow > 0) || bytes <= room) return user;
 	const half = Math.max(0, Math.floor((user.length * (room / bytes) - CUT.length) / 2));
 	return `${user.slice(0, half)}${CUT}${user.slice(user.length - half)}`;
 }
