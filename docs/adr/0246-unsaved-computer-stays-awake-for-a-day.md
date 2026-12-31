@@ -43,6 +43,10 @@ was told.
   nothing else would.
 - A Stop that waited while the computer saved itself and slept finds it stopped and saves nothing: a save of a removed
   container fails, and the owner would be told of a loss that never was.
+- Whether there is something to save is decided at the first try of a job, not at the press, and stored in the job
+  (`begun`, `running`) in the same transaction as the state `maintenance`. Between the press and the first try the
+  computer can fall asleep, or finish starting and get new work. After the first try the state no longer says it, so a
+  try after a crash uses what is stored.
 - A Stop stores the computer as stopped only once the provider has stopped it. A computer stored as stopped while its
   container runs would get its last save put over newer files by the next start.
 - The owner is told in the chat of the bot that used the computer last, or of another one when that bot is archived:

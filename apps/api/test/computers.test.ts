@@ -650,6 +650,100 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect(await report(computer)).toBe("a day of work");
 		});
 
+		const quietly = () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			restore.push(() => logged.mockRestore());
+		};
+		const noExport = (fake: FakeComputerProvider) => {
+			const gone = vi.spyOn(fake, "exportWorkspace").mockImplementation(() => {
+				throw new Error("the computer does not run");
+			});
+			restore.push(() => gone.mockRestore());
+		};
+		const processDies = () => {
+			const dead = vi.spyOn(config.database, "account").mockRejectedValue(new Error("the process died"));
+			restore.push(() => dead.mockRestore());
+			throw new Error("the process died");
+		};
+		const refuseMeta = async (key: string, value: string) => {
+			await harness.database.query("CREATE OR REPLACE FUNCTION refuse_meta() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the process died'; END $$");
+			await harness.database.query(`CREATE TRIGGER refuse_meta BEFORE INSERT OR UPDATE ON computer_meta FOR EACH ROW WHEN (NEW.key = '${key}' AND NEW.value LIKE '${value}') EXECUTE FUNCTION refuse_meta()`);
+		};
+		const stopPressedWhileItStarts = async (name: string) => {
+			const made = await working(name);
+			await releaseHold(config, made.computer, made.hold);
+			await later(made.computer, 10 * MINUTE);
+			expect(made.fake.running).toBe(false);
+			const provision = made.fake.provision.bind(made.fake);
+			vi.spyOn(made.fake, "provision").mockImplementationOnce(async (...args) => {
+				await provision(...args);
+				await startMaintenance(config, made.computer, "stop");
+			});
+			await acquire(made.computer, "b1");
+			made.fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "written after the start" });
+			return made;
+		};
+
+		it("a Stop taken again after a crash tells no loss when the computer slept before the first try", async () => {
+			const { computer, fake, hold, told, pushes } = await working("Crashed");
+			await releaseHold(config, computer, hold);
+			quietly();
+			const stop = fake.stop.bind(fake);
+			vi.spyOn(fake, "stop")
+				.mockImplementationOnce(async (id) => {
+					await startMaintenance(config, computer, "stop");
+					await stop(id);
+				})
+				.mockImplementationOnce(async () => processDies());
+			await later(computer, 10 * MINUTE);
+			await expect(alarm(computer)).rejects.toThrow("the process died");
+			mendStorage();
+			quietly();
+			noExport(fake);
+			await alarm(computer);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", stoppedReason: "stopped" });
+			expect([await told(), await pushes()]).toEqual([[], 0]);
+		});
+
+		it("a Stop taken again after a crash still saves a computer that ran at the first try", async () => {
+			const { computer, fake, told } = await stopPressedWhileItStarts("Crashedbusy");
+			quietly();
+			vi.spyOn(fake, "exportWorkspace").mockImplementationOnce(() => processDies());
+			await expect(alarm(computer)).rejects.toThrow("the process died");
+			mendStorage();
+			expect(fake.running).toBe(true);
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([]);
+			expect(await report(computer)).toBe("written after the start");
+		});
+
+		it("a Stop pressed while the computer starts saves what was written after the start", async () => {
+			const { computer, fake, told } = await stopPressedWhileItStarts("Starting");
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([]);
+			expect(await report(computer)).toBe("written after the start");
+		});
+
+		it.each([
+			["state", "maintenance"],
+			["maintenance_job", "%begun%"],
+		])("saves it also when the process dies as the first try stores what it found, at the %s", async (key, value) => {
+			const { computer, fake, told } = await stopPressedWhileItStarts(`Halfstored${key}`);
+			await refuseMeta(key, value);
+			try {
+				await expect(alarm(computer)).rejects.toThrow("the process died");
+			} finally {
+				await harness.database.query("DROP TRIGGER refuse_meta ON computer_meta");
+			}
+			expect(fake.running).toBe(true);
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([]);
+			expect(await report(computer)).toBe("written after the start");
+		});
+
 		it("does not count a failure from before a save that an older release made", async () => {
 			const { computer, fake, hold, told } = await working("Olderrelease", 100_000);
 			await releaseHold(config, computer, hold);

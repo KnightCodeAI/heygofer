@@ -674,7 +674,13 @@ export async function revokeScreens(config: BotComputersConfig, computer: string
 	await screensRecheck(config, computer);
 }
 
-type MaintenanceJob = { kind: MaintenanceKind; running: boolean; saved?: boolean; giveUpSaves?: boolean };
+type MaintenanceJob = {
+	kind: MaintenanceKind;
+	running: boolean;
+	begun?: boolean;
+	saved?: boolean;
+	giveUpSaves?: boolean;
+};
 
 export async function startMaintenance(
 	config: BotComputersConfig,
@@ -701,11 +707,22 @@ export async function startMaintenance(
 	return computerClientState(config, computer);
 }
 
-async function runJob(config: BotComputersConfig, computer: string, job: MaintenanceJob) {
-	const { kind, saved } = job;
+const beginJob = (config: BotComputersConfig, computer: string, stored: MaintenanceJob) => {
+	const { accountId } = parseComputerName(computer);
+	return inAccount(config, accountId, async (sql) => {
+		const state = await computerState(sql, computer);
+		const running = stored.begun || state === "maintenance" ? stored.running : state === "running";
+		const job: MaintenanceJob = { ...stored, running, begun: true };
+		await setComputerMeta(sql, accountId, computer, "maintenance_job", JSON.stringify(job));
+		await setComputerMeta(sql, accountId, computer, "state", "maintenance");
+		return job;
+	});
+};
+
+async function runJob(config: BotComputersConfig, computer: string, stored: MaintenanceJob) {
+	const job = await beginJob(config, computer, stored);
+	const { kind, running, saved } = job;
 	const { accountId, botId } = parseComputerName(computer);
-	const asleep = (await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "stopped";
-	const running = job.running && !asleep;
 	const provider = config.provider(computer);
 	const setMeta = (key: string, value: string | undefined) =>
 		inAccount(config, accountId, (sql) => setComputerMeta(sql, accountId, computer, key, value));
@@ -714,7 +731,6 @@ async function runJob(config: BotComputersConfig, computer: string, job: Mainten
 	let done = false;
 	let attempt = "";
 	try {
-		await setMeta("state", "maintenance");
 		if (
 			kind === "reset" &&
 			job.giveUpSaves &&
