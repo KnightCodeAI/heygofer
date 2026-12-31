@@ -1,6 +1,5 @@
 import { fenceSafe } from "@heygofer/core/web";
 import { countedModels } from "./counted-models.ts";
-import type { DesktopRelay } from "../desktop/relay.ts";
 import type { Approval } from "@heygofer/protocol";
 import { type ActionRecord, OutcomeUnknown, type WriteAdapter } from "@heygofer/core/actions";
 import {
@@ -52,7 +51,6 @@ export interface BotActionsConfig {
 	database: Database;
 	models: ModelsConfig;
 	kek: CryptoKey;
-	relay?: DesktopRelay;
 	adapters?: ReadonlyMap<string, WriteAdapter>;
 	connectors?: ConnectorsConfig;
 	channels?: BotChannelsConfig;
@@ -174,12 +172,7 @@ function githubCommentAdapter(database: Database, app: GithubAppConfig, accountI
 	};
 }
 
-export function gateContext(
-	config: BotActionsConfig,
-	accountId: string,
-	botId: string,
-	background = false,
-): GateContext {
+export function gateContext(config: BotActionsConfig, accountId: string, botId: string): GateContext {
 	const { database } = config;
 	return {
 		database,
@@ -192,7 +185,8 @@ export function gateContext(
 		},
 		reviewer: async () => {
 			const model = await database.account(accountId, (sql) => botModel(sql, botId));
-			return model && { models: await countedModels(config, accountId, botId, { helper: true, background }), model };
+			const serverModels = { database, models: config.models, kek: config.kek };
+			return model && { models: await countedModels(serverModels, accountId, botId), model };
 		},
 		adapterFor: (tool) => adapterFor(config, accountId, botId, tool),
 		queueDelivery: (actionId, failures = 0) => {

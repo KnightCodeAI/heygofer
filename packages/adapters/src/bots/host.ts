@@ -454,7 +454,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						memoryConfig,
 						bot,
 						await database.account(accountId, (sql) => isOutside(sql, botId, RUN_KEY)),
-						noteChecker(gateContext(actions, accountId, botId, true)),
+						noteChecker(gateContext(actions, accountId, botId)),
 					),
 				)
 				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))

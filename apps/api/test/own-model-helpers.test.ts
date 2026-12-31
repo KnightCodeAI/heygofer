@@ -1,3 +1,4 @@
+import type { WriteAdapter } from "@heygofer/core/actions";
 import { NotesStore } from "@heygofer/core/memory";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
@@ -15,10 +16,12 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 	let harness: ApiHarness;
 	let front = "";
 	let pool: pg.Pool;
+	let sent = 0;
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		front = (await harness.start({ idleMs: 30_000 })).base;
+		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async () => (sent++, { ok: true }) };
+		front = (await harness.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 	}, 180_000);
 
@@ -128,6 +131,21 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		socket.ws.close();
 		back.close();
 	}, 150_000);
+
+	it("asks the owner in Auto mode and never lets a model on the owner's computer review an action", async () => {
+		const { client, botId, computer, socket, asked } = await open("Asker");
+		expect((await client.patch(`/api/bots/${botId}`, { approvals: "auto" })).status).toBe(200);
+		await harness.models.script({ reset: true, forBot: { Asker: [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello Dana" } }] }, forText: { "<owner_request>": '{"decision":"pass"}' } });
+		socket.send({ type: "submit", botId, text: "Mail Dana hello", requestId: "r-ask" });
+		await expect
+			.poll(() => sent || socket.view(botId)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "approval"), { timeout: 30_000 })
+			.toMatchObject({ card: { approval: { state: "pending", action: { tool: "email.send" } } } });
+		expect(sent).toBe(0);
+		expect(asked("You decide whether an AI bot may take one action")).toEqual([]);
+		expect(asked("Mail Dana hello").length).toBeGreaterThan(0);
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
 
 	it("answers in a group chat", async () => {
 		const { client, botId, computer, socket } = await open("Grouper");

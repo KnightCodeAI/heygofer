@@ -1,8 +1,9 @@
-# 0257. A helper on the owner's own model gives way to a bot's turn
+# 0258. A helper on the owner's own model gives way to a bot's turn
 
 - Status: accepted
 - Code: `packages/adapters/src/desktop/relay.ts` (`hold`), `packages/adapters/src/bots/counted-models.ts`
-  (`countedModels`), `packages/core/src/memory/recall.ts` (`unlessAway`, `modelHelper`)
+  (`countedModels`), `packages/adapters/src/bots/actions.ts` (`gateContext`),
+  `packages/core/src/memory/recall.ts` (`unlessAway`, `modelHelper`)
 
 ## Context
 
@@ -18,7 +19,11 @@ owner's next message would wait behind them. The computer can also be off.
 - `countedModels` gives a bot the models of the owner's computer too, through the same relay as its turns.
 - Work nobody waits for is marked `background`: notes, the finish check, the skill review, quick updates, the writing
   style and the first look of a preparation check. Work somebody waits for is not: a turn, an answer in a group, the
-  choice of who answers, the review of an action, preparing a skill.
+  choice of who answers, preparing a skill.
+- The checks that can let something through without the owner's yes do not use such a model: the review of an action
+  in Auto mode, the owner's written rules, a site, the computer's screen, and a note from outside text. They look only
+  at the models of the server, so such a bot asks or is refused, as before. A reviewer from a provider that the owner
+  chose in the settings still works.
 - The process that holds the link to the computer sees every request of the account, so it decides. A request that is
   not in the background stops the background ones to the same model server. While one runs, a background request is
   refused at once. No queue is kept.

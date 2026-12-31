@@ -39,7 +39,6 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		database,
 		models: config.models,
 		kek: config.kek,
-		...relay,
 		jobs: config.jobs,
 		...(config.adapters ? { adapters: config.adapters } : {}),
 		...(config.tellBot ? { tellBot: config.tellBot } : {}),

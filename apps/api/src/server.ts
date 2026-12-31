@@ -156,7 +156,9 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 	const nudges: BotNudgesConfig = { pool, ...modelAccess, jobs: composition.jobs, runner: () => runner, connectors, ...push, ...(options.observations ? { observations: options.observations } : {}) };
 	const actions: BotActionsConfig = {
 		pool,
-		...modelAccess,
+		database,
+		models: composition.models,
+		kek: composition.kek,
 		jobs: composition.jobs,
 		tellBot,
 		wakeBot: wake,

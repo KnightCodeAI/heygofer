@@ -17,7 +17,9 @@ them all at once.
   which of its models bots may use; pick ones that support tool calling. A bot
   on such a model also uses it for its notes, its check of finished work and
   its skill suggestions. Your messages go first, and what had to wait is done
-  after a later run. Preparation with it costs nothing of the allowance.
+  after a later run. Preparation with it costs nothing of the allowance. In Auto
+  mode such a bot still asks you before each action that needs a review, unless
+  you choose a reviewer model from a provider.
 - Backup models: when a bot's model does not answer, it carries on with the
   first backup that does, and the chat says so. A message from a chat app gets
   the backup's answer there too. Without one, a failed model stops the bot
