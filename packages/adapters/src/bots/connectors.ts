@@ -329,13 +329,11 @@ export function connectorAdapter(
 				if (stopped?.aborted) return failed(new Error(STOPPED_UNSENT));
 				const called = await current.mcpCall(appId, name, args, approval).catch((error: unknown) => ({ error }));
 				if ("error" in called) {
-					if (refusedSignIn(called.error)) {
-						const app = (await current.catalog({ ids: [appId] }))[0];
-						if (app)
-							await appSignInEnded(actions, accountId, app).catch((error: unknown) =>
-								console.error("app sign-in ended: owner not told", error),
-							);
-					}
+					if (refusedSignIn(called.error))
+						await current
+							.catalog({ ids: [appId] })
+							.then(([app]) => app && appSignInEnded(actions, accountId, app))
+							.catch((error: unknown) => console.error("app sign-in ended: owner not told", error));
 					return failed(called.error);
 				}
 				result = called.isError ? `${TOOL_ERROR}:\n${called.text}` : called.text;
