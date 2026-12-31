@@ -1,4 +1,5 @@
 import type { Sql } from "@heygofer/ports";
+import { meta } from "../bots/bots.ts";
 
 export interface CardTurn {
 	current: boolean;
@@ -10,6 +11,11 @@ const PREFIX = "card_turn:";
 
 const keyOf = (card: string) => `${PREFIX}${card}`;
 
+export async function readCardTurn(sql: Sql, botId: string, card: string): Promise<CardTurn | undefined> {
+	const value = await meta(sql, botId, keyOf(card));
+	return value === undefined ? undefined : (JSON.parse(value) as CardTurn);
+}
+
 export async function cardTurn(sql: Sql, botId: string, card: string): Promise<CardTurn | undefined> {
 	const { rows } = await sql.query<{ value: string }>(
 		"SELECT value FROM bot_meta WHERE bot_id = $1 AND key = $2 FOR UPDATE",
@@ -20,7 +26,7 @@ export async function cardTurn(sql: Sql, botId: string, card: string): Promise<C
 
 export async function currentCardTurns(sql: Sql, botId: string): Promise<{ card: string; turn: CardTurn }[]> {
 	const { rows } = await sql.query<{ key: string; value: string }>(
-		"SELECT key, value FROM bot_meta WHERE bot_id = $1 AND starts_with(key, $2) ORDER BY key FOR UPDATE",
+		'SELECT key, value FROM bot_meta WHERE bot_id = $1 AND starts_with(key, $2) ORDER BY key COLLATE "C" FOR UPDATE',
 		[botId, PREFIX],
 	);
 	return rows
@@ -43,7 +49,9 @@ export async function saveCardTurn(
 
 export async function forgetCardTurns(sql: Sql, botId: string, cards: readonly string[]): Promise<void> {
 	await sql.query(
-		"DELETE FROM bot_meta WHERE bot_id = $1 AND key = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb)))",
+		`DELETE FROM bot_meta WHERE bot_id = $1 AND key IN (
+			SELECT key FROM bot_meta WHERE bot_id = $1 AND key = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb)))
+			ORDER BY key COLLATE "C" FOR UPDATE)`,
 		[botId, JSON.stringify(cards.map(keyOf))],
 	);
 }

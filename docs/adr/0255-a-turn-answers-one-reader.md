@@ -49,15 +49,23 @@ that asks for something, because it may pass the answer on to a room.
    is never noted as the owner's words.
 
 9. A card keeps the marks of the turn that asked, also those the turn got after it asked, and those of a routine that
-   runs beside the chat. The turn that goes on after the card's answer starts from clean marks and gets these. It gets
-   the computer only when the owner allowed that very card. The kept marks go when that turn is admitted or the card
-   ends. A note about a card nobody kept marks for changes none, so no turn loses a mark it would have had.
+   runs beside the chat. The turn that goes on after the card's answer starts from clean marks and gets these. The kept
+   marks go when that turn is admitted or the card ends. A note about a card nobody kept marks for changes none, so no
+   turn loses a mark it would have had.
+   The turn gets the computer when the owner allowed that very card, or when the turn that asked already had it. A turn
+   that joins marks from two turns has the computer only if both had it: a "Yes" that also answers a stranger's question
+   must not give the stranger the computer.
+   A card that the owner's press on a page or in an app's panel asks for belongs to no turn. It gets clean marks, not
+   those of the turn that happens to run.
+   Cards that waited when the marks per card came in have none. The migration `0080_cards_before_kept_marks` treats each
+   as asked by somebody else, because nothing says who asked. The bot asks once too often for the owner's own.
    The owner may also answer a question in words, in the app or in their own direct chat. Those words are stored
    together with the answer and name the cards they answered (`answers`), so their turn gets these marks, too.
 10. A note that carries what a tool answered marks its turn as one that read outside text (`carries`). It has no
     `outside`, which would make the owner's own request count as somebody else's.
 11. When a mark is cleared, the last entry of its turn is kept (`marked_until`). A notes pass that has not read past
-    that entry counts as outside, whichever of the two came first.
+    that entry counts as outside, whichever of the two came first. The entry that starts a routine's run counts as
+    words, too: a run that fails before the bot answers leaves only that.
 
 ## Consequences
 

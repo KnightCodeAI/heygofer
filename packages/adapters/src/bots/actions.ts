@@ -42,7 +42,7 @@ import { askingTurn, callingRoutine, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
-import { chainOf, keepForCards, RUN_KEY } from "../channels/turn-marks.ts";
+import { chainOf, keepForCards, keepForPressedCards, RUN_KEY } from "../channels/turn-marks.ts";
 
 export interface BotActionsConfig {
 	pool: pg.Pool;
@@ -54,6 +54,7 @@ export interface BotActionsConfig {
 	channels?: BotChannelsConfig;
 	githubApp?: GithubAppConfig;
 	harnessOf?(botId: string): Harness | undefined;
+	pressedByOwner?: true;
 	jobs: Pick<JobAdder, "add" | "remove">;
 	tellBot?(accountId: string, botId: string, note: string, requestId: string, carries?: OutsideSource): Promise<void>;
 	wakeBot?(accountId: string, botId: string): void;
@@ -269,11 +270,15 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 }
 
 export async function noteCard(
-	config: Pick<BotActionsConfig, "database" | "harnessOf">,
+	config: Pick<BotActionsConfig, "database" | "harnessOf" | "pressedByOwner">,
 	accountId: string,
 	botId: string,
 	cards: readonly string[],
 ): Promise<AskedChat[]> {
+	if (config.pressedByOwner) {
+		await config.database.account(accountId, (sql) => keepForPressedCards(sql, accountId, botId, cards));
+		return [];
+	}
 	const harness = config.harnessOf?.(botId);
 	const asking = await askingTurn(harness);
 	const routine = harness && (await callingRoutine(config.database, harness, accountId, botId));

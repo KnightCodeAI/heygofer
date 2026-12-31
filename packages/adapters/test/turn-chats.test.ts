@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { isOutside, markOutside } from "@heygofer/core/approvals";
 import { meta, setMeta } from "@heygofer/core/bots";
-import { cardsEnded, replyAfterCard } from "@heygofer/core/channels";
+import { cardsEnded, cardTurn, replyAfterCard } from "@heygofer/core/channels";
+import { ROUTINE_RUN_ENTRY } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import type { Database, Sql } from "@heygofer/ports";
@@ -91,7 +93,7 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 		kept = [];
 		entries = [];
 		await database.account(ACCOUNT, async (sql) => {
-			for (const table of ["bot_meta", "provenance", "actions", "approvals"])
+			for (const table of ["bot_meta", "provenance", "actions", "approvals", "host_entries", "bot_inputs"])
 				await sql.query(`DELETE FROM ${table} WHERE bot_id = $1`, [BOT]);
 			await setMeta(sql, ACCOUNT, BOT, "status", "idle");
 		});
@@ -284,6 +286,121 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 			expect([card, await after(card)]).toEqual([card, false]);
 	});
 
+	it("keeps the computer for the turn after a second card, but not beside marks nobody allowed it for", async () => {
+		const strangers = async (...cards: string[]) => {
+			await says({ outside: "channel" });
+			await asks(...cards);
+			await says({ outside: null });
+		};
+		const allowed = async (...cards: string[]) => {
+			await says({ outside: "channel" });
+			await mark(COMPUTER_ALLOWED_KEY);
+			await asks(...cards);
+			await says({ outside: null });
+		};
+		await allowed("login", "reused");
+		await says({ requestId: "card:login", afterCard: "login" });
+		expect([await marked(), await mayUseComputer()]).toEqual([[true, true], true]);
+		await says({ outside: null });
+		expect(await mayUseComputer()).toBe(false);
+
+		await strangers("theirs");
+		await allowed("mine");
+		for (const answers of [
+			["mine", "theirs"],
+			["theirs", "mine"],
+		]) {
+			await says({ outside: null, answers });
+			expect([await marked(), await mayUseComputer()]).toEqual([[true, true], false]);
+		}
+		await says({ outside: null });
+		await strangers("reused");
+		await says({ requestId: "card:reused", afterCard: "reused" });
+		expect([await marked(), await mayUseComputer()]).toEqual([[true, true], false]);
+	});
+
+	it("gives a card the owner pressed for no marks of the turn that happens to run", async () => {
+		const chain = { hop: 2, intent: "request" } as const;
+		await says({ outside: "bot", chain });
+		await noteCard({ database, pressedByOwner: true }, ACCOUNT, BOT, ["pressed-approval", "pressed"]);
+		await asks("asked");
+		await noteCard({ database, pressedByOwner: true }, ACCOUNT, BOT, ["asked"]);
+		await says({ requestId: "action-failed:pressed", afterCard: "pressed" });
+		expect(await marked()).toEqual([false, false]);
+		await says({ requestId: "card:asked", afterCard: "asked" });
+		expect(await marked()).toEqual([true, true]);
+	});
+
+	it("answers a card while others hold the marks of two cards, without a deadlock", async () => {
+		await asks("b-second", "a-first");
+		let noting: Promise<void> | undefined;
+		await database.account(ACCOUNT, async (sql) => {
+			await cardTurn(sql, BOT, "a-first");
+			noting = says({ requestId: "card:b-second", afterCard: "b-second" });
+			await Promise.race([noting, new Promise((resolve) => setTimeout(resolve, 500))]);
+			await cardTurn(sql, BOT, "b-second");
+		});
+		await noting;
+		expect(await keptForCards()).toEqual(["card_turn:a-first", "card_turn:b-second"]);
+	});
+
+	it("starts the turn after a card from before the update as if somebody else had asked", async () => {
+		const migration = readFileSync(
+			new URL("../../db/prisma/migrations/0080_cards_before_kept_marks/migration.sql", import.meta.url),
+			"utf8",
+		);
+		const card = (id: string, card: object) =>
+			database.account(ACCOUNT, (sql) =>
+				sql.query("INSERT INTO host_entries (id, account_id, bot_id, created_at, entry) VALUES ($1, $2, $3, 0, $4)", [
+					id,
+					ACCOUNT,
+					BOT,
+					JSON.stringify({ kind: "card", id, createdAt: 0, card }),
+				]),
+			);
+		await card("open-question", { type: "question", question: "Which?" });
+		await card("answered-question", { type: "question", question: "Which?", answer: "This" });
+		await card("open-login", { type: "secret-request", state: "open" });
+		await card("saved-login", { type: "secret-request", state: "saved" });
+		await card("noted-login", { type: "secret-request", state: "saved" });
+		await card("open-takeover", { type: "takeover", state: "active" });
+		await card("a-page", { type: "page" });
+		await database.account(ACCOUNT, async (sql) => {
+			await actionAsked(sql, "old-computer", "old-computer-card", "computer.use", "pending", "pending");
+			await actionAsked(sql, "old-send", "old-send-card", "email.send", "allowed", "pending");
+			await actionAsked(sql, "old-sent", "old-sent-card", "email.send", "allowed", "sent");
+			await actionAsked(sql, "old-denied", "old-denied-card", "email.send", "denied", "pending");
+			await sql.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('old', $1, $2, $3)", [
+				ACCOUNT,
+				BOT,
+				JSON.stringify({ requestId: "card:noted-login", afterCard: "noted-login", content: "Saved." }),
+			]);
+		});
+		await mark("current-run:old-computer");
+		await mark("current-run:others:old-computer");
+		await says({ outside: "channel" });
+		await asks("asked-since");
+		await says({ outside: null });
+		const owner = new pg.Client({ connectionString: testDatabase.ownerUrl });
+		await owner.connect();
+		await owner.query(migration).finally(() => owner.end());
+		expect(await keptForCards()).toEqual(
+			[
+				"asked-since",
+				"noted-login",
+				"old-computer",
+				"old-computer-card",
+				"old-send",
+				"old-send-card",
+				"open-login",
+				"open-question",
+				"open-takeover",
+			].map((id) => `card_turn:${id}`),
+		);
+		await says({ requestId: "computer-denied:old-computer-card", afterCard: "old-computer-card" });
+		expect([await marked(), await mayUseComputer()]).toEqual([[true, true], false]);
+	});
+
 	it("counts a turn as another bot's only while that bot's request or its card's answer is worked on", async () => {
 		const chain = () =>
 			database.account(ACCOUNT, async (sql) => [
@@ -338,5 +455,9 @@ describe.skipIf(!testServerUrl)("who a turn belongs to", () => {
 		await says({ outside: "channel" });
 		await says({ outside: null });
 		expect(await until()).toBe("5");
+		entries = [{ id: 9, kind: "routine-result" }, { id: 8, kind: ROUTINE_RUN_ENTRY }, ...entries];
+		await says({ outside: "channel" });
+		await says({ outside: null });
+		expect(await until()).toBe("8");
 	});
 });
