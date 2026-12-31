@@ -180,10 +180,6 @@
 .kb-runs__open:hover {
 	text-decoration: underline;
 }
-.kb-runs__open:focus-visible {
-	outline: var(--kb-focus-outline);
-	outline-offset: 2px;
-}
 .kb-routine .kb-settings__hint {
 	color: var(--kb-color-text-secondary);
 	font-size: var(--kb-font-size-sm);

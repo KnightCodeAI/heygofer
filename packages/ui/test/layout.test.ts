@@ -33,6 +33,29 @@ describe("layoutEntries", () => {
 		]);
 	});
 
+	it("keeps each entry the same object when the chat grows, a routine run's answers included", () => {
+		const t = at("2026-10-19T21:25:00+05:30");
+		const run: Entry = {
+			kind: "routine-run",
+			id: "r1",
+			createdAt: t,
+			routineId: "rt_1",
+			name: "PR review",
+			source: "github",
+			title: "PR #13 opened in ada/site",
+			prompt: "Review it.",
+			status: "done",
+			messages: [{ id: "41", text: "One fix in PR #13.", createdAt: t }],
+		};
+		const drawn = (entries: Entry[]) =>
+			layoutEntries(entries, "Asia/Kolkata").flatMap((row) => (row.kind === "entry" ? [row.entry] : []));
+		const all = [msg("a", t), run, msg("b", t, "user")];
+		const before = drawn(all);
+		const after = drawn([...all, msg("c", t)]);
+		expect(before).toHaveLength(4);
+		for (const [index, entry] of before.entries()) expect(after[index]).toBe(entry);
+	});
+
 	it("breaks a group at a card or an event", () => {
 		const t = at("2026-10-19T21:25:00+05:30");
 		const rows = layoutEntries(
