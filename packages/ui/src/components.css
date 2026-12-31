@@ -98,12 +98,12 @@
 	background-color: revert;
 }
 /* Restored focus can match :focus-visible after a click; suppress only the fallback ring, not component feedback. */
-:where(:root[data-kb-input="pointer"]) {
-	--kb-focus-outline: none;
-}
 :where(.kb-app, .kb-layer) :where(:focus-visible:not(.kb-host, .kb-host *)) {
-	outline: var(--kb-focus-outline, 2px solid var(--kb-color-accent));
+	outline: 2px solid var(--kb-color-accent);
 	outline-offset: 2px;
+}
+:where(.kb-app, .kb-layer) :where([data-kb-pointed]:not(.kb-host, .kb-host *)) {
+	outline: none;
 }
 @media (pointer: coarse) {
 	:is(.kb-app, .kb-layer, .kb-signin, .kb-floating, .kb-screen-layer, .kb-computer-full__docks)
