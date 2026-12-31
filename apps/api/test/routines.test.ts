@@ -30,7 +30,13 @@ describe.skipIf(!testServerUrl)("routines", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => (sent.push((action.intent.args as { to: string }).to), { ok: true }) };
+		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => {
+			const { to } = action.intent.args as { to: string };
+			if (to === "refused@example.com") return { ok: false, error: "that mailbox does not exist", retryable: false };
+			if (to === "cut@example.com") throw new Error("the mail server hung up");
+			sent.push(to);
+			return { ok: true };
+		} };
 		const channels = { inboundMailSecret: MAIL_SECRET };
 		const started = await harness.start({ idleMs: 30_000, channels, adapters: new Map([["email.send", mail]]) });
 		front = started.base;
@@ -1371,6 +1377,31 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sent).toEqual([]);
 		socket.ws.close();
 	}, 90_000);
+
+	it("does not call a run quiet when the bot's own mail was refused or may be lost, and says it once", async () => {
+		const { client, bot, accountId } = await owner("Postie");
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		const routine = await create(client, bot.id, { name: "Morning mail", prompt: "Mail the team.", triggers: [], grant: { actions: ["email.send"], targets: [], limits: {} } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const mail = (to: string) => ({ tool: "send_email", args: { to, subject: "Hi", body: "Report" } });
+		const run = async (...replies: Parameters<typeof answering>[1]) => {
+			const before = (await runsOf(client, routine.id)).length;
+			await harness.models.script({ reset: true, forBot: { Postie: replies } });
+			await fireRoutine(routines, accountId, routine, { firedAt: Date.now(), title: "Ran on its schedule", startedBy: "routine", lateMs: 0 });
+			await expect.poll(async () => (await runsOf(client, routine.id)).filter((one) => one.endedAt !== undefined).length, { timeout: 30_000 }).toBe(before + 1);
+			return (await runsOf(client, routine.id)).toSorted((a, b) => b.startedAt - a.startedAt)[0]!;
+		};
+		const refused = 'Could not do everything. Email refused@example.com: Hi: that mailbox does not exist';
+		expect(await run(mail("refused@example.com"), "PASS")).toMatchObject({ status: "failed", summary: refused });
+		const told = () => (socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+		await expect.poll(told, { timeout: 10_000 }).toEqual([`Routine "Morning mail" ${refused.replace("C", "c")}`]);
+		expect(await run(mail("cut@example.com"), "I could not mail it.")).toMatchObject({ status: "succeeded", summary: "Could not do everything. Email cut@example.com: Hi: it may have gone through. the mail server hung up" });
+		expect((await run(mail("refused@example.com"), mail("team@example.com"), "PASS")).summary).toBeUndefined();
+		expect(told()).toHaveLength(1);
+		socket.ws.close();
+	}, 120_000);
 
 	const tellingRoutine = async (name: string) => {
 		sent.length = 0;

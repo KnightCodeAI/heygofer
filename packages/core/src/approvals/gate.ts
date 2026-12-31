@@ -200,7 +200,7 @@ export async function gate(
 		await markApproved(sql, id, allowedBy);
 	});
 	const state = await deliverAction(context, id, { answersCall: true });
-	if (state !== "failed") return { decision: "run", actionId: id, state };
+	if (state !== "failed" && state !== "unknown") return { decision: "run", actionId: id, state };
 	const error = (await database.account(accountId, (sql) => getAction(sql, id)))?.error;
 	return { decision: "run", actionId: id, state, ...(error ? { error } : {}) };
 }
