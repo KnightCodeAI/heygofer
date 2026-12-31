@@ -12,69 +12,170 @@ const LABEL_AFTER = new RegExp(LABEL_START, "gi");
 const LABELLED_KEY = new RegExp(`(?:\\b|${ESCAPED_BREAK})${KEY_LABEL}(\\\\*)(["'])\\s*:\\s*`, "gi");
 const NEXT_LABEL = new RegExp(BREAK_AND_LABEL, "iy");
 const LINE_LABEL = new RegExp(PREFIXED_LABEL, "iy");
-const AFTER_STRING = /\s*(?:[,:\]}]|$)/y;
 const LABEL_AT_END = new RegExp(`${LABEL_START}\\s*\\\\*$`, "i");
+const CUT_AT = new RegExp(`(?<!\\\\)${BREAK_AND_LABEL}|${LABEL_START}|(?<=\\.{3}|…)(?:[\\s"']|\\\\+[nrt"'])`, "i");
+const AFTER_STRING = /\s*(?:[,:\]}]|$)/y;
+const NOT_IN_WORD = /(?:^|[^\p{L}\p{N}]|\\[bfnrt]|\\u[0-9a-fA-F]{4})[bfru]{0,2}$/iu;
+const IN_WORD = /[\p{L}\p{N}]/u;
+const ENDS = /^(?:[\s,:;&>)\]}"'\\|]|$)/;
 const VALUE_QUOTE = /(\\*)(["'])/y;
-const NUMBER = /\d[^\s,}\]"'\\]*/y;
-const WORD_AFTER_STRING =
-	/(\\*")([,:])(?![,:\]}])(?:[^\s"'\\[{]|\\+(?!["'\\]))(?:[^\s"'\\]|\\+(?!["'\\]))*?(?=[,\]}](?:["'\s\]}[{\\]|$)|\\*["']|\s|$)/y;
+const NUMBER = /\d[^\s,}\]"'\\]*(?=[\r\n]|\s*(?:[,}\]"'\\]|$))/y;
+const WORD = `(?!${LABEL_START}|${BREAK_AND_LABEL})(?:[^\\s"'\\\\]|'(?=[\\p{L}\\p{N}])|\\\\+(?!["'\\\\]))`;
+const WORD_AFTER_STRING = new RegExp(
+	`(\\\\*")([,:])(?![,:\\]}[{])${WORD}(?:${WORD})*?(?=[,\\]}](?:["'\\s\\]}[{\\\\]|$)|\\\\*"|'(?![\\p{L}\\p{N}])|${BREAK_AND_LABEL}|\\s|$)`,
+	"iuy",
+);
+
+type Quote = { at: number; escapes: number; mark: Mark | "break" };
+type Mark = '"' | "'";
+type Written = { backslash: number } & Record<Mark, number>;
+type OpenString = { mark: Mark; escapes: number; inside: Written };
+
+const OUTSIDE: Written = { backslash: 1, '"': 0, "'": 0 };
 
 function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
 	pattern.lastIndex = at;
 	return pattern.exec(text);
 }
 
-const opensString = (escapes: number): boolean => (escapes & (escapes + 1)) === 0;
-const closesString = (escapes: number, open: number): boolean => escapes % (2 * open + 2) === open;
 const endsString = (text: string, quote: number): boolean => matchAt(AFTER_STRING, text, quote + 1) !== null;
+const closes = (open: OpenString, escapes: number): boolean =>
+	escapes >= open.escapes && (escapes - open.escapes) % open.inside.backslash === 0;
 
-function* quotesOf(text: string, from: number): Generator<{ at: number; escapes: number; mark: string }> {
+function* quotesOf(text: string, from: number): Generator<Quote> {
 	const marks = /\\+|["']|[\r\n]/g;
 	let run = { end: -1, escapes: 0 };
 	for (let match = matchAt(marks, text, from); match; match = marks.exec(text)) {
 		if (match[0].startsWith("\\")) run = { end: marks.lastIndex, escapes: match[0].length };
-		else yield { at: match.index, escapes: run.end === match.index ? run.escapes : 0, mark: match[0] };
+		else {
+			const mark = match[0] === '"' || match[0] === "'" ? match[0] : "break";
+			yield { at: match.index, escapes: run.end === match.index ? run.escapes : 0, mark };
+		}
 	}
 }
 
-function stringsOpenAfter(text: string, open: number[]): number[] {
-	let strings = open;
-	for (const { escapes, mark } of quotesOf(text, 0)) {
-		if (mark === "'") continue;
-		if (mark !== '"') {
-			strings = [];
+class OpenStrings {
+	readonly #text: string;
+	readonly #open: OpenString[] = [];
+	#read = 0;
+
+	constructor(text: string) {
+		this.#text = text;
+	}
+
+	readTo(end: number): void {
+		const from = this.#read;
+		this.#read = end;
+		for (const { at, escapes, mark } of quotesOf(this.#text.slice(from, end), 0))
+			this.#take({ at: from + at, escapes, mark });
+	}
+
+	skipTo(end: number): void {
+		this.#read = end;
+	}
+
+	get double(): OpenString | undefined {
+		return this.#open.findLast(({ mark }) => mark === '"');
+	}
+
+	opened(mark: Mark, escapes: number): OpenString | undefined {
+		const here = this.#open.at(-1)?.inside ?? OUTSIDE;
+		const expected = escapes === here[mark];
+		if (!expected && (escapes & (escapes + 1)) !== 0) return undefined;
+		const backslash = expected ? here.backslash : escapes + 1;
+		const inside = { ...here, backslash: 2 * backslash, [mark]: escapes + backslash };
+		return { mark, escapes, inside };
+	}
+
+	closedBy({ at, escapes, mark }: Quote): OpenString | undefined {
+		if (mark === "'" && IN_WORD.test(this.#text[at + 1] ?? "")) return undefined;
+		return this.#open.findLast((open) => open.mark === mark && closes(open, escapes));
+	}
+
+	endOfDouble(quote: Quote): number | undefined {
+		if (quote.mark !== '"') return undefined;
+		const open = this.closedBy(quote);
+		if (!open && quote.escapes >= (this.double?.escapes ?? 0)) return undefined;
+		return endsString(this.#text, quote.at) ? quote.at - (open ?? quote).escapes : undefined;
+	}
+
+	#take(quote: Quote): void {
+		const { at, escapes, mark } = quote;
+		if (mark === "break") {
+			this.#open.length = 0;
+			return;
+		}
+		const closed = this.closedBy(quote);
+		if (closed) {
+			this.#open.length = this.#open.indexOf(closed);
+			return;
+		}
+		if (mark === "'") {
+			const before = this.#text.slice(Math.max(0, at - escapes - 8), at - escapes);
+			if (!NOT_IN_WORD.test(before) || /^(?:\s|$)/.test(this.#text.slice(at + 1, at + 2))) return;
+		} else {
+			const deeper = this.#open.findIndex((open) => open.mark === '"' && open.escapes > escapes);
+			if (deeper >= 0) this.#open.length = deeper;
+		}
+		const opened = this.opened(mark, escapes);
+		if (opened) this.#open.push(opened);
+	}
+}
+
+function keyValueEnd(text: string, from: number, own: OpenString, strings: OpenStrings): number {
+	let cut = text.length;
+	for (const quote of quotesOf(text, from)) {
+		const { at, escapes, mark } = quote;
+		const next = text.slice(at + 1, at + 2);
+		if (mark === own.mark && closes(own, escapes)) {
+			const end = at - own.escapes;
+			if (ENDS.test(next)) return end + own.escapes + 1;
+			cut = end;
+			if (end > from && /[\s=:,([{]/.test(text[end - 1]!)) break;
+			if (mark === '"' || !IN_WORD.test(next)) return end + own.escapes + 1;
+			cut = text.length;
 			continue;
 		}
-		strings = strings.filter((each) => each <= escapes);
-		const inner = strings.at(-1);
-		if (inner !== undefined && closesString(escapes, inner)) strings.pop();
-		else if (opensString(escapes)) strings.push(escapes);
-	}
-	return strings;
-}
-
-type StringValue = { from: number; quote: string; escapes: number; around: number | undefined };
-
-function stringEnd(text: string, { from, quote, escapes, around }: StringValue): { value: number; closed: boolean } {
-	const bare = quote === "'" && escapes === 0;
-	const backslash = around === undefined ? 1 : 2 * around + 2;
-	let cut: number | undefined;
-	for (const found of quotesOf(text, from)) {
-		if (found.mark === quote) {
-			if (found.escapes < escapes) return { value: cut ?? found.at - found.escapes, closed: false };
-			if (bare ? Math.floor(found.escapes / backslash) % 2 === 0 : closesString(found.escapes, escapes))
-				return { value: found.at - escapes, closed: true };
-		} else if (found.mark !== '"' && found.mark !== "'") break;
-		else if (endsString(text, found.at)) {
-			if (bare && around !== undefined && (found.escapes < around || closesString(found.escapes, around)))
-				return { value: found.at - Math.min(found.escapes, around), closed: false };
-			if (found.escapes % 2 === 0) cut ??= found.at;
+		const around = mark === "break" ? quote : ENDS.test(next) ? strings.closedBy(quote) : undefined;
+		if (around || (mark === own.mark && escapes < own.escapes)) {
+			cut = at - (around ?? quote).escapes;
+			break;
 		}
 	}
-	return { value: cut ?? from + matchAt(/[^\r\n]*/y, text, from)![0].length, closed: false };
+	const label = text.slice(from, cut).search(CUT_AT);
+	return label < 0 ? cut : from + label;
 }
 
-function unquotedEnd(text: string, start: number, open: number | undefined): number {
+function withoutKeyValues(text: string): { text: string; spaced: number[] } {
+	const strings = new OpenStrings(text);
+	const spaced: number[] = [];
+	let kept = "";
+	let from = 0;
+	for (let match = matchAt(LABELLED_KEY, text, 0); match; match = LABELLED_KEY.exec(text)) {
+		const start = LABELLED_KEY.lastIndex;
+		const [, slashes = "", keyQuote = ""] = match;
+		strings.readTo(start);
+		const [quote = "", escaped = "", kind] = matchAt(VALUE_QUOTE, text, start) ?? [];
+		const own = kind && strings.opened(kind as Mark, escaped.length);
+		let end = start;
+		const first = start + quote.length;
+		if (own && (kind !== keyQuote || escaped === slashes)) {
+			const closes = strings.closedBy({ at: first - 1, escapes: own.escapes, mark: own.mark });
+			if (closes && ENDS.test(text.slice(first, first + 1))) continue;
+			end = keyValueEnd(text, first, own, strings);
+			if (end <= first || text.slice(first, end) === quote) continue;
+		} else end += matchAt(NUMBER, text, start)?.[0].length ?? 0;
+		if (end === start) continue;
+		const shown = quote || `${slashes}${keyQuote}`;
+		kept += `${text.slice(from, start)}${shown}${REDACTED}${shown}`;
+		if (/\s/.test(text.slice(start, end))) spaced.push(kept.length);
+		from = LABELLED_KEY.lastIndex = end;
+		strings.skipTo(end);
+	}
+	return { text: kept + text.slice(from), spaced };
+}
+
+function unquotedEnd(text: string, start: number, strings: OpenStrings): number {
 	const label = matchAt(LABEL_AFTER, text, start)?.index ?? text.length;
 	let at = start;
 	let escapes = 0;
@@ -87,8 +188,9 @@ function unquotedEnd(text: string, start: number, open: number | undefined): num
 			escapes = at - run;
 			continue;
 		}
-		if (text[at] === '"' && open !== undefined && (escapes < open || closesString(escapes, open))) {
-			if (at !== doubled && endsString(text, at)) return at - Math.min(escapes, open);
+		if (text[at] === '"' && strings.double) {
+			const end = at === doubled ? undefined : strings.endOfDouble({ at, escapes, mark: '"' });
+			if (end !== undefined) return end;
 			doubled = escapes === 0 ? at + 1 : -1;
 		}
 		escapes = 0;
@@ -97,83 +199,76 @@ function unquotedEnd(text: string, start: number, open: number | undefined): num
 	return at;
 }
 
-function labelBefore(text: string, from: number, quote: number): number | undefined {
+function labelBefore(text: string, from: number, quote: number, next: number): number | undefined {
+	if (ENDS.test(text.slice(next, next + 1))) return undefined;
 	const near = Math.max(from, quote - 64);
 	const label = LABEL_AT_END.exec(text.slice(near, quote));
 	return label ? near + label.index : undefined;
 }
 
-function pairEnd(text: string, start: number, open: number | undefined): number | undefined {
-	const [quote = "", slashes = "", kind = ""] = matchAt(VALUE_QUOTE, text, start) ?? [];
+function pairEnd(text: string, start: number, strings: OpenStrings): number | undefined {
+	const [quote = "", slashes = "", kind] = matchAt(VALUE_QUOTE, text, start) ?? [];
 	const escapes = slashes.length;
-	if (!quote || !opensString(escapes) || (escapes > 0 && escapes <= (open ?? 0))) return undefined;
+	const own = kind && strings.opened(kind as Mark, escapes);
 	const from = start + quote.length;
-	const { value, closed } = stringEnd(text, { from, quote: kind, escapes, around: open });
-	if (!closed) return undefined;
-	const label = labelBefore(text, from, value);
-	if (label !== undefined) return label;
-	const end = value + quote.length;
-	return /\s/.test(text.slice(from, value)) ? end : unquotedEnd(text, end, open);
-}
-
-function labelledEnd(text: string, start: number, open: number | undefined, valueGoesOn: boolean): number {
-	const quote = text[start]!;
-	if (quote === '"' && open !== undefined && endsString(text, start)) return start;
-	const close = !valueGoesOn && (quote === '"' || quote === "'") ? text.indexOf(quote, start + 1) : -1;
-	if (close < 0) return Math.max(pairEnd(text, start, open) ?? start, unquotedEnd(text, start, open));
-	const inside = stringEnd(text, { from: start + 1, quote, escapes: 0, around: open });
-	if (open !== undefined && !inside.closed && inside.value < close) return inside.value;
-	return labelBefore(text, start + 1, close) ?? close + 1;
-}
-
-function withoutKeyValues(text: string): string {
-	let kept = "";
-	let from = 0;
-	let counted = 0;
-	let open: number[] = [];
-	for (let match = matchAt(LABELLED_KEY, text, 0); match; match = LABELLED_KEY.exec(text)) {
-		const start = LABELLED_KEY.lastIndex;
-		const [, slashes = "", keyQuote = ""] = match;
-		if (!opensString(slashes.length)) continue;
-		open = stringsOpenAfter(text.slice(counted, start), open);
-		counted = start;
-		const around = open.at(-1);
-		const opening = matchAt(VALUE_QUOTE, text, start);
-		const [quote = "", escaped = "", kind = ""] = opening ?? [];
-		const otherKind = kind === "'" || slashes ? 0 : around === undefined ? 0 : 2 * around + 1;
-		let end = start;
-		if (opening && escaped.length === (kind === keyQuote ? slashes.length : otherKind)) {
-			const first = start + quote.length;
-			const { value, closed } = stringEnd(text, { from: first, quote: kind, escapes: escaped.length, around });
-			if (value > first) end = closed ? value + quote.length : value;
-		} else end += matchAt(NUMBER, text, start)?.[0].length ?? 0;
-		if (end === start) continue;
-		const shown = quote || `${slashes}${keyQuote}`;
-		kept += `${text.slice(from, start)}${shown}${REDACTED}${shown}`;
-		from = LABELLED_KEY.lastIndex = end;
+	if (!own || (own.mark === '"' && escapes > 0 && escapes <= (strings.double?.escapes ?? 0))) return undefined;
+	if (escapes > 0 && strings.closedBy({ at: from - 1, escapes, mark: own.mark })) return undefined;
+	for (const found of quotesOf(text, from)) {
+		if (found.mark !== kind || !closes(own, found.escapes)) {
+			if (found.mark === "break" || (found.mark === kind && found.escapes < escapes)) return undefined;
+			if (strings.endOfDouble(found) !== undefined) return undefined;
+			continue;
+		}
+		const end = found.at + 1;
+		const value = end - quote.length;
+		const label = labelBefore(text, from, value, end);
+		if (label !== undefined) return label;
+		return /\s/.test(text.slice(from, value)) ? end : unquotedEnd(text, end, strings);
 	}
-	return kept + text.slice(from);
+	return undefined;
 }
 
-function withoutUnquotedKeyValues(text: string): string {
+function quotedEnd(text: string, start: number, close: number, strings: OpenStrings): number {
+	if (strings.double)
+		for (const quote of quotesOf(text.slice(0, close), start + 1)) {
+			const end = strings.endOfDouble(quote);
+			if (end !== undefined) return end;
+		}
+	return labelBefore(text, start + 1, close, close + 1) ?? close + 1;
+}
+
+function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }): string {
+	const strings = new OpenStrings(text);
 	let kept = "";
 	let from = 0;
-	let counted = 0;
-	let open: number[] = [];
+	let runsTo = 0;
+	let next = 0;
 	for (let match = matchAt(LABELLED, text, 0); match; match = LABELLED.exec(text)) {
 		const start = LABELLED.lastIndex;
-		open = stringsOpenAfter(text.slice(counted, start), open);
-		counted = start;
-		const valueGoesOn = from > 0 && !/\s/.test(text.slice(from, start));
-		const empty = start === text.length || (/[\r\n]/.test(match[0]) && matchAt(LINE_LABEL, text, start) !== null);
-		const end = empty ? start : labelledEnd(text, start, open.at(-1), valueGoesOn);
-		const word = end === start && open.length ? matchAt(WORD_AFTER_STRING, text, start) : null;
+		strings.readTo(start);
+		const mark = text[start];
+		const quoted = mark === '"' || mark === "'";
+		const empty =
+			start === text.length ||
+			(/[\r\n]/.test(match[0]) && matchAt(LINE_LABEL, text, start) !== null) ||
+			(quoted && strings.endOfDouble({ at: start, escapes: 0, mark }) !== undefined);
+		const close = quoted && start >= runsTo ? text.indexOf(mark, start + 1) : -1;
+		let end = start;
+		if (!empty && close >= 0) end = quotedEnd(text, start, close, strings);
+		else if (!empty) {
+			while (next < spaced.length && spaced[next]! <= start) next++;
+			const until = spaced[next] ?? text.length;
+			end = Math.min(until, Math.max(pairEnd(text, start, strings) ?? start, unquotedEnd(text, start, strings)));
+			if (start >= runsTo) runsTo = Math.min(until, start + matchAt(/\S*/y, text, start)![0].length);
+		}
+		const word = end === start && strings.double ? matchAt(WORD_AFTER_STRING, text, start) : null;
 		kept += text.slice(from, start);
 		if (word) kept += `${word[1]}${word[2]}${word[1]}${REDACTED}${word[1]}`;
 		else if (end > start) kept += REDACTED;
 		from = LABELLED.lastIndex = word ? WORD_AFTER_STRING.lastIndex : end;
+		if (quoted && end > start) strings.skipTo(end);
 	}
 	return kept + text.slice(from);
 }
 
-export const withoutLabelled = (text: string): string => withoutUnquotedKeyValues(withoutKeyValues(text));
+export const withoutLabelled = (text: string): string => withoutPlainValues(withoutKeyValues(text));

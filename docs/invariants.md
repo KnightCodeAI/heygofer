@@ -143,23 +143,29 @@ For the same reason a value ran on to the next space, over the end of its line, 
 in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, so each
 label removes its own value, and one that starts with a label is empty: the `password:` line above `token: abc` in YAML.
 After a line break, written or escaped, the start of a longer name stays too, as in `X-Api-Key:`. A value also ends at
-the quote that closes the string it stands in, followed by a comma, a colon, a closing bracket or the end. Which quote
-closes is counted from the start of the line, at any depth of quoting, so a quote in a password outside a string does
-not end it. Otherwise a value runs to the next space. A value in quotes ends at its closing quote, unless a label stands
-right before that quote, which then opens the label's own value.
+the double quote that closes the string it stands in, followed by a comma, a colon, a closing bracket or the end.
+Otherwise a value runs to the next space. A value in quotes ends at its closing quote, unless a label stands right
+before that quote and a value right after it: then the quote opens that label's own value.
+
+Which quote closes a string is worked out from the start of the line. One reader keeps every string that is open, of
+both kinds of quote, with the number of backslashes each kind has inside it. So JSON in JSON, a Python dict in a JSON
+log and JSON in a Python string all end where they should. An apostrophe in a word opens and closes nothing.
 
 What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`, and
 `"password: a","DB_PASSWORD:b"` keeps `b`, since `_` joins a word and `DB_PASSWORD` is no label. The one exception is a
 label that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A
 value in a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except
-one before a quote and an escaped line break with a label on its line. The next parameter is found after `&amp;` and
+one before a quote and an escaped line break with a label on its line, and over a label with its value inside the link,
+as in `?key=a:secret:b&page=2`. The next parameter is found after `&amp;` and
 `\u0026` too.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
-quoting, and `'password': "it's"` counts too. A value without its closing quote ends with the string around it, else
-with its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are,
-and so does a key that only contains a label, such as `my_password`, and the key `PWD`, which is a folder in a list of
-environment variables.
+quoting, and `'password': "it's"` counts too. A value that was cut off ends at the first of these: the end of the
+string around it, the next label, a quote that opens another string, `...` with a space or a quote after it, the end of
+its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay as they are. So does
+a key joined to more letters or to `_`, such as `my_password` or `tokens`, and the key `PWD`, which is a folder in a
+list of environment variables. After a hyphen, a dot or a space the label counts: `X-Api-Key`, and also `max-token` and
+`forgot-password`.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 

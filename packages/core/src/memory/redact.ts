@@ -19,7 +19,7 @@ const TOKENS = [
 
 /** `?key=x`, `&access_token=x`: a credential in a URL's query (Gemini puts the API key there). */
 const QUERY = new RegExp(
-	`((?:[?&]|&amp;|\\\\u0026)(?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)(?:(?!${LABEL_START})[^&\\s"'<>\\\\]|(?!${BREAK_AND_LABEL})\\\\+(?!["'\\\\]))+`,
+	`((?:[?&]|&amp;|\\\\u0026)(?:key|api[_-]?key|apikey|token|access[_-]?token|auth|sig|signature|password|secret)=)(?:(?!(?<=\\[redacted\\])${LABEL_START}|${LABEL_START}(?:[\\s"'\\\\]|$))[^&\\s"'<>\\\\]|(?!${BREAK_AND_LABEL})\\\\+(?!["'\\\\]))+`,
 	"gi",
 );
 const URL_LOGIN = new RegExp(`(?:\\b|${ESCAPED_BREAK})([a-z][a-z0-9+.-]{0,31}://[^\\s:/@"']+:)[^\\s@/"']+@`, "gi");
