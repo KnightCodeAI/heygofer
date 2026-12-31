@@ -199,6 +199,31 @@ test.describe("search", () => {
 			await scrollsUnder(page, page.getByRole("listbox", { name: "Results" }), page.getByRole("option", { selected: true }), rest);
 		});
 
+	test("keeps the highlight when the pointer moved while the window was in the background", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		await page.keyboard.press("Control+k");
+		const list = page.getByRole("listbox", { name: "Results" });
+		await expect(list).toBeVisible();
+		const place = (await list.boundingBox())!;
+		const at = { clientX: Math.round(place.x + 200), clientY: Math.round(place.y + place.height / 2) };
+		await page.mouse.move(20, 20);
+		await page.mouse.move(30, 30);
+		await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+		for (let i = 0; i < 15; i++) await page.keyboard.press("ArrowDown");
+		expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+		const chosen = await page.getByRole("option", { selected: true }).getAttribute("id");
+		const fakeMove = () =>
+			page.evaluate(({ clientX, clientY }) => {
+				const row = document.elementFromPoint(clientX, clientY)?.closest("[role=option]");
+				row?.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, bubbles: true }));
+				return row?.id;
+			}, at);
+		for (let i = 0; i < 2; i++) expect(await fakeMove()).not.toBe(chosen);
+		await page.waitForTimeout(100);
+		await expect(page.getByRole("option", { selected: true })).toHaveAttribute("id", chosen!);
+	});
+
 	test("keeps the highlight when the results open and scroll over an embedded page that the pointer rests on", async ({ page }) => {
 		test.skip(REAL, "the fake backend's seed loading");
 		const seed = defaultSeed();
