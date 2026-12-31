@@ -83,9 +83,40 @@ it("looks in messages for a word and its plural, not for another word that start
 	expect(looked("plan")).toBe("plan | plans");
 	expect(looked("box")).toBe("box | boxes");
 	expect(looked("John")).toBe("john | johns");
-	expect(looked("invoices")).toBe("invoices:* | invoice:*");
+	expect(looked("invoices")).toBe("invoices:* | invoice");
 	expect(looked("uses")).toBe("uses | use");
+	expect(looked("APIs")).toBe("apis | api");
+	expect(looked("menus")).toBe("menus:* | menu");
+	expect(looked("wills")).toBe("wills:*");
+	expect(looked("cans")).toBe("cans");
+	expect(looked("441")).toBe("441 | 441s");
+	expect(looked("35")).toBe("35 | 35s");
+	expect(searchTerms("LH-441").map(tsqueryOf)).toContain("441 | 441s");
+	expect(looked("passes")).toBe("passes:* | pass | passe");
+	for (const word of ["API", "GPU", "taxi", "menu"]) expect(looked(word)).toBe(`${word} | ${word}s`.toLowerCase());
+	for (const word of ["ly", "ty", "ha", "hi", "ui", "us", "wa", "doe", "thi", "thu", "you"])
+		expect(looked(word)).toBe(word);
 	expect(searchTerms("us uses").map((term) => term.word)).toEqual(["us", "uses"]);
+});
+
+it("keeps every word of the question beside common words and other forms of the same word", () => {
+	const asked = (query: string) => askedTerms(query).map((term) => term.word);
+	expect(asked("What does Jane Doe owe?")).toEqual(["jane", "doe", "owe"]);
+	expect(asked("How many cans can we take?")).toEqual(["many", "cans", "take"]);
+	expect(asked("to be or not to be")).toEqual(["to", "be", "or", "not"]);
+	expect(searchTerms("Los Angeles loses; will it lose again?")[0]!.forms).toEqual(["los", "loses", "lose"]);
+});
+
+it("finds a note for a plural, not for another word that starts like its guessed singular", () => {
+	const notes = [note("passes", "The boarding passes"), note("list", "The passenger list"), note("pass", "A bus pass")];
+	expect(noteMatcher(notes)(searchTerms("passes")).map((match) => match.note.name)).toEqual(["passes", "pass"]);
+});
+
+it("finds a name or a word, not the notes with a common word that looks like its plural or singular", () => {
+	const notes = [note("jane", "Jane Doe owes us 50"), note("vet", "The vet does calls"), note("rain", "It will rain")];
+	const found = (query: string) => noteMatcher(notes)(askedTerms(query)).map((match) => match.note.name);
+	expect(found("What does Jane Doe owe?")).toEqual(["jane"]);
+	expect(found("Where are the wills?")).toEqual([]);
 });
 
 it("puts the parts of an address after the other words", () => {
@@ -115,7 +146,13 @@ it("finds an address, a date or an id written against text without spaces or bef
 	expect(first("发票寄到billing@acme.example吗")).toBe("billing@acme.example");
 	expect(first("2026-03-14の便は何時？")).toBe("2026-03-14");
 	expect(first("LH-441の出発時刻")).toBe("lh-441");
+	const korean = wholeFirst(askedTerms("2026-03-14에 서울에서 부산으로 가는 열차")).map((term) => term.word);
+	expect([korean[0], korean.slice(-3)]).toEqual(["2026-03-14", ["2026", "03", "14에"]]);
 	expect(first("2026-03-14에 출발하는 비행기")).toBe("2026-03-14");
+	expect(first("\u2709\uFE0F:billing@acme.example")).toBe("billing@acme.example");
+	expect(first("\u2708\uFE0FLH-441")).toBe("lh-441");
+	expect(first("4\uFE0F\u20E32\uFE0F\u20E3")).toBe("4\uFE0F\u20E32\uFE0F\u20E3");
+	expect(first("भारत-पाकिस्तान मैच कब है")).toBe("भारत-पाकिस्तान");
 	expect(first("https://acme.example/a_b-c")).toBe("acme.example/a_b-c");
 });
 

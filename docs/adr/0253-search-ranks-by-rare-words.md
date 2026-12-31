@@ -20,11 +20,24 @@ matched any word of two letters or more, whole words only.
 - Words such as "the" and "what" are dropped, unless the query has no others.
 - A word counts more the fewer notes or messages have it, and a result's score is the sum over its words. Equal ones
   come newest first.
-- A word matches its singular and plural, and from five letters on also as a beginning. The plural that is added to a
-  search of the messages is matched whole: "John" must not find "Johnson" through "johns".
+- A word matches its singular and plural, and from five letters on also as a beginning. Only the word as written is
+  matched as a beginning, not the forms made from it: "John" must not find "Johnson" through "johns", nor "passes" find
+  "passenger" through a wrong singular. A plural of a two-letter word is not looked for, and a common word is never
+  taken for a form of another: "WA" must not find "was", nor "wills" find "will". A number of any length is looked for
+  with an s, too: "F-35 order" finds "Two F-35s were ordered." A name and the same name with an s find each other
+  ("Pari" and "Paris"): nothing tells them from a plural. "Plus" and "iris" are taken for plurals, so they do not find
+  "pluses" and "irises".
+- An emoji's invisible second character is dropped, or an address written right after one is not found. After a letter
+  or a digit it stays, as Postgres keeps it there.
+- A number after a hyphen is not looked for with its sign. Postgres often keeps it as a negative number ("LH-441" holds
+  "-441"), and we tried to look for both. But each such number also finds every date or id with the same number after a
+  hyphen, and whether Postgres split the text is not known from the question: "db-02" in "db-02.prod.acme.example" is
+  one word with the rest, so "Is db-02 down?" ranked a date in February level with it.
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
-  are looked for anywhere in the text. The query is only put into the usual composed form (NFC): the stored messages
-  are not normalized, and a stronger form would split a Thai word they hold whole.
+  are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
+  those are written right against an address. An address that has such letters before its @ is looked for by its domain
+  and by the name. The query is put into the usual composed form (NFC) and no stronger one: the stored
+  messages are not normalized, and a stronger form would split a Thai word they hold whole.
 - For a message over 200 characters, its last question, or else its last sentence, is ranked on its own too, and the
   two lists take turns.
 - A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up
