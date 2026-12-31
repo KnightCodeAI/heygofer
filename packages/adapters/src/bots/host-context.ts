@@ -11,9 +11,8 @@ import { type BotMessagesConfig, chainHop } from "./messages.ts";
 import type { BotNudgesConfig } from "./nudges.ts";
 import { type RoutineSaid, sayInOwnersChat } from "../channels/routine-chat.ts";
 import type { TypingSign } from "../channels/typing.ts";
-import { watchQuickUpdates } from "./quick-updates.ts";
+import { quickUpdatesModel, watchQuickUpdates } from "./quick-updates.ts";
 import { type BotRoutinesConfig, chainedReport, tellGaveUp } from "./routines.ts";
-import { AccountState } from "@heygofer/core/account";
 import { SettingsStore, meta } from "@heygofer/core/bots";
 import { pendingReplies, reportId } from "@heygofer/core/channels";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -146,12 +145,10 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		entry.updatesFor = newest.id;
 		const run = entry.runsEnded ?? 0;
 		const setup = await database.account(accountId, async (sql) => {
-			const profile = await new AccountState(sql, accountId).profile();
-			if (profile.quickUpdates === false) return undefined;
-			if (await meta(sql, botId, "routine_input")) return undefined;
+			const model = await quickUpdatesModel(sql, accountId, botId);
+			if (!model || (await meta(sql, botId, "routine_input"))) return undefined;
 			const settings = await new SettingsStore(sql, accountId, botId).read();
-			const model = profile.helperModels.updates ?? settings.model;
-			return model ? { model, name: settings.name, purpose: settings.purpose } : undefined;
+			return { model, name: settings.name, purpose: settings.purpose };
 		});
 		if (!setup || (await chainHop(database, accountId, botId)) > 0) return;
 		if ((entry.runsEnded ?? 0) !== run || entry.stopUpdates) return;

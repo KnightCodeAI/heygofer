@@ -137,6 +137,23 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		back.close();
 	}, 150_000);
 
+	it("says in a sentence that the computer is off when a recording is saved, and asks it for no quick update during a turn", async () => {
+		const { client, botId, computer, socket, say, asked } = await open("Recorder");
+		await harness.models.script({ reset: true, forBot: { Recorder: [{ tool: "set_status", args: { status: "Comparing the plans" }, delayMs: 1_000 }, { text: "Northwind is cheapest.", delayMs: 7_000 }] } });
+		await say("Compare the three gym plans", "Northwind is cheapest.");
+		const refused = await harness.database.query("SELECT 1 FROM usage WHERE bot_id = $1 AND helper AND input = 0", [botId]);
+		expect(refused.rowCount).toBe(0);
+		expect(asked("Compare the three gym plans").length).toBeGreaterThan(0);
+		expect(asked("the app sends a short ack in your name")).toEqual([]);
+
+		const { sessionId } = (await (await client.post(`/api/bots/${botId}/teach`, { goal: "open the report" })).json()) as { sessionId: string };
+		computer.close();
+		await expect.poll(async () => ((await (await client.get("/api/settings/local-models")).json()) as LocalModels).desktopOnline, { timeout: 30_000 }).toBe(false);
+		const saved = await client.post(`/api/bots/${botId}/teach/${sessionId}/stop`, {});
+		expect(await saved.json()).toEqual({ error: "refused", message: expect.stringMatching(/^Ollama: Your computer (is not reachable|stopped answering)[^{]*$/) });
+		socket.ws.close();
+	}, 90_000);
+
 	it("answers the owner while the notes left from an earlier run are taken by a bot that has just opened", async () => {
 		const { client, accountId, bot } = await accountWithBot(quick, "Opener");
 		const second = (await (await client.post("/api/bots", { name: "Neighbour" })).json()) as { id: string };

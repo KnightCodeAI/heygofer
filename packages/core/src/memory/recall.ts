@@ -9,6 +9,19 @@ export type Helper = (system: string, user: string, signal?: AbortSignal) => Pro
 
 export class HelperAway extends Error {
 	override readonly name = "HelperAway";
+
+	constructor(answered: string) {
+		super(sentenceIn(answered.replace(/^\d{3}:? /, "")));
+	}
+}
+
+function sentenceIn(answered: string): string {
+	try {
+		const { message } = JSON.parse(answered) as { message?: unknown };
+		return typeof message === "string" ? message : answered;
+	} catch {
+		return answered;
+	}
 }
 
 export async function unlessAway<T>(what: string, work: () => Promise<T>): Promise<T | undefined> {
@@ -30,24 +43,25 @@ function fitted(model: { contextWindow: number; maxTokens: number }, system: str
 	const bytes = Buffer.byteLength(user);
 	if (!(model.contextWindow > 0) || bytes <= room) return user;
 	const half = Math.max(0, Math.floor((user.length * (room / bytes) - CUT.length) / 2));
-	return `${user.slice(0, half)}${CUT}${user.slice(user.length - half)}`;
+	return `${user.slice(0, half)}${CUT}${user.slice(user.length - half)}`.toWellFormed();
 }
 
 export function modelHelper(models: Models, ref: ModelRef): Helper {
 	return async (system, user, signal) => {
 		const model = models.getModel(ref.provider, ref.modelId);
 		if (!model) throw new Error("the memory model is unavailable");
+		const own = onOwnersComputer(model);
 		const reply = await models.completeSimple(
 			model,
 			{
 				systemPrompt: system,
-				messages: [{ role: "user", content: fitted(model, system, user), timestamp: Date.now() }],
+				messages: [{ role: "user", content: own ? fitted(model, system, user) : user, timestamp: Date.now() }],
 			},
 			signal ? { signal } : {},
 		);
 		if (reply.stopReason === "error" || reply.stopReason === "aborted") {
 			const why = reply.errorMessage ?? "the memory model failed";
-			throw onOwnersComputer(model) ? new HelperAway(why.replace(/^\d{3}:? /, "")) : new Error(why);
+			throw own ? new HelperAway(why) : new Error(why);
 		}
 		return reply.content
 			.filter((block) => block.type === "text")

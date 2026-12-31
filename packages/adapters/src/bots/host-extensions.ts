@@ -32,6 +32,7 @@ import { myComputerTool } from "./my-computer.ts";
 import { myScreenTools } from "./my-screen.ts";
 import { botPreparedTools, observerExtension } from "./nudges.ts";
 import { ownerCards } from "./owner-cards.ts";
+import { quickUpdatesModel } from "./quick-updates.ts";
 import { rearmBot, routinesChanged } from "./routines.ts";
 import { updateOwnSettings } from "./self-settings.ts";
 import { botVaultTools } from "./vault.ts";
@@ -196,10 +197,11 @@ export function hostExtensions(ctx: HostContext) {
 			...(apps ? { apps } : {}),
 			settings: () => settingsOf(botId, accountId),
 			computer: settings.computerAccess && config.computers !== undefined,
-			talk: async () => {
-				const profile = await database.account(accountId, (sql) => new AccountState(sql, accountId).profile());
-				return { style: talkingStyleOf(profile.talkingStyle), quickUpdates: profile.quickUpdates !== false };
-			},
+			talk: () =>
+				database.account(accountId, async (sql) => ({
+					style: talkingStyleOf((await new AccountState(sql, accountId).profile()).talkingStyle),
+					quickUpdates: (await quickUpdatesModel(sql, accountId, botId)) !== undefined,
+				})),
 			web: {
 				transport: publicOnlyFetch(),
 				...(config.searchKey ? { searchKey: config.searchKey } : {}),

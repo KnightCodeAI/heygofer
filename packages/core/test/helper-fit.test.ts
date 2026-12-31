@@ -32,21 +32,24 @@ describe("a helper's request", () => {
 			expect(long).toContain("left out, since it did not fit");
 			expect(Buffer.byteLength(long)).toBeLessThanOrEqual((4_096 - 1_024) * 3);
 		}
+		for (const first of ["", "x"]) await ask("system", first + "\u{1f600}".repeat(9_000));
+		expect(sent.slice(3).map((text) => text.isWellFormed())).toEqual([true, true]);
 	});
 
-	it("keeps its words when the model may answer with its whole window, as many of the providers' do", async () => {
+	it("goes out whole to a provider's model, which has more letters to a token than we count", async () => {
 		const sent: string[] = [];
-		const asked = `START ${"x".repeat(60_000)} END`;
-		await helper("groq", {}, sent, { contextWindow: 131_072, maxTokens: 131_072 })("system", asked);
+		const asked = `START ${"A plain sentence. ".repeat(25_000)} END`;
+		await helper("anthropic", {}, sent, { contextWindow: 128_000, maxTokens: 8_192 })("system", asked);
 		await helper("openrouter", {}, sent, { contextWindow: 0, maxTokens: 8_192 })("system", asked);
 		expect(sent.map((text) => text === asked)).toEqual([true, true]);
 	});
 
 	it("tells a model on the owner's computer that did not answer from one of a provider", async () => {
-		const failed = { stopReason: "error", errorMessage: "424 Ollama: Your computer is not reachable" };
-		await expect(helper("local-1", failed)("s", "u")).rejects.toEqual(
-			new HelperAway("Ollama: Your computer is not reachable"),
-		);
+		const message = "Ollama: Your computer is not reachable";
+		const refused = JSON.stringify({ message, type: "local_model_unreachable" });
+		const failed = { stopReason: "error", errorMessage: `424 ${refused}` };
+		await expect(helper("local-1", failed)("s", "u")).rejects.toEqual(new HelperAway(message));
+		await expect(helper("local-1", { ...failed, errorMessage: "500 null" })("s", "u")).rejects.toThrow("null");
 		await expect(helper("anthropic", failed)("s", "u")).rejects.not.toBeInstanceOf(HelperAway);
 	});
 });

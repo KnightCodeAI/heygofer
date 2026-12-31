@@ -17,8 +17,8 @@ owner's next message would wait behind them. The computer can also be off.
 ## Decision
 
 - `countedModels` gives a bot the models of the owner's computer too, through the same relay as its turns.
-- Work nobody waits for is marked `background`: notes, the finish check, the skill review, quick updates, the writing
-  style and the first look of a preparation check. Work somebody waits for is not: a turn, an answer in a group, the
+- Work nobody waits for is marked `background`: notes, the finish check, the skill review, the writing style and the
+  first look of a preparation check. Work somebody waits for is not: a turn, an answer in a group, the
   choice of who answers, preparing a skill.
 - The checks that can let something through without the owner's yes do not use such a model: the review of an action
   in Auto mode, the owner's written rules, a site, the computer's screen, and a note from outside text. They look only
@@ -36,7 +36,10 @@ owner's next message would wait behind them. The computer can also be off.
 - A helper that got no answer from such a model is skipped with one line in the log. Notes stay due, and so do the
   steps of a skill review: each is tried once after the next run. Nothing is tried again on a timer.
 - Notes for a message are picked by the search alone, since the owner waits for that message.
-- A helper's request that does not fit the model is cut in the middle.
+- A bot on such a model sends no quick updates. They are wanted only while its turn runs, and the model is busy with
+  that turn. Its prompt does not promise them either. One chosen for quick updates from a provider still works.
+- A helper's request that does not fit such a model is cut in the middle. A request to a provider goes out whole: we
+  count three bytes for a token, so we would cut some that fit.
 - A preparation check with such a model does not look at the monthly allowance, which is money, and does not start
   while the computer is offline.
 
