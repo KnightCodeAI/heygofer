@@ -762,7 +762,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 				}),
 			fauxAssistantMessage([fauxText("answered after the restart")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
 		await doomed.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
 			await root.submit({ type: "input", content: "please answer", requestId: "m1" }, context);
@@ -770,10 +770,11 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await asked;
 		await doomed.kill();
 
-		const survivor = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
-		await expect
-			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
-			.toContain("phoenix");
+		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		const toRecover = async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId);
+		expect(await toRecover()).not.toContain("phoenix");
+		await survivor.pool.query("UPDATE leases SET expires_at = clock_timestamp() WHERE key = 'bot:phoenix'");
+		expect(await toRecover()).toContain("phoenix");
 		const outcome = await survivor.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
 			return (await entriesOf(bot)).map((entry) => entry.model?.[0]).filter(Boolean);

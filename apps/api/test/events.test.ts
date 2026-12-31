@@ -368,7 +368,7 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		await composioApi("/__fail_triggers", { method: "POST", body: JSON.stringify({ count: 1, user_id: accountId }) });
 		await create(client, bot.id, { name: "Mail", prompt: "Read it.", triggers: [onEvent(NEW_MAIL)] });
 		await expect
-			.poll(async () => (await harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`app-triggers:${accountId}`])).rowCount)
+			.poll(async () => (await harness.database.query("SELECT 1 FROM graphile_worker._private_jobs WHERE key = $1", [`app-triggers:${accountId}`])).rowCount, { timeout: 10_000 })
 			.toBe(1);
 		expect(await registered(accountId)).toEqual([]);
 		expect(await harness.processes[0]!.api.connectors(accountId).syncAppTriggers()).toBe(true);

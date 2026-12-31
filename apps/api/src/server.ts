@@ -291,8 +291,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			gateContext: ({ accountId }, botId) => gateContext(actions, accountId, botId),
 			cardsChanged: async (accountId, botId) => {
 				await cardsChanged(pool, botId);
-				if (!runner.held(botId))
-					void runner.wake(botId, accountId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
+				void runner.wake(botId, accountId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
 			},
 			inbox: { pool, database, jobs: composition.jobs, ...push },
 			tellBot,
