@@ -32,6 +32,8 @@ export const SCREEN_BYTES = 96_000;
 
 export const STALE_CHECK = "2 hours";
 
+export const failedWait = (failures: number) => Math.min(240 * MINUTE, 5 * MINUTE * 2 ** (failures - 1));
+
 export const interval = (ms: number) => `interval '${ms / 1000} seconds'`;
 
 export const backoff = (attempts: string, cap = 86_400) =>

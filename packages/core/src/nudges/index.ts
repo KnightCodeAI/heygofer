@@ -1,4 +1,7 @@
 export {
+	countSpend,
+	inputCost,
+	lockSpend,
 	maxRequestCost,
 	monthOf,
 	type Prices,
