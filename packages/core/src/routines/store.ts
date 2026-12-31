@@ -434,6 +434,14 @@ export class RoutineStore {
 		);
 	}
 
+	async stopNoted(requestId: string): Promise<boolean> {
+		const { rowCount } = await this.#sql.query(
+			"SELECT 1 FROM routine_runs WHERE request_id = $1 AND bot_id = $2 AND ended_at IS NULL AND fail_reason IS NOT NULL",
+			[requestId, this.#botId],
+		);
+		return rowCount === 1;
+	}
+
 	async markEnded(requestId: string, stopped: boolean, at = Date.now(), quiet = false): Promise<void> {
 		await this.#sql.query(
 			"UPDATE routine_runs SET ended_at = $1, stopped = $2, quiet = $4, fail_reason = CASE WHEN $2 OR failed THEN NULLIF(fail_reason, '') END WHERE request_id = $3 AND bot_id = $5 AND ended_at IS NULL",

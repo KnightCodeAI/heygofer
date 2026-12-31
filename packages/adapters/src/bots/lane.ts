@@ -165,6 +165,15 @@ export async function claimBeside(
 
 export const MODEL_FAILURES: ReadonlySet<string> = new Set(["model_error", "no_model"]);
 
+export const STOPPED_FAILURE = "failure_stopped";
+
+export async function keepStopped(database: Database, { accountId, botId, harness }: RunningBot): Promise<void> {
+	const { id } = await harness.root(BACKGROUND_CONTEXT);
+	const failure = (await harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.runFailure;
+	if (failure && MODEL_FAILURES.has(failure.reason))
+		await database.account(accountId, (sql) => setMeta(sql, accountId, botId, STOPPED_FAILURE, String(failure.taskId)));
+}
+
 type RoutineLimits = Grant & { tellOnly?: boolean; unsure?: boolean };
 
 export interface RunLimits {

@@ -831,8 +831,8 @@ export async function routineOutcome(
 	const root = await harness.root(context);
 	const failure = (await harness.snapshot(LiveDoc, root.id, context))?.runFailure;
 	const reason = record?.status === "unanswered" ? record.reason : undefined;
-	const stopped = reason !== undefined && CALLED_OFF.has(reason);
-	const failed = reason !== undefined && !stopped && reason !== "nothing_to_answer";
+	let stopped = reason !== undefined && CALLED_OFF.has(reason);
+	let failed = reason !== undefined && !stopped && reason !== "nothing_to_answer";
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
 	const answer = record ? await answerText(harness, record) : "";
@@ -847,6 +847,7 @@ export async function routineOutcome(
 		if ((await pendingRoutine(sql, botId))?.requestId !== pending.requestId) return undefined;
 		const store = new RoutineStore(sql, accountId, botId);
 		await setMeta(sql, accountId, botId, ROUTINE_INPUT, "");
+		if (failed && (await store.stopNoted(pending.requestId))) [stopped, failed] = [true, false];
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;

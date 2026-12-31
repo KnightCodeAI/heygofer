@@ -1461,6 +1461,59 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sent).toEqual([]);
 	}, 60_000);
 
+	const heldAfterFailure = async (botId: string) => {
+		const name = `hold_${botId.replace(/\W/g, "_").toLowerCase()}`;
+		const key = Math.floor(Math.random() * 1_000_000_000);
+		const holder = new pg.Client({ connectionString: harness.database.runtimeUrl });
+		await holder.connect();
+		await holder.query("SELECT pg_advisory_lock($1)", [key]);
+		await harness.database.query(`
+			CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+				PERFORM pg_advisory_xact_lock(${key});
+				RETURN OLD;
+			END $$;
+			CREATE TRIGGER ${name} BEFORE DELETE ON run_inputs FOR EACH ROW WHEN (OLD.bot_id = '${botId}') EXECUTE FUNCTION ${name}();`);
+		return {
+			reached: () => expect.poll(async () => (await harness.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = $1", [key])).rowCount, { timeout: 20_000 }).toBeGreaterThan(0),
+			go: () => holder.end(),
+		};
+	};
+	const modelsAsked = async (name: string) =>
+		((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; model: string }[] }).requests.flatMap((request) => (request.bot === name ? [request.model] : []));
+
+	it.each([
+		["Stopall", "the whole chat, with a backup model"],
+		["Stopone", "one routine's run, with a backup model"],
+		["Stoplast", "one routine's run, with no backup model"],
+	])("ends a run whose model just failed when %s stops: %s", async (name) => {
+		const { client, bot, accountId } = await owner(name);
+		if (name !== "Stoplast") await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const routine = await create(client, bot.id, { name: "Sweep", prompt: "Sweep.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		await harness.models.script({ forBot: { [name]: [refusedKey, "Went on."] } });
+		const held = await heldAfterFailure(bot.id);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const run = { firedAt: Date.now(), title: "Webhook", startedBy: "webhook" as const, lateMs: 0 };
+		await fireRoutine(routines, accountId, await readRoutine(client, routine.id), run);
+		await held.reached();
+		if (name === "Stopall") {
+			socket.send({ type: "stop", botId: bot.id });
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM routine_runs WHERE routine_id = $1 AND fail_reason IS NOT NULL", [routine.id])).rowCount, { timeout: 10_000 }).toBe(1);
+		} else expect((await client.post(`/api/runs/${(await runsOf(client, routine.id))[0]!.id}/stop`, {})).status).toBe(200);
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		await held.go();
+		await expect.poll(async () => (await runsOf(client, routine.id)).map((one) => one.status), { timeout: 20_000 }).toEqual(["stopped"]);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+		expect(await modelsAsked(name)).toEqual(["fake-model"]);
+		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		const said = (socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+		expect(said.filter((text) => text.includes("did not answer"))).toEqual([
+			`fake-model did not answer (401 Unauthorized: invalid api key). ${name === "Stoplast" ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : "It was stopped, so no backup model carries on."}`,
+		]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("says that the model failed and offers Retry when a backup model's run cannot keep its limits, and starts nothing", async () => {
 		const { client, bot, accountId, routine, why } = await tellingRoutine("Unrelayed");
 		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });

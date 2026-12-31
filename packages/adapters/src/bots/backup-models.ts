@@ -21,6 +21,7 @@ import {
 	limitsAdmitted,
 	MODEL_FAILURES,
 	ROUTINE_INPUT,
+	STOPPED_FAILURE,
 } from "./lane.ts";
 
 export const BACKUP_MODELS = "backup-models";
@@ -132,8 +133,9 @@ async function carryOn(config: FallBackConfig, bot: RunningBot): Promise<boolean
 	const tried = [...state.tried];
 	const current = (await root.agent(context)).model ?? primary;
 	if (tried.length === 0 && current) tried.push(key(current));
+	const stopped = state.stopped === String(failure.taskId);
 	const next = state.backups.find(
-		(model) => !tried.includes(key(model)) && models.getModel(model.provider, model.modelId),
+		(model) => !stopped && !tried.includes(key(model)) && models.getModel(model.provider, model.modelId),
 	);
 	const nameOf = (model: { provider: string; modelId: string }) =>
 		models.getModel(model.provider, model.modelId)?.name ?? model.modelId;
@@ -163,7 +165,7 @@ async function carryOn(config: FallBackConfig, bot: RunningBot): Promise<boolean
 	};
 	if (!next) {
 		await giveUp(
-			`${failedName} ${why}${detail}. ${state.backups.length === 0 ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : "The backup models were tried too."}`,
+			`${failedName} ${why}${detail}. ${state.backups.length === 0 ? "Add backup models in Settings, AI providers, so your bots can carry on when this happens." : stopped ? "It was stopped, so no backup model carries on." : "The backup models were tried too."}`,
 		);
 		return false;
 	}
@@ -219,6 +221,7 @@ async function lastRun(config: FallBackConfig, bot: RunningBot) {
 		return {
 			settings,
 			seen: await meta(sql, botId, "failure_seen"),
+			stopped: await meta(sql, botId, STOPPED_FAILURE),
 			tried: JSON.parse((await meta(sql, botId, "backup_tried")) || "[]") as string[],
 			backups: await backupModels(sql, accountId),
 		};

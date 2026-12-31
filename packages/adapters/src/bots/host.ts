@@ -31,7 +31,7 @@ import {
 	storeWake,
 	withdrawIfOff,
 } from "./routines.ts";
-import { placedRunInputs, turnInputs } from "./lane.ts";
+import { keepStopped, placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { noteChecker } from "@heygofer/core/approvals";
 import {
@@ -163,6 +163,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
 			callingOff: routinesCalledOff,
+			calledOff: (bot) => keepStopped(database, bot),
 			stopRun: (bot, run, why) => stopOneRun(alongsideFor(bot.accountId), bot, run, why),
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>

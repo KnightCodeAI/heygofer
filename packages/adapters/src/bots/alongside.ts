@@ -14,6 +14,7 @@ import {
 	endBeside,
 	keepBeside,
 	keepLimits,
+	keepStopped,
 	laneOf,
 	LimitsNotKept,
 	lockSettling,
@@ -268,7 +269,10 @@ export async function stopOneRun(
 	});
 	if (inChat) {
 		const status = (await routineRecord(harness, inChat))?.status;
-		return status === "done" || status === "unanswered";
+		if (status !== "unanswered") return status === "done";
+		await config.database.account(accountId, (sql) => new RoutineStore(sql, accountId, botId).noteStop(requestId, why));
+		await keepStopped(config.database, bot);
+		return true;
 	}
 	if (running !== undefined) {
 		await endBeside(harness, running);
