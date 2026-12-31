@@ -707,6 +707,35 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 60_000);
 
+	it("does not call an app connected by an old sign-in when it was disconnected and a new one was started meanwhile", async () => {
+		const { client } = await accountWithBot(front, "Restarting owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Restarted hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const start = async () => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			const state = new URL(authorizeUrl).searchParams.get("state")!;
+			return async () => decodeURIComponent((await client.get(`/api/mcp/callback?state=${encodeURIComponent(state)}&code=code-r`)).headers.get("location")!).replaceAll("+", " ");
+		};
+		const status = async () => (await entryOf(client, id))!.connection?.status;
+		const answer = Promise.withResolvers<void>();
+		const listed = oauth.listed();
+		const old = await start();
+		oauth.listToolsAfter(answer.promise);
+		try {
+			const finished = old();
+			await expect.poll(() => oauth.listed(), { timeout: 15_000 }).toBeGreaterThan(listed);
+			await client.delete(`/api/connections/${id}`);
+			const again = await start();
+			answer.resolve();
+			expect(await finished).toContain("This app was disconnected before its sign-in was finished");
+			expect(await status()).toBe("reconnect");
+			expect(await again()).not.toContain("disconnected");
+			expect(await status()).toBe("connected");
+		} finally {
+			answer.resolve();
+			oauth.listToolsAfter(undefined);
+		}
+	}, 60_000);
+
 	it("disconnects an app whose sign-in cannot be read, takes a new client ID for it, and changes nothing when the database fails", async () => {
 		const { client, accountId } = await accountWithBot(front, "Damaged owner");
 		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);

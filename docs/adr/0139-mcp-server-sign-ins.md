@@ -1,8 +1,9 @@
 # 0139. MCP server credentials stay sealed, and OAuth renewals never lose a rotated token
 
 - Status: accepted
-- Code: `packages/core/src/connectors/mcp-servers.ts` (`RotationSafeProvider`, `finishSignIn`, `signOutAll`, the
-  shared renewals), `packages/core/src/connectors/mcp-revoke.ts` (`endSignIn`)
+- Code: `packages/core/src/connectors/mcp-servers.ts` (`finishSignIn`, `signOutAll`, the shared renewals),
+  `packages/core/src/connectors/mcp-secrets.ts`, `packages/core/src/connectors/mcp-renewals.ts`
+  (`RotationSafeProvider`), `packages/core/src/connectors/mcp-revoke.ts` (`endSignIn`)
 
 ## Context
 
@@ -46,11 +47,15 @@ are compared with the sign-in stored at that moment, of the same client. The oth
 service, so that is logged. When the account is closed, there is nothing to protect, and every known token is ended.
 
 A sign-in that is being finished belongs to the `state` stored when it began. Disconnect removes it, so tokens that come
-back later find no `state`: they are revoked and not stored, and the owner reads that the app was disconnected. When
-Disconnect comes after the tokens are stored, while the server's tools are read, the app has no connection any more, and
-the sign-in is ended then. Only the write of new tokens replaces tokens and gives the sign-in its new id. Whatever else
-such a sign-in writes on its way keeps the stored tokens, so one that fails leaves the old sign-in and its renewals
-working.
+back later find no `state`: they are revoked and not stored, and the owner reads that the app was disconnected. Two
+sign-ins that are started side by side share one `state`. The first to finish leaves it as `finished`, so the second is
+not taken for one that was disconnected: its tokens replace the first one's. The same goes for tokens that pressing
+Connect renews: they are stored only while the sign-in they belong to is. When Disconnect comes after the tokens are
+stored, while the server's tools are read, the app has no connection any more, and the sign-in is ended then. When the
+owner has already pressed Connect again, there is a connection but no finished sign-in (`signIn`), and the app is not
+called connected either. What such a late check read is not stored. Only the write of new tokens replaces tokens and
+gives the sign-in its new id. Whatever else such a sign-in writes on its way keeps the stored tokens, so one that fails
+leaves the old sign-in and its renewals working.
 
 Each finished sign-in has an id of its own, stored with its tokens. A renewal saves only while its sign-in is the stored
 one, also when another process's refused renewal has just removed the tokens. When the owner disconnected or signed in

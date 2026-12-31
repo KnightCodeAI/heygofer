@@ -5,6 +5,7 @@ import { fromDatabase, patiently, streamFailed } from "./mcp-failures.ts";
 export class RotationSafeProvider extends McpOAuthProvider {
 	#seen: string | undefined;
 	storingTokens = false;
+	droppingTokens = false;
 	issued: Parameters<McpOAuthProvider["saveTokens"]>[0] | undefined;
 
 	override async saveTokens(tokens: Parameters<McpOAuthProvider["saveTokens"]>[0]): Promise<void> {
@@ -32,7 +33,12 @@ export class RotationSafeProvider extends McpOAuthProvider {
 			const stored = await super.tokens();
 			if (stored?.refresh_token !== undefined && stored.refresh_token !== this.#seen) return;
 		}
-		await super.invalidateCredentials(kind);
+		this.droppingTokens = kind === "all" || kind === "tokens";
+		try {
+			await super.invalidateCredentials(kind);
+		} finally {
+			this.droppingTokens = false;
+		}
 	}
 }
 

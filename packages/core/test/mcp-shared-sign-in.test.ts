@@ -50,6 +50,14 @@ function world(name: string) {
 		beforeTokens: (() => undefined) as Step,
 		answer: undefined as ((method: string) => Response | Promise<Response> | undefined) | undefined,
 		count,
+		firstSignIn: () => {
+			const { tokens: _none, ...started } = oauth;
+			kept.key = JSON.stringify({ oauth: started });
+		},
+		signedInElsewhere: () => {
+			const { oauthState: _spent, ...finished } = oauth;
+			kept.key = JSON.stringify({ oauth: finished, signIn: "two", finished: "state-1" });
+		},
 		signInAgain: () => {
 			kept.key = JSON.stringify({ ...(JSON.parse(kept.key) as object), signIn: "two" });
 		},
@@ -296,6 +304,51 @@ it("stays disconnected when Disconnect is pressed while a reconnect waits for it
 		expect(app.stored()).toEqual({});
 		expect(new Set(app.revoked)).toEqual(new Set(["access-1", "refresh-1", "access-2", refresh]));
 	}
+});
+
+it("says that the app was disconnected when that happened before the code was exchanged", async () => {
+	const app = world("disconnected-early");
+	app.beforeRead = async (read) => {
+		if (read === 1) await app.servers.signOut("mine");
+	};
+	await expect(app.servers.finishSignIn("state-1", "code-1")).rejects.toThrow("This app was disconnected");
+	expect(app.renewals).toEqual([]);
+});
+
+it("finishes a second sign-in that was started while the first one waited for its tokens", async () => {
+	const app = world("two-tabs");
+	app.firstSignIn();
+	let second: string | undefined;
+	app.beforeTokens = async (count) => {
+		if (count === 1) second = await app.servers.startSignIn("mine");
+	};
+	expect(await app.servers.finishSignIn("state-1", "code-1")).toBe("mine");
+	const state = new URL(second!).searchParams.get("state")!;
+	app.refresh = "refresh-3";
+	expect(await app.servers.finishSignIn(state, "code-2")).toBe("mine");
+	expect([app.tokens()?.refresh_token, app.revoked]).toEqual(["refresh-3", []]);
+});
+
+it("keeps tokens that another tab stored while a sign-in is started", async () => {
+	const app = world("started-beside");
+	app.firstSignIn();
+	app.beforeWrite = (write) => {
+		if (write === 2) app.signedInElsewhere();
+	};
+	expect(await app.servers.startSignIn("mine")).toContain("/authorize");
+	expect(app.tokens()?.refresh_token).toBe("refresh-1");
+});
+
+it("stays disconnected when Disconnect is pressed while Connect renews the stored sign-in", async () => {
+	const app = world("connect-renews");
+	app.beforeTokens = async () => {
+		await (
+			await app.servers.signOut("mine")
+		).ended;
+	};
+	await expect(app.servers.startSignIn("mine")).rejects.toThrow("This app was disconnected");
+	expect(app.stored()).toEqual({});
+	expect(app.revoked).toEqual(expect.arrayContaining(["access-2", "refresh-2"]));
 });
 
 it("compares new tokens that cannot be stored with the ones a renewal has stored meanwhile", async () => {

@@ -388,7 +388,7 @@ export class AccountConnectors {
 		const authorizeUrl = auth === "oauth" ? await servers.startSignIn(appId) : undefined;
 		if (authorizeUrl) await this.#setConnection(appId, "reconnect");
 		else {
-			const health = await servers.check(appId);
+			const health = await (auth === "oauth" ? servers.checkSignedIn(appId) : servers.check(appId));
 			if (health.status !== "ok") throw new Error(health.error ?? "The server did not answer.");
 			await this.#setConnection(appId, "connected");
 		}
@@ -397,7 +397,7 @@ export class AccountConnectors {
 
 	async finishServerSignIn(state: string, code: string, iss?: string): Promise<string> {
 		const appId = await this.servers().finishSignIn(state, code, iss);
-		await this.servers().check(appId);
+		await this.servers().checkSignedIn(appId);
 		if (await this.#setConnection(appId, "connected", true)) return appId;
 		await this.servers().signOut(appId);
 		throw new Error(ENDED_MEANWHILE);
