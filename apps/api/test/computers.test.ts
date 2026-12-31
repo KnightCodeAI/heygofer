@@ -333,7 +333,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 	describe("when the save before a sleep fails", () => {
 		const HOUR = 60 * MINUTE;
 		const REPORT = `${SHARED_DIR}/report.md`;
-		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes. If no save works within 24 hours of its last use, it goes to sleep and the work since its last save is lost.";
+		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes. If no save works within 24 hours, it goes to sleep and the work since its last save is lost.";
 		const LOST = "The computer went to sleep without a save. The work since its last save is lost.";
 		const working = async (name: string, cents = 1_000) => {
 			const made = await account(name, cents);
@@ -401,6 +401,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			const { computer, fake, hold, told } = await working("Givenup");
 			await releaseHold(config, computer, hold);
 			breakStorage();
+			await later(computer, 10 * MINUTE);
 			for (let hour = 0; hour < 23; hour++) await later(computer, HOUR);
 			expect(fake.running).toBe(true);
 			await later(computer, HOUR);
@@ -408,6 +409,74 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			expect(await told()).toEqual([TRYING, LOST]);
 			expect((await credits(computer)).reserved).toBe(0);
 			expect(jobs.has(`computer-alarm:${computer}`)).toBe(false);
+		});
+
+		it("keeps the work of a computer that was awake for days, for a day after its last use", async () => {
+			const { computer, fake, hold, told } = await working("Longrun", 100_000);
+			for (let day = 0; day < 2; day++) {
+				now += 24 * HOUR;
+				await heartbeatHold(config, computer, hold);
+				await alarm(computer);
+			}
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 5 * MINUTE);
+			expect(fake.running).toBe(true);
+			expect(await told()).toEqual([TRYING]);
+			await later(computer, 23 * HOUR);
+			const again = await acquire(computer, "b1");
+			await later(computer, 5 * MINUTE);
+			await releaseHold(config, computer, again);
+			await later(computer, 2 * HOUR);
+			expect(fake.running).toBe(true);
+			await later(computer, 22 * HOUR);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped" });
+			expect(await told()).toEqual([TRYING, LOST]);
+		});
+
+		it("counts the day from the first save that failed when nothing ran for days before it", async () => {
+			const { computer, fake, hold, told } = await working("Switchedoff", 100_000);
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 72 * HOUR);
+			expect(fake.running).toBe(true);
+			mendStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+			expect(await told()).toEqual([TRYING, "The computer is saved again."]);
+			expect(await report(computer)).toBe("a day of work");
+		});
+
+		it("counts the owner's own work on the screen as use, and a screen that is only watched not", async () => {
+			const { computer, fake, hold } = await working("Handson", 100_000);
+			await releaseHold(config, computer, hold);
+			const viewer = await acquireComputer(config, computer, "b1", "viewer");
+			if (!("holdId" in viewer)) throw new Error("refused");
+			const watch = async (ms: number) => {
+				now += ms;
+				await heartbeatHold(config, computer, viewer.holdId);
+				await alarm(computer);
+			};
+			breakStorage();
+			await watch(2 * HOUR);
+			await watch(20 * HOUR);
+			await controlCheckIn(config, computer, "b1");
+			await watch(23 * HOUR);
+			expect(fake.running).toBe(true);
+			await watch(HOUR);
+			expect(fake.running).toBe(false);
+		});
+
+		it("a Stop removes a machine whose files were never put back, since no save of it can work", async () => {
+			const { computer, fake, told } = await working("Unfillable");
+			const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+			restore = [() => logged.mockRestore()];
+			await harness.database.query("INSERT INTO computer_meta (account_id, computer, key, value) VALUES ($1, $1, 'unfilled', 'another start')", [computer]);
+			await startMaintenance(config, computer, "stop");
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await computerStatus(config, computer)).toMatchObject({ state: "stopped", stoppedReason: "stopped" });
+			expect(await told()).toEqual([LOST]);
 		});
 
 		it("does not try for a machine that is gone, nor at the spending limit", async () => {

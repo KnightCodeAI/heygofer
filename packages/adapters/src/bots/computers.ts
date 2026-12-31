@@ -20,6 +20,7 @@ import {
 	noteRunning,
 	noteUnfilled,
 	noteUnsaved,
+	noteWorked,
 	parseComputerName,
 	renewHold,
 	type Lease,
@@ -78,9 +79,10 @@ export const CONTROL_RETURNED =
 
 export async function controlCheckIn(config: BotComputersConfig, computer: string, botId: string): Promise<void> {
 	const { accountId } = parseComputerName(computer);
-	await inAccount(config, accountId, (sql) =>
-		setComputerMeta(sql, accountId, computer, controlSeenKey(botId), String(clock(config))),
-	);
+	await inAccount(config, accountId, async (sql) => {
+		await setComputerMeta(sql, accountId, computer, controlSeenKey(botId), String(clock(config)));
+		await noteWorked(sql, accountId, computer, clock(config));
+	});
 }
 
 export async function screenBusy(
@@ -727,7 +729,11 @@ async function runJob(config: BotComputersConfig, computer: string, job: Mainten
 				: {}),
 			save: async () => {
 				await saveComputer(config, computer, `maintenance:${kind}`).catch(async (error: unknown) => {
-					stays = kind === "stop" && !provider.keepsMemory && (await staysUnsaved(config, computer, "idle"));
+					stays =
+						kind === "stop" &&
+						!provider.keepsMemory &&
+						!(await isUnfilled(config, computer)) &&
+						(await staysUnsaved(config, computer, "idle"));
 					if (kind !== "stop" || stays) throw error;
 					console.error(`computer ${computer}: save before stop`, error);
 					lost = !provider.keepsMemory;

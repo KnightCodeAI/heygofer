@@ -77,6 +77,7 @@ export {
 	noteRunning,
 	noteUnfilled,
 	noteUnsaved,
+	noteWorked,
 	SAVE_AGAIN_MS,
 	SAVE_UNREADABLE,
 	saveAgainAt,

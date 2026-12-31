@@ -15,10 +15,15 @@ was told.
 ## Decision
 
 - After a failed save, a computer that keeps nothing stays awake. It tries again every ten minutes, until 24 hours
-  after its last use, or after the end of its two hours when only a viewer holds it. Then it sleeps without a save.
+  after the first save that failed, or after its last use when that is later. Then it sleeps without a save. Use is a
+  bot's run or the owner in control of the screen (`last_worked`); watching the screen is not, so an open tab does not
+  keep it awake for longer. Counting only from the last use would give up at the first failure when the server was off
+  for days, and counting from the time it woke would do so for a computer that was in use for longer than a day.
 - It sleeps at once when there is nothing to keep or nothing to pay with: the machine is gone (`provider.reconnect`
-  says so), or the spending limit is reached.
+  says so), or the spending limit is reached. The supervisor says "gone" only when Docker answers that there is no such
+  container or that it does not run. Any other answer is an error, and the computer waits.
 - A Stop follows the same rule: the first failed save leaves the computer on, with its holds and its reserved time.
+  A machine whose files were never put back (0256) is stopped, because no save of it can work.
 - The owner is told in the chat of the bot that used the computer last, and by a notification: once when the tries
   begin, and once when the work is given up. The chat also says when a save works again.
 - A save first writes an empty object where its first piece goes. The export closes every bot's browser, so it must

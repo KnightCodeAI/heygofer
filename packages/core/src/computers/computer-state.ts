@@ -63,6 +63,9 @@ export async function holdsOf(sql: Sql, computer: string): Promise<Hold[]> {
 	return rows.map((row) => ({ id: row.id, botId: row.bot_id, kind: row.kind, expiresAt: Number(row.expires_at) }));
 }
 
+export const noteWorked = (sql: Sql, accountId: string, computer: string, now: number) =>
+	setComputerMeta(sql, accountId, computer, "last_worked", String(now));
+
 export async function addHold(
 	sql: Sql,
 	accountId: string,
@@ -79,6 +82,7 @@ export async function addHold(
 	);
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
 	await setComputerMeta(sql, accountId, computer, "last_bot", botId);
+	if (kind !== "viewer") await noteWorked(sql, accountId, computer, now);
 	return id;
 }
 
@@ -89,12 +93,13 @@ export async function renewHold(
 	holdId: string,
 	now: number,
 ): Promise<boolean> {
-	const { rowCount } = await sql.query("UPDATE computer_holds SET expires_at = $1 WHERE id = $2", [
-		now + HOLD_TTL_MS,
-		holdId,
-	]);
+	const { rows } = await sql.query<{ kind: HoldKind }>(
+		"UPDATE computer_holds SET expires_at = $1 WHERE id = $2 RETURNING kind",
+		[now + HOLD_TTL_MS, holdId],
+	);
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
-	return rowCount === 1;
+	if (rows[0] && rows[0].kind !== "viewer") await noteWorked(sql, accountId, computer, now);
+	return rows.length === 1;
 }
 
 export async function dropHold(
@@ -104,8 +109,11 @@ export async function dropHold(
 	holdId: string,
 	now: number,
 ): Promise<void> {
-	await sql.query("DELETE FROM computer_holds WHERE id = $1", [holdId]);
+	const { rows } = await sql.query<{ kind: HoldKind }>("DELETE FROM computer_holds WHERE id = $1 RETURNING kind", [
+		holdId,
+	]);
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
+	if (rows[0] && rows[0].kind !== "viewer") await noteWorked(sql, accountId, computer, now);
 }
 
 export const SAVE_UNREADABLE =
@@ -114,7 +122,7 @@ export const SAVE_UNREADABLE =
 export const NOT_RESET =
 	"The computer was not reset, because its files could not be looked up in storage. Its saves are kept. Try again later.";
 
-export const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes. If no save works within ${UNSAVED_MS / 3_600_000} hours of its last use, it goes to sleep and the work since its last save is lost.`;
+export const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes. If no save works within ${UNSAVED_MS / 3_600_000} hours, it goes to sleep and the work since its last save is lost.`;
 
 export const WORK_LOST = "The computer went to sleep without a save. The work since its last save is lost.";
 
@@ -153,10 +161,12 @@ export async function noteUnsaved(
 	now: number,
 ): Promise<{ stays: boolean; first: boolean }> {
 	const first = (await saveAgainAt(sql, computer)) === 0;
-	const since =
-		reason === "uptime"
-			? Number((await computerMeta(sql, computer, "awake_since")) ?? now) + MAX_AWAKE_MS
-			: Number((await computerMeta(sql, computer, "last_active")) ?? now);
+	if (first) await setComputerMeta(sql, accountId, computer, "unsaved_since", String(now));
+	const [failing, worked] = [
+		await computerMeta(sql, computer, "unsaved_since"),
+		await computerMeta(sql, computer, "last_worked"),
+	];
+	const since = Math.max(Number(failing ?? now), Number(worked ?? 0));
 	const stays = (reason === "idle" || reason === "uptime") && now - since < UNSAVED_MS;
 	await setComputerMeta(sql, accountId, computer, "save_again_at", stays ? String(now + SAVE_AGAIN_MS) : undefined);
 	return { stays, first };
