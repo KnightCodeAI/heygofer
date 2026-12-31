@@ -127,9 +127,10 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 		event.preventDefault();
 		navigate({ name: "bot", botId: next.id, pane: "closed" });
 	});
-	const catchUp = useCatchUp(route.name === "home");
-	const beforeFirstBot = data !== undefined && !firstBot && isOverlay(route);
-	const onboarding = useOnboarding(beforeFirstBot || (route.name === "home" && catchUp === null));
+	const beforeFirstBot = data !== undefined && !firstBot;
+	const atHome = route.name === "home" || (isOverlay(route) && (behind?.name === "home" || beforeFirstBot));
+	const catchUp = useCatchUp(atHome);
+	const onboarding = useOnboarding(atHome && catchUp === null);
 	const toChat = useCallback(
 		(replace = false) => homeBot && navigate({ name: "bot", botId: homeBot.id, pane: "closed" }, { replace }),
 		[homeBot],
@@ -139,13 +140,12 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			? { name: "bot", botId: homeBot.id, pane: "closed" }
 			: undefined,
 	);
-	useReloadOnOpen(route.name === "home" && !firstBot ? ["onboarding"] : []);
+	useReloadOnOpen(route.name === "home" ? ["onboarding"] : []);
 	useEventListener(pageWindow, "pointerdown", () => markActive());
 	useEventListener(pageWindow, "keydown", () => markActive());
 
-	const view = mainView(route, catchUp, onboarding, beforeFirstBot);
-	const noBots =
-		data !== undefined && !firstBot && (route.name !== "home" || (catchUp === null && onboarding === null));
+	const view = mainView(route, atHome, catchUp, onboarding);
+	const noBots = beforeFirstBot && (!atHome || (catchUp === null && onboarding === null));
 	const under = isOverlay(route) && behind && (!data || holds(data, behind)) ? behind : route;
 	const botId =
 		under.name === "bot" ? under.botId : isOverlay(route) || view ? (data ? homeBot?.id : lastBot) : undefined;
@@ -258,15 +258,15 @@ type MainViewKind =
 
 function mainView(
 	route: Route,
+	atHome: boolean,
 	catchUp: CatchUpData | null | undefined,
 	onboarding: OnboardingItem[] | null | undefined,
-	beforeFirstBot: boolean,
 ): MainViewKind | undefined {
 	if (route.name === "inbox") return { kind: "inbox" };
 	if (route.name === "pages") return { kind: "pages" };
 	if (route.name === "page") return { kind: "page", pageId: route.pageId };
-	if (route.name === "home" && catchUp) return { kind: "catch-up" };
-	if (route.name === "home" ? onboarding : beforeFirstBot && onboarding !== null) return { kind: "onboarding" };
+	if (atHome && catchUp) return { kind: "catch-up" };
+	if (atHome && onboarding) return { kind: "onboarding" };
 	return undefined;
 }
 
@@ -336,6 +336,7 @@ function useGiveUp(
 }
 
 function placeOf(route: Route): Route | undefined {
+	if (route.name === "home") return route;
 	if (route.name === "group") return route.groupId === "new" ? undefined : route;
 	if (route.name !== "bot") return undefined;
 	if (route.pane === "memory") return { name: "bot", botId: route.botId, pane: "library" };
@@ -345,9 +346,10 @@ function placeOf(route: Route): Route | undefined {
 }
 
 const holds = (list: BotList, place: Route): boolean =>
-	place.name === "group"
+	place.name === "home" ||
+	(place.name === "group"
 		? list.groups.some((group) => group.id === place.groupId)
-		: place.name === "bot" && list.bots.some((bot) => bot.id === place.botId && !bot.archived);
+		: place.name === "bot" && list.bots.some((bot) => bot.id === place.botId && !bot.archived));
 
 function isOverlay(route: Route): boolean {
 	return (

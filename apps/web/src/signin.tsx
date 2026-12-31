@@ -160,6 +160,19 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 	);
 }
 
+export function Starting({ late }: { late?: boolean }) {
+	return (
+		<main className="kb-signin">
+			<div className="kb-signin__card">
+				<p className="kb-signin__hint" role="status">
+					{late ? "HeyGofer is slow to answer. Check your connection, or try again." : "Loading…"}
+				</p>
+				{late && <Button onClick={() => location.reload()}>Try again</Button>}
+			</div>
+		</main>
+	);
+}
+
 const HANDLE_RESULTS: Record<string, string> = {
 	taken: "That handle is taken.",
 	invalid: "Use 3 to 20 lowercase letters, digits and hyphens.",

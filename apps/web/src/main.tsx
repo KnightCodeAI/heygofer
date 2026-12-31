@@ -5,10 +5,15 @@ import { type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient } from "./client.ts";
 import { Gallery } from "./gallery.tsx";
-import { ChooseHandle, SignIn, type SignInOptions, suggestHandle } from "./signin.tsx";
+import { ChooseHandle, SignIn, type SignInOptions, Starting, suggestHandle } from "./signin.tsx";
 
 const root = createRoot(document.getElementById("root") as HTMLElement);
-const show = (node: ReactNode) => root.render(<StrictMode>{node}</StrictMode>);
+const draw = (node: ReactNode) => root.render(<StrictMode>{node}</StrictMode>);
+const waits = [setTimeout(() => draw(<Starting />), 1_000), setTimeout(() => draw(<Starting late />), 15_000)];
+const show = (node: ReactNode) => {
+	waits.forEach(clearTimeout);
+	draw(node);
+};
 
 if (import.meta.env.DEV && location.pathname === "/__gallery") {
 	show(<Gallery />);
