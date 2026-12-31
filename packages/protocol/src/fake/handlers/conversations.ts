@@ -287,9 +287,16 @@ export function conversationHandlers(ctx: FakeContext) {
 			state.notes[botId] = (state.notes[botId] ?? []).filter((n) => n.name !== name);
 			return { ok: true };
 		},
-		approveNote: ({ botId, name }) => {
+		approveNote: ({ botId, name, version }) => {
 			const note = (state.notes[botId] ?? []).find((n) => n.name === name);
-			if (note) delete note.pending;
+			if (!note) throw new FakeHttpError(404, "not_found", `no note ${name}`);
+			if ((note.version ?? 0) !== version)
+				throw new FakeHttpError(
+					409,
+					"conflict",
+					"This note changed since you opened it, so it was not kept. Read it again first.",
+				);
+			delete note.pending;
 			return { ok: true };
 		},
 		bringBackNote: ({ botId, name }) => {

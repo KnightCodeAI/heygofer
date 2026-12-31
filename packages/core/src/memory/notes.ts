@@ -172,11 +172,12 @@ export class NotesStore {
 		});
 	}
 
-	async approve(name: string): Promise<StoredNote | undefined> {
+	async approve(name: string, version: number): Promise<StoredNote | "changed" | undefined> {
 		const { rows } = await this.#sql.query<Row>(
-			`UPDATE notes SET pending = false WHERE bot_id = $1 AND name = $2 RETURNING ${COLUMNS}`,
-			[this.#botId, name],
+			`UPDATE notes SET pending = false WHERE bot_id = $1 AND name = $2 AND version = $3 RETURNING ${COLUMNS}`,
+			[this.#botId, name, version],
 		);
+		if (rows.length === 0 && (await this.get(name))) return "changed";
 		await new Inbox(this.#sql, this.#accountId).resolveEntry(pendingNoteEntry(this.#botId, name));
 		return rows[0] && toNote(rows[0]);
 	}
