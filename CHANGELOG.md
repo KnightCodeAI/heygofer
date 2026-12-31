@@ -71,6 +71,8 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   stopped after it made the Web Push keys, without an error, and the server was not started.
 - `install.sh --docker-computers` turns Docker computers on for a server that was installed without them. Before, it
   started everything they need and left `COMPUTER_PROVIDER=e2b` in the `.env`, so bots still had no computer.
+- Docker computers start on Docker 29 and newer, which is also what Ubuntu installs today. Before, each start failed with
+  "client version 1.43 is too old".
 - With Docker computers, an upgrade no longer cuts bots off from a computer that is awake. Before, a bot waited two
   minutes for it and was told that the computer is unavailable.
 - `install.sh` runs nothing when its download breaks off, changes no setting when the disk is full, and works in a folder

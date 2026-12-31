@@ -212,11 +212,12 @@ describe("reaching the bridge", () => {
 function fakeEngine(request: http.IncomingMessage, response: http.ServerResponse): void {
 	const url = new URL(request.url ?? "/", "http://engine");
 	const path = url.pathname.replace(/^\/v1\.43/, "");
-	engineState.calls.push(`${request.method} ${path}`);
 	const answer = (status: number, body?: unknown) => {
 		response.writeHead(status, { "content-type": "application/json" });
 		response.end(body === undefined ? "" : JSON.stringify(body));
 	};
+	if (path === "/version") return answer(200, { ApiVersion: "1.51", MinAPIVersion: "1.24" });
+	engineState.calls.push(`${request.method} ${path}`);
 	let raw = "";
 	request.on("data", (chunk: Buffer) => (raw += chunk.toString()));
 	request.on("end", () => {
