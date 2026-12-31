@@ -284,6 +284,6 @@ it("offers an app the owner has not connected: a Connect card for an exact name,
 	expect(await run("projects")).toBe(
 		"projects is not one of the owner's apps. Apps in the catalog that match: Linear (Issues, projects and cycles.); Trello (Boards for projects.). Call use_app with the exact name of the one that fits to offer it to the owner.",
 	);
-	expect(await run("Payroll")).toMatch(/^ERROR Payroll is not connected .* the catalog has nothing by that name/);
+	expect(await run("Payroll")).toMatch(/^ERROR "Payroll" is not connected .* the catalog has nothing by that name/);
 	expect(offered).toEqual(["linear"]);
 });
