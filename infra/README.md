@@ -5,7 +5,8 @@ One Linux server with Docker runs everything: Postgres, an S3-compatible bucket 
 
 ## Install
 
-On the server, with Docker installed:
+On the server, with Docker installed and about 10 GB of free disk (the server image takes 3 GB, the image of a bot's
+computer another 3 GB, and an upgrade needs room for the new one beside the old one):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh -s -- \
@@ -103,6 +104,12 @@ Back up the `secrets` volume with the database and the bucket; without its `ENCR
 one there) nothing stored can be read.
 The sign-in code without a mail service is in the `api` service's log, as in Install.
 
+For Docker computers (see Computers), set `COMPUTER_PROVIDER=docker` and `COMPOSE_PROFILES=docker-computers` in the
+panel; the second starts the `supervisor`, if the panel hands it to Compose. No panel sets the firewall that keeps bots'
+computers away from the server and your network, so do that in the server's shell before the first bot opens its
+computer, and after each reboot:
+`curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/computer-firewall.sh | sudo sh`
+
 ## Kubernetes
 
 [`kubernetes/`](kubernetes) is an example to start from, not a chart: the `api` (which runs the migrations first, as
@@ -165,30 +172,24 @@ To run them on this server instead, install with `--docker-computers`, or on a s
 `sh heygofer/install.sh --docker-computers`; later upgrades remember it. It pulls the computer image
 (`ghcr.io/knightcodeai/bots-computer`, amd64 only), starts the supervisor (the only service with the Docker socket) and
 runs `computer-firewall.sh` as root. Each computer is a container on a network of its own; the firewall drops its new
-connections to private and link-local addresses, to this host and to mail ports. Docker's default address pools hold
-about 30 networks; for more computers, widen `default-address-pools` in `/etc/docker/daemon.json`.
+connections to private and link-local addresses, to this host and to mail ports. If the firewall cannot be set, the
+installer starts nothing and says why. Docker's default address pools hold about 30 networks; for more computers, widen
+`default-address-pools` in `/etc/docker/daemon.json`.
 
-A reboot removes the firewall's rules, while HeyGofer starts again by itself. Until the rules are back, a bot's computer
-can reach this server's own ports, other machines on your network and mail ports. So run
-`sudo sh heygofer/computer-firewall.sh` after each reboot, or let the server do it whenever Docker starts. In the folder
-that holds `heygofer`:
+A reboot removes the firewall's rules, while HeyGofer starts again by itself. So the installer also writes
+`/etc/systemd/system/heygofer-firewall.service`, which sets the rules whenever Docker starts. It does that when Docker
+computers are first set up and whenever you give `--docker-computers`; `--no-firewall-unit` leaves it out. To remove it:
 
 ```sh
-sudo tee /etc/systemd/system/heygofer-firewall.service <<EOF
-[Unit]
-After=docker.service
-PartOf=docker.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/bin/sh "$PWD/heygofer/computer-firewall.sh"
-
-[Install]
-WantedBy=docker.service
-EOF
-sudo systemctl daemon-reload && sudo systemctl enable --now heygofer-firewall
+sudo systemctl disable --now heygofer-firewall
+sudo rm /etc/systemd/system/heygofer-firewall.service
+sudo systemctl daemon-reload
 ```
+
+Upgrades then leave it out too. Without it, or on a server without systemd, run
+`sudo sh heygofer/computer-firewall.sh` after each reboot. Until then a bot's computer can reach this server's own
+ports, other machines on your network and mail ports. The supervisor checks when a computer starts, and writes "The
+computer firewall is not in place" to its log: `$compose logs supervisor`.
 
 ## What each feature needs
 
@@ -351,8 +352,18 @@ and API keys that people stored, at the services they belong to, and the other s
 
 ## Restore
 
-On a new server, with the release that made the backup or a newer one. This replaces everything the server holds. Put
-the `.env` of the backup in place first, then let the installer fetch the rest (from a clone, only copy the `.env`):
+With the release that made the backup or a newer one. This replaces everything the server holds, so first make sure that
+you have all three parts of the backup.
+
+If HeyGofer already ran on this server, remove it with its database, its files and its bots' computers. Otherwise the
+database keeps its old password and refuses the one in the `.env` of the backup. With `$compose` as in Install:
+
+```sh
+$compose --profile docker-computers down -v
+docker ps -aq --filter label=dev.knightcode.bots.computer | xargs -r docker rm -f
+```
+
+Put the `.env` of the backup in place, then let the installer fetch the rest (from a clone, only copy the `.env`):
 
 ```sh
 mkdir -p heygofer/compose && cp <backup>/.env heygofer/compose/.env && chmod 600 heygofer/compose/.env
@@ -360,17 +371,20 @@ curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/in
 ```
 
 For a dump from before a change of `ENCRYPTION_KEY`, also set `PREVIOUS_ENCRYPTION_KEY` to the key of that time, and
-remove it afterwards as in step 6 there. Then, with `$compose` as in Install and the two files of the backup in this
-folder:
+remove it afterwards as in step 6 there. Then, with the two files of the backup in this folder. The first line keeps
+HeyGofer from working on a database that is half restored:
 
 ```sh
+$compose stop api worker
 $compose up -d postgres storage
 $compose run --rm migrate
-$compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots'
+test -s bots-<date>.dump &&
+  $compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots'
 $compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d bots --no-owner' < bots-<date>.dump
 $compose stop storage
-docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine \
-  sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/storage-<date>.tgz -C /data'
+docker run --rm -v heygofer_storage-data:/data -v "$PWD":/backup alpine sh -c \
+  'tar tzf /backup/storage-<date>.tgz >/dev/null && find /data -mindepth 1 -delete &&
+   tar xzf /backup/storage-<date>.tgz -C /data'
 sh heygofer/install.sh
 ```
 

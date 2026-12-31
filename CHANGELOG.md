@@ -53,8 +53,13 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   signed in as that person. Sign-ins that are open during the upgrade have to be started again. In your GitHub OAuth
   app's settings, turn wildcard matching of the callback address off if it is on, and at GitHub and Google remove any
   callback address other than your server's.
-- After `--prepare-only`, the next run of `install.sh` left the `.env` with all its secrets readable by every user of
-  the server. On a server installed that way run `chmod 600 heygofer/compose/.env` once.
+- `install.sh` left the `.env` with all its secrets readable by every user of the server when a later run added the Web
+  Push keys: after `--prepare-only`, and on servers that went from 0.1.0 to 0.1.1. On those servers run
+  `chmod 600 heygofer/compose/.env` once. It does no harm on the others.
+- With Docker computers, a reboot removed the firewall that keeps bots' computers away from your server and network, and
+  nothing said so. Run `sh heygofer/install.sh --docker-computers` once after this upgrade: systemd then sets it whenever
+  Docker starts. Without systemd, run `sudo sh heygofer/computer-firewall.sh` after each reboot; `infra/README.md`,
+  "Computers".
 
 ### Fixed
 
@@ -64,15 +69,12 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   `curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh`
 - The first install finishes on systems where `sh` is bash, such as Fedora, RHEL and Amazon Linux. Before, the script
   stopped after it made the Web Push keys, without an error, and the server was not started.
-
-### Fixed
-
 - `install.sh --docker-computers` turns Docker computers on for a server that was installed without them. Before, it
   started everything they need and left `COMPUTER_PROVIDER=e2b` in the `.env`, so bots still had no computer.
 - With Docker computers, an upgrade no longer cuts bots off from a computer that is awake. Before, a bot waited two
   minutes for it and was told that the computer is unavailable.
-- With Docker computers, run `sudo sh heygofer/computer-firewall.sh` after each reboot, or let the server do it:
-  `infra/README.md`, "Computers". A reboot removes these rules, and without them a bot's computer reaches your network.
+- `install.sh` runs nothing when its download breaks off, changes no setting when the disk is full, and works in a folder
+  with a space in its name and with settings in quotes. If `curl … | sh` ever stopped half-way, run it once more.
 
 ## [0.1.1] - 2026-12-18
 
