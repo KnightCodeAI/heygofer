@@ -327,19 +327,20 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 		expect(found.hits.map((hit) => hit.kind)).toEqual(["bot", "message"]);
 		expect(found).not.toHaveProperty("messagesSearched");
 		const record = { id: 950_000, conversationId: 1, kind: "knightcode.user", model: [{ role: "user", content: "A second quokka", timestamp: Date.now() }] };
-		await harness.database.query("INSERT INTO durable_entries (storage_key, id, conversation_id, head, commit_seq, record) VALUES ($1, 950000, 1, NULL, 0, $2)", [`bot:${bot.id}`, JSON.stringify(record)]);
+		const store = () => harness.database.query("INSERT INTO durable_entries (storage_key, id, conversation_id, head, commit_seq, record) VALUES ($1, 950000, 1, NULL, 0, $2)", [`bot:${bot.id}`, JSON.stringify(record)]);
 		const owner = new pg.Client({ connectionString: harness.database.ownerUrl });
 		await owner.connect();
 		onTestFinished(() => owner.end());
-		const whileLocked = async (table: string, mode: string) => {
+		const whileLocked = async (table: string, mode: string, first?: () => Promise<unknown>) => {
 			await owner.query(`BEGIN; LOCK TABLE ${table} IN ${mode} MODE`);
 			try {
+				await first?.();
 				return await search(client, "quokka");
 			} finally {
 				await owner.query("ROLLBACK");
 			}
 		};
-		expect(await whileLocked("history_search", "SHARE")).toEqual({ ...found, messagesSearched: "part" });
+		expect(await whileLocked("history_search", "SHARE", store)).toEqual({ ...found, messagesSearched: "part" });
 		await expect.poll(async () => (await search(client, "quokka")).hits.length, { timeout: 10_000 }).toBe(3);
 		expect(await search(client, "quokka")).not.toHaveProperty("messagesSearched");
 		expect(await whileLocked("host_entries", "ACCESS EXCLUSIVE")).toEqual({ hits: found.hits.slice(0, 1), messagesSearched: "none" });
