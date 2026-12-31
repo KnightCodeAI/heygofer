@@ -20,10 +20,16 @@ export async function markFromOthers(sql: Sql, accountId: string, botId: string,
 
 async function marksOf(sql: Sql, botId: string): Promise<Record<string, OutsideSource>> {
 	const { rows } = await sql.query<{ run_id: string; source: OutsideSource }>(
-		"SELECT run_id, source FROM provenance WHERE bot_id = $1 AND run_id IN ($2, $3)",
-		[botId, RUN_KEY, OTHERS_KEY],
+		"SELECT run_id, source FROM provenance WHERE bot_id = $1 AND run_id IN ($2, $3, $4)",
+		[botId, RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY],
 	);
 	return Object.fromEntries(rows.map((row) => [row.run_id, row.source]));
+}
+
+function together(...turns: CardTurn["marks"][]): CardTurn["marks"] {
+	const { [COMPUTER_ALLOWED_KEY]: allowed, ...marks }: CardTurn["marks"] = Object.assign({}, ...turns);
+	const everyAllowed = turns.every((turn) => !turn[OTHERS_KEY] || turn[COMPUTER_ALLOWED_KEY]);
+	return allowed && everyAllowed ? { ...marks, [COMPUTER_ALLOWED_KEY]: allowed } : marks;
 }
 
 export async function chainOf(sql: Sql, botId: string): Promise<Chain | undefined> {
@@ -49,15 +55,26 @@ export async function keepForCards(
 	chain: Chain | undefined,
 ): Promise<void> {
 	const marks = await marksOf(sql, botId);
-	for (const card of cards) {
+	for (const card of cards.toSorted()) {
 		const before = await cardTurn(sql, botId, card);
 		const [deepest] = [chain, before?.chain].filter((one) => one !== undefined).sort((a, b) => b.hop - a.hop);
 		await saveCardTurn(sql, accountId, botId, card, {
 			current: true,
-			marks: { ...marks, ...before?.marks },
+			marks: together(marks, before?.marks ?? {}),
 			...(deepest ? { chain: deepest } : {}),
 		});
 	}
+}
+
+export async function keepForPressedCards(
+	sql: Sql,
+	accountId: string,
+	botId: string,
+	cards: readonly string[],
+): Promise<void> {
+	for (const card of cards.toSorted())
+		if (!(await cardTurn(sql, botId, card)))
+			await saveCardTurn(sql, accountId, botId, card, { current: false, marks: {} });
 }
 
 export async function clearMarks(sql: Sql, accountId: string, botId: string, until: number | undefined): Promise<void> {
@@ -66,7 +83,7 @@ export async function clearMarks(sql: Sql, accountId: string, botId: string, unt
 		await saveCardTurn(sql, accountId, botId, card, {
 			...turn,
 			current: false,
-			marks: { ...marks, ...turn.marks },
+			marks: together(marks, turn.marks),
 		});
 	if (marks[RUN_KEY] && until !== undefined) await setMeta(sql, accountId, botId, MARKED_UNTIL, String(until));
 	await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
@@ -75,7 +92,9 @@ export async function clearMarks(sql: Sql, accountId: string, botId: string, unt
 export async function goOnAfterCard(sql: Sql, accountId: string, botId: string, card: string): Promise<void> {
 	const turn = await cardTurn(sql, botId, card);
 	if (!turn) return;
-	for (const [key, source] of Object.entries(turn.marks))
+	const marks = together(await marksOf(sql, botId), turn.marks);
+	await clearOutside(sql, botId, [COMPUTER_ALLOWED_KEY]);
+	for (const [key, source] of Object.entries(marks))
 		await markOutside(sql, accountId, botId, key, source as OutsideSource);
 	await saveCardTurn(sql, accountId, botId, card, { ...turn, current: true });
 	const { rows } = await sql.query(
