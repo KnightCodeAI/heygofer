@@ -117,6 +117,13 @@ async function allowedPush(
 	return pushFor({ ...reason, botName: settings.name, level, ...(text ? { text } : {}) }, choices.previews, choices);
 }
 
+async function raiseUnread(config: BotInboxConfig, accountId: string, botId: string): Promise<void> {
+	const unread = await config.database.account(accountId, async (sql) =>
+		(await isArchived(sql, accountId, botId)) ? undefined : new AccountState(sql, accountId).raiseUnread("bots", botId),
+	);
+	if (unread !== undefined) await appendAccountEvent(config.pool, accountId, { kind: "bot-status", botId, unread });
+}
+
 export async function notifyOwner(
 	config: BotInboxConfig,
 	accountId: string,
@@ -125,6 +132,9 @@ export async function notifyOwner(
 	text?: string,
 	topic?: NotifyTopic,
 ): Promise<void> {
+	await raiseUnread(config, accountId, botId).catch((error: unknown) =>
+		console.error(`bot ${botId}: its unread mark was not raised`, error),
+	);
 	const reason: PushReason = { botId, kind, ...(topic ? { topic } : {}) };
 	const held = await config.database.account(accountId, async (sql) => {
 		const push = await allowedPush(sql, accountId, reason, text);

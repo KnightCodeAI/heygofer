@@ -103,7 +103,10 @@ export const BotSchema = Type.Object({
 		}),
 	),
 	sectionId: Opt(Id),
-	unread: Type.Number(),
+	unread: Type.Number({
+		description:
+			"Finished answers and waiting cards the owner has not seen, 0 once the chat was open on a screen. The owner can also set it by hand.",
+	}),
 	needsYou: Type.Boolean(),
 	managedBy: Opt(
 		Type.With(Id, { description: "The bot that manages this one, when a manager created it or was assigned it." }),

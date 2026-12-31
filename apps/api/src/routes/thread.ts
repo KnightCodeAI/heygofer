@@ -1,4 +1,5 @@
 import { publicOnlyFetch, queueInput, releaseTakeover, resolveInboxItem, undoOwnSettings } from "@heygofer/adapters";
+import { AccountState } from "@heygofer/core/account";
 import { expireApprovals } from "@heygofer/core/approvals";
 import type { Principal } from "@heygofer/core/auth";
 import { botEntity, meta, ownedBot, setMeta } from "@heygofer/core/bots";
@@ -88,6 +89,7 @@ export const THREAD_HANDLERS: Handlers = {
 			await cardsEnded(sql, botId, [...approvals, ...cards]);
 			await setMeta(sql, principal.accountId, botId, "cleared_at", String(Date.now()));
 			await setMeta(sql, principal.accountId, botId, "last_preview", "");
+			await new AccountState(sql, principal.accountId).setBotFlags(botId, { unread: 0 });
 			await setMeta(sql, principal.accountId, botId, "pins", "[]");
 			await queueInput(sql, principal.accountId, botId, { kind: "clear", requestId: `clear:${crypto.randomUUID()}` });
 			return { approvals, cards };

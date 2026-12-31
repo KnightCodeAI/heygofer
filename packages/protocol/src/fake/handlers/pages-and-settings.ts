@@ -140,6 +140,11 @@ export function pageHandlers(ctx: FakeContext) {
 			hub.emit({ kind: "group", group });
 			return group;
 		},
+		markGroupRead: ({ groupId }) => {
+			const group = Object.assign(find(state.groups, groupId, "group"), { unread: 0 });
+			hub.emit({ kind: "group", group });
+			return group;
+		},
 		deleteGroup: ({ groupId }) => {
 			state.groups = state.groups.filter((g) => g.id !== groupId);
 			return { ok: true };

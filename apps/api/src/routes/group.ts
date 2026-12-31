@@ -53,6 +53,11 @@ export const GROUP_HANDLERS: Handlers = {
 		});
 		return changed(deps, principal, groupId);
 	},
+	markGroupRead: async (deps, principal, { groupId }) => {
+		await groupFor(deps, principal, groupId);
+		await inAccount(deps, principal, (sql) => new AccountState(sql, principal.accountId).setGroupFlags(groupId, { unread: 0 }));
+		return changed(deps, principal, groupId);
+	},
 	deleteGroup: async (deps, principal, { groupId }) => {
 		await groupFor(deps, principal, groupId);
 		await inAccount(deps, principal, (sql) => deleteGroup(sql, groupId));

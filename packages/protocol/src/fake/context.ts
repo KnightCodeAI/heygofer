@@ -109,6 +109,7 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 			const bot = state.bots.find((b) => b.id === botId);
 			if (!bot) return;
 			bot.status = running ? "working" : "idle";
+			if (!running) bot.unread++;
 			bot.lastActivityAt = now();
 			hub.emit({ kind: "bot", bot });
 			const tour = state.computer.status === "awake" && WANTS_COMPUTER.test(prompt);

@@ -46,7 +46,7 @@ export interface AlongsideConfig {
 	pool: pg.Pool;
 	database: Database;
 	runner(): BotRunner;
-	told?(botId: string, text: string): Promise<void>;
+	told?(botId: string, text: string, kind: "finish" | "input"): Promise<void>;
 	reported?(
 		sql: Sql,
 		store: RoutineStore,
@@ -360,9 +360,9 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	await cardsChanged(config.pool, botId).catch((error: unknown) =>
 		console.error(`bot ${botId}: routine beside the chat, refresh`, error),
 	);
-	if (unread)
+	if (unread || text)
 		await config
-			.told?.(botId, unread)
+			.told?.(botId, unread || text, unread ? "input" : "finish")
 			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, notification`, error));
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	await followUp?.().catch((error: unknown) => console.error(`bot ${botId}: routine chain`, error));

@@ -244,6 +244,9 @@ name and instructions.
   AI providers.
 - Talk to a bot in its chat. It keeps working when you close the app; you get a
   notification when it needs you.
+- A bot or group in the list is marked when it has an answer you have not seen.
+  Opening the chat on any device takes the mark off everywhere. To keep one for
+  later, right-click the bot and choose Mark unread.
 - Connect apps (mail, calendar, code, files) from Connect apps so a bot can use
   them.
 - Choose how bots ask before acting in Settings > Approvals.

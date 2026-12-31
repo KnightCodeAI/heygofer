@@ -168,6 +168,7 @@ export const PAGE_ROUTES = [
 		GroupSchema,
 	),
 	route("deleteGroup", "DELETE", "/api/groups/:groupId", Obj({ groupId: Id }), Ok),
+	route("markGroupRead", "POST", "/api/groups/:groupId/read", Obj({ groupId: Id }), GroupSchema),
 
 	route("getApprovalSettings", "GET", "/api/settings/approvals", None, ApprovalSettingsSchema),
 	route(

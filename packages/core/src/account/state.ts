@@ -60,6 +60,14 @@ export class AccountState {
 				}
 		});
 	}
+	async raiseUnread(kind: "bots" | "groups", id: string): Promise<number> {
+		let unread = 1;
+		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
+			unread = (sidebar[kind][id]?.unread ?? 0) + 1;
+			sidebar[kind][id] = { ...sidebar[kind][id], unread };
+		});
+		return unread;
+	}
 	async setGroupFlags(groupId: string, flags: GroupFlags): Promise<void> {
 		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
 			sidebar.groups[groupId] = { ...sidebar.groups[groupId], ...flags };

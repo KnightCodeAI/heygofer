@@ -56,6 +56,7 @@ import { usePlatform } from "../framework/platform.ts";
 import { MobileApp } from "./MobileApp.tsx";
 import { NameDialog } from "./NameDialog.tsx";
 import { useIsPhone } from "./MobileNav.tsx";
+import { KEPT_UNREAD } from "./read-marks.ts";
 import { signOut } from "../client/sign-out.ts";
 import { useToast } from "../primitives/Toast.tsx";
 import { BOTS, type BotList, useBots, useConversation, useResource, useStore } from "../client/store.ts";
@@ -68,6 +69,7 @@ const ARCHIVED_BOTS = "bots:archived";
 
 export interface SidebarProps {
 	route: Route;
+	seen?: string;
 	onSearch: () => void;
 	header?: ReactNode;
 }
@@ -85,7 +87,7 @@ interface ItemContext {
 	bind: (item: Item, from: DropArea) => PinDragHandlers;
 }
 
-export function Sidebar({ route, onSearch, header }: SidebarProps) {
+export function Sidebar({ route, seen, onSearch, header }: SidebarProps) {
 	const [folded, setFolded] = useState<ReadonlySet<string>>(() => readFolded());
 	const foldSection = (id: string) =>
 		setFolded((current) => {
@@ -108,8 +110,9 @@ export function Sidebar({ route, onSearch, header }: SidebarProps) {
 	const layout = useSidebarLayout();
 	const phone = useIsPhone();
 	const collapsed = layout.collapsed && !phone;
-	const bots = showArchived ? (archived?.bots ?? []) : (data?.bots ?? []).filter((bot) => !bot.archived);
-	const groups = showArchived ? [] : (data?.groups ?? []);
+	const asSeen = <T extends Item>(item: T): T => (item.id === seen && item.unread > 0 ? { ...item, unread: 0 } : item);
+	const bots = showArchived ? (archived?.bots ?? []) : (data?.bots ?? []).filter((bot) => !bot.archived).map(asSeen);
+	const groups = showArchived ? [] : (data?.groups ?? []).map(asSeen);
 	const { pinned, sections, loose } = arrange(
 		bots,
 		groups,
@@ -403,6 +406,7 @@ function Pins({
 
 function itemLink(item: Item, active: boolean) {
 	return {
+		"aria-description": item.needsYou ? "Needs you" : item.unread > 0 ? `${item.unread} unread` : undefined,
 		href: isGroup(item) ? `/groups/${encodeURIComponent(item.id)}` : `/bots/${encodeURIComponent(item.id)}`,
 		"aria-current": active ? ("page" as const) : undefined,
 		onClick: (event: MouseEvent<HTMLAnchorElement>) => {
@@ -669,6 +673,15 @@ function BotMenu({
 		store.reload(ARCHIVED_BOTS);
 		return next;
 	};
+	const mark = async (unread: boolean) => {
+		const open = route.name === "bot" && route.botId === bot.id;
+		if (open) store.set<string>(KEPT_UNREAD, () => (unread ? bot.id : undefined));
+		const done = await patch(
+			store.api.markUnread({ botId: bot.id, unread }),
+			`Couldn't mark ${bot.name} ${unread ? "unread" : "read"}`,
+		);
+		if (open && !done) store.set<string>(KEPT_UNREAD, () => undefined);
+	};
 	const moveTo = async (sectionId: string | undefined) => {
 		const next = sections.map((s) => ({
 			...s,
@@ -734,15 +747,7 @@ function BotMenu({
 				>
 					{bot.pinned ? "Unpin" : "Pin"}
 				</MenuItem>
-				<MenuItem
-					icon={<Inbox size={14} />}
-					onSelect={() =>
-						void patch(
-							store.api.markUnread({ botId: bot.id, unread: bot.unread === 0 }),
-							`Couldn't mark ${bot.name} ${bot.unread === 0 ? "unread" : "read"}`,
-						)
-					}
-				>
+				<MenuItem icon={<Inbox size={14} />} onSelect={() => void mark(bot.unread === 0)}>
 					{bot.unread === 0 ? "Mark unread" : "Mark read"}
 				</MenuItem>
 				<MenuItem icon={<Pencil size={14} />} onSelect={() => setNaming("rename")}>

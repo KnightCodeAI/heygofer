@@ -45,6 +45,7 @@ import {
 	useRoute,
 	viewParam,
 } from "./framework/routes.ts";
+import { useReadMarks } from "./shell/read-marks.ts";
 import { Sidebar, sidebarBotOrder } from "./shell/Sidebar.tsx";
 import { StoreContext, useBots, useBotsStore, useReloadOnOpen, useResource } from "./client/store.ts";
 import { useDerivedState, useEventListener, pageWindow } from "./framework/hooks.ts";
@@ -83,9 +84,6 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const [shared, setShared] = useState(takeShareFromLocation);
 	const route = useRoute();
 	const { data, error, reload } = useBots();
-	const waiting = (data?.bots ?? []).filter((b) => !b.archived && b.needsYou).length;
-	const unread = (data?.bots ?? []).filter((b) => !b.archived).reduce((sum, b) => sum + b.unread, 0);
-	useAppBadge(waiting || unread);
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const openPalette = useCallback(() => setPaletteOpen(true), []);
 	useCommandKShortcut(openPalette);
@@ -137,6 +135,15 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const phone = useIsPhone();
 	const shownPane = phone && route.name !== "bot" ? "closed" : pane;
 	const groupPane = route.name === "group" ? (route.pane ?? "closed") : "closed";
+	const covered = phone && (shownPane !== "closed" || groupPane !== "closed");
+	const seen = useReadMarks(covered ? undefined : (group ?? (route.name === "bot" ? bot : undefined)));
+	const present = (data?.bots ?? []).filter((b) => !b.archived);
+	const waiting = present.filter((b) => b.needsYou).length;
+	const unread = [...present, ...(data?.groups ?? [])].reduce(
+		(sum, item) => sum + (item.id === seen ? 0 : item.unread),
+		0,
+	);
+	useAppBadge(waiting || unread);
 	const path = formatRoute(route);
 	const [navOpen, setNavOpen] = useDerivedState(false, [path]);
 	const clearing = useViewParam("clear") !== null;
@@ -146,7 +153,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	return (
 		<>
 			<div className="kb-shell" data-ref="shell" data-nav-open={phone && navOpen ? "" : undefined}>
-				<Sidebar route={route} onSearch={openPalette} header={sidebarHeader} />
+				<Sidebar route={route} seen={seen} onSearch={openPalette} header={sidebarHeader} />
 				<main className="kb-chat" data-ref="chat">
 					{phone && <MobileNav open={navOpen} onOpenChange={setNavOpen} />}
 					{route.name === "group" ? (

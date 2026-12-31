@@ -67,6 +67,7 @@ export const ServerEventSchema = Type.Union([
 		botId: Id,
 		status: Type.Optional(BotStatusSchema),
 		needsYou: Type.Optional(Type.Boolean()),
+		unread: Type.Optional(Type.Number()),
 	}),
 	Type.Object({ kind: Type.Literal("group"), group: GroupSchema }),
 	Type.Object({ kind: Type.Literal("inbox"), item: InboxItemSchema }),
