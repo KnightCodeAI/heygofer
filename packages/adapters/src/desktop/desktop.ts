@@ -47,16 +47,25 @@ export async function desktopFetch(
 	relay: DesktopRelay,
 	accountId: string,
 	url: URL,
-	init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
+	init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal; background?: boolean },
 ): Promise<Response> {
+	const cancelled = new AbortController();
 	const request = Buffer.from(requestBytes(url, init)).toString("base64");
 	const pieces = relay
 		.ask(
 			accountId,
 			url.protocol === "https:"
 				? { kind: "tunnel", target: `${url.hostname}:${url.port || 443}`, request, tls: true }
-				: { kind: "tunnel", target: `${url.hostname}:${url.port || 80}`, request },
-			{ timeoutMs: 60 * 60_000 },
+				: {
+						kind: "tunnel",
+						target: `${url.hostname}:${url.port || 80}`,
+						request,
+						...(init.background ? { background: true } : {}),
+					},
+			{
+				timeoutMs: 60 * 60_000,
+				signal: init.signal ? AbortSignal.any([init.signal, cancelled.signal]) : cancelled.signal,
+			},
 		)
 		[Symbol.asyncIterator]();
 	let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -66,7 +75,7 @@ export async function desktopFetch(
 	let started = false;
 	const body = new ReadableStream<Uint8Array>({
 		start: (control) => void (controller = control),
-		cancel: () => void pieces.return?.(),
+		cancel: () => cancelled.abort(),
 	});
 	const reader = new HttpResponseReader({
 		head: (status, headers) => {
@@ -81,7 +90,6 @@ export async function desktopFetch(
 			else fail(new Error(reason));
 		},
 	});
-	init.signal?.addEventListener("abort", () => void pieces.return?.(), { once: true });
 	void (async () => {
 		try {
 			while (true) {

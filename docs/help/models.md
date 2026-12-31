@@ -14,7 +14,10 @@ them all at once.
   settings, or beside Send when "Model in the message box" is on.
 - Local models: a server on your own computer (Ollama, LM Studio, llama.cpp or
   vLLM), reached through the desktop app, which has to be open there. Choose
-  which of its models bots may use; pick ones that support tool calling.
+  which of its models bots may use; pick ones that support tool calling. A bot
+  on such a model also uses it for its notes, its check of finished work and
+  its skill suggestions. Your messages go first, and what had to wait is done
+  after a later run. Preparation with it costs nothing of the allowance.
 - Backup models: when a bot's model does not answer, it carries on with the
   first backup that does, and the chat says so. A message from a chat app gets
   the backup's answer there too. Without one, a failed model stops the bot

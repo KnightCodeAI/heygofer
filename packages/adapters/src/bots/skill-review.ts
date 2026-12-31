@@ -1,4 +1,5 @@
 import { meta, SettingsStore, setMeta } from "@heygofer/core/bots";
+import { unlessAway } from "@heygofer/core/memory";
 import {
 	parseReview,
 	REVIEW_STEPS,
@@ -51,10 +52,10 @@ export async function reviewSkills(
 			content: skill.content,
 			own: skill.scope === "bot" && skill.botId === botId,
 		}));
-		return { name: settings.name, log, since, skills };
+		return { name: settings.name, log, count, since, skills };
 	});
 	if (!claimed) return undefined;
-	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null });
+	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null, background: true });
 	if (!helper) return undefined;
 	const view = viewOfFrames(await framesSince(config.pool, accountId, botId, undefined));
 	const messages = view.entries.flatMap((entry) =>
@@ -68,7 +69,19 @@ export async function reviewSkills(
 		steps: claimed.log.split("\n").filter(Boolean),
 		skills: claimed.skills,
 	});
-	const proposal = parseReview(await helper(system, user), claimed.skills);
+	const said = await unlessAway(`bot ${botId}: skill review`, () => helper(system, user));
+	if (said === undefined) {
+		await config.database.account(accountId, async (sql) => {
+			await sql.query("SELECT 1 FROM bots WHERE id = $1 FOR UPDATE", [botId]);
+			const log = `${claimed.log}${(await meta(sql, botId, LOG)) ?? ""}`.slice(-STEP_LOG_MAX);
+			await setMeta(sql, accountId, botId, LOG, log);
+			const count = claimed.count + Number((await meta(sql, botId, COUNT)) || 0);
+			await setMeta(sql, accountId, botId, COUNT, String(count));
+			await setMeta(sql, accountId, botId, SINCE, String(claimed.since));
+		});
+		return undefined;
+	}
+	const proposal = parseReview(said, claimed.skills);
 	if (!proposal) return undefined;
 	const target = proposal.skillId ? claimed.skills.find((skill) => skill.id === proposal.skillId) : undefined;
 	const entry = await config.database.account(accountId, async (sql) => {

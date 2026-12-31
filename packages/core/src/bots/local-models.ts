@@ -3,7 +3,11 @@ import { createProvider, type MutableModels, type Provider } from "@knightcode/a
 import type { ProviderStreams } from "@knightcode/ai";
 import type { LocalModelServer } from "@heygofer/protocol";
 
-export const localProviderId = (serverId: string) => `local-${serverId}`;
+const LOCAL = "local-";
+
+export const localProviderId = (serverId: string) => `${LOCAL}${serverId}`;
+
+export const onOwnersComputer = (model: { provider: string }) => model.provider.startsWith(LOCAL);
 
 export function localProvider(
 	server: LocalModelServer,

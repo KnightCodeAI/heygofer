@@ -15,6 +15,7 @@ const LOCAL_PROBING = "local-probing";
 const LOCAL_SERVERS_MAX = 5;
 const LOCAL_CONTEXT_DEFAULT = 32_768;
 const PROBE_MS = 2 * 60_000;
+const HELPER_MS = 10 * 60_000;
 
 export interface LocalModelsConfig {
 	pool: pg.Pool;
@@ -136,7 +137,7 @@ export async function removeLocalServer(
 	return localModels(config, accountId);
 }
 
-const localKey = async (config: LocalModelsConfig, accountId: string, id: string) => {
+const localKey = async (config: OwnModelsConfig, accountId: string, id: string) => {
 	const stored = await accountCredentials(config.database, config.kek, accountId).read(`local:${id}`);
 	return stored?.type === "api_key" ? stored.key : undefined;
 };
@@ -210,19 +211,26 @@ export async function localHosts(config: LocalModelsConfig, accountId: string): 
 	];
 }
 
-export async function accountModelsWithLocal(config: LocalModelsConfig, accountId: string): Promise<MutableModels> {
+export type OwnModelsConfig = Omit<LocalModelsConfig, "pool">;
+
+export async function accountModelsWithLocal(
+	config: OwnModelsConfig,
+	accountId: string,
+	background = false,
+): Promise<MutableModels> {
 	const models = accountModels(config.models, accountCredentials(config.database, config.kek, accountId));
 	const relay = config.relay;
 	if (!relay) return models;
 	const servers = await localModelServers(config.database, accountId);
-	return withLocalModels(models, servers, (server) => localFetch(config, relay, accountId, server));
+	return withLocalModels(models, servers, (server) => localFetch(config, relay, accountId, server, background));
 }
 
 function localFetch(
-	config: LocalModelsConfig,
+	config: OwnModelsConfig,
 	relay: DesktopRelay,
 	accountId: string,
 	server: LocalModelServer,
+	background: boolean,
 ): typeof globalThis.fetch {
 	return async (input, init) => {
 		const request = new Request(input as RequestInfo, init);
@@ -239,7 +247,9 @@ function localFetch(
 				method: request.method,
 				headers: { ...headers, ...(key ? { authorization: `Bearer ${key}` } : {}) },
 				...(request.method === "GET" || request.method === "HEAD" ? {} : { body: await request.text() }),
-				signal: request.signal,
+				...(background
+					? { background, signal: AbortSignal.any([request.signal, AbortSignal.timeout(HELPER_MS)]) }
+					: { signal: request.signal }),
 			});
 		} catch (error) {
 			return refuse(`${server.name}: ${error instanceof Error ? error.message : String(error)}`);

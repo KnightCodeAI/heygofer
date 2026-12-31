@@ -246,6 +246,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0161. The owner's writing style is learned from sent mail as style only, and never replaces their own note](0161-writing-style-from-sent-mail.md)
 - [0235. Old messages are shortened from a cut that moves only when the prompt cache has gone cold](0235-old-messages-cut-where-the-cache-went-cold.md)
 - [0253. Search over notes and old messages ranks by the words that tell them apart](0253-search-ranks-by-rare-words.md)
+- [0257. A helper on the owner's own model gives way to a bot's turn](0257-helpers-on-own-models-yield.md)
 
 ### core/nudges
 

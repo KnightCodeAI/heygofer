@@ -145,7 +145,7 @@ export function hostExtensions(ctx: HostContext) {
 			presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 			changed: () => cardsChanged(pool, botId),
 		});
-		const cloudModels = countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
+		const cloudModels = await countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
 		const images = await availableImageModels(cloudModels);
 		let ownTools: readonly ToolRegistration[] = [];
 		const laneSession = async (session: string) => {

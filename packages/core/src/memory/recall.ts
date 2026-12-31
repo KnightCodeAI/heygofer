@@ -3,8 +3,34 @@ import type { ModelRef } from "@heygofer/protocol";
 import type { ContextView } from "@knightcode/durable";
 import type { StoredNote } from "./notes.ts";
 import type { NoteHit } from "./search.ts";
+import { onOwnersComputer } from "../bots/local-models.ts";
 
 export type Helper = (system: string, user: string, signal?: AbortSignal) => Promise<string>;
+
+export class HelperAway extends Error {
+	override readonly name = "HelperAway";
+}
+
+export async function unlessAway<T>(what: string, work: () => Promise<T>): Promise<T | undefined> {
+	try {
+		return await work();
+	} catch (error) {
+		if (!(error instanceof HelperAway)) throw error;
+		console.warn(`${what} skipped: ${error.message}`);
+		return undefined;
+	}
+}
+
+const BYTES_PER_TOKEN = 3;
+const CUT = "\n\n[… left out, since it did not fit …]\n\n";
+
+function fitted(model: { contextWindow: number; maxTokens: number }, system: string, user: string): string {
+	const room = (model.contextWindow - model.maxTokens) * BYTES_PER_TOKEN - Buffer.byteLength(system);
+	const bytes = Buffer.byteLength(user);
+	if (!(bytes > room)) return user;
+	const half = Math.max(0, Math.floor((user.length * (room / bytes) - CUT.length) / 2));
+	return `${user.slice(0, half)}${CUT}${user.slice(user.length - half)}`;
+}
 
 export function modelHelper(models: Models, ref: ModelRef): Helper {
 	return async (system, user, signal) => {
@@ -12,11 +38,16 @@ export function modelHelper(models: Models, ref: ModelRef): Helper {
 		if (!model) throw new Error("the memory model is unavailable");
 		const reply = await models.completeSimple(
 			model,
-			{ systemPrompt: system, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
+			{
+				systemPrompt: system,
+				messages: [{ role: "user", content: fitted(model, system, user), timestamp: Date.now() }],
+			},
 			signal ? { signal } : {},
 		);
-		if (reply.stopReason === "error" || reply.stopReason === "aborted")
-			throw new Error(reply.errorMessage ?? "the memory model failed");
+		if (reply.stopReason === "error" || reply.stopReason === "aborted") {
+			const why = reply.errorMessage ?? "the memory model failed";
+			throw onOwnersComputer(model) ? new HelperAway(why.replace(/^\d{3}:? /, "")) : new Error(why);
+		}
 		return reply.content
 			.filter((block) => block.type === "text")
 			.map((block) => block.text)

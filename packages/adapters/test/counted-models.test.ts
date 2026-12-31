@@ -1,7 +1,8 @@
 import { importKek } from "@heygofer/core/vault";
 import { capStates, usageRows, usageSummary } from "@heygofer/core/billing";
 import { setMeta } from "@heygofer/core/bots";
-import { AccountState } from "@heygofer/core/account";
+import { AccountState, writeDoc } from "@heygofer/core/account";
+import { HelperAway } from "@heygofer/core/memory";
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import type { Database } from "@heygofer/ports";
@@ -9,6 +10,8 @@ import type { MutableModels } from "@knightcode/ai";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { counted, countUsage } from "../src/bots/counted-models.ts";
+import { accountHelper } from "../src/bots/memory.ts";
+import type { DesktopRelay } from "../src/desktop/relay.ts";
 
 const ACCOUNT = "acct-counted";
 const reply = (input: number, total: number) => ({
@@ -90,5 +93,33 @@ describe.skipIf(!testServerUrl)("model calls beside a run", () => {
 		expect(await (models.completeSimple as () => unknown)()).toEqual(reply(1, 1));
 		expect(quiet).toHaveBeenCalled();
 		quiet.mockRestore();
+	});
+
+	it("for the account use a model of the server first, then one on the owner's computer", async () => {
+		const asked: string[] = [];
+		const relay = {
+			ask: (_account: string, request: { target: string; background?: boolean }) => {
+				asked.push(`${request.target} ${request.background}`);
+				throw new Error("offline");
+			},
+		} as unknown as DesktopRelay;
+		const devModel = { url: "http://127.0.0.1:9/v1", ids: ["fake-model"] };
+		await db.account(ACCOUNT, async (sql) => {
+			await writeDoc(sql, ACCOUNT, "local-models", [
+				{ id: "1", name: "Ollama", url: "http://localhost:11434/v1", models: ["llama"], contextWindow: 8_192 },
+			]);
+			await setMeta(sql, ACCOUNT, "b1", "model", JSON.stringify({ provider: "local-1", modelId: "llama" }));
+			await sql.query(
+				"INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ('b2', $1, 'Two', '', 1) ON CONFLICT DO NOTHING",
+				[ACCOUNT],
+			);
+			await setMeta(sql, ACCOUNT, "b2", "model", JSON.stringify({ provider: "fake", modelId: "fake-model" }));
+		});
+		const own = await accountHelper({ database: db, kek, models: {}, relay }, ACCOUNT);
+		await expect(own!("s", "u")).rejects.toBeInstanceOf(HelperAway);
+		expect(asked).toEqual(["localhost:11434 true"]);
+		const server = await accountHelper({ database: db, kek, models: { devModel }, relay }, ACCOUNT);
+		await expect(server!("s", "u")).rejects.not.toBeInstanceOf(HelperAway);
+		expect(asked).toHaveLength(1);
 	});
 });

@@ -2,7 +2,7 @@ import { dropOldResults } from "@heygofer/core/connectors";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type CallKind, countedModels } from "./counted-models.ts";
 import { readDoc } from "@heygofer/core/account";
-import { accountBotIds, botModel, type ModelsConfig } from "@heygofer/core/bots";
+import { accountBotIds, botModel, type ModelsConfig, onOwnersComputer } from "@heygofer/core/bots";
 import {
 	countRun,
 	dream,
@@ -19,11 +19,12 @@ import {
 	recallNotes,
 	redactSecrets,
 	sharedText,
+	unlessAway,
 } from "@heygofer/core/memory";
 import { meta, setMeta } from "@heygofer/core/bots";
 import { ROUTINE_RUN_ENTRY, withoutRoomNotes } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
-import type { Note } from "@heygofer/protocol";
+import type { ModelRef, Note } from "@heygofer/protocol";
 import {
 	AssistantEntry,
 	type Conversation,
@@ -32,6 +33,7 @@ import {
 	type ToolRegistration,
 	UserEntry,
 } from "@knightcode/durable";
+import type { DesktopRelay } from "../desktop/relay.ts";
 import type { RunningBot } from "../runs/runner.ts";
 import type { BotInput } from "../runs/wake.ts";
 
@@ -41,6 +43,7 @@ export interface BotMemoryConfig {
 	database: Database;
 	models: ModelsConfig;
 	kek: CryptoKey;
+	relay?: DesktopRelay;
 }
 
 export const SHARED_MEMORY = "shared-memory";
@@ -77,6 +80,17 @@ export function memoryAgent(
 	};
 }
 
+async function helperFrom(
+	config: BotMemoryConfig,
+	accountId: string,
+	botId: string,
+	model: ModelRef,
+	kind: CallKind,
+): Promise<Helper | undefined> {
+	const models = await countedModels(config, accountId, botId, kind);
+	return models.getModel(model.provider, model.modelId) && modelHelper(models, model);
+}
+
 export async function helperOf(
 	config: BotMemoryConfig,
 	accountId: string,
@@ -84,20 +98,25 @@ export async function helperOf(
 	kind: CallKind = { helper: true },
 ): Promise<Helper | undefined> {
 	const model = await config.database.account(accountId, (sql) => botModel(sql, botId));
-	return model ? modelHelper(countedModels(config, accountId, botId, kind), model) : undefined;
+	return model && helperFrom(config, accountId, botId, model, kind);
 }
 
 export async function accountHelper(config: BotMemoryConfig, accountId: string): Promise<Helper | undefined> {
-	const found = await config.database.account(accountId, async (sql) => {
+	const bots = await config.database.account(accountId, async (sql) => {
+		const found: { botId: string; model: ModelRef }[] = [];
 		for (const botId of await accountBotIds(sql)) {
 			const model = await botModel(sql, botId);
-			if (model) return { botId, model };
+			if (model) found.push({ botId, model });
 		}
-		return undefined;
+		return found;
 	});
-	return found
-		? modelHelper(countedModels(config, accountId, found.botId, { helper: true, routineId: null }), found.model)
-		: undefined;
+	const ownLast = bots.sort((a, b) => Number(onOwnersComputer(a.model)) - Number(onOwnersComputer(b.model)));
+	for (const { botId, model } of ownLast) {
+		const kind = { helper: true, routineId: null, background: true };
+		const helper = await helperFrom(config, accountId, botId, model, kind);
+		if (helper) return helper;
+	}
+	return undefined;
 }
 
 const RECALL_MS = 15_000;
@@ -109,7 +128,11 @@ export async function recallBeforeInput(
 ): Promise<void> {
 	if (!input.recall) return;
 	try {
-		const helper = await helperOf(config, bot.accountId, bot.botId);
+		const model = await config.database.account(bot.accountId, (sql) => botModel(sql, bot.botId));
+		const helper =
+			model && !onOwnersComputer(model)
+				? await helperFrom(config, bot.accountId, bot.botId, model, { helper: true })
+				: undefined;
 		await recallNotes({
 			database: config.database,
 			accountId: bot.accountId,
@@ -126,15 +149,14 @@ export async function recallBeforeInput(
 	}
 }
 
-export async function learnFromRun(
-	config: BotMemoryConfig,
-	bot: RunningBot,
-	outside: boolean,
-	check?: NoteCheck,
-): Promise<void> {
+export async function learnFromRun(...run: Parameters<typeof learn>): Promise<void> {
+	await unlessAway(`bot ${run[1].botId}: notes`, () => learn(...run));
+}
+
+async function learn(config: BotMemoryConfig, bot: RunningBot, outside: boolean, check?: NoteCheck): Promise<void> {
 	const { database } = config;
 	const { accountId, botId } = bot;
-	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null });
+	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null, background: true });
 	if (!helper) return;
 	const root = await bot.harness.root(context);
 	const through = Number((await database.account(accountId, (sql) => meta(sql, botId, "extracted_through"))) ?? -1);

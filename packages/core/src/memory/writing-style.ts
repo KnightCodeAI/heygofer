@@ -1,5 +1,5 @@
 import { redactSecrets } from "./redact.ts";
-import type { Helper } from "./recall.ts";
+import { type Helper, unlessAway } from "./recall.ts";
 
 export interface SentEmail {
 	from: string;
@@ -106,7 +106,10 @@ export async function learnWritingStyle(input: {
 			console.info(`writing style: none of ${sent.length} sent mails could be used`);
 			return undefined;
 		}
-		const answer = await input.helper(WRITING_STYLE_INSTRUCTIONS, JSON.stringify({ emails }));
+		const answer = await unlessAway("writing style", () =>
+			input.helper(WRITING_STYLE_INSTRUCTIONS, JSON.stringify({ emails })),
+		);
+		if (answer === undefined) return undefined;
 		const style = parseStyle(answer);
 		if (!style) {
 			if (!/"style"\s*:\s*null/.test(answer)) console.error("writing style: the model's answer could not be used");

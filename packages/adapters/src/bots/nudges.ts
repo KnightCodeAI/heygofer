@@ -1,5 +1,7 @@
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import { countedModels } from "./counted-models.ts";
+import { desktopOnline } from "../desktop/desktop.ts";
+import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
 import { cardsChanged, markFromOthers } from "./actions.ts";
@@ -8,9 +10,19 @@ import { type PushKeys, notifyOwner } from "./inbox.ts";
 import { CALENDAR, MAIL, MINUTE, botProviders } from "./nudge-sources.ts";
 import { fenceOutsideResult } from "@heygofer/core/agent";
 import { reachedCap } from "@heygofer/core/billing";
-import { type ModelsConfig, SettingsStore, botModel, isArchived, isPaused, meta, setMeta } from "@heygofer/core/bots";
+import {
+	type ModelsConfig,
+	SettingsStore,
+	botModel,
+	isArchived,
+	isPaused,
+	meta,
+	onOwnersComputer,
+	setMeta,
+} from "@heygofer/core/bots";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
 import { Inbox } from "@heygofer/core/inbox";
+import { HelperAway } from "@heygofer/core/memory";
 import {
 	ATTENTION_INSTRUCTIONS,
 	type NudgeEngine,
@@ -58,6 +70,7 @@ export interface BotNudgesConfig {
 	database: Database;
 	models: ModelsConfig;
 	kek: CryptoKey;
+	relay?: DesktopRelay;
 	jobs: Pick<JobAdder, "add" | "remove">;
 	runner(): BotRunner;
 	connectors?: ConnectorsConfig;
@@ -175,7 +188,7 @@ async function attention(
 ): Promise<boolean> {
 	const { database } = config;
 	const ref = await database.account(accountId, (sql) => botModel(sql, botId));
-	const models = countedModels(config, accountId, botId, { helper: true, routineId: null });
+	const models = await countedModels(config, accountId, botId, { helper: true, routineId: null, background: true });
 	const model = ref && models.getModel(ref.provider, ref.modelId);
 	if (!model) return true;
 	const user = JSON.stringify(input);
@@ -195,6 +208,10 @@ async function attention(
 			.filter((block) => block.type === "text")
 			.map((block) => block.text)
 			.join("");
+		if (onOwnersComputer(model) && (reply.stopReason === "error" || reply.stopReason === "aborted")) {
+			observing.get(botId)?.abort();
+			throw new HelperAway(reply.errorMessage ?? "the model did not answer");
+		}
 		const match = /\{[\s\S]*\}/.exec(text);
 		const decision = match ? (JSON.parse(match[0]) as { review?: unknown }).review : undefined;
 		return decision !== false;
@@ -436,18 +453,20 @@ export async function botCreated(
 }
 
 export async function runNudges(config: BotNudgesConfig, accountId: string, botId: string): Promise<void> {
-	const { on, paused, spent, allowance } = await config.database.account(accountId, async (sql) => {
+	const { on, paused, spent, allowance, model } = await config.database.account(accountId, async (sql) => {
 		const settings = await preparationSettings(sql, accountId);
 		return {
 			on: (await new SettingsStore(sql, accountId, botId).read()).preparation === true,
 			paused: settings.paused || (await isPaused(sql, accountId, botId)) || (await isArchived(sql, accountId, botId)),
 			spent: await spentThisMonth(sql, accountId),
 			allowance: settings.allowanceUsd,
+			model: await botModel(sql, botId),
 		};
 	});
 	if (!on) return;
 	const engine = botNudges(config, accountId, botId);
-	if (paused || spent >= allowance) return armNudges(config, accountId, botId, await engine.nextWake());
+	const waits = model && onOwnersComputer(model) ? !(await desktopOnline(config.pool, accountId)) : spent >= allowance;
+	if (paused || waits) return armNudges(config, accountId, botId, await engine.nextWake());
 	const { checkId, next } = await engine.due();
 	if (checkId) wakeBot(config.pool, config.runner(), accountId, botId);
 	await armNudges(config, accountId, botId, next);

@@ -21,12 +21,14 @@ export { OpenWork } from "./open-work.ts";
 export {
 	ageLabel,
 	type Helper,
+	HelperAway,
 	modelHelper,
 	RECALL_ENTRY,
 	RECALL_LIMIT,
 	type RecallData,
 	renderRecalled,
 	selectRecall,
+	unlessAway,
 } from "./recall.ts";
 export { REDACTED, redactedStart, redactSecrets } from "./redact.ts";
 export { type Embedder, type NoteHit, openAiCompatibleEmbedder, searchNotes } from "./search.ts";
