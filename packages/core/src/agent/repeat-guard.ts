@@ -22,8 +22,8 @@ export class RepeatGuard {
 					last.refused += 1;
 					const text =
 						last.refused >= GIVE_UP_AFTER
-							? `Not run: ${tool.name} has been refused ${last.refused} times for repeating. Stop calling it. Tell the owner what you tried and what is blocking you.`
-							: `Not run: you made this exact ${tool.name} call ${last.count} times and got the same result each time. Repeating it will not change anything. Try a different approach, or tell the owner what is blocking you.`;
+							? `Not run: this call has been refused ${last.refused} times for repeating. Stop calling it. Tell the owner what you tried and what is blocking you.`
+							: `Not run: you made this exact call ${last.count} times and got the same result each time. Repeating it will not change anything. Try a different approach, or tell the owner what is blocking you.`;
 					return ownWords(text);
 				}
 				const count = (signature: string) => {

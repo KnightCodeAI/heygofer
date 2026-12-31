@@ -29,13 +29,15 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		startRun,
 		message,
 	} = ctx;
+	const madeBy = new Map<string, string>();
 	return {
 		getAccount: () => state.account,
 		updateAccount: (request) => Object.assign(state.account, defined(request)),
-		claimHandle: ({ handle }) => {
+		claimHandle: ({ handle, timeZone }) => {
 			const result = checkName(handle);
 			if (result !== "ok") return { result };
 			state.account.handle = handle;
+			if (timeZone && state.account.timeZone === "UTC") state.account.timeZone = timeZone;
 			return { result: "ok" };
 		},
 		listSignInMethods: () => ({ ...state.signIn, linkable: ["github" as const, "google" as const] }),
@@ -125,7 +127,11 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		},
 		issueTicket: () => ({ ticket: newId("ticket"), expiresAt: now() + 60_000 }),
 		getOnboarding: () => state.onboarding,
-		getCatchUp: () => ({ catchUp: state.catchUp }),
+		getCatchUp: () => ({ catchUp: state.catchUp, until: now() }),
+		markCatchUpSeen: () => {
+			state.catchUp = null;
+			return { ok: true };
+		},
 		search: ({ q }) => {
 			const needle = q.toLowerCase();
 			const hits: RouteResponse<"search">["hits"] = [];
@@ -203,9 +209,9 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			sections: state.sections,
 			pins: state.pins ?? [],
 		}),
-		createBot: ({ templateId, ...fields }) => {
+		createBot: ({ templateId, requestId, ...fields }) => {
 			const template = templateId ? state.templates.find((t) => t.id === templateId) : undefined;
-			const created = makeBot({
+			const given = {
 				...(template
 					? {
 							purpose: template.description,
@@ -217,6 +223,11 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 						}
 					: {}),
 				...defined(fields),
+			};
+			const made = state.bots.find((b) => b.id === madeBy.get(requestId ?? ""));
+			if (made) return updateBot(made.id, { purpose: "", instructions: "", starters: [], ...given });
+			const created = makeBot({
+				...given,
 				name: fields.name,
 				model: chosenModel(fields.model),
 			});
@@ -232,6 +243,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 					active: false,
 				});
 			markOnboarding("bot");
+			if (requestId) madeBy.set(requestId, created.id);
 			return created;
 		},
 		getBot: ({ botId }) => bot(botId),
