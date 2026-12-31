@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { applyImmutable, type Op } from "@knightcode/chord/delta";
-import { type ConversationView, wrongAnswer } from "@heygofer/protocol";
+import { type ConversationView, matchRoute, wrongAnswer } from "@heygofer/protocol";
 import { openDatabase, openFanout, type Fanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase } from "@heygofer/db/testing";
 import { jobQueueTemplateVariant, migrateJobQueue, openJobAdder, type JobAdder } from "@heygofer/adapters/providers/jobs/graphile";
@@ -161,8 +161,9 @@ export async function openApiHarness(): Promise<ApiHarness> {
 }
 
 async function checked(method: string, path: string, response: Response): Promise<Response> {
-	if (!response.ok || !response.headers.get("content-type")?.includes("json")) return response;
-	const wrong = wrongAnswer(method, new URL(path, "http://api.test").pathname, await response.clone().json());
+	const { pathname } = new URL(path, "http://api.test");
+	if (!response.ok || !matchRoute(method, pathname) || !response.headers.get("content-type")?.includes("json")) return response;
+	const wrong = wrongAnswer(method, pathname, await response.clone().json());
 	if (wrong) throw new Error(`The API's answer does not match its contract. ${wrong}`);
 	return response;
 }
