@@ -6,7 +6,7 @@ import type { Database } from "@heygofer/ports";
 import { withoutRoomNotes } from "../threads/live-view.ts";
 import { fenceSafe } from "../web/outside-fence.ts";
 import { ROUTINE_RUN_ENTRY } from "../threads/routine-runs.ts";
-import { askedTerms, spellings, tsqueryOf, wholeFirst } from "./words.ts";
+import { askedTerms, lowered, spellings, tsqueryOf, wholeFirst } from "./words.ts";
 import { redactSecrets } from "./redact.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -57,7 +57,7 @@ function messageText(entry: EntryRecord): { role: "user" | "assistant"; text: st
 
 function excerpt(text: string, words: string[]): string {
 	if (text.length <= EXCERPT) return text;
-	const lower = text.toLowerCase();
+	const lower = lowered(text);
 	const at = Math.max(
 		0,
 		Math.min(...words.map((word) => lower.indexOf(word)).filter((index) => index >= 0), text.length),
@@ -136,16 +136,20 @@ export class HistoryIndex {
 			await sql.query(`SET LOCAL statement_timeout = ${SEARCH_MS}`);
 			return sql.query<{ entry: string; role: "user" | "assistant"; at: string; text: string; newest: string }>(
 				`WITH terms AS MATERIALIZED (
-				   SELECT word, to_tsquery('simple', query) AS query
-				   FROM jsonb_to_recordset($2::jsonb) AS given(word text, query text)
+				   SELECT word, to_tsquery('simple', query) AS query, wholes
+				   FROM jsonb_to_recordset($2::jsonb) AS given(word text, query text, wholes text[])
 				 ),
 				 messages AS MATERIALIZED (
-				   SELECT entry, search, CASE WHEN $3 THEN lower(text) END AS lowered
+				   SELECT entry, search, CASE WHEN $3 THEN replace(lower(text), 'ς', 'σ') END AS lowered
 				   FROM history_search WHERE bot_id = $1 AND entry <= $4
 				 ),
-				 found AS MATERIALIZED (
+				 matched AS MATERIALIZED (
 				   SELECT entry, word FROM messages JOIN terms
 				     ON CASE WHEN query IS NULL THEN position(word IN lowered) > 0 ELSE search @@ query END
+				 ),
+				 found AS MATERIALIZED (
+				   SELECT entry, word FROM matched
+				   UNION SELECT entry, terms.word FROM matched JOIN terms ON matched.word = ANY(terms.wholes)
 				 ),
 				 weights AS (
 				   SELECT word, ln(1 + (SELECT count(*) FROM messages)::numeric / count(*)) AS weight FROM found GROUP BY word
@@ -157,7 +161,10 @@ export class HistoryIndex {
 				[
 					this.#botId,
 					JSON.stringify(
-						terms.map((term) => ({ word: term.word, ...(term.within ? {} : { query: tsqueryOf(term) }) })),
+						terms.map((term) => ({
+							word: term.word,
+							...(term.within ? {} : { query: tsqueryOf(term), wholes: term.wholes }),
+						})),
 					),
 					terms.some((term) => term.within),
 					until ?? Number.MAX_SAFE_INTEGER,

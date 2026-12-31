@@ -33,6 +33,11 @@ matched any word of two letters or more, whole words only.
   "-441"), and we tried to look for both. But each such number also finds every date or id with the same number after a
   hyphen, and whether Postgres split the text is not known from the question: "db-02" in "db-02.prod.acme.example" is
   one word with the rest, so "Is db-02 down?" ranked a date in February level with it.
+- Instead, a part of a date, an address or an id counts in every message that holds the whole. Postgres keeps
+  "31.12.2026" as one word, so without this "Paid 12 of 31 invoices in 2026." came before the message with the date.
+- Upper case is lowered the same way on both sides. JavaScript writes the last letter of "ΟΔΟΣ" as ς and Postgres as σ,
+  and "İ" becomes two characters in JavaScript and one in Postgres. So both sides use σ, a message is also searched for
+  the ς that people type, and "İ" is lowered to a plain "i".
 - Text without spaces is cut with `Intl.Segmenter`. Those words, and joined text such as an address, a date or an id,
   are looked for anywhere in the text. A joined part ends where Chinese, Japanese, Korean or Thai letters start, since
   those are written right against an address. An address that has such letters before its @ is looked for by its domain
@@ -55,8 +60,9 @@ Results no longer come newest first, so the tool says that a later message can c
 
 The account rules of the database keep Postgres from using the text index, so every search reads all of the bot's
 messages, as before. On 50,000 messages a search takes 0.1 to 0.7 seconds, and up to 1.6 when many are long.
-Ranking 2,000 notes takes under 0.1 seconds. With Chinese notes and a long Chinese message it grows with the length of
-the notes: up to 0.3 seconds for notes of 80 characters, and one to two seconds for notes of 1,000.
+Ranking 2,000 notes takes under 0.1 seconds, and about 0.2 seconds when they are Chinese notes of 1,000 characters. All
+words of a message that are looked for anywhere in the text are found in one pass over the notes: one pass for each word
+took a second or more for a long Chinese message, and no other bot's work could go on meanwhile.
 
 Stop words are English only. In another language common words stay, and weigh little because they are everywhere.
 

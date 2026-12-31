@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
 	askedTerms,
 	mainPoint,
@@ -177,4 +177,49 @@ it("reads a very long message and thousands of notes quickly", () => {
 	const matching = noteMatcher(notes);
 	for (const message of ["a".repeat(100_000), "漢字".repeat(20_000), words.join(" ")]) matching(searchTerms(message));
 	expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+it("finds Greek and Turkish words written in capitals, in notes and in messages", () => {
+	const notes = [note("street", "Η οδός Ερμού"), note("home", "Lives in İstanbul"), note("other", "Lives in Izmir")];
+	const found = (query: string) => noteMatcher(notes)(telling(searchTerms(query))).map((match) => match.note.name);
+	expect(found("ΟΔΌΣ")).toEqual(["street"]);
+	expect(found("istanbul")).toEqual(["home"]);
+	expect(found("İSTANBUL")).toEqual(["home"]);
+	const looked = (query: string) => tsqueryOf(searchTerms(query)[0]!).split(" | ");
+	for (const query of ["ΟΔΌΣ", "οδός"]) expect(looked(query)).toEqual(expect.arrayContaining(["οδόσ", "οδός"]));
+	expect(looked("İstanbul")).toContain("istanbul:*");
+});
+
+it("knows the date, address or id that a part was written in", () => {
+	const wholes = (query: string) =>
+		Object.fromEntries(searchTerms(query).map((term) => [term.word, term.wholes] as const));
+	expect(wholes("Trip on 14.03.2026")).toEqual({
+		trip: [],
+		on: [],
+		"14.03.2026": [],
+		"14": ["14.03.2026"],
+		"03": ["14.03.2026"],
+		"2026": ["14.03.2026"],
+	});
+	expect(wholes("LH-441 or 441")["441"]).toEqual(["lh-441"]);
+	expect(wholes("LH-441 or BA-441")["441"]).toEqual(["lh-441", "ba-441"]);
+});
+
+it("looks for all the words of a long Chinese message in one pass over the notes", () => {
+	const text = (length: number, from: number) =>
+		Array.from({ length }, (_, index) =>
+			String.fromCharCode(0x4e00 + ((from + index * 7 + (index % 11) * 577) % 3_000)),
+		).join("");
+	const notes = Array.from({ length: 1_000 }, (_, index) => note(`n${index}`, text(1_000, index * 17)));
+	const terms = searchTerms(text(2_000, 5));
+	expect(terms.length).toBeGreaterThan(500);
+	const matching = noteMatcher(notes);
+	const looked = vi.spyOn(String.prototype, "includes");
+	const found = matching(terms);
+	expect(looked.mock.calls.length).toBeLessThan(terms.length);
+	looked.mockRestore();
+	const { body } = found[0]!.note;
+	expect(terms.some((term) => body.includes(term.word))).toBe(true);
+	const holding = notes.filter(({ body }) => terms.some((term) => body.includes(term.word)));
+	expect(found.length).toBe(holding.length);
 });
