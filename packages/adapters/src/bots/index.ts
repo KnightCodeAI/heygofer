@@ -57,6 +57,7 @@ export {
 	NUDGE_ENTRY,
 	preparationChanged,
 	preparedView,
+	resumeObserverCheck,
 	runNudges,
 } from "./nudges.ts";
 export {
@@ -90,13 +91,9 @@ export {
 	type BotComputersConfig,
 	budgetChanged,
 	computerAlarm,
-	computerBrowser,
 	computerClientState,
 	computerTopic,
 	screensRecheck,
-	computerDesktop,
-	computerFillLogin,
-	computerSignOut,
 	computerStatus,
 	CONTROL_IDLE_MS,
 	CONTROL_RETURNED,
@@ -114,6 +111,7 @@ export {
 	OWNER_HAS_CONTROL,
 	startMaintenance,
 } from "./computers.ts";
+export { computerBrowser, computerDesktop, computerFillLogin, computerSignOut } from "../computers/screen-actions.ts";
 export {
 	createScreens,
 	type ScreenClient,

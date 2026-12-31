@@ -9,7 +9,8 @@ import type { ToolRegistration } from "@knightcode/durable";
 import { type BotActionsConfig, cardsChanged, noteCard } from "./actions.ts";
 import { botComputerName, LAST_PAGE_KEY } from "./bot-computer.ts";
 import { tellWaitingChats } from "./channels.ts";
-import { acquireComputer, type BotComputersConfig, computerLook, handBackControl, releaseHold } from "./computers.ts";
+import { acquireComputer, type BotComputersConfig, handBackControl, releaseHold } from "./computers.ts";
+import { computerLook } from "../computers/screen-actions.ts";
 import { type BotInboxConfig, needsYouChanged, notifyOwner, resolveInboxItem } from "./inbox.ts";
 
 const TAKEOVER_HOLD_MS = 30 * 60_000;

@@ -1,8 +1,9 @@
 # 0032. One actor on a bot's screen at a time, handed back after a minute unseen
 
 - Status: accepted
-- Code: `packages/adapters/src/bots/computers.ts` (`CONTROL_CHECK_IN_MS`, `CONTROL_IDLE_MS`, `screenBusy`,
-  `computerBrowser`, `computerDesktop`), `packages/adapters/src/bots/computer-screens.ts` (`attachScreen`: `seen`,
+- Code: `packages/adapters/src/bots/computers.ts` (`CONTROL_CHECK_IN_MS`, `CONTROL_IDLE_MS`, `screenBusy`),
+  `packages/adapters/src/computers/screen-actions.ts` (`computerBrowser`, `computerDesktop`),
+  `packages/adapters/src/bots/computer-screens.ts` (`attachScreen`: `seen`,
   `checkIn`, controllers read at open)
 
 ## Context

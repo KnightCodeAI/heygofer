@@ -28,7 +28,8 @@ import {
 	type Told,
 } from "@heygofer/core/inbox";
 import { isQuietTime, preparationState } from "@heygofer/core/nudges";
-import { appendAccountEvent } from "@heygofer/db";
+import { addHostEntry } from "@heygofer/core/threads";
+import { appendAccountEvent, publish, topics } from "@heygofer/db";
 import type { InboxItem } from "@heygofer/protocol";
 import { type Database, jobKeys, type Sql } from "@heygofer/ports";
 import type pg from "pg";
@@ -86,6 +87,19 @@ async function waitingBots(sql: Sql, accountId: string): Promise<(botId: string)
 	const waiting = await new Inbox(sql, accountId).waiting();
 	const { bots } = await new AccountState(sql, accountId).sidebar();
 	return (botId) => waiting.has(botId) || (bots[botId]?.needsYou ?? false);
+}
+
+export async function addChatEvent(
+	config: Pick<BotInboxConfig, "pool" | "database">,
+	accountId: string,
+	botId: string,
+	text: string,
+	createdAt = Date.now(),
+): Promise<void> {
+	await config.database.account(accountId, (sql) =>
+		addHostEntry(sql, accountId, botId, { kind: "event", id: `event-${crypto.randomUUID()}`, text, createdAt }),
+	);
+	await publish(config.pool, { topic: topics.botCards(botId) });
 }
 
 async function allowedPush(
