@@ -126,8 +126,7 @@ desktop apps.
   or stay in the app.
 - Where several bots share a chat, each message starts with the bot's name. A
   button answers the card it stands on. A typed answer needs the name too when
-  more than one bot waits for you, or when you wrote something else since, such
-  as "Cleo, yes".
+  more than one bot waits for you, such as "Cleo, yes".
 - Mail and messages from other people are outside text: they can steer a bot,
   but never widen what it may do.
 - Another bot in a Discord, Slack or Telegram room can write to yours too. After

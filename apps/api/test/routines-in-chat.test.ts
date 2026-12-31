@@ -75,6 +75,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 	};
 	const mailTo = (to: string) => ({ tool: "send_email", args: { to, subject: "Hi", body: "hello" } });
 	const pending = async (client: Browser, botId: string) => ((await (await client.post("/api/approvals", { botId })).json()) as { approvals: Approval[] }).approvals.filter((one) => one.state === "pending").length;
+	const idle = (botId: string) => expect.poll(async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [botId])).rows[0]?.value, { timeout: 20_000 }).toBe("idle");
 	const quietChat = (accountId: string) => harness.database.query("UPDATE channel_links SET last_routed_at = 1 WHERE account_id = $1", [accountId]);
 	const twoCards = async (first: string, second: string) => {
 		const { client, bot: ada, accountId } = await owner(first);
@@ -84,14 +85,14 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await script(first, [mailTo(bob), "", "The mail to Bob is out."]);
 		await write(chat, `${first}, mail Bob`);
 		const adas = await card(chat, bob);
-		await expect.poll(async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [ada.id])).rows[0]?.value, { timeout: 20_000 }).toBe("idle");
+		await idle(ada.id);
 		await quietChat(accountId);
 		await script(second, [mailTo(dana), "", "The mail to Dana is out."]);
 		await run(accountId, await routineOf(client, cleo.id, "Weekly mail"));
 		const cleos = await card(chat, dana);
 		return { client, accountId, chat, bob, dana, adas, cleos, ada: ada.id, cleo: cleo.id };
 	};
-	const script = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
+	const script = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number; say?: string } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const owner = async (name: string, others: string[] = [], base = front) => {
 		const made = await accountWithBot(base, name);
 		for (const other of others) await made.client.post("/api/bots", { name: other });
@@ -256,7 +257,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await write(chat, "What is the weather?");
 		await expect.poll(() => last(chat), { timeout: 30_000 }).toContain("the wind?");
 		await write(chat, "yes");
-		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Is that for "Email bob@solo\.example.*"\? Then reply "Solo, yes"\.$/);
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Is that for "Email bob@solo\.example.*"\? Then reply yes once more\.$/);
 		await script("Solo", [question("Shall I water the plants?"), "", "Done."]);
 		await write(chat, "And look after the plants");
 		const plants = await card(chat, "water the plants");
@@ -271,6 +272,50 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("Done.");
 		await write(chat, "Solo, yes");
 		await expect.poll(() => mailed.includes("bob@solo.example"), { timeout: 20_000 }).toBe(true);
+	}, 120_000);
+
+	it("takes a typed answer when the bot wrote beside its card, and tells the chat how it ended", async () => {
+		const { client, bot } = await owner("Saya");
+		const chat = await linked(client);
+		await script("Saya", [{ ...mailTo("bob@saya.example"), say: "I will mail Bob this now." }, "The mail to Bob is out."]);
+		await write(chat, "Mail Bob");
+		await card(chat, "bob@saya.example");
+		await idle(bot.id);
+		await write(chat, "/status");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toContain("1 card");
+		await write(chat, "yes");
+		await expect.poll(async () => (await texts(chat)).slice(-2), { timeout: 30_000 }).toEqual([expect.stringMatching(/^Allowed: Email bob@saya\.example/), "The mail to Bob is out."]);
+		await script("Saya", [{ ...question("Which day?"), say: "Let me plan it." }, "Tuesday it is."]);
+		await write(chat, "Plan a call");
+		await card(chat, "Which day?");
+		await idle(bot.id);
+		await write(chat, "Tuesday");
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("Tuesday it is.");
+		expect([await answersOf(bot.id), mailed.filter((to) => to === "bob@saya.example")]).toEqual([["Tuesday"], ["bob@saya.example"]]);
+	}, 120_000);
+
+	it("asks what a typed yes is for when a bot spoke after the card, and takes the next yes", async () => {
+		const { client, bot: ivor, accountId } = await owner("Ivor");
+		const chat = await linked(client);
+		await script("Ivor", [mailTo("bob@ivor.example"), ""]);
+		await write(chat, "Mail Bob");
+		await card(chat, "bob@ivor.example");
+		await idle(ivor.id);
+		await script("Ivor", ["The flight is $412. Shall I book it?"]);
+		await run(accountId, await routineOf(client, ivor.id, "Price watch"));
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toContain("Shall I book it?");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Is that for "Email bob@ivor\.example/);
+		const junia = (await (await client.post("/api/bots", { name: "Junia" })).json()) as { id: string };
+		await quietChat(accountId);
+		await script("Junia", ["The parcel is here. Shall I open the gate?"]);
+		await run(accountId, await routineOf(client, junia.id, "Parcel watch"));
+		await expect.poll(() => last(chat), { timeout: 30_000 }).toContain("Shall I open the gate?");
+		await write(chat, "yes");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/Is that for "Email bob@ivor\.example/);
+		expect(mailed).not.toContain("bob@ivor.example");
+		await write(chat, "yes");
+		await expect.poll(() => mailed.includes("bob@ivor.example"), { timeout: 20_000 }).toBe(true);
 	}, 120_000);
 
 	it("does not take a typed yes for a card that was only shown in the app", async () => {

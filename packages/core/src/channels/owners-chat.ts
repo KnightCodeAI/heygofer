@@ -2,7 +2,7 @@ import type { Sql } from "@heygofer/ports";
 import { AccountState } from "../account/state.ts";
 import { SettingsStore } from "../bots/settings.ts";
 import { approvalReply } from "./commands.ts";
-import type { ChannelId, ChannelLink } from "./contract.ts";
+import { type ChannelId, type ChannelLink, DRAWS_BUTTONS } from "./contract.ts";
 import { FOLLOW_UP_MS, sharedByBots, withoutName } from "./router.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -11,6 +11,24 @@ export async function noteHeard(sql: Sql, link: ChannelLink, now = Date.now()): 
 	await sql.query(
 		"UPDATE channel_links SET last_heard_at = $4 WHERE channel = $1 AND external_chat = $2 AND account_id = $3 AND mode = 'direct'",
 		[link.channel, link.externalChat, link.accountId, now],
+	);
+}
+
+const IN_CHAT = "channel = $1 AND external_chat = $2 AND account_id = $3 AND mode = 'direct'";
+
+export async function yesIsFor(sql: Sql, link: ChannelLink, cards: readonly string[]): Promise<void> {
+	await sql.query(`UPDATE channel_links SET yes_for = $4 WHERE ${IN_CHAT}`, [
+		link.channel,
+		link.externalChat,
+		link.accountId,
+		JSON.stringify(cards),
+	]);
+}
+
+export async function otherWordsCame(sql: Sql, link: ChannelLink, ownCards: readonly string[] = []): Promise<void> {
+	await sql.query(
+		`UPDATE channel_links SET yes_for = '[]' WHERE ${IN_CHAT} AND NOT yes_for ?| ARRAY(SELECT jsonb_array_elements_text($4::jsonb))`,
+		[link.channel, link.externalChat, link.accountId, JSON.stringify(ownCards)],
 	);
 }
 
@@ -94,14 +112,15 @@ export async function typedAnswer(
 	}
 	const [card, another] = own;
 	if (!card) return { questions: [] };
-	if (another)
-		return {
-			said: `${own.length} cards from ${name} wait for you here. Tap the button on the one you mean, or answer in HeyGofer: ${where}`,
-			questions: [],
-		};
+	if (another) {
+		const how = DRAWS_BUTTONS.includes(link.channel) ? "Tap the button on the one you mean, or answer" : "Answer";
+		return { said: `${own.length} cards from ${name} wait for you here. ${how} in HeyGofer: ${where}`, questions: [] };
+	}
 	if (card.question) return { questions: [card.id] };
-	if (card.overtaken && words === typed)
-		return { said: `Is that for "${card.title}"? Then reply "${name}, ${words.toLowerCase()}".`, questions: [] };
+	if (card.overtaken && words === typed) {
+		await yesIsFor(sql, link, [card.id]);
+		return { said: `Is that for "${card.title}"? Then reply ${words.toLowerCase()} once more.`, questions: [] };
+	}
 	return { decision, card: card.id, questions: [] };
 }
 
@@ -117,7 +136,7 @@ async function shownCards(sql: Sql, link: ChannelLink, now = Date.now()): Promis
 	const { rows } = await sql.query<ShownCard>(
 		`SELECT asked.card AS id, r.bot_id AS "botId", bool_or(e.id IS NOT NULL) AS question,
 				max(a.action->>'title') AS title,
-				coalesce(max(l.last_heard_at) > max(greatest(r.created_at, a.created_at)), false) AS overtaken
+				NOT bool_or(l.yes_for ? asked.card) AS overtaken
 			FROM channel_replies r
 			CROSS JOIN LATERAL jsonb_array_elements_text(r.cards) AS asked(card)
 			JOIN channel_links l ON l.channel = $2 AND l.external_chat = $3 AND l.account_id = $1

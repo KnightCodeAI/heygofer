@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Code: `packages/core/src/channels/owners-chat.ts`, `packages/core/src/channels/taps.ts`,
-  `packages/adapters/src/channels/routine-chat.ts`, `routineAsked` in `packages/core/src/channels/replies.ts`,
+  `packages/adapters/src/channels/routine-chat.ts`, `waitForCards` in `packages/core/src/channels/replies.ts`,
   `noteCard` in `packages/adapters/src/bots/actions.ts`
 
 ## Context
@@ -29,15 +29,20 @@ that it waited for a yes, or that it was paused.
 5. A typed yes or no approves something only when nothing else can be meant, because it can send a mail or spend money.
    The card must have been shown in this chat: a card that stands only in the app is not what the owner answers here.
    When two bots wait, the owner is asked which one. When one bot has two cards here, questions count too, the owner is
-   asked to use the buttons. When the owner wrote something after the card, a bare "yes" may be for the bot's later
-   words ("Shall I also check the wind?"), so it asks for "Cleo, yes".
+   asked to use the buttons. When anybody said something after the card, a bare "yes" may be for that ("Shall I also
+   check the wind?", or a routine's "Shall I book it?"). So `channel_links.yes_for` names the card that a bare "yes"
+   answers. Showing a card sets it. Words of the owner or of any bot there clear it, except the words of the turn that
+   asked, which bots often write beside a card. With it cleared, the owner is asked "Is that for …?", which sets it
+   again, so the next "yes" counts. A command such as /status, or a tap, changes nothing. Comparing times instead took
+   the bot's words of the same turn for something else, or missed those of other turns.
 6. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
    overnight the owner may have given that chat to another bot, linked another app, or turned the switch off. A card or
    a notice that something stopped is sent at once, as its push notification is.
 7. Nothing is sent for a quiet run or a Test. When the owner's own message joined the run and its chat already got the
    same answer, it is not sent there twice.
 8. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat is stored under the
-   card (`routine-card:<card>`), not under the run, because the run has ended by then.
+   card (`card:<card>:<chat>`), not under the run, because the run has ended by then. The same row is kept when a bot
+   answers the owner's message with words and a card: its reply is sent, and the card still belongs to the chat.
 
 The switch is one for the account, on unless turned off, next to the linked chats it is about.
 
