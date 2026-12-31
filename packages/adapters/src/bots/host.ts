@@ -42,7 +42,7 @@ import {
 	setBotStatus,
 	setMeta,
 } from "@heygofer/core/bots";
-import type { ConnectorsConfig } from "@heygofer/core/connectors";
+import { type ConnectorsConfig, dropOldResults } from "@heygofer/core/connectors";
 import { refreshRoutineWidgets } from "@heygofer/core/pages";
 import { stepLines } from "@heygofer/core/skills";
 import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
@@ -458,6 +458,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					),
 				)
 				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))
+				.then(() => database.account(accountId, (sql) => dropOldResults(sql, botId)))
+				.catch((error: unknown) => console.error(`bot ${botId}: old results were not dropped`, error))
 				.then(async () => void (await reviewSkills({ ...memoryConfig, pool }, accountId, botId, steps)))
 				.catch((error: unknown) => console.error(`bot ${botId}: skill review`, error))
 				.then(async () => {

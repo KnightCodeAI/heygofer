@@ -22,14 +22,14 @@ async function askOnce<T>(
 	relay: DesktopRelay,
 	accountId: string,
 	request: DesktopRequest,
-): Promise<T | { ok: false; error: string }> {
+): Promise<T | { ok: false; error: string; own: true }> {
 	try {
 		let text = "";
 		for await (const piece of relay.ask(accountId, request, { timeoutMs: 11 * 60_000 })) text += piece;
 		return JSON.parse(text) as T;
 	} catch (error) {
 		if (error instanceof DesktopGone)
-			return { ok: false, error: /not reachable/.test(error.message) ? OFFLINE : error.message };
+			return { ok: false, own: true, error: /not reachable/.test(error.message) ? OFFLINE : error.message };
 		throw error;
 	}
 }

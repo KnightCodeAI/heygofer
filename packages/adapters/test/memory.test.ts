@@ -663,15 +663,37 @@ ${TEXTING_NOTE}`,
 			{ role: "user", text: "Зустріч о п\u02bcятій", at: 4_000 },
 			{ role: "user", text: "John called about the lease.", at: 5_000 },
 			{ role: "user", text: "Johnson and Johnston wait for the van.", at: 6_000 },
+			{ role: "user", text: "The WA office opens Monday.", at: 7_000 },
+			{ role: "user", text: "It was late.", at: 8_000 },
+			{
+				role: "user",
+				text: `Both cities want a permit. ${"The rest is about the van and its papers. ".repeat(30)}`,
+				at: 9_000,
+			},
 		]);
 		for (const [query, text] of [
 			["Tim", "Tim sent the budget for the Lisbon office."],
 			["John", "John called about the lease."],
+			["WA", "The WA office opens Monday."],
+			["city", expect.stringContaining("Both cities want a permit.")],
 			["м\u02bcясо", "Купити м\u02bcясо на ринку"],
 		])
 			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits).toEqual([
 				expect.objectContaining({ excerpt: text }),
 			]);
+		await seedMessages("namesake", [
+			{ role: "user", text: "Two F-35s were ordered.", at: 10_000 },
+			{ role: "user", text: "The order for 35 chairs is in.", at: 11_000 },
+			{ role: "user", text: "Gate 14 opens at noon.", at: 12_000 },
+			{ role: "user", text: "The gate opens on 2026-02-14.", at: 13_000 },
+		]);
+		for (const [query, first] of [
+			["F-35 order", "Two F-35s were ordered."],
+			["Gate 14 opens", "Gate 14 opens at noon."],
+		])
+			expect(((await callTool("namesake", "search_history", { query })) as { hits: Hit[] }).hits[0]?.excerpt).toBe(
+				first,
+			);
 		expect(await texts("invoice")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect(await texts("billing@acme.example")).toEqual(["Send both invoices to billing@acme.example."]);
 		expect((await texts("2026-03-14"))[0]).toContain("seat 12A");
