@@ -85,6 +85,7 @@ export {
 	routerPrompt,
 	ROUTER_MIN_CONFIDENCE,
 } from "./router.ts";
+export { type CardTurn, cardTurn, currentCardTurns, forgetCardTurns, saveCardTurn } from "./card-turns.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
 export {
 	channelInputText,

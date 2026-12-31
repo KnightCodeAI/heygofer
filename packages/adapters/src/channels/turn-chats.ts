@@ -1,12 +1,11 @@
-import { clearOutside, type OutsideSource } from "@heygofer/core/approvals";
-import { readerOfInput, readersOf } from "@heygofer/core/channels";
+import { markOutside, type OutsideSource } from "@heygofer/core/approvals";
+import { cardTurn, readerOfInput, readersOf } from "@heygofer/core/channels";
 import { hostNote } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import { type Harness, InboxDoc, LiveDoc } from "@knightcode/durable";
-import { markFromOthers, OTHERS_KEY, RUN_KEY } from "../bots/actions.ts";
-import { COMPUTER_ALLOWED_KEY } from "../bots/bot-computer.ts";
+import { AssistantEntry, type Harness, InboxDoc, LiveDoc, ToolResultEntry, UserEntry } from "@knightcode/durable";
 import { runningBeside, submissionsOf } from "../bots/lane.ts";
+import { clearMarks, goOnAfterCard, markFromOthers, RUN_KEY, setChain } from "./turn-marks.ts";
 import type { RunningBot } from "../runs/runner.ts";
 import type { BotInput } from "../runs/wake.ts";
 
@@ -23,16 +22,39 @@ async function openInputs(harness: Harness): Promise<{ running: boolean; placed:
 	return { running: run !== undefined, placed: (run?.inputs ?? []).map(String), queued };
 }
 
+const WORDS = [UserEntry, AssistantEntry, ToolResultEntry];
+const NOTES_PASSED_OVER = 50;
+
+async function lastWords(harness: Harness): Promise<number | undefined> {
+	const root = await harness.root(context);
+	const { items } = await root.entries({ order: "descending" }, NOTES_PASSED_OVER, undefined, context);
+	const last = items.find((entry) => WORDS.some((kind) => kind.is(entry))) ?? items[0];
+	return last && Number(last.id);
+}
+
+function speakers(input: Extract<BotInput, { content: unknown }>): readonly OutsideSource[] | undefined {
+	if (input.routine) return input.routine.outside;
+	return input.outside ? [input.outside] : input.outside === null ? [] : undefined;
+}
+
 export async function noteWhoSpeaks(
 	database: Database,
 	{ accountId, botId, harness }: RunningBot,
-	sources: readonly OutsideSource[],
+	input: Extract<BotInput, { content: unknown }>,
 ): Promise<void> {
+	const sources = speakers(input);
 	const { running, queued } = await openInputs(harness);
+	const idle = !running && queued.length === 0;
+	const until = idle ? await lastWords(harness) : undefined;
 	await database.account(accountId, async (sql) => {
-		if (!running && queued.length === 0 && !(await runningBeside(sql, botId)))
-			await clearOutside(sql, botId, [RUN_KEY, OTHERS_KEY, COMPUTER_ALLOWED_KEY]);
-		for (const source of sources) await markFromOthers(sql, accountId, botId, source);
+		const asked = input.afterCard ? await cardTurn(sql, botId, input.afterCard) : undefined;
+		const begins = idle && (sources !== undefined || asked !== undefined);
+		if (begins && !(await runningBeside(sql, botId))) await clearMarks(sql, accountId, botId, until);
+		for (const source of sources ?? []) await markFromOthers(sql, accountId, botId, source);
+		if (input.afterCard && asked) await goOnAfterCard(sql, accountId, botId, input.afterCard);
+		if (input.carries) await markOutside(sql, accountId, botId, RUN_KEY, input.carries);
+		if (input.chain) await setChain(sql, accountId, botId, input.chain);
+		else if (begins || input.spoke) await setChain(sql, accountId, botId, asked?.chain);
 	});
 }
 
