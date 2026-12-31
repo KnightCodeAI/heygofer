@@ -360,7 +360,7 @@ export async function channelInputAdmitted(
 				sql,
 				bot.accountId,
 				bot.botId,
-				noteInput(OTHER_CHAT_NOTE, `${input.requestId}:${submissionId}`, input.afterCard),
+				noteInput(OTHER_CHAT_NOTE, `${input.requestId}:${submissionId}`, { card: input.afterCard }),
 			);
 	});
 }

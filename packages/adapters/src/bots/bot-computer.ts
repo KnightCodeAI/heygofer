@@ -46,15 +46,7 @@ import type { ToolRegistration } from "@knightcode/durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@knightcode/durable/tools";
 import { Connection, RemoteExecutionEnv } from "@knightcode/env";
 import type { Database, ObjectStorage } from "@heygofer/ports";
-import {
-	type BotActionsConfig,
-	cardsChanged,
-	gateContext,
-	noteCard,
-	OTHERS_KEY,
-	postFiles,
-	RUN_KEY,
-} from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, gateContext, noteCard, postFiles } from "./actions.ts";
 import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
@@ -67,8 +59,8 @@ import {
 	releaseHold,
 } from "./computers.ts";
 import { resolveInboxItem } from "./inbox.ts";
+import { COMPUTER_ALLOWED_KEY, OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 
-export const COMPUTER_ALLOWED_KEY = "current-run:computer";
 const RENEW_WHILE_OPEN_MS = 5 * 60_000;
 const COMPUTER_REASK_MS = 10 * 60_000;
 
@@ -431,9 +423,10 @@ export function computerUseAdapter(actions: BotActionsConfig, accountId: string,
 		kind: "neither",
 		tellsDone: true,
 		send: async (action) => {
-			await actions.database.account(accountId, (sql) =>
-				markOutside(sql, accountId, botId, COMPUTER_ALLOWED_KEY, "web"),
-			);
+			if (!action.approvalId)
+				await actions.database.account(accountId, (sql) =>
+					markOutside(sql, accountId, botId, COMPUTER_ALLOWED_KEY, "web"),
+				);
 			await actions.tellBot?.(accountId, botId, COMPUTER_ALLOWED_NOTE, `computer-allowed:${action.id}`);
 			return { ok: true, confirmed: true };
 		},
