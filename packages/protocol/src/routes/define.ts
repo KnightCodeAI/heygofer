@@ -63,6 +63,13 @@ export const BotFields = Type.Partial(
 	]),
 ).properties;
 
+export const RequestId = Opt(
+	Type.String({
+		pattern: "^[0-9a-f]{8}-[0-9a-f-]{27}$",
+		description: "A UUID the client keeps while it tries again: the same one never makes a second item.",
+	}),
+);
+
 export const RoutineFields = {
 	...Type.Pick(RoutineSchema, [
 		"name",

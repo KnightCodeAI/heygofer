@@ -31,6 +31,10 @@
 	font-size: 13px;
 }
 
+.kb-signin__hint[role="status"] {
+	margin: 0;
+}
+
 .kb-signin__or {
 	text-align: center;
 }

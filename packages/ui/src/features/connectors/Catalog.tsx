@@ -234,12 +234,13 @@ function AppRow({ entry }: { entry: CatalogEntry }) {
 function ConnectedButton({ entries }: { entries: CatalogEntry[] }) {
 	const mine = entries.filter((e) => e.connection);
 	const attention = mine.filter((e) => e.connection?.status === "reconnect").length;
+	const connected = mine.length - attention;
 	return (
 		<button
 			type="button"
 			className="kb-browser__connected"
 			aria-label="Your apps"
-			aria-description={`${mine.length} connected${attention > 0 ? `, ${attention} ${attention === 1 ? "needs" : "need"} attention` : ""}`}
+			aria-description={`${connected} connected${attention > 0 ? `, ${attention} ${attention === 1 ? "needs" : "need"} attention` : ""}`}
 			data-ref="app-connect"
 			onClick={() => navigate("/connectors?view=connected")}
 		>
@@ -251,7 +252,7 @@ function ConnectedButton({ entries }: { entries: CatalogEntry[] }) {
 				))}
 			</span>
 			<span>
-				{mine.length} connected
+				{connected} connected
 				{attention > 0 && (
 					<span className="kb-browser__attention">
 						{" "}

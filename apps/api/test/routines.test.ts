@@ -58,11 +58,23 @@ describe.skipIf(!testServerUrl)("routines", () => {
 	};
 	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number })[]) =>
 		harness.models.script({ forBot: { [bot]: replies } });
-	const create = async (client: Browser, botId: string, fields: Omit<Routine, "id" | "botId" | "active" | "updatedAt" | "color"> & { active?: boolean; color?: Routine["color"] }) =>
+	const create = async (client: Browser, botId: string, fields: Omit<Routine, "id" | "botId" | "active" | "updatedAt" | "color"> & { active?: boolean; color?: Routine["color"]; requestId?: string }) =>
 		(await (await client.post("/api/routines", { botId, active: true, ...fields })).json()) as Routine;
 	const runsOf = async (client: Browser, routineId: string) => ((await (await client.post("/api/runs", { routineId })).json()) as { runs: Run[] }).runs;
 	const mailTo = (address: string, body: string, authenticated = true) =>
 		postMail(other, MAIL_SECRET, { from: "Dana <dana@example.com>", to: address, raw: rawMail({ subject: "Review", body, authenticated }) });
+
+	it("saves a routine once when its answer was lost and the owner tries again, with what they changed since", async () => {
+		const { client, bot } = await accountWithBot(front, "Twice");
+		const requestId = crypto.randomUUID();
+		const fields = { name: "Weather", prompt: "Tell me the weather.", triggers: [{ kind: "schedule" as const, cron: "0 9 * * *", timeZone: "UTC" }], grant: noGrant, requestId };
+		const made = await create(client, bot.id, fields);
+		const again = await create(client, bot.id, { ...fields, name: "Morning weather" });
+		expect(again).toMatchObject({ id: made.id, name: "Morning weather" });
+		await create(client, bot.id, { ...fields, name: "Another", requestId: crypto.randomUUID() });
+		const { routines: all } = (await (await client.post("/api/routines/query", { botId: bot.id })).json()) as { routines: Routine[] };
+		expect(all.map((routine) => routine.name).toSorted()).toEqual(["Another", "Morning weather"]);
+	});
 
 	it("shows what each routine run cost, from the usage recorded during it", async () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Coster");

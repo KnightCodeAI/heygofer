@@ -184,6 +184,7 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 	const [settings, setSettings] = useState<Record<string, string>>({});
 	const [signingIn, setSigningIn] = useState(false);
 	const [adding, setAdding] = useState(false);
+	const [saving, setSaving] = useState(false);
 	const [confirming, setConfirming] = useState(false);
 	const [step, setStep] = useState<SignInState>();
 	const [code, setCode] = useState("");
@@ -288,11 +289,15 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 					className="kb-prov__panel"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!ready) return;
-						void store.api.connectProvider({ provider: provider.provider, apiKey: key, env: settings }).then(() => {
-							closeKey();
-							onChange();
-						}, failed);
+						if (!ready || saving) return;
+						setSaving(true);
+						void store.api
+							.connectProvider({ provider: provider.provider, apiKey: key, env: settings })
+							.then(() => {
+								closeKey();
+								onChange();
+							}, failed)
+							.finally(() => setSaving(false));
 					}}
 				>
 					{fields.map((field) => (
@@ -326,8 +331,8 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 							<Button variant="subtle" size="sm" onClick={closeKey}>
 								Cancel
 							</Button>
-							<Button variant="primary" size="sm" type="submit" disabled={!ready}>
-								Save key
+							<Button variant="primary" size="sm" type="submit" disabled={!ready || saving}>
+								{saving ? "Checking the key…" : "Save key"}
 							</Button>
 						</div>
 					</div>

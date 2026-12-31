@@ -100,7 +100,7 @@ export function ConnectorPage({ appId }: { appId: string }) {
 			{waiting && !connecting && (
 				<p className="kb-connector__notice" role="status">
 					<CircleAlert size={14} aria-hidden />
-					{entry.name} needs you to sign in again before bots can use it.
+					Sign in to {entry.name} before bots can use it.
 				</p>
 			)}
 			{entry.description.trim() && (

@@ -4,7 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type FakeSeed, PAGE_CSP, pageDocument, parse, ProtocolError, type Route, ROUTES, type RouteName, type RouteRequest } from "@heygofer/protocol";
-import type { DeletionReport } from "@heygofer/core/account";
+import { type DeletionReport, readAccount } from "@heygofer/core/account";
 import {
 	addInboxItem,
 	applyStripeEvent,
@@ -290,6 +290,8 @@ function mountAuth(app: Hono, routes: Routes): void {
 		const principal = await readSession(routes.database, credentials(c));
 		if (!principal)
 			return c.redirect(new URL(`/signin?next=${encodeURIComponent(`/auth/desktop?state=${state}`)}`, routes.appOrigin).href, 302);
+		const { handle } = await routes.database.account(principal.accountId, (sql) => readAccount(sql, principal.accountId));
+		if (!handle) return c.redirect(new URL(`/handle?next=${encodeURIComponent(`/auth/desktop?state=${state}`)}`, routes.appOrigin).href, 302);
 		const code = randomToken(24);
 		await routes.database.account(principal.accountId, async (sql) =>
 			sql.query("INSERT INTO desktop_codes (code_hash, account_id, state, expires_at) VALUES ($1, $2, $3, $4)", [

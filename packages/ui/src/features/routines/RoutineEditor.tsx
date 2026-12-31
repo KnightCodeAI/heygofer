@@ -168,6 +168,7 @@ function Editor({
 }) {
 	const store = useStore();
 	const toast = useToast();
+	const [requestId] = useState(() => crypto.randomUUID());
 	const skill = useViewParam("skill");
 	const start = formOf(routine, bot, skill);
 	const [name, setName] = useState(start.name);
@@ -288,7 +289,7 @@ function Editor({
 				setNewer(undefined);
 				store.reload(`routine:${routine.id}`);
 			} else {
-				await store.api.createRoutine({ botId: bot.id, ...fields });
+				await store.api.createRoutine({ botId: bot.id, ...fields, requestId });
 			}
 			store.reload(`routines:${bot.id}`);
 			store.reload("routines:all");

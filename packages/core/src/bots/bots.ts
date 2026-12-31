@@ -234,8 +234,23 @@ async function register(sql: Sql, accountId: string, botId: string): Promise<voi
 
 type NewBot = Partial<Bot> & { name: string; model?: Bot["model"] };
 
-export function createBot(sql: Sql, accountId: string, given: NewBot, managedBy?: string): Promise<Bot> {
-	return insertBot(sql, accountId, given, (name) => `${slug(name)}-${crypto.randomUUID().slice(0, 6)}`, managedBy);
+const newBotId = (name: string, requestId: string) => `${slug(name)}-${requestId.slice(0, 6)}`;
+
+export async function botFromRequest(sql: Sql, name: string, requestId: string): Promise<string | undefined> {
+	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bots WHERE id = $1", [
+		newBotId(checkedName(name), requestId),
+	]);
+	return rows[0]?.id;
+}
+
+export function createBot(
+	sql: Sql,
+	accountId: string,
+	given: NewBot,
+	managedBy?: string,
+	requestId: string = crypto.randomUUID(),
+): Promise<Bot> {
+	return insertBot(sql, accountId, given, (name) => newBotId(name, requestId), managedBy);
 }
 
 export function seedBot(sql: Sql, accountId: string, botId: string, given: NewBot): Promise<Bot> {

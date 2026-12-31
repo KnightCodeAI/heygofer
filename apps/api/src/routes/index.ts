@@ -1,10 +1,11 @@
 import type { Bot, RouteName, RouteRequest, RouteResponse, SignInState } from "@heygofer/protocol";
-import { onboarding, readAccount, updateAccount, AccountState, listSecurityEvents, recordSecurityEvent } from "@heygofer/core/account";
+import { onboarding, readAccount, updateAccount, AccountState, listSecurityEvents, recordSecurityEvent, takeDeviceTimeZone } from "@heygofer/core/account";
 import { type BotInboxConfig, type BotsVoice, type LiveCalls, resolveInboxItem, setPaused } from "@heygofer/adapters";
 import { claimHandle, issueTicket, listDevices, type OAuthConfig, type Principal, signOutDevices } from "@heygofer/core/auth";
 import { ApiKeyError, createApiKey, listApiKeys, listApiTasks, revokeApiKey } from "@heygofer/core/api";
 import {
 	BotError,
+	botFromRequest,
 	botEntity,
 	createBot,
 	instructionVersions,
@@ -198,7 +199,16 @@ const providerAccess = (deps: RouteDependencies, principal: Principal): Provider
 
 const TICKET_TTL_MS = 60_000;
 
-export async function newBot(deps: RouteDependencies, principal: Principal, { templateId, ...fields }: RouteRequest<"createBot">): Promise<Bot> {
+export async function newBot(deps: RouteDependencies, principal: Principal, { templateId, requestId, ...fields }: RouteRequest<"createBot">): Promise<Bot> {
+	const made = requestId
+		? await botCall(() =>
+				inAccount(deps, principal, async (sql) => {
+					const id = await botFromRequest(sql, fields.name, requestId);
+					return id ? updateBot(sql, principal.accountId, id, defined(fields)) : undefined;
+				}),
+			)
+		: undefined;
+	if (made) return changed(deps, principal, made);
 	const template = templateId ? TEMPLATES.find((candidate) => candidate.id === templateId) : undefined;
 	if (templateId && !template) throw notFound(`template ${templateId}`);
 	if (await inAccount(deps, principal, (sql) => nameTaken(sql, fields.name)))
@@ -207,20 +217,26 @@ export async function newBot(deps: RouteDependencies, principal: Principal, { te
 	const model = fields.model ?? (await fillDefaultModel(providerAccess(deps, principal)));
 	const bot = await botCall(() =>
 		inAccount(deps, principal, async (sql) => {
-			const created = await createBot(sql, principal.accountId, {
-				...(template
-					? {
-							purpose: template.description,
-							instructions: template.instructions,
-							avatar: template.avatar,
-							appIds: template.connectors,
-							...(template.starters?.length ? { starters: template.starters } : {}),
-						}
-					: {}),
-				...defined(fields),
-				...(model ? { model } : {}),
-				name: fields.name,
-			});
+			const created = await createBot(
+				sql,
+				principal.accountId,
+				{
+					...(template
+						? {
+								purpose: template.description,
+								instructions: template.instructions,
+								avatar: template.avatar,
+								appIds: template.connectors,
+								...(template.starters?.length ? { starters: template.starters } : {}),
+							}
+						: {}),
+					...defined(fields),
+					...(model ? { model } : {}),
+					name: fields.name,
+				},
+				undefined,
+				requestId,
+			);
 			if (template?.manager) {
 				const store = new SettingsStore(sql, principal.accountId, created.id);
 				await store.write({ ...(await store.read()), manager: true });
@@ -237,7 +253,11 @@ export async function newBot(deps: RouteDependencies, principal: Principal, { te
 export const HANDLERS: Handlers = {
 	getAccount: async (deps, principal) => inAccount(deps, principal, (sql) => readAccount(sql, principal.accountId)),
 	updateAccount: async (deps, principal, patch) => inAccount(deps, principal, (sql) => updateAccount(sql, principal.accountId, defined(patch))),
-	claimHandle: async (deps, principal, { handle }) => ({ result: await claimHandle(deps.database, principal.accountId, handle) }) as RouteResponse<"claimHandle">,
+	claimHandle: async (deps, principal, { handle, timeZone }) => {
+		const result = await claimHandle(deps.database, principal.accountId, handle);
+		if (result === "ok" && timeZone) await inAccount(deps, principal, (sql) => takeDeviceTimeZone(sql, principal.accountId, timeZone));
+		return { result };
+	},
 	listSignInMethods: async (deps, principal) => {
 		const { rows } = await inAccount(deps, principal, (sql) =>
 			sql.query<{ provider: string; email: string | null }>("SELECT provider, email FROM identities WHERE account_id = $1", [principal.accountId]),

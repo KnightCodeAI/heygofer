@@ -20,3 +20,4 @@ export {
 	staysOpen,
 } from "./deletion.ts";
 export { listSecurityEvents, recordSecurityEvent } from "./audit.ts";
+export { takeDeviceTimeZone } from "./time-zone.ts";
