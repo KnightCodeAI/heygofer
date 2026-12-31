@@ -47,6 +47,11 @@ matched any word of two letters or more, whole words only.
   two lists take turns.
 - A search has limits: 2,000 characters are read, ten words are looked for in messages, and the database gives up
   after five seconds. The model writes the query, and a mail or a page can steer the model.
+- At most three searches of messages run at a time in a process, and the others wait their turn. The API and the worker
+  have eight database connections each. A bot that searched eight times at once held them all, and nothing else of any
+  account got through for up to ten seconds. The five seconds of a search count from its own start, not from the wait.
+- From five words on, the positions in the stored word lists are dropped once for the search (`strip`), so that they are
+  not unpacked again for each word. For fewer words that costs more than it saves.
 - A page's cursor names the newest message of the first page, so later pages keep its order.
 
 As before (ADR 0155): every read checks that the reference is this bot's own message, because an id from the model is
