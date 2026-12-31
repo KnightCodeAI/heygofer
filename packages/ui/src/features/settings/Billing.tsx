@@ -10,7 +10,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useResource, useStore } from "../../client/store.ts";
-import { typedDollars } from "../../shared/typed-dollars.ts";
+import { typedAmount } from "../../shared/typed-amount.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 export const MIN_TOP_UP = 5;
@@ -27,9 +27,9 @@ export function cancelWords(billing: Pick<BillingState, "plan" | "renewsAt" | "t
 }
 
 export function autoTopUpProblem(threshold: string, amount: string): string | undefined {
-	const balance = typedDollars(threshold);
+	const balance = typedAmount(threshold);
 	if (!Number.isFinite(balance) || balance < 1) return "Type a balance of at least $1.00.";
-	if (!validTopUp(typedDollars(amount))) return `The smallest top-up is ${money(MIN_TOP_UP)}.`;
+	if (!validTopUp(typedAmount(amount))) return `The smallest top-up is ${money(MIN_TOP_UP)}.`;
 	return undefined;
 }
 
@@ -68,7 +68,7 @@ export function Billing() {
 		if (problem && enabled) return toast({ text: "Automatic top-up is not on", detail: problem, tone: "warning" });
 		const next = problem
 			? { ...auto, enabled }
-			: { enabled, threshold: typedDollars(shown.threshold), amount: typedDollars(shown.refill) };
+			: { enabled, threshold: typedAmount(shown.threshold), amount: typedAmount(shown.refill) };
 		void store
 			.save<BillingState>(
 				"billing",
@@ -91,7 +91,7 @@ export function Billing() {
 	const leaveAuto = useLeave<HTMLInputElement>(() => {
 		if (threshold === undefined && refill === undefined) return;
 		if (problem) return toast({ text: "Automatic top-up did not change", detail: problem, tone: "warning" });
-		if (typedDollars(shown.threshold) !== auto.threshold || typedDollars(shown.refill) !== auto.amount)
+		if (typedAmount(shown.threshold) !== auto.threshold || typedAmount(shown.refill) !== auto.amount)
 			saveAuto(auto.enabled);
 	});
 	if (!billing?.metered) return null;

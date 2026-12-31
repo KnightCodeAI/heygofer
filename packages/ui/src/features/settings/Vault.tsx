@@ -8,7 +8,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { navigate, useViewParam } from "../../framework/routes.ts";
-import { useResource, useStore } from "../../client/store.ts";
+import { answerInTime, useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { Confirm, DiscardChanges } from "../../primitives/Confirm.tsx";
 
@@ -195,16 +195,18 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		setProblem(undefined);
 		setSaving(true);
 		try {
-			await store.api.putVault({
-				kind,
-				name: name.trim(),
-				origin: needsOrigin ? origin.trim() : undefined,
-				injection: kind === "api" ? injection : undefined,
-				header: kind === "api" && injection === "header" ? header.trim() : undefined,
-				value: login
-					? JSON.stringify(Object.fromEntries(fields.map((field) => [field.name.trim(), field.value])))
-					: value,
-			});
+			await answerInTime(
+				store.api.putVault({
+					kind,
+					name: name.trim(),
+					origin: needsOrigin ? origin.trim() : undefined,
+					injection: kind === "api" ? injection : undefined,
+					header: kind === "api" && injection === "header" ? header.trim() : undefined,
+					value: login
+						? JSON.stringify(Object.fromEntries(fields.map((field) => [field.name.trim(), field.value])))
+						: value,
+				}),
+			);
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "Could not save.");
 			setSaving(false);

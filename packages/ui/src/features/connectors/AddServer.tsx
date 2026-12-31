@@ -9,7 +9,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { ClientIdFields, type ServerClient } from "./ClientIdFields.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { navigate } from "../../framework/routes.ts";
-import { useStore } from "../../client/store.ts";
+import { answerInTime, useStore } from "../../client/store.ts";
 
 type Kind = ServerAuth["kind"];
 
@@ -115,12 +115,14 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 	const add = async () => {
 		setSaving(true);
 		try {
-			const entry = await store.api.addCustomServer({
-				name: name.trim() || new URL(address).host,
-				url: address,
-				auth,
-				kind: type,
-			});
+			const entry = await answerInTime(
+				store.api.addCustomServer({
+					name: name.trim() || new URL(address).host,
+					url: address,
+					auth,
+					kind: type,
+				}),
+			);
 			store.reload("catalog");
 			navigate(`/connectors/${encodeURIComponent(entry.id)}${kind === "oauth" ? "?connect=1" : ""}`);
 			onClose();

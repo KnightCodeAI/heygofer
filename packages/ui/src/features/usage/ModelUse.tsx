@@ -11,6 +11,7 @@ import { BOTS, type BotList, useResource, useStore } from "../../client/store.ts
 import { around, capPeriod, paceOf } from "./pace.ts";
 import { PaceMark } from "./PaceMark.tsx";
 import { limitsOf } from "../../shared/UsageCaps.tsx";
+import { typedCap } from "../../shared/typed-amount.ts";
 import { useLayoutMeasure } from "../../framework/hooks.ts";
 import { downloadCsv, routineNamer, usageCsv } from "./usage-csv.ts";
 
@@ -379,12 +380,7 @@ function CapEditor({
 		}
 	};
 	const save = () => {
-		const wrong = FIELDS.filter(({ field, unit }) => {
-			const raw = draft[field].trim().replace(/[$,\s]/g, "");
-			if (raw === "") return false;
-			const value = Number(raw);
-			return !Number.isFinite(value) || value < 0 || (unit === "tokens" && !Number.isInteger(value));
-		});
+		const wrong = FIELDS.filter(({ field, unit }) => Number.isNaN(typedCap(draft[field], unit)));
 		const next = wrong.length ? undefined : limitsOf(draft);
 		if (!next) {
 			const [bad] = wrong;

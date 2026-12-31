@@ -55,9 +55,12 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 	if (unseen.length > 0)
 		setSeen({ ...seen, ...Object.fromEntries(unseen.map((note) => [note.name, versionOf(note)])) });
 	const changed = (note: Note) => note.pending && (seen[note.name] ?? versionOf(note)) !== versionOf(note);
-	const showNew = (note: Note) => {
+	const openNote = (note: Note) => {
 		setOpen(note.name);
 		setSeen((versions) => ({ ...versions, [note.name]: versionOf(note) }));
+	};
+	const showNew = (note: Note) => {
+		openNote(note);
 		toast({
 			text: "This note was not kept",
 			detail: "It changed since you opened it. Read the new text first.",
@@ -77,7 +80,8 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 			const now = await store.api.listNotes({ botId: bot.id });
 			store.set(key, () => now);
 			const written = now.notes.find((one) => one.name === note.name);
-			if (written) showNew(written);
+			if (written?.pending) showNew(written);
+			else toast({ text: "This note no longer waits for your OK", tone: "info" });
 		}
 	};
 	const bringBack = async (name: string) => {
@@ -150,7 +154,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 										type="button"
 										className="kb-memory__open"
 										aria-expanded={open === note.name}
-										onClick={() => setOpen(open === note.name ? undefined : note.name)}
+										onClick={() => (open === note.name ? setOpen(undefined) : openNote(note))}
 									>
 										<span className="kb-memory__description">{note.description}</span>
 										<span className="kb-memory__meta">
@@ -163,7 +167,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 										</span>
 									</button>
 									{note.pending && (
-										<Button variant="subtle" size="sm" onClick={() => void keep(note)}>
+										<Button variant="subtle" size="sm" onClick={(event) => event.detail < 2 && void keep(note)}>
 											Keep
 										</Button>
 									)}

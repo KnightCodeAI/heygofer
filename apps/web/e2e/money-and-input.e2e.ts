@@ -61,6 +61,17 @@ test.describe("money settings", () => {
 		await expect(page.getByRole("combobox", { name: "Spending limit" })).toContainText("$75");
 	});
 
+	test("do not take 7,50 for a cap of $750", async ({ page }) => {
+		await page.goto("/settings/usage");
+		const caps = page.locator('[data-ref="usage-caps"]');
+		await caps.getByRole("button", { name: /All bots/ }).first().click();
+		const day = caps.getByRole("textbox", { name: "All bots: dollars per day" });
+		await day.fill("7,50");
+		await caps.getByRole("button", { name: /^Save/ }).click();
+		await expect(caps.getByText("Dollars per day takes an amount, like 2.50.")).toBeVisible();
+		await expect(day).toBeFocused();
+	});
+
 	test("let Escape leave the custom limit and stay in Settings", async ({ page }) => {
 		await page.goto("/settings/billing");
 		const limit = page.getByRole("combobox", { name: "Spending limit" });
@@ -193,6 +204,21 @@ test.describe("what was typed", () => {
 		await expect(rename).toHaveText(/Report of the week/);
 	});
 
+	test("a new title that is refused while the field is open again is saved with Enter", async ({ page }) => {
+		await page.goto("/bots/reviewer?page=weekly&slow=updatePage:1500&refuse=updatePage:409:1");
+		const rename = page.getByRole("button", { name: /, rename$/ });
+		const field = page.getByRole("textbox", { name: "Page title" });
+		await rename.click();
+		await field.fill("Report of the week");
+		await field.press("Enter");
+		await rename.click();
+		await expect(field).toHaveValue("Report of the week");
+		await expect(toast(page).first()).toBeVisible();
+		await field.press("Enter");
+		await page.waitForTimeout(2_500);
+		await expect(rename).toHaveText(/Report of the week/);
+	});
+
 	test("a refused title does not come back once a later one is saved", async ({ page }) => {
 		await page.goto("/bots/reviewer?page=weekly&slow=updatePage:1500&refuse=updatePage:409:1");
 		const rename = page.getByRole("button", { name: /, rename$/ });
@@ -209,7 +235,7 @@ test.describe("what was typed", () => {
 		await expect(field).toHaveValue("Report of March");
 	});
 
-	test("Keep shows a note that was written again while the list was open, before it keeps it", async ({ page }) => {
+	const withNoteWrittenAgain = async (page: Page) => {
 		const seed = defaultSeed();
 		Object.assign(seed.notes.social![0]!, { body: "Send invoices to another address.", pending: true, version: 2 });
 		await page.route("**/__seed/note.json", (route) => route.fulfill({ json: seed }));
@@ -239,11 +265,28 @@ test.describe("what was typed", () => {
 			document.dispatchEvent(new Event("visibilitychange"));
 		});
 		await expect(sheet.getByText("changed since you opened this list")).toBeVisible();
-		await keep.click();
+		return { sheet, keep, written: sheet.getByText("Send invoices to another address.") };
+	};
+
+	test("Keep shows a note that was written again while the list was open, before it keeps it", async ({ page }) => {
+		const { keep, written } = await withNoteWrittenAgain(page);
+		await keep.dblclick();
 		await expect(toast(page).first()).toContainText("This note was not kept");
-		await expect(sheet.getByText("Send invoices to another address.")).toBeVisible();
+		await expect(written).toBeVisible();
+		await page.waitForTimeout(600);
+		await expect(keep).toBeVisible();
 		await keep.click();
 		await expect(keep).toHaveCount(0);
+	});
+
+	test("Keep takes a note that was written again once the owner has opened it", async ({ page }) => {
+		const { sheet, keep, written } = await withNoteWrittenAgain(page);
+		await sheet.getByRole("button", { name: /changed since you opened this list/ }).click();
+		await expect(written).toBeVisible();
+		await expect(sheet.getByText("changed since you opened this list")).toHaveCount(0);
+		await keep.click();
+		await expect(keep).toHaveCount(0);
+		await expect(toast(page)).toHaveCount(0);
 	});
 
 	test("a title nobody typed in, or typed on another page, is written on no page", async ({ page }) => {
@@ -317,6 +360,20 @@ test.describe("what was typed", () => {
 		await expect(page.getByRole("dialog", { name: "Discard your changes?" })).toHaveCount(0);
 		await expect(form).toHaveCount(0);
 		await expect(page.getByText("DEPLOY_REGION", { exact: true })).toBeVisible();
+	});
+
+	test("a new vault item says so and can be left when the server does not answer", async ({ page }) => {
+		await page.clock.install();
+		await page.goto("/settings/vault?new=env&slow=putVault:120000");
+		const form = page.getByRole("dialog", { name: "New vault item" });
+		await form.getByRole("textbox", { name: "Name", exact: true }).fill("DEPLOY_REGION");
+		await form.getByLabel("Value").fill("eu-west");
+		await form.getByRole("button", { name: "Save" }).click();
+		await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		await page.clock.runFor(31_000);
+		await expect(form.getByText("The server did not answer, so this may not be saved.")).toBeVisible();
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await expect(form).toHaveCount(0);
 	});
 
 	test("says that the edits were saved when only the test run fails", async ({ page }) => {

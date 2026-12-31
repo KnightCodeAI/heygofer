@@ -54,9 +54,10 @@ function PageTitle({ page }: { page: Page }) {
 	const saves = useRef(0);
 	const save = async ({ from, value }: { from: string; value: string }) => {
 		setEdit(undefined);
-		setRefused(undefined);
 		const title = value.trim();
-		if (!title || title === from) return;
+		const again = title === refused;
+		setRefused(undefined);
+		if (!title || (title === from && !again)) return;
 		const mine = ++saves.current;
 		let version = 0;
 		try {

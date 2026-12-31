@@ -37,6 +37,13 @@ const HIDDEN_REFRESH_MS = 5_000;
 
 const SAVE_MS = 30_000;
 
+export const answerInTime = <T>(answer: Promise<T>): Promise<T> =>
+	withTimeout(
+		answer,
+		SAVE_MS,
+		() => new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again."),
+	);
+
 const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-tools:"];
 
 export class BotsStore {
@@ -139,11 +146,7 @@ export class BotsStore {
 				let saved = false;
 				try {
 					const current = entry.confirmed as T;
-					await withTimeout(
-						send(change(current), current),
-						SAVE_MS,
-						() => new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again."),
-					);
+					await answerInTime(send(change(current), current));
 					saved = true;
 				} finally {
 					entry.changes = entry.changes?.filter((one) => one !== step);
