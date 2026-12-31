@@ -29,26 +29,27 @@ export function useScrollHover(): void {
 	useEffect(() => trackScrollHover(), []);
 }
 
+let lastInput: "pointer" | "keyboard" | undefined;
+
 /** Marks the focused element with `data-kb-pointed` while the last input was a pointer. Programmatic focus restoration
  * can match :focus-visible after a mouse click, especially on a fresh page; tracking input on the document lets chat
  * controls and portalled menus share one fallback-ring policy. The mark is not on the root: there, each change made the
  * browser style the whole page again. */
 export function useInputModality(): void {
 	useEffect(() => {
-		let pointed = false;
 		const mark = (element: EventTarget | null, on: boolean) => {
 			if (element instanceof Element) element.toggleAttribute("data-kb-pointed", on);
 		};
 		const pointer = () => {
-			pointed = true;
+			lastInput = "pointer";
 			mark(document.activeElement, true);
 		};
 		const keyboard = (event: KeyboardEvent) => {
 			if (event.metaKey || event.altKey || event.ctrlKey) return;
-			pointed = false;
+			lastInput = "keyboard";
 			mark(document.activeElement, false);
 		};
-		const focus = (event: FocusEvent) => mark(event.target, pointed);
+		const focus = (event: FocusEvent) => mark(event.target, lastInput === "pointer");
 		const blur = (event: FocusEvent) => mark(event.target, false);
 		document.addEventListener("pointerdown", pointer, true);
 		document.addEventListener("keydown", keyboard, true);
@@ -60,13 +61,13 @@ export function useInputModality(): void {
 			document.removeEventListener("focusin", focus, true);
 			document.removeEventListener("focusout", blur, true);
 			mark(document.activeElement, false);
+			lastInput = undefined;
 		};
 	}, []);
 }
 
 export function openOnlyByKeyboard(event: { currentTarget: Element; preventDefault: () => void }): void {
-	const input = document.documentElement.dataset.kbInput;
-	if (input ? input !== "keyboard" : !event.currentTarget.matches(":focus-visible")) event.preventDefault();
+	if (lastInput ? lastInput !== "keyboard" : !event.currentTarget.matches(":focus-visible")) event.preventDefault();
 }
 
 export function useThemeOnPage(owned: boolean): void {
