@@ -31,6 +31,17 @@ export async function chainHop(database: Database, accountId: string, botId: str
 	return Number((await database.account(accountId, (sql) => meta(sql, botId, "chain_hop"))) || 0);
 }
 
+export async function noteChain(
+	database: Database,
+	{ accountId, botId }: RunningBot,
+	chain: NonNullable<Extract<BotInput, { content: unknown }>["chain"]>,
+): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		await setMeta(sql, accountId, botId, "chain_hop", String(chain.hop));
+		await setMeta(sql, accountId, botId, "chain_intent", chain.intent);
+	});
+}
+
 export async function otherBots(
 	database: Database,
 	accountId: string,
@@ -147,8 +158,6 @@ export async function receiveBotMessage(
 			[accountId, message.toBot, message.id, Date.now()],
 		);
 		if (rows.length === 0) return false;
-		await setMeta(sql, accountId, message.toBot, "chain_hop", String(message.hop));
-		await setMeta(sql, accountId, message.toBot, "chain_intent", message.intent);
 		if (message.intent !== "result")
 			await sql.query(
 				"INSERT INTO bot_requests (account_id, bot_id, request_id, from_bot, message_id, hop) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
@@ -164,6 +173,7 @@ export async function receiveBotMessage(
 		content: `${botMessageInput(message.fromName, message.intent, message.text)}${await receiveFiles(config, accountId, message)}`,
 		whenBusy: "followUp",
 		outside: "bot",
+		chain: { hop: message.hop, intent: message.intent },
 	});
 	return true;
 }

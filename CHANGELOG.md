@@ -25,6 +25,13 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 - "Let bots use this computer" in the desktop app belongs to the account that turned it on. After the update it is off
   until you turn it on again.
 
+- Stop `api` and `worker` before you upgrade, and start both on this release: a bot's chats now each get an answer of
+  their own, and an older process does not know which waiting messages came from somebody else, so it could act on a
+  stranger's as if it were yours. `install.sh` stops them itself. In a panel, stop both services. On Kubernetes,
+  `kubectl scale deployment --all --replicas=0` in the namespace, then apply. On Railway, remove both services' running
+  deployments, then deploy. To go back to an older release, stop `api`, wait until `SELECT count(*) FROM bot_inputs`
+  says 0, stop `worker`, and start both on the older one.
+
 ### Security
 
 - Signing a device out, or deleting the account, also ends what that sign-in has open, within about 30 seconds: chats,

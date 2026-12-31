@@ -732,6 +732,31 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("carries on a room's request after its card under the room's outside mark, also when the owner wrote in between", async () => {
+		const { client, bot, accountId } = await owner("Resumer");
+		await withoutAddress(accountId);
+		await answering("Resumer", [{ tool: "send_email", args: { to: "dana@example.com", subject: "Hi", body: "hello" } }, "", "All good here.", "It did not go."]);
+		await setLink(accountId, bot.id, "telegram", "-5168", "listen");
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1 AND run_id IN ('current-run', 'current-run:others') ORDER BY run_id", [bot.id])).rows;
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await postTelegramUpdate(front, -5168, "Mail Dana for us", undefined, { type: "group", from: 982 });
+		await expect.poll(async () => (await telegramSent(-5168)).length, { timeout: 30_000 }).toBe(1);
+		expect(await marks()).toHaveLength(2);
+		socket.send({ type: "submit", botId: bot.id, text: "All well?", requestId: "r-resumer" });
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 30_000 }).toBe("assistant: All good here.");
+		expect(await marks()).toEqual([]);
+		const [approval] = ((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals;
+		expect((await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).status).toBe(200);
+		await expect.poll(async () => (await telegramSent(-5168)).at(-1)?.text, { timeout: 30_000 }).toBe("It did not go.");
+		expect(await marks()).toEqual([
+			{ run_id: "current-run", source: "channel" },
+			{ run_id: "current-run:others", source: "channel" },
+		]);
+		socket.ws.close();
+	}, 90_000);
+
 	it("answers the owner's message that waited behind a failed run before a room's, not with it", async () => {
 		const { client, bot, accountId } = await owner("Keeper");
 		await answering("Keeper", [{ error: "401 Unauthorized: invalid api key", delayMs: 3_000 }, "Your salary is due on Friday.", "Lunch is at noon."]);

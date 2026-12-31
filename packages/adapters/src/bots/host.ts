@@ -2,10 +2,10 @@ import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import { counted, countUsage } from "./counted-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
-import { betweenInputs, type InputHooks } from "../runs/wake.ts";
+import { type InputHooks, wakeBot } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
-import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, gateContext, markAsAsked, ownerSpoke, viewExtras } from "./actions.ts";
 import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
@@ -18,7 +18,7 @@ import { type Hosted, context, hostContext, lastMaskValues } from "./host-contex
 import { hostExtensions } from "./host-extensions.ts";
 import { type PushKeys, notifyOwner } from "./inbox.ts";
 import { learnFromRun, recallBeforeInput, runToLearnFrom } from "./memory.ts";
-import { botRequestAdmitted, chainHop, returnResults } from "./messages.ts";
+import { botRequestAdmitted, chainHop, noteChain, returnResults } from "./messages.ts";
 import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObserver } from "./nudges.ts";
 import {
 	rearmBot,
@@ -51,15 +51,7 @@ import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofe
 import { scrub, vaultDelete } from "@heygofer/core/vault";
 import type { WebAccess } from "@heygofer/core/web";
 import { answeringChats } from "@heygofer/core/channels";
-import {
-	type Fanout,
-	appendAccountEvent,
-	appendFrame,
-	FRAME_WINDOW,
-	latestFrameVersion,
-	publish,
-	topics,
-} from "@heygofer/db";
+import { type Fanout, appendAccountEvent, appendFrame, FRAME_WINDOW, latestFrameVersion, topics } from "@heygofer/db";
 import type { ObjectStorage } from "@heygofer/ports";
 import { type ServerFrame, encodeFrame, previewLine } from "@heygofer/protocol";
 import { type Wake, createRegistry } from "@knightcode/durable";
@@ -141,6 +133,8 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				await routineStarting(database, bot, input);
 				if (input.outside !== undefined)
 					await noteWhoSpeaks(database, bot, input.outside === null ? [] : [input.outside]);
+				if (input.afterCard) await markAsAsked(database, bot, input.afterCard);
+				if (input.chain) await noteChain(database, bot, input.chain);
 				if (input.spoke) await ownerSpoke(database, bot.accountId, bot.botId, input.spoke.text, input.spoke.answered);
 				await noteCurrentTime(database, bot, input.requestId, async (note) => {
 					const root = await bot.harness.root(context);
@@ -350,7 +344,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const status = wake.active ? "working" : "idle";
 			const changed = await database.account(accountId, async (sql) => {
 				await lockStatus(sql, botId);
-				if (!wake.active && bot.harness.wake().active) return false;
+				if (!wake.active && bot.harness.wake().active) {
+					if (wake.at === undefined) await setMeta(sql, accountId, botId, "working_since", String(Date.now()));
+					return false;
+				}
 				return setBotStatus(sql, accountId, botId, status, wake.at !== undefined);
 			});
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
@@ -417,7 +414,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const next = (delivering.get(botId) ?? Promise.resolve())
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
-				.then(() => betweenInputs(bot.harness, () => fallBack(fallBackConfig, bot)))
+				.then(() => fallBack(fallBackConfig, bot))
 				.catch((error: unknown) => {
 					console.error(`bot ${botId}: backup model`, error);
 					return false;
@@ -470,7 +467,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					const waiting = await database.account(accountId, (sql) =>
 						sql.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1 LIMIT 1", [botId]),
 					);
-					if (waiting.rows.length > 0) await publish(pool, { topic: topics.botWork(botId) });
+					if (waiting.rows.length > 0) wakeBot(pool, config.runner(), accountId, botId);
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: waiting input`, error));
 

@@ -8,6 +8,7 @@ import {
 	botApprovals,
 	clientApproval,
 	type GateContext,
+	inherit,
 	isOutside,
 	markOutside,
 	type OutsideSource,
@@ -40,6 +41,7 @@ import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
 import { askingTurn, callingRoutine, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
+import type { RunningBot } from "../runs/runner.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
 
@@ -50,6 +52,14 @@ export const OTHERS_KEY = "current-run:others";
 export async function markFromOthers(sql: Sql, accountId: string, botId: string, source: OutsideSource): Promise<void> {
 	await markOutside(sql, accountId, botId, RUN_KEY, source);
 	await markOutside(sql, accountId, botId, OTHERS_KEY, source);
+}
+
+const asAsked = (key: string, card: string) => `${key}:${card}`;
+
+export async function markAsAsked(database: Database, { accountId, botId }: RunningBot, card: string): Promise<void> {
+	await database.account(accountId, async (sql) => {
+		for (const key of [RUN_KEY, OTHERS_KEY]) await inherit(sql, accountId, botId, asAsked(key, card), key);
+	});
 }
 
 export interface BotActionsConfig {
@@ -268,7 +278,11 @@ export async function noteCard(
 	const routine = harness && (await callingRoutine(config.database, harness, accountId, botId));
 	if (asking.length === 0 && !routine) return [];
 	return config.database.account(accountId, async (sql) => {
-		if (asking.length) await cardAsked(sql, botId, asking, cards);
+		if (asking.length) {
+			await cardAsked(sql, botId, asking, cards);
+			for (const card of cards)
+				for (const key of [RUN_KEY, OTHERS_KEY]) await inherit(sql, accountId, botId, key, asAsked(key, card));
+		}
 		const chats: AskedChat[] = asking.length ? await waitingChats(sql, botId, asking) : [];
 		const link = routine && !routine.test ? await ownersChat(sql, accountId, botId) : undefined;
 		if (!link || chats.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))

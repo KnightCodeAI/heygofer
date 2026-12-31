@@ -33,11 +33,14 @@ that asks for something, because it may pass the answer on to a room.
    would mark the owner's running turn, and the owner's message that waited behind a room's would run under the room's
    marks. The marks of a turn go only when the engine has no turn: the bot's stored state still says "idle" for a moment
    after a turn began, and the owner's next words must not clear the mark of what they forwarded into it. A message
-   that a failed run left waiting keeps them, too. The owner's words are noted for the approval check at the same moment,
-   so words that wait never count for the stranger's turn before them.
+   that a failed run left waiting keeps them, too. A card keeps the marks of the turn that asked, and the turn that goes
+   on after its answer gets them again. The owner's words are noted for the approval check at the same moment, so words
+   that wait never count for the stranger's turn before them. Whether another bot asked is noted then as well.
 7. When an input waited for a turn that has ended by now, the inputs after it wait too, until all are taken in their
    order again. Otherwise a later message could start a turn before an earlier one. The bot stays open until the end of
-   a turn is worked through, and a server that starts takes messages that waited for up to a day.
+   a turn is worked through and while it takes a message, and a shutdown waits up to ten seconds for both. A worker that
+   starts takes messages that waited for up to a day. Not covered: an api that crashes in the seconds between a turn's
+   end and the next message. That message then waits until the bot is woken again.
 8. Waiting messages are taken as soon as the turn's answer is sent. The notes and the skill review of a turn come after
    that, by themselves. They read only up to that turn's last entry and keep its outside mark, so what a room says next
    is never noted as the owner's words.

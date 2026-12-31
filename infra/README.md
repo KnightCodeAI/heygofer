@@ -28,9 +28,10 @@ Images and their tags:
 | `<commit>` | One build of `main` |
 
 To upgrade, run `heygofer/install.sh` again: it keeps the `.env`, fetches the compose files of the release the
-image runs, pulls the image and restarts. Read the release's upgrade notes in `CHANGELOG.md` first. To stay on one
-release, set `BOTS_IMAGE=ghcr.io/knightcodeai/bots:v0.1.1` in the `.env` (and `BOTS_COMPUTER_IMAGE` likewise with
-Docker computers). `curl 127.0.0.1:8080/healthz` names the release that runs.
+image runs, pulls the image, stops the old `api` and `worker` and starts the new ones, so two releases never work on
+the same bots. Read the release's upgrade notes in `CHANGELOG.md` first. To stay on one release, set
+`BOTS_IMAGE=ghcr.io/knightcodeai/bots:v0.1.1` in the `.env` (and `BOTS_COMPUTER_IMAGE` likewise with Docker computers).
+`curl 127.0.0.1:8080/healthz` names the release that runs.
 
 From a clone, run `infra/install.sh` with the same options; it keeps its files in `infra/compose`, the paths the rest
 of this page uses (without a clone, read `heygofer/compose`). `--build` builds the images from the clone instead
@@ -106,7 +107,8 @@ computers (Docker computers need the Docker socket, which a cluster does not giv
    owner login migrates and creates the runtime login named in `DATABASE_URL`), `SESSION_SECRET` (`openssl rand -hex
    32`), `ENCRYPTION_KEY` (`openssl rand -base64 32`), the bucket's secret and `E2B_API_KEY`.
 3. In `kubernetes/ingress.yaml`, replace both host names (the TLS annotation assumes cert-manager), then
-   `kubectl apply -k infra/kubernetes`. To upgrade, change `newTag` in `kubernetes/kustomization.yaml` and apply again.
+   `kubectl apply -k infra/kubernetes`. To upgrade, change `newTag` in `kubernetes/kustomization.yaml` and apply again;
+   when the release's notes say to stop the old server first, scale `api` and `worker` to 0 before that.
 
 Keep one `api` replica: one API process holds the Discord gateway, and the Deployment recreates it rather than running
 two during an upgrade.
