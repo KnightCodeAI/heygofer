@@ -964,6 +964,7 @@ button.kb-calendar__cell:active {
 	min-width: 0;
 }
 .kb-calendar__run .kb-calendar__name {
+	display: block;
 	font-weight: 600;
 }
 .kb-calendar__name {
@@ -979,9 +980,6 @@ button.kb-calendar__cell:active {
 	white-space: nowrap;
 }
 .kb-calendar__bot {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--kb-space-4);
 	max-width: 100%;
 	overflow: hidden;
 	color: var(--kb-color-text-tertiary);

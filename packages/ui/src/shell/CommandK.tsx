@@ -43,6 +43,7 @@ const TYPES: Record<Hit["kind"], string> = {
 	group: "Group",
 	message: "Message",
 	page: "Page",
+	routine: "Routine",
 	skill: "Skill",
 };
 
@@ -216,6 +217,7 @@ function HitLead({ hit }: { hit: Hit }) {
 		group: <Users size={12} />,
 		message: <MessageSquare size={12} />,
 		page: <FileText size={12} />,
+		routine: <Repeat size={12} />,
 		skill: <Sparkles size={12} />,
 	};
 	return <span className="kb-palette__tile">{icons[hit.kind]}</span>;
