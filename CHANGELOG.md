@@ -58,21 +58,21 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
   `chmod 600 heygofer/compose/.env` once. It does no harm on the others.
 - With Docker computers, a reboot removed the firewall that keeps bots' computers away from your server and network, and
   nothing said so. Run `sh heygofer/install.sh --docker-computers` once after this upgrade: systemd then sets it
-  whenever Docker starts. Without systemd, run `sudo sh heygofer/computer-firewall.sh` after each reboot; `infra/README.md`,
-  "Computers".
+  whenever Docker starts. Without systemd, run `sudo sh heygofer/computer-firewall.sh` after each reboot;
+  `infra/README.md`, "Computers".
 
 ### Fixed
 
-- `heygofer/install.sh` runs by its own name. The script that 0.1.1 left there answers "Permission denied", and with `sh`
-  in front it still upgrades the old way. From the folder that holds `heygofer`, upgrade this once with the new script,
-  which keeps your `.env`:
+- `heygofer/install.sh` runs by its own name. The script that 0.1.1 left there answers "Permission denied", and with
+  `sh` in front it still upgrades the old way. From the folder that holds `heygofer`, upgrade this once with the new
+  script, which keeps your `.env`:
   `curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/install.sh | sh`
 - The first install finishes on systems where `sh` is bash, such as Fedora, RHEL and Amazon Linux. Before, the script
   stopped after it made the Web Push keys, without an error, and the server was not started.
 - `install.sh --docker-computers` turns Docker computers on for a server that was installed without them. Before, it
   started everything they need and left `COMPUTER_PROVIDER=e2b` in the `.env`, so bots still had no computer.
-- Docker computers start on Docker 29 and newer, which is also what Ubuntu installs today. Before, each start failed with
-  "client version 1.43 is too old".
+- Docker computers start on Docker 29 and newer, which is also what Ubuntu installs today. Before, each start failed
+  with "client version 1.43 is too old".
 - With Docker computers, an upgrade no longer cuts bots off from a computer that is awake. Before, a bot waited two
   minutes for it and was told that the computer is unavailable.
 - `install.sh` runs nothing when its download breaks off, changes no setting when the disk is full, and works in a
