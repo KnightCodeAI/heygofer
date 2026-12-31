@@ -31,11 +31,13 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 		() => view && { ...onlyShown(view, chatOnly), running: view.running && !answeringInRoutine(view) },
 		[view],
 	);
-	const runActions = useMemo(() => {
+	const [runActions] = useState(() => ({
+		openRoutine: (routineId: string) => openRoutineConversation(routineId),
+	}));
+	const facts = useMemo(() => {
 		const entries = view?.entries ?? [];
 		const answers = runOfLastAnswer(entries);
 		return {
-			openRoutine: (routineId: string) => openRoutineConversation(routineId),
 			routineReplies: (entryId: string) => repliesAfter(entries, entryId),
 			runAnswered: (entryId: string) => {
 				const runId = answers.get(entryId);
@@ -101,6 +103,7 @@ export function ChatView({ bot, paneOpen }: ChatViewProps) {
 				onReact={react}
 				extraActions={runActions}
 				shows={chatOnly}
+				facts={facts}
 				cover={
 					exchange ? (
 						<ExchangeSheet botId={bot.id} entryId={exchange} bots={bots} />

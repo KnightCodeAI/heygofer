@@ -1,15 +1,15 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import type { Bot } from "@heygofer/protocol";
+import type { Bot, Entry } from "@heygofer/protocol";
 import { useMemo, useRef } from "react";
 import type { Gap, ShownChat } from "../../client/older-messages.ts";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
 import { BotIntro } from "./BotIntro.tsx";
 import { layoutEntries, type Row } from "./layout.ts";
 import { OlderMessages } from "./OlderMessages.tsx";
-import { formatStamp } from "../../framework/time.ts";
-import { type ChatActions, Message } from "./Message.tsx";
+import { formatStamp, timeZoneName } from "../../framework/time.ts";
+import { type ChatActions, Message, type MessageFacts } from "./Message.tsx";
 import { SelectionQuote } from "./SelectionQuote.tsx";
-import { useLayoutMeasure, useResizeObserver } from "../../framework/hooks.ts";
+import { useLayoutMeasure, useResizeObserver, useSteady } from "../../framework/hooks.ts";
 
 export interface TranscriptProps {
 	view: ShownChat | undefined;
@@ -17,6 +17,7 @@ export interface TranscriptProps {
 	botId?: string;
 	botName?: string;
 	actions: ChatActions;
+	facts?: MessageFacts;
 	focus?: string | null;
 	onOlder?: (gap: Gap) => Promise<() => void>;
 	finding?: boolean;
@@ -75,7 +76,8 @@ export function Transcript({
 	bots,
 	botId,
 	botName,
-	actions,
+	actions: given,
+	facts,
 	focus,
 	onOlder,
 	finding,
@@ -85,6 +87,8 @@ export function Transcript({
 	intro,
 	composerBody,
 }: TranscriptProps) {
+	const steady = useSteady(given);
+	const actions = useMemo(() => ({ ...steady, prepared: given.prepared }), [steady, given.prepared]);
 	const ownScroller = useRef<HTMLDivElement>(null);
 	const scroller = scrollerRef ?? ownScroller;
 	const seen = useRef<Standing>({ pinned: true, top: 0, height: 0, viewEnd: 0 });
@@ -161,6 +165,7 @@ export function Transcript({
 		if (stayPinned(seen.current, el.scrollTop, el.clientHeight, el.scrollHeight))
 			follow(el as HTMLElement, `${FIELDS}, iframe`);
 	});
+	const timeZone = timeZoneName();
 	return (
 		<div
 			ref={scroller}
@@ -223,6 +228,8 @@ export function Transcript({
 								updatedBelow={updatedBelow.has(row.entry.id)}
 								run={row.run}
 								runs={row.runs}
+								timeZone={timeZone}
+								{...factsOf(row.entry, facts)}
 							/>
 						</ErrorBoundary>
 					),
@@ -260,6 +267,17 @@ function rowAfter(gap: HTMLElement | null): HTMLElement | undefined {
 	for (let row = gap?.nextElementSibling; row; row = row.nextElementSibling)
 		if (row instanceof HTMLElement && row.dataset.entry) return row;
 	return undefined;
+}
+
+function factsOf(entry: Entry, facts: MessageFacts | undefined) {
+	const answered =
+		entry.kind === "message" && entry.role !== "user" && !entry.streaming ? facts?.runAnswered?.(entry.id) : undefined;
+	const run = entry.kind === "routine-run" ? entry : answered;
+	return {
+		answered,
+		pinned: entry.kind === "message" ? facts?.pinned?.(entry.id) : undefined,
+		replies: run ? facts?.routineReplies?.(run.id) : undefined,
+	};
 }
 
 function EmptyThread({

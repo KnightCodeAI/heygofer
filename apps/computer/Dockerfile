@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		ca-certificates curl gnupg unzip xz-utils tar procps psmisc sudo locales tzdata gcc libc6-dev \
 		xvfb xauth x11vnc xdotool imagemagick novnc \
 		dbus-x11 xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar adwaita-icon-theme \
-		fonts-dejavu fonts-liberation fonts-noto-color-emoji \
+		fonts-dejavu fonts-liberation fonts-noto-cjk fonts-noto-color-emoji \
 		git python3 python3-venv nodejs npm poppler-utils pandoc ffmpeg \
 	&& rm -rf /var/lib/apt/lists/*
 # Chrome (Ubuntu ships Chromium only as a snap, which does not run in a container).

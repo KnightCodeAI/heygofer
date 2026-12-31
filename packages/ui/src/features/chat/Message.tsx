@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { type Bot, type Entry, type RoutineRunEntry, previewLine } from "@heygofer/protocol";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { Button } from "../../primitives/Button.tsx";
@@ -22,9 +23,13 @@ export type ChatActions = CardActions &
 		showReplied?: (entryId: string) => void;
 		setup?: (text?: string) => void;
 		openRoutine?: (routineId: string, entryId?: string) => void;
-		routineReplies?: (entryId: string) => number;
-		runAnswered?: (entryId: string) => RoutineRunEntry | undefined;
 	};
+
+export interface MessageFacts {
+	pinned?: (entryId: string) => boolean;
+	routineReplies?: (entryId: string) => number;
+	runAnswered?: (entryId: string) => RoutineRunEntry | undefined;
+}
 
 export interface MessageProps {
 	entry: Entry;
@@ -37,6 +42,17 @@ export interface MessageProps {
 	updatedBelow?: boolean;
 	run?: BotMessageEntry[];
 	runs?: RoutineRunEntry[];
+	pinned?: boolean;
+	answered?: RoutineRunEntry;
+	replies?: number;
+	timeZone: string;
+}
+
+function sameProps(before: MessageProps, after: MessageProps): boolean {
+	const same = (a: unknown, b: unknown) =>
+		Object.is(a, b) ||
+		(Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]));
+	return (Object.keys({ ...before, ...after }) as (keyof MessageProps)[]).every((key) => same(before[key], after[key]));
 }
 
 const BUBBLE_PLACE: Record<Place, string> = {
@@ -56,7 +72,7 @@ function PieceView({ piece, place = "single" }: { piece: ReplyPiece; place?: Pla
 	);
 }
 
-export function Message({
+export const Message = memo(function Message({
 	entry,
 	place,
 	bots,
@@ -67,6 +83,9 @@ export function Message({
 	updatedBelow,
 	run,
 	runs,
+	pinned,
+	answered,
+	replies = 0,
 }: MessageProps) {
 	const time = (
 		<time
@@ -96,7 +115,6 @@ export function Message({
 			const author = !isUser && entry.botId ? bots.get(entry.botId) : undefined;
 			const opens = place === "first" || place === "single";
 			const closes = place === "last" || place === "single";
-			const answered = entry.role === "user" || entry.streaming ? undefined : actions?.runAnswered?.(entry.id);
 			return (
 				<div
 					className={`kb-entry kb-entry--message${isUser ? " kb-entry--user" : ""}${opens ? " kb-entry--opens" : ""}${author ? " kb-entry--authored" : ""}`}
@@ -168,7 +186,9 @@ export function Message({
 								</span>
 							)}
 						</div>
-						{!entry.streaming && actions && <MessageActions entry={entry} speaker={speaker} handlers={actions} />}
+						{!entry.streaming && actions && (
+							<MessageActions entry={entry} speaker={speaker} pinned={pinned} handlers={actions} />
+						)}
 					</div>
 					{below.length > 0 && (
 						<div className="kb-entry__pieces">
@@ -183,11 +203,7 @@ export function Message({
 					{entry.tools && bots.get(entry.botId ?? botId ?? "")?.showTools && <ToolActivity tools={entry.tools} />}
 					{link && <LinkPreview url={link} />}
 					{answered && actions?.openRoutine && (
-						<RunConversationLink
-							run={answered}
-							replies={actions.routineReplies?.(answered.id) ?? 0}
-							onOpen={actions.openRoutine}
-						/>
+						<RunConversationLink run={answered} replies={replies} onOpen={actions.openRoutine} />
 					)}
 					{time}
 				</div>
@@ -196,7 +212,14 @@ export function Message({
 		case "card":
 			return (
 				<div className="kb-entry kb-entry--card" data-ref="row" data-entry={entry.id} data-card={entry.card.type}>
-					{actions && <CardView entry={entry} actions={actions} updatedBelow={updatedBelow} />}
+					{actions && (
+						<CardView
+							entry={entry}
+							actions={actions}
+							botName={(id) => bots.get(id)?.name ?? botName ?? "The bot"}
+							updatedBelow={updatedBelow}
+						/>
+					)}
 					{time}
 				</div>
 			);
@@ -213,7 +236,7 @@ export function Message({
 					<RoutineRunRow
 						runs={runs ?? [entry]}
 						{...(actions?.openRoutine ? { onOpen: actions.openRoutine } : {})}
-						replies={actions?.routineReplies?.(entry.id) ?? 0}
+						replies={replies}
 					/>
 					{time}
 				</div>
@@ -251,4 +274,4 @@ export function Message({
 				</div>
 			);
 	}
-}
+}, sameProps);
