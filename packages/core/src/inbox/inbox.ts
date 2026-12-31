@@ -3,6 +3,10 @@ import type { Sql } from "@heygofer/ports";
 
 export const APPROVAL_TTL_MS = 24 * 60 * 60_000;
 
+export function lastDayEverywhere(now = Date.now()): string {
+	return new Date(now - 12 * 3_600_000).toISOString().slice(0, 10);
+}
+
 type ItemRow = {
 	id: string;
 	kind: InboxKind;
@@ -98,6 +102,12 @@ export class Inbox {
 		await this.#sql.query(
 			"UPDATE inbox_items SET done = true WHERE kind = 'approval' AND NOT done AND created_at < $1",
 			[now - APPROVAL_TTL_MS],
+		);
+		await this.#sql.query(
+			`UPDATE inbox_items item SET done = true, read = true WHERE NOT done AND entry_id LIKE 'note:%' AND NOT EXISTS (
+			   SELECT 1 FROM notes WHERE item.entry_id = 'note:' || notes.bot_id || ':' || notes.name AND notes.bot_id = item.bot_id
+			   AND pending AND archived_at IS NULL AND (ends_on IS NULL OR ends_on >= $1))`,
+			[lastDayEverywhere(now)],
 		);
 	}
 

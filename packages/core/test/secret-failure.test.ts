@@ -50,7 +50,9 @@ describe("the bot's vault tools", () => {
 				.execute(args as never, undefined as never, undefined as never)) as {
 				output: { text: string }[];
 			}
-		).output[0]!.text;
+		).output
+			.map((part) => part.text)
+			.join("\n");
 
 	it("says a rate limit is passing, and keeps the key when the bot tries to remove it", async () => {
 		const forgotten: string[] = [];

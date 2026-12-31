@@ -3,6 +3,7 @@ const END_LIKE = /end[\s\p{DI}]+of[\s\p{DI}]+outside[\s\p{DI}]+text[\s\p{DI}]+fr
 
 export function fenceSafe(text: string): string {
 	return text
+		.toWellFormed()
 		.replace(FENCE_LIKE, (run) =>
 			run
 				.replace(/[\p{DI}\p{M}]/gu, "")
@@ -14,4 +15,8 @@ export function fenceSafe(text: string): string {
 
 export function fenceSource(source: string): string {
 	return fenceSafe(source).replace(/\s+/g, " ").slice(0, 2_048);
+}
+
+export function readOnLine(id: string, end: number, length: number): string {
+	return `…(cut at character ${end} of ${length}. To read on, call read_result with id "${id}" and offset ${end}; load it with tool_search first.)`;
 }

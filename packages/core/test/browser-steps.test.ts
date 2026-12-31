@@ -64,10 +64,10 @@ describe("browserSteps", () => {
 			{ ref: "5", do: "click" },
 		]);
 		expect(result.isError).toBe(true);
-		expect(said(result)).toContain(
-			"Step 2 (click 4) failed: That element is hidden. Steps 1 to 1 were done. The steps after it were not run.",
-		);
-		expect(said(result)).toContain("Elements:");
+		expect(result.output.map((part) => part.type === "text" && part.text)).toEqual([
+			"Step 2 (click 4) failed. Steps 1 to 1 were done. The steps after it were not run.",
+			expect.stringMatching(/^That element is hidden\.\n\nURL: [\s\S]*Elements:/),
+		]);
 		expect(requests.filter((request) => request.action === "act")).toHaveLength(2);
 	});
 
@@ -79,7 +79,7 @@ describe("browserSteps", () => {
 		]);
 		expect(result.isError).toBe(true);
 		expect(said(result)).toContain(
-			"The page changed to https://other.example/next after step 1 (click 5), so steps 2 to 2 were not run",
+			"The page changed to another address after step 1 (click 5), so steps 2 to 2 were not run",
 		);
 		expect(requests.some((request) => request.action === "act" && request.ref === "6")).toBe(false);
 	});

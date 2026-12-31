@@ -56,7 +56,7 @@ it("opens a page and shows its text and elements in the same call", async () => 
 		showScreen: async () => "screen.png",
 	});
 	const navigate = tools.find((tool) => tool.name === "browser_navigate")!;
-	const result = (await navigate.execute(
+	const result = (await (navigate.execute as (...args: unknown[]) => unknown)(
 		{ url: "https://knightcode.dev/changelog" },
 		undefined as never,
 		undefined as never,
