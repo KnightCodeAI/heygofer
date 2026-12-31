@@ -225,7 +225,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 			width={480}
 			footer={
 				<>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!valid || saving} onClick={() => void save()}>

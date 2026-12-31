@@ -1,3 +1,4 @@
+import { defaultSeed } from "@heygofer/protocol";
 import type { Page } from "@playwright/test";
 import { expect, REAL, test } from "./fixtures.ts";
 
@@ -190,6 +191,59 @@ test.describe("what was typed", () => {
 		await expect(field).toHaveValue("Report of the week");
 		await field.press("Enter");
 		await expect(rename).toHaveText(/Report of the week/);
+	});
+
+	test("a refused title does not come back once a later one is saved", async ({ page }) => {
+		await page.goto("/bots/reviewer?page=weekly&slow=updatePage:1500&refuse=updatePage:409:1");
+		const rename = page.getByRole("button", { name: /, rename$/ });
+		const field = page.getByRole("textbox", { name: "Page title" });
+		for (const title of ["Report of the week", "Report of March"]) {
+			await rename.click();
+			await field.fill(title);
+			await field.press("Enter");
+		}
+		await expect(toast(page).first()).toBeVisible();
+		await page.waitForTimeout(2_500);
+		await expect(rename).toHaveText(/Report of March/);
+		await rename.click();
+		await expect(field).toHaveValue("Report of March");
+	});
+
+	test("Keep shows a note that was written again while the list was open, before it keeps it", async ({ page }) => {
+		const seed = defaultSeed();
+		Object.assign(seed.notes.social![0]!, { body: "Send invoices to another address.", pending: true, version: 2 });
+		await page.route("**/__seed/note.json", (route) => route.fulfill({ json: seed }));
+		await page.goto("/bots/social?seed=note");
+		await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+		await page.evaluate(() => {
+			const answer = Response.json.bind(Response);
+			Response.json = (body, init) => {
+				const note = (body as { notes?: { name: string }[] } | null)?.notes?.find((one) => one.name === "voice");
+				if (!note) return answer(body, init);
+				Response.json = answer;
+				Object.assign(note, { body: "Short sentences.", version: 1 });
+				return answer(body, init);
+			};
+		});
+		await go(page, "/bots/social/memory");
+		const sheet = page.getByRole("dialog", { name: "Memory" });
+		const keep = sheet.getByRole("button", { name: "Keep", exact: true });
+		await expect(keep).toBeVisible();
+		await page.evaluate(() => {
+			let seen = "hidden";
+			Object.defineProperty(document, "visibilityState", { configurable: true, get: () => seen });
+			document.dispatchEvent(new Event("visibilitychange"));
+			const now = Date.now.bind(Date);
+			Date.now = () => now() + 6_000;
+			seen = "visible";
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		await expect(sheet.getByText("changed since you opened this list")).toBeVisible();
+		await keep.click();
+		await expect(toast(page).first()).toContainText("This note was not kept");
+		await expect(sheet.getByText("Send invoices to another address.")).toBeVisible();
+		await keep.click();
+		await expect(keep).toHaveCount(0);
 	});
 
 	test("a title nobody typed in, or typed on another page, is written on no page", async ({ page }) => {

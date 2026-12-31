@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openItems } from "../src/features/onboarding/Checklist.tsx";
 import { previewAction } from "../src/features/settings/Approvals.tsx";
 import { autoTopUpProblem, validTopUp } from "../src/features/settings/Billing.tsx";
+import { typedDollars } from "../src/shared/typed-dollars.ts";
 import { anchorOf } from "../src/primitives/settings-parts.tsx";
 import { deviceHint } from "../src/features/settings/Devices.tsx";
 
@@ -47,6 +48,10 @@ describe("settings", () => {
 		expect(autoTopUpProblem("7.50", "1,250.5")).toBeUndefined();
 		expect(autoTopUpProblem("7,50", "15")).toMatch(/balance/);
 		expect(autoTopUpProblem("5", "20,00")).toMatch(/smallest top-up/);
+	});
+	it("reads an amount of dollars only when it can mean one thing", () => {
+		expect(["$1,250.50", "12.50", ".5", "75"].map(typedDollars)).toEqual([1250.5, 12.5, 0.5, 75]);
+		for (const typed of ["7,50", "1.250,50", "ten", ".", ""]) expect(typedDollars(typed)).toBeNaN();
 	});
 	it("makes anchors and lists open onboarding steps", () => {
 		expect(anchorOf("Model for new bots")).toBe("model-for-new-bots");

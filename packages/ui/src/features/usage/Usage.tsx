@@ -10,6 +10,7 @@ import { useLeave } from "../../framework/hooks.ts";
 import { NotLoaded, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore } from "../../client/store.ts";
+import { typedDollars } from "../../shared/typed-dollars.ts";
 import { ModelUse } from "./ModelUse.tsx";
 import { UsageChart } from "./UsageChart.tsx";
 import { around, paceOf, utcMonth } from "./pace.ts";
@@ -51,12 +52,11 @@ function SpendingLimit({ value }: { value: number | null }) {
 			.catch(() => toast({ text: "Your spending limit did not change", detail: "Try again.", tone: "error" }));
 	const saveTyped = () => {
 		if (typing === undefined) return;
-		const raw = typing.trim().replace(/[$,\s]/g, "");
-		if (!raw) {
+		if (!typing.replace(/[$\s]/g, "")) {
 			setTyping(undefined);
 			return setProblem(undefined);
 		}
-		const amount = Number(raw);
+		const amount = typedDollars(typing);
 		if (!Number.isFinite(amount) || amount <= 0) {
 			const wrong = "Type an amount above $0, such as 75 or 12.50, or choose None for no limit.";
 			if (!field.current) toast({ text: "Your spending limit did not change", detail: wrong, tone: "warning" });

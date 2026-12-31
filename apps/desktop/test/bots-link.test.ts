@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 const held = vi.hoisted(() => ({
 	name: undefined as string | undefined,
+	only: undefined as string | undefined,
 	unwritable: undefined as string | undefined,
 	full: undefined as string | undefined,
 }));
@@ -15,7 +16,7 @@ vi.mock("node:fs", async (real) => {
 	return {
 		...actual,
 		rmSync: ((path, options) => {
-			if (held.name && String(path).includes(held.name))
+			if ((held.name && String(path).includes(held.name)) || String(path) === held.only)
 				throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${path}'`), { code: "EBUSY" });
 			actual.rmSync(path, options);
 		}) as typeof fs.rmSync,
@@ -59,7 +60,7 @@ import { BotsSession } from "../src/main/session.ts";
 
 let dir: string | undefined;
 afterEach(() => {
-	held.name = undefined;
+	held.name = held.only = undefined;
 	held.unwritable = undefined;
 	held.full = undefined;
 	if (dir) rmSync(dir, { recursive: true, force: true });
@@ -794,6 +795,24 @@ test("the app is signed out when neither file can be removed, and access stays o
 	} finally {
 		logged.mockRestore();
 		vi.unstubAllGlobals();
+	}
+});
+
+test("a sign-out removes the second file of a crash also while the session itself is held", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+	try {
+		const { bots, link } = await signedOutApp((path) =>
+			path === "/auth/desktop/exchange" ? exchanged("one", "acc-1") : Response.json({ ok: true }),
+		);
+		const signedIn = bots.signIn();
+		await link("good");
+		await signedIn;
+		writeFileSync(join(dir!, "bots-session.new"), "left by a crash");
+		held.only = join(dir!, "bots-session");
+		await bots.signOut();
+		expect(existsSync(join(dir!, "bots-session.new"))).toBe(false);
+	} finally {
+		logged.mockRestore();
 	}
 });
 

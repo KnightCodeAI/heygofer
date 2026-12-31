@@ -30,6 +30,8 @@ export function letGoLine(letGo: NonNullable<Note["letGo"]>, now = Date.now()): 
 	return `${LET_GO[letGo.reason]} · deleted in ${left === 1 ? "1 day" : `${left} days`}`;
 }
 
+const versionOf = (note: Note) => note.version ?? 0;
+
 export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }) {
 	const store = useStore();
 	const toast = useToast();
@@ -48,19 +50,34 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 	const letGo = (data?.notes ?? []).filter((note) => note.letGo);
 	const waiting = notes.filter((note) => note.pending).length;
 	const searchOnly = notes.filter((note) => note.searchOnly).length;
-	const keep = async ({ name, version = 0 }: Note) => {
+	const [seen, setSeen] = useState<Record<string, number>>({});
+	const unseen = notes.filter((note) => note.pending && seen[note.name] === undefined);
+	if (unseen.length > 0)
+		setSeen({ ...seen, ...Object.fromEntries(unseen.map((note) => [note.name, versionOf(note)])) });
+	const changed = (note: Note) => note.pending && (seen[note.name] ?? versionOf(note)) !== versionOf(note);
+	const showNew = (note: Note) => {
+		setOpen(note.name);
+		setSeen((versions) => ({ ...versions, [note.name]: versionOf(note) }));
+		toast({
+			text: "This note was not kept",
+			detail: "It changed since you opened it. Read the new text first.",
+			tone: "error",
+		});
+	};
+	const keep = async (note: Note) => {
+		if (changed(note)) return showNew(note);
 		try {
-			await store.api.approveNote({ botId: bot.id, name, version });
-		} catch (error) {
-			if (!(error instanceof ApiError && error.status === 409)) throw error;
-			setOpen(name);
-			toast({
-				text: "This note was not kept",
-				detail: "It changed since you opened it. Read the new text first.",
-				tone: "error",
-			});
-		} finally {
+			await store.api.approveNote({ botId: bot.id, name: note.name, version: versionOf(note) });
 			store.reload(key);
+		} catch (error) {
+			if (!(error instanceof ApiError && error.status === 409)) {
+				store.reload(key);
+				throw error;
+			}
+			const now = await store.api.listNotes({ botId: bot.id });
+			store.set(key, () => now);
+			const written = now.notes.find((one) => one.name === note.name);
+			if (written) showNew(written);
 		}
 	};
 	const bringBack = async (name: string) => {
@@ -139,6 +156,7 @@ export function MemoryViewer({ bot, onClose }: { bot: Bot; onClose: () => void }
 										<span className="kb-memory__meta">
 											{note.site ? `about ${note.site}, recalled when it opens the site` : note.type}
 											{note.pending ? " · waits for your OK" : note.outside && " · from outside text"}
+											{changed(note) && " · changed since you opened this list"}
 											{note.searchOnly && " · found by search only"}
 											{note.endsOn && ` · until ${note.endsOn}`}
 											{noteAge(note.updatedAt) && ` · ${noteAge(note.updatedAt)}, check before relying on it`}

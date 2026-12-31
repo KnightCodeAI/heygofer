@@ -86,11 +86,12 @@ export class BotsSession {
 
 	#remove(token: string | undefined): void {
 		this.#left = token;
-		try {
-			for (const path of [this.#path, `${this.#path}.new`]) rmSync(path, { force: true });
-		} catch (error) {
-			console.error("session: the stored session was not removed", error);
-		}
+		for (const path of [this.#path, `${this.#path}.new`])
+			try {
+				rmSync(path, { force: true });
+			} catch (error) {
+				console.error("session: the stored session was not removed", error);
+			}
 	}
 
 	get signedIn(): boolean {

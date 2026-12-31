@@ -148,7 +148,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 					>
 						Test connection
 					</Button>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!complete || saving} onClick={() => void add()}>

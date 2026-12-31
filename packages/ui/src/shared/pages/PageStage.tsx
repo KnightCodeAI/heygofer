@@ -1,6 +1,6 @@
 import type { Page } from "@heygofer/protocol";
 import { Copy, ExternalLink, Globe, Lock, X } from "../../primitives/icons/index.ts";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { IconButton } from "../../primitives/IconButton.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
@@ -51,11 +51,13 @@ function PageTitle({ page }: { page: Page }) {
 	const store = useStore();
 	const [edit, setEdit] = useState<{ from: string; value: string }>();
 	const [refused, setRefused] = useState<string>();
+	const saves = useRef(0);
 	const save = async ({ from, value }: { from: string; value: string }) => {
 		setEdit(undefined);
 		setRefused(undefined);
 		const title = value.trim();
 		if (!title || title === from) return;
+		const mine = ++saves.current;
 		let version = 0;
 		try {
 			await store.save<Page>(
@@ -66,7 +68,7 @@ function PageTitle({ page }: { page: Page }) {
 				},
 			);
 		} catch (error) {
-			setRefused(title);
+			if (mine === saves.current) setRefused(title);
 			throw error;
 		}
 		store.reload("pages");

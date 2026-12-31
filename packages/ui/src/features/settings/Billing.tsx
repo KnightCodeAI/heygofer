@@ -10,6 +10,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useResource, useStore } from "../../client/store.ts";
+import { typedDollars } from "../../shared/typed-dollars.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 export const MIN_TOP_UP = 5;
@@ -25,15 +26,10 @@ export function cancelWords(billing: Pick<BillingState, "plan" | "renewsAt" | "t
 	return `${until}, and nothing more is charged. Then your routines and your bots' computer stop. Your bots and their chats stay, and you can subscribe again at any time.`;
 }
 
-const dollars = (typed: string) => {
-	const amount = typed.replace(/[$\s]/g, "");
-	return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?$/.test(amount) ? Number(amount.replaceAll(",", "")) : Number.NaN;
-};
-
 export function autoTopUpProblem(threshold: string, amount: string): string | undefined {
-	const balance = dollars(threshold);
+	const balance = typedDollars(threshold);
 	if (!Number.isFinite(balance) || balance < 1) return "Type a balance of at least $1.00.";
-	if (!validTopUp(dollars(amount))) return `The smallest top-up is ${money(MIN_TOP_UP)}.`;
+	if (!validTopUp(typedDollars(amount))) return `The smallest top-up is ${money(MIN_TOP_UP)}.`;
 	return undefined;
 }
 
@@ -72,7 +68,7 @@ export function Billing() {
 		if (problem && enabled) return toast({ text: "Automatic top-up is not on", detail: problem, tone: "warning" });
 		const next = problem
 			? { ...auto, enabled }
-			: { enabled, threshold: dollars(shown.threshold), amount: dollars(shown.refill) };
+			: { enabled, threshold: typedDollars(shown.threshold), amount: typedDollars(shown.refill) };
 		void store
 			.save<BillingState>(
 				"billing",
@@ -95,7 +91,8 @@ export function Billing() {
 	const leaveAuto = useLeave<HTMLInputElement>(() => {
 		if (threshold === undefined && refill === undefined) return;
 		if (problem) return toast({ text: "Automatic top-up did not change", detail: problem, tone: "warning" });
-		if (dollars(shown.threshold) !== auto.threshold || dollars(shown.refill) !== auto.amount) saveAuto(auto.enabled);
+		if (typedDollars(shown.threshold) !== auto.threshold || typedDollars(shown.refill) !== auto.amount)
+			saveAuto(auto.enabled);
 	});
 	if (!billing?.metered) return null;
 	const plan = billing.plan;
