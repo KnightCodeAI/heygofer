@@ -10,6 +10,7 @@ import {
 	inboxTools,
 	keepMail,
 	MailNotSent,
+	mailConversationBot,
 	mayStartBot,
 	recordMailRoute,
 	type ChannelOutbound,
@@ -336,6 +337,102 @@ describe.skipIf(!testServerUrl)("mailbox", () => {
 		);
 		expect(heard).toHaveLength(1);
 		await db.account(ACCOUNT, (sql) => sql.query("DELETE FROM bot_mail WHERE message_id = $1", [id]));
+	});
+
+	const forget = (...ids: string[]) =>
+		db.account(ACCOUNT, (sql) =>
+			sql.query("DELETE FROM bot_mail WHERE message_id = ANY(SELECT jsonb_array_elements_text($1::jsonb))", [
+				JSON.stringify(ids),
+			]),
+		);
+	const sentTo = (bot: string, from: string, body: string, id: string) =>
+		receiveMail(
+			{ ...routing(), mailRoutines: async (botId) => Number(botId === bot) },
+			{
+				from,
+				to: "box@bots.example",
+				raw: raw(from, "Rent", body, id),
+			},
+		);
+
+	it("hears a known sender's mail to one bot, also when a stranger sent its Message-ID to a routine of another", async () => {
+		woken.length = 0;
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		await sentTo("other", "mallory@else.com", "@Scout hello", id);
+		await sentTo("other", OWNER, "@mb pay the rent", id);
+		expect(woken).toEqual(["@mb pay the rent"]);
+		expect(await routeOf(id)).toEqual([{ bot_id: "mb", correspondent: OWNER, sent: false }]);
+		await forget(id);
+	});
+
+	it("leaves a mail to the routine that took its mailing-list copy, and later replies to that routine's bot", async () => {
+		woken.length = 0;
+		const dave = "dave@else.com";
+		await db.account(ACCOUNT, (sql) => admitSend(sql, ACCOUNT, dave));
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		for (const from of ["bounce@list.test", dave]) await sentTo("other", from, "@Scout the invoice", id);
+		expect(woken).toEqual([]);
+		expect(await routeOf(id)).toEqual([{ bot_id: "other", correspondent: dave, sent: false }]);
+		const { rows } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT sender FROM bot_mail WHERE message_id = $1", [id]),
+		);
+		expect(rows).toEqual([{ sender: dave }]);
+		await forget(id);
+	});
+
+	it("keeps a known sender's mail readable when a routine took a stranger's with its Message-ID", async () => {
+		woken.length = 0;
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		const send = (from: string, body: string) =>
+			receiveMail(
+				{ ...routing(), mailRoutines: async () => 1 },
+				{ from, to: "box+mb@bots.example", raw: raw(from, "Rent", body, id) },
+			);
+		await send("mallory@else.com", "nothing to see");
+		await send(OWNER, "pay the rent");
+		await send("mallory@else.com", "nothing to see");
+		expect(woken).toEqual([]);
+		const { rows } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT sender, text FROM bot_mail WHERE message_id = $1", [id]),
+		);
+		expect(rows).toEqual([{ sender: OWNER, text: "pay the rent" }]);
+		await forget(id);
+	});
+
+	it("keeps the known sender's mail when a stranger's with its Message-ID is stored in the same moment", async () => {
+		const id = `<${crypto.randomUUID()}@example.com>`;
+		const keep = (from: string, started: boolean, held?: Promise<void>) =>
+			db.account(ACCOUNT, async (sql) => {
+				const kept = await keepMail(sql, ACCOUNT, "mb", { from, subject: "s", text: "t", messageId: id, started });
+				await held;
+				return kept;
+			});
+		const commit = Promise.withResolvers<void>();
+		const strangers = keep("mallory@else.com", false, commit.promise);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const owners = keep(OWNER, true);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		commit.resolve();
+		expect(await owners).toBe(await strangers);
+		const { rows } = await db.account(ACCOUNT, (sql) =>
+			sql.query("SELECT sender, started FROM bot_mail WHERE message_id = $1", [id]),
+		);
+		expect(rows).toEqual([{ sender: OWNER, started: true }]);
+		await forget(id);
+	});
+
+	it("counts a mail's route from when a known sender's copy settled it", async () => {
+		const carol = "carol@else.com";
+		const record = (messageId: string, botId: string, correspondent: string, settled: boolean, at: number) =>
+			db.account(ACCOUNT, (sql) =>
+				recordMailRoute(sql, { messageId, accountId: ACCOUNT, botId, correspondent, settled }, at),
+			);
+		const [copied, other] = [crypto.randomUUID(), crypto.randomUUID()];
+		await record(copied, "other", "mallory@else.com", false, 10_000);
+		await record(other, "other", carol, true, 20_000);
+		await record(copied, "mb", carol, true, 30_000);
+		const next = await db.account(ACCOUNT, (sql) => mailConversationBot(sql, ACCOUNT, carol, [], { now: 35_000 }));
+		expect(next).toBe("mb");
 	});
 
 	it("leaves the thread of a mail a bot sent with that bot, also after a report says it bounced", async () => {

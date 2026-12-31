@@ -211,12 +211,19 @@ export async function receiveMail(
 		},
 	];
 	const known = await database.account(accountId, (sql) => mayStartBot(sql, accountId, from));
-	if (kept && reached && (kept.started || !known || kept.from === from)) {
+	const pickedByStranger = known && routedBefore?.settled === false;
+	const ofStranger =
+		pickedByStranger ||
+		(known &&
+			kept?.started === true &&
+			kept.from !== from &&
+			!(await database.account(accountId, (sql) => mayStartBot(sql, accountId, kept.from))));
+	if (kept && reached && ((kept.started && !ofStranger) || !known || kept.from === from)) {
 		if (kept.started && known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
 			await routing.toBot(...heardBy(reached, kept), { outside: true });
 		return true;
 	}
-	const earlier = known && routedBefore?.settled === false ? undefined : reached;
+	const earlier = pickedByStranger ? undefined : reached;
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
@@ -269,6 +276,7 @@ export async function receiveMail(
 			references,
 			files,
 			started,
+			inPlaceOfStrangers: ofStranger,
 		}),
 	);
 	await routing

@@ -51,41 +51,36 @@ export async function keepMail(
 		references?: string[];
 		files?: MailFile[];
 		started: boolean;
+		inPlaceOfStrangers?: boolean;
 	},
 	now = Date.now(),
 ): Promise<string | undefined> {
-	if (mail.messageId) {
-		const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_mail WHERE bot_id = $1 AND message_id = $2", [
-			botId,
-			mail.messageId,
-		]);
-		if (rows[0] && mail.started)
-			await sql.query(
-				"UPDATE bot_mail SET sender = $2, subject = $3, text = $4, refs = $5, files = $6::jsonb, received_at = $7, started = true WHERE id = $1 AND NOT started",
-				[
-					rows[0].id,
-					mail.from,
-					mail.subject,
-					mail.text,
-					(mail.references ?? []).join(" "),
-					jsonbText(mail.files ?? []),
-					now,
-				],
-			);
-		if (rows[0]) return rows[0].id;
-	}
+	const kept = async () =>
+		mail.messageId
+			? (
+					await sql.query<{ id: string }>("SELECT id FROM bot_mail WHERE bot_id = $1 AND message_id = $2", [
+						botId,
+						mail.messageId,
+					])
+				).rows[0]?.id
+			: undefined;
 	if (!mail.started) {
+		const before = await kept();
+		if (before) return before;
 		const { rows } = await sql.query<{ n: string }>(
 			"SELECT COUNT(*) AS n FROM bot_mail WHERE bot_id = $1 AND received_at > $2",
 			[botId, now - DAY_MS],
 		);
 		if (Number(rows[0]?.n ?? 0) >= INBOX_DAILY_LIMIT) return undefined;
 	}
-	const id = `mail_${crypto.randomUUID()}`;
-	await sql.query(
-		"INSERT INTO bot_mail (id, account_id, bot_id, sender, subject, text, message_id, refs, started, received_at, files) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) ON CONFLICT (bot_id, message_id) DO NOTHING",
+	const { rows } = await sql.query<{ id: string }>(
+		`INSERT INTO bot_mail (id, account_id, bot_id, sender, subject, text, message_id, refs, started, received_at, files)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+		 ON CONFLICT (bot_id, message_id) DO UPDATE SET sender = excluded.sender, subject = excluded.subject, text = excluded.text,
+			refs = excluded.refs, files = excluded.files, received_at = excluded.received_at, started = true
+		 WHERE excluded.started AND (NOT bot_mail.started OR $12) RETURNING id`,
 		[
-			id,
+			`mail_${crypto.randomUUID()}`,
 			accountId,
 			botId,
 			mail.from,
@@ -96,9 +91,10 @@ export async function keepMail(
 			mail.started,
 			now,
 			jsonbText(mail.files ?? []),
+			mail.inPlaceOfStrangers ?? false,
 		],
 	);
-	return id;
+	return rows[0]?.id ?? (await kept());
 }
 
 export async function mayStartBot(sql: Sql, accountId: string, sender: string): Promise<boolean> {
