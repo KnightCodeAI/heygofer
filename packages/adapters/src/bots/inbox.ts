@@ -190,7 +190,13 @@ async function owedPushes(sql: Sql, accountId: string, endpoint: string, now: nu
 	return owed;
 }
 
-async function pushTo(config: BotInboxConfig, accountId: string, send: Send, attempt: number): Promise<void> {
+async function pushTo(
+	config: BotInboxConfig,
+	accountId: string,
+	send: Send,
+	attempt: number,
+	now = Date.now(),
+): Promise<void> {
 	const { endpoint } = send.subscription;
 	const { host } = new URL(endpoint);
 	const waiting = send.told.some(({ reason }) => reason.kind === "input");
@@ -208,12 +214,15 @@ async function pushTo(config: BotInboxConfig, accountId: string, send: Send, att
 			`account ${accountId}: a notification did not reach ${host} (${result.status || "no answer"}), ${wait ? "it is tried again" : "it is dropped"}`,
 			result.error ?? "",
 		);
-	if (result.outcome === "sent" || wait === undefined)
+	if (result.outcome === "sent" || wait === undefined) {
+		const until = result.outcome === "later" ? now - RETRY_AFTER_MS.at(-1)! : Infinity;
+		const settled = send.told.filter(({ at }) => at <= until);
 		return config.database.account(accountId, async (sql) => {
 			await lockPushes(sql, accountId);
 			await subscriptions(sql, endpoint);
-			await settleOwed(sql, endpoint, send.told);
+			await settleOwed(sql, endpoint, settled);
 		});
+	}
 	const runAt = new Date(Date.now() + Math.min(Math.max(wait, result.waitMs ?? 0), RETRY_WAIT_MAX_MS));
 	const jobKey = jobKeys.pushRetry(accountId, createHash("sha256").update(endpoint).digest("hex"));
 	await config.jobs
@@ -237,7 +246,7 @@ export async function retryPush(
 		const push = asOnePush(told);
 		return push && { subscription, push, told };
 	});
-	if (send) await pushTo(config, accountId, send, attempt);
+	if (send) await pushTo(config, accountId, send, attempt, now);
 }
 
 export function pushKeysFrom(env: Record<string, string | undefined>): PushKeys | undefined {

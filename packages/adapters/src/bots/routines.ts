@@ -8,7 +8,7 @@ import { isArchived, isPaused, meta, noteRoutineRequest, setMeta } from "@heygof
 import {
 	accountRoutines,
 	chainReadBlock,
-	endedOn,
+	END_DATE_PASSED,
 	groupPost,
 	handPrompt,
 	HANDOVER,
@@ -143,7 +143,8 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 	}
 }
 
-export type Fired = { ran: true; runId?: string } | { ran: false; why?: string; noted?: boolean; tooOften?: true };
+export type Fired =
+	{ ran: true; runId?: string } | { ran: false; why?: string; noted?: boolean; tooOften?: true; over?: true };
 
 const RATE_WAIT_MS = 60_000;
 const RATE_WAITS_MAX = 10;
@@ -160,15 +161,23 @@ async function offReason(
 	return undefined;
 }
 
+const noteEvent = (sql: Sql, accountId: string, botId: string, text: string) =>
+	addHostEntry(sql, accountId, botId, {
+		kind: "event",
+		id: `event-${crypto.randomUUID()}`,
+		text,
+		createdAt: Date.now(),
+	});
+
 async function missedLastTime(sql: Sql, accountId: string, store: RoutineStore, routine: Routine, why: string) {
 	const ended = await store.end(routine.id, `It was due and did not run: ${why}`);
 	if (ended) await indexRoutine(sql, ended, accountId);
-	await addHostEntry(sql, accountId, routine.botId, {
-		kind: "event",
-		id: `event-${crypto.randomUUID()}`,
-		text: `Routine "${routine.name}" was due and did not run: ${why}. It has no later time, so it is over. To run it, turn it on again with a new time.`,
-		createdAt: Date.now(),
-	});
+	await noteEvent(
+		sql,
+		accountId,
+		routine.botId,
+		`Routine "${routine.name}" was due and did not run: ${why}. It has no later time, so it is over. To run it, turn it on again with a new time.`,
+	);
 	await publish(sql as never, { topic: topics.botCards(routine.botId) });
 }
 
@@ -181,7 +190,10 @@ export async function fireRoutine(
 ): Promise<Fired> {
 	const fired = await config.database.account(accountId, (sql) => fireIn(sql, accountId, routine, run, attempt));
 	if (fired.ran || fired.noted) wakeBot(config.pool, config.runner(), accountId, routine.botId);
-	if (!fired.ran) return fired;
+	if (!fired.ran) {
+		if (fired.over) await routinesChanged(config.pool, accountId, routine.botId);
+		return fired;
+	}
 	await rearmBot(config, accountId, routine.botId).catch((error: unknown) =>
 		console.error(`routine ${routine.id}: alarm after its run was queued`, error),
 	);
@@ -211,7 +223,7 @@ async function fireIn(
 		const over = due && (await store.skipRun(routine)) === undefined;
 		if (!over || !overWithSchedule(routine)) return { ran: false, why, noted: (await note?.()) ?? false };
 		await missedLastTime(sql, accountId, store, routine, why);
-		return { ran: false, why, noted: true };
+		return { ran: false, why, noted: true, over: true };
 	};
 	const off = await offReason(sql, accountId, botId);
 	if (off) return notRun(off.why, off.lapsed ? () => noteLapsed(sql, accountId, botId, routine.name) : undefined);
@@ -222,10 +234,19 @@ async function fireIn(
 		);
 	if (routine.endsAt !== undefined && routineNow() >= routine.endsAt && !run.test) {
 		if (routine.active) {
-			const ended = await store.end(routine.id, endedOn(routine.endsAt));
+			const ended = await store.end(routine.id, END_DATE_PASSED);
 			if (ended) await indexRoutine(sql, ended, accountId);
+			if (due)
+				await noteEvent(
+					sql,
+					accountId,
+					botId,
+					run.watched?.found
+						? `Routine "${routine.name}": ${run.watched.found} Its end date has passed, so it did not run and is over.`
+						: `Routine "${routine.name}" was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.`,
+				);
 		}
-		if (attempt === 0) return { ran: false };
+		if (attempt === 0) return { ran: false, ...(routine.active ? { noted: due, over: true } : {}) };
 	}
 	const delivery = run.event?.fields.delivery;
 	if (delivery && attempt === 0) {
@@ -542,8 +563,7 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 	});
 	for (const row of watched)
 		readings.set(row.id, { watch: watchKey(row.watch), reading: await readWatch(config, row.watch) });
-	let checksOver = 0;
-	const fired = await config.database.account(accountId, async (sql) => {
+	const told = await config.database.account(accountId, async (sql) => {
 		await lockLane(sql, botId);
 		const store = new RoutineStore(sql, accountId, botId);
 		let count = 0;
@@ -571,7 +591,7 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 				routine && mayRetry(routine, now)
 					? await fireIn(sql, accountId, routine, again, retry.failures, move)
 					: { ran: false };
-			if (fired.ran) count++;
+			if (fired.ran || fired.noted) count++;
 			else if (fired.tooOften && waits < RATE_WAITS_MAX)
 				await sql.query("UPDATE routine_retries SET due_at = $3, run = $4 WHERE routine_id = $1 AND request_id = $2", [
 					...row,
@@ -584,12 +604,12 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 			}
 		}
 		for (const name of givenUp.values()) {
-			await addHostEntry(sql, accountId, botId, {
-				kind: "event",
-				id: `event-${crypto.randomUUID()}`,
-				text: `Routine "${name}" had a failed run that is not tried again: the routine has run too often for ${RATE_WAITS_MAX} minutes.`,
-				createdAt: Date.now(),
-			});
+			await noteEvent(
+				sql,
+				accountId,
+				botId,
+				`Routine "${name}" had a failed run that is not tried again: the routine has run too often for ${RATE_WAITS_MAX} minutes.`,
+			);
 			count++;
 		}
 		const handoverAt = Number((await meta(sql, botId, HANDOVER_AT)) || 0);
@@ -629,29 +649,31 @@ export async function fireDue(config: BotRoutinesConfig, accountId: string, botI
 				const step = watchStep(routine.watch, await store.watchState(routine.id), reading);
 				if (step.kind !== "run") {
 					await store.setWatchState(routine.id, step.state);
-					const { over } = await store.timeUsed(routine);
-					const then = over ? "That was its last check, so it is over." : "It keeps checking at its times.";
-					if (over || (step.kind === "failed" && step.stuck))
-						await addHostEntry(sql, accountId, botId, {
-							kind: "event",
-							id: `event-${crypto.randomUUID()}`,
-							text: `Routine "${routine.name}": ${step.found} ${then}`,
-							createdAt: Date.now(),
-						});
-					if (over) checksOver++;
+					const next = await store.timeUsed(routine, false);
+					if (next !== "over" && !(step.kind === "failed" && step.stuck)) continue;
+					const then = {
+						over: "That was its last check, so it is over.",
+						idle: "It has no later time to check.",
+						later: "It keeps checking at its times.",
+					}[next];
+					await noteEvent(sql, accountId, botId, `Routine "${routine.name}": ${step.found} ${then}`);
+					count++;
 					continue;
 				}
-				run.watched = { title: step.title, change: step.change, url: routine.watch.url };
+				run.watched = { title: step.title, change: step.change, url: routine.watch.url, found: step.found };
 				const keepState = () => store.setWatchState(routine.id, step.state);
-				if ((await fireIn(sql, accountId, routine, run, 0, keepState)).ran) count++;
+				const fired = await fireIn(sql, accountId, routine, run, 0, keepState);
+				if (fired.ran || fired.noted) count++;
 				continue;
 			}
-			if ((await fireIn(sql, accountId, routine, run, 0)).ran) count++;
+			const fired = await fireIn(sql, accountId, routine, run, 0);
+			if (fired.ran || fired.noted) count++;
 		}
 		return count;
 	});
-	if (fired + checksOver > 0) wakeBot(config.pool, config.runner(), accountId, botId);
-	if (checksOver > 0) await routinesChanged(config.pool, accountId, botId);
+	if (told === 0) return;
+	wakeBot(config.pool, config.runner(), accountId, botId);
+	await routinesChanged(config.pool, accountId, botId);
 }
 
 export async function routineInputAdmitted(
