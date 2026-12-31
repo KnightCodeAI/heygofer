@@ -777,10 +777,11 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await dispatchEvent(routines, event)).toMatchObject({ fired: 0, why: "your plan has lapsed, so routines are off" });
 		const shown = async () => (await harness.database.query("SELECT 1 FROM bot_frames WHERE bot_id = $1 AND frame::text LIKE '%Routine _\"Orders_\" did not run%'", [bot.id])).rows.length;
 		await expect.poll(shown, { timeout: 20_000 }).toBeGreaterThan(0);
-		const woken = wake.mock.calls.length;
+		const wokenTimes = () => wake.mock.calls.filter((call) => JSON.stringify(call).includes(bot.id)).length;
+		const woken = wokenTimes();
 		expect(woken).toBeGreaterThan(0);
 		await dispatchEvent(routines, event);
-		expect(wake).toHaveBeenCalledTimes(woken);
+		expect(wokenTimes()).toBe(woken);
 		wake.mockRestore();
 	}, 60_000);
 
