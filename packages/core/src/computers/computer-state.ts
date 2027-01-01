@@ -83,6 +83,7 @@ export async function addHold(
 	);
 	await setComputerMeta(sql, accountId, computer, "last_active", String(now));
 	await setComputerMeta(sql, accountId, computer, "last_bot", botId);
+	if (kind !== "viewer") await setComputerMeta(sql, accountId, computer, "save_given_up", undefined);
 	return id;
 }
 
@@ -120,7 +121,7 @@ export const NOT_RESET =
 
 export const NOT_SAVED = `The computer could not be saved, so it stays awake and tries again every ${SAVE_AGAIN_MS / 60_000} minutes while nobody uses it. If no save works within ${UNSAVED_MS / 3_600_000} hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.`;
 
-export const NOT_STOPPED = `The computer could not be saved, so it did not stop. It tries again within ${SAVE_AGAIN_MS / 60_000} minutes once nobody uses it. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.`;
+export const NOT_STOPPED = `The computer could not be saved, so it did not stop. It tries again within ${SAVE_AGAIN_MS / 60_000} minutes once nobody uses it. If that fails too, it goes to sleep, and the work since its last save is lost.`;
 
 const WORK_LOST = "The computer stopped without a save. The work since its last save is lost.";
 
@@ -139,6 +140,7 @@ export async function noteRunning(sql: Sql, accountId: string, computer: string)
 	await lockMark(sql, computer);
 	if ((await computerMeta(sql, computer, "unfilled")) !== undefined) return false;
 	await setComputerMeta(sql, accountId, computer, "state", "running");
+	await setComputerMeta(sql, accountId, computer, "save_given_up", undefined);
 	return true;
 }
 
@@ -165,6 +167,9 @@ const forgetSavedSince = (sql: Sql, computer: string) =>
 		[computer],
 	);
 
+const isLongAgo = (due: number, lost: string | undefined, now: number) =>
+	due === 0 && lost !== undefined && now - Number(lost) >= UNSAVED_MS;
+
 export async function noteUnsaved(
 	sql: Sql,
 	accountId: string,
@@ -175,22 +180,24 @@ export async function noteUnsaved(
 	await forgetSavedSince(sql, computer);
 	const due = await saveAgainAt(sql, computer);
 	const lost = await computerMeta(sql, computer, "lost_at");
-	const longAgo = due === 0 && lost !== undefined && now - Number(lost) >= UNSAVED_MS;
-	const failing = longAgo ? undefined : await computerMeta(sql, computer, "unsaved_since");
+	const failing = isLongAgo(due, lost, now) ? undefined : await computerMeta(sql, computer, "unsaved_since");
 	const first = failing === undefined;
 	const inTime = now - Number(failing ?? now) < UNSAVED_MS;
-	if (first && reason !== "provider") await setComputerMeta(sql, accountId, computer, "unsaved_since", String(now));
-	const givenUp = (await computerMeta(sql, computer, "save_given_up")) !== undefined;
+	if (first)
+		await setComputerMeta(sql, accountId, computer, "unsaved_since", reason === "provider" ? undefined : String(now));
+	const givenUp = due !== 0 && (await computerMeta(sql, computer, "save_given_up")) === String(due);
 	const oneMore = !givenUp && (now < due || now - due >= LAST_TRIES_MS);
 	const stays = reason !== "provider" && reason !== "spending_limit" && (inTime || oneMore);
 	const again = now < due ? due : now + SAVE_AGAIN_MS;
 	await setComputerMeta(sql, accountId, computer, "save_again_at", String(stays ? again : now));
-	if (!stays) await setComputerMeta(sql, accountId, computer, "save_given_up", "yes");
+	if (!stays) await setComputerMeta(sql, accountId, computer, "save_given_up", String(now));
 	return { stays, begins: inTime && due === 0, first, lastTry: !inTime };
 }
 
 export async function noteUnsavable(sql: Sql, accountId: string, computer: string, now: number): Promise<void> {
 	await forgetSavedSince(sql, computer);
+	if (isLongAgo(await saveAgainAt(sql, computer), await computerMeta(sql, computer, "lost_at"), now))
+		await setComputerMeta(sql, accountId, computer, "unsaved_since", undefined);
 	await setComputerMeta(sql, accountId, computer, "save_again_at", String(now));
 }
 

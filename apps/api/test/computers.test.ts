@@ -340,7 +340,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const REPORT = `${SHARED_DIR}/report.md`;
 		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes while nobody uses it. If no save works within 24 hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST = "The computer stopped without a save. The work since its last save is lost.";
-		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again within 10 minutes once nobody uses it. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
+		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again within 10 minutes once nobody uses it. If that fails too, it goes to sleep, and the work since its last save is lost.";
 		const LOST_EARLIER = "Earlier the computer stopped without a save, and you could not be told then. The work between that stop and the save before it is lost.";
 		const working = async (name: string, cents = 1_000) => {
 			const made = await account(name, cents);
@@ -602,6 +602,61 @@ describe.skipIf(!testServerUrl)("computers", () => {
 			stop.mockRestore();
 			await alarm(computer);
 			expect(fake.running).toBe(false);
+		});
+
+		const pastTheDay = async (computer: string) => {
+			await setMeta(computer, "unsaved_since", String(now - 25 * HOUR));
+			await setMeta(computer, "save_again_at", String(now - 5 * MINUTE));
+		};
+
+		it.each(["a Stop", "a sleep"])("gives new work its own tries when %s gave the save up and the machine did not stop", async (how) => {
+			const { computer, fake, hold, told } = await working(`Newwork${how.length}`, 100_000);
+			await pastTheDay(computer);
+			breakStorage();
+			vi.spyOn(fake, "stop").mockRejectedValueOnce(new Error("Docker does not answer"));
+			if (how === "a Stop") {
+				await startMaintenance(config, computer, "stop");
+				await expect(alarm(computer)).rejects.toThrow("Docker does not answer");
+			} else {
+				await releaseHold(config, computer, hold);
+				await expect(later(computer, 10 * MINUTE)).rejects.toThrow("Docker does not answer");
+			}
+			const again = how === "a Stop" ? hold : await acquire(computer, "b1");
+			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "new work" });
+			now += 2 * HOUR;
+			await releaseHold(config, computer, again);
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(true);
+			mendStorage();
+			await later(computer, 10 * MINUTE);
+			expect([fake.running, await told()]).toEqual([false, ["The computer is saved again."]]);
+			expect(await report(computer)).toBe("new work");
+		});
+
+		it("does not take a mark that an older release left behind for a save given up now", async () => {
+			const { computer, fake, hold } = await working("Oldmark");
+			await setMeta(computer, "unsaved_since", String(now - 25 * HOUR));
+			await setMeta(computer, "save_given_up", String(now - 24 * HOUR));
+			await releaseHold(config, computer, hold);
+			breakStorage();
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(true);
+			await later(computer, 10 * MINUTE);
+			expect(fake.running).toBe(false);
+		});
+
+		it("gives a failure its own day when the machine disappeared long after the last loss", async () => {
+			const { computer, fake, told } = await working("Disappeared", 100_000);
+			await setMeta(computer, "unsaved_since", String(now - 23 * 24 * HOUR));
+			await setMeta(computer, "lost_at", String(now - 22 * 24 * HOUR));
+			breakStorage();
+			fake.running = false;
+			await startMaintenance(config, computer, "stop");
+			await alarm(computer);
+			expect(await told()).toEqual([LOST]);
+			await useThenIdle(computer);
+			for (let hour = 0; hour < 3; hour++) await later(computer, HOUR);
+			expect([fake.running, await told()]).toEqual([true, [LOST, TRYING]]);
 		});
 
 		it("past the day, a second press on Stop waits for the next try too, and the owner is told", async () => {

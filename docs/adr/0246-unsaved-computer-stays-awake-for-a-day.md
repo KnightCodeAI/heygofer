@@ -19,7 +19,8 @@ was told.
   tries in a row have failed. Work that runs at that moment is not cut off. Using the computer does not move the limit:
   with a routine every hour and a storage that stays broken, it would never sleep.
 - `unsaved_since` goes only when a save works, not when the computer sleeps or a stop of it fails. A save that failed
-  because the machine is gone does not set it, since it says nothing about the storage. On a storage that stays broken,
+  because the machine is gone does not set it, since it says nothing about the storage. When the last loss is more than
+  a day ago, it removes an old one, which would otherwise count for the next failure. On a storage that stays broken,
   each later use therefore ends in a sleep ten minutes after its first idle moment, instead of another day awake. The
   second try is for a storage that works again: one save that fails by chance would lose the work.
 - A save that fails more than a day after the last loss (`lost_at`), with no failed save in between, begins a new day.
@@ -32,6 +33,8 @@ was told.
 - Once the work is given up (`save_given_up`), it stays given up until a save works or the loss was handled. Example:
   the machine can't be stopped, and the job tries again later and later, at last after more than two hours. Without the
   mark that try would count as a first one, the computer would be paid for ten more minutes, and so on without an end.
+  The mark holds the time of its try (`save_again_at`), so one that an older release left behind counts for nothing. It
+  goes when a bot gets the computer or the computer runs again after a Stop: new work has its own tries.
 - A failed save counts only when no save has worked after it. An older release that runs beside this one, or for a while
   after a way back, saves without removing the marks, so they are compared with the time of the last save.
 - It sleeps at once when there is nothing to keep or nothing to pay with: the machine is gone (`provider.reconnect`
@@ -49,6 +52,8 @@ was told.
 - Nobody gets the computer while its state is `maintenance`, also not a bot that began to wait before. A job that failed
   stays in that state until its next try. A start in between would put the last save over newer files, or its new work
   would be lost at that try.
+- A Stop whose machine does not stop is over. The computer is running again with its holds, as before the press, and the
+  owner sees that and can press again.
 - A Stop stores the computer as stopped only once the provider has stopped it. A computer stored as stopped while its
   container runs would get its last save put over newer files by the next start.
 - The owner is told in the chat of the bot that used the computer last, or of another one when that bot is archived:
