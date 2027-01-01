@@ -209,6 +209,7 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 						? JSON.stringify(Object.fromEntries(fields.map((field) => [field.name.trim(), field.value])))
 						: value,
 				}),
+				() => store.reload("vault"),
 			);
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "Could not save.");

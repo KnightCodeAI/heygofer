@@ -47,9 +47,9 @@ const HIDDEN_REFRESH_MS = 5_000;
 
 const SAVE_MS = 30_000;
 
-export const answerInTime = <T>(answer: Promise<T>, late?: () => void): Promise<T> =>
+export const answerInTime = <T>(answer: Promise<T>, late: () => void): Promise<T> =>
 	withTimeout(answer, SAVE_MS, () => {
-		if (late) answer.then(late, late);
+		answer.then(late, late);
 		return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
 	});
 

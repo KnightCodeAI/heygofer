@@ -122,6 +122,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 					auth,
 					kind: type,
 				}),
+				() => store.reload("catalog"),
 			);
 			store.reload("catalog");
 			navigate(`/connectors/${encodeURIComponent(entry.id)}${kind === "oauth" ? "?connect=1" : ""}`);

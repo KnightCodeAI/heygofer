@@ -54,7 +54,7 @@ describe("settings", () => {
 		expect(["$1,250.50", "12.50", ".5", "75", "1 250", "1,00,000"].map(typedAmount)).toEqual([
 			1250.5, 12.5, 0.5, 75, 1250, 100_000,
 		]);
-		for (const typed of ["7,50", "7 50", "1.250,50", "ten", ".", "", "-5", "1,,000", "9".repeat(400)])
+		for (const typed of ["7,50", "7 50", "1.250,50", "ten", ".", "", "-5", "1,,000", "9".repeat(308), "9".repeat(400)])
 			expect(typedAmount(typed), typed).toBeNaN();
 	});
 	it("takes a bot's cap only when its amount can mean one thing, and an empty field or 0 as no cap", () => {

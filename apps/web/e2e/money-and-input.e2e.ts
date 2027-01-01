@@ -364,7 +364,7 @@ test.describe("what was typed", () => {
 
 	test("a new vault item says so and can be left when the server does not answer", async ({ page }) => {
 		await page.clock.install();
-		await page.goto("/settings/vault?new=env&slow=putVault:120000");
+		await page.goto("/settings/vault?new=env&slow=putVault:40000");
 		const form = page.getByRole("dialog", { name: "New vault item" });
 		await form.getByRole("textbox", { name: "Name", exact: true }).fill("DEPLOY_REGION");
 		await form.getByLabel("Value").fill("eu-west");
@@ -374,6 +374,26 @@ test.describe("what was typed", () => {
 		await expect(form.getByText("The server did not answer, so this may not be saved.")).toBeVisible();
 		await form.getByRole("button", { name: "Cancel" }).click();
 		await expect(form).toHaveCount(0);
+		await expect(page.getByText("DEPLOY_REGION", { exact: true })).toHaveCount(0);
+		await page.clock.runFor(10_000);
+		await expect(page.getByText("DEPLOY_REGION", { exact: true })).toBeVisible();
+	});
+
+	test("an added server is listed when the answer comes after the form gave up", async ({ page }) => {
+		await page.clock.install();
+		await page.goto("/connectors?slow=addCustomServer:40000");
+		await page.getByRole("button", { name: "Add your own", exact: true }).click();
+		const form = page.getByRole("dialog", { name: "Add your own server" });
+		await form.getByLabel("Server name").fill("Slow tools");
+		await form.getByRole("textbox", { name: "Server address" }).fill("https://slow.example/mcp");
+		await form.getByRole("button", { name: "Add server" }).click();
+		await page.clock.runFor(31_000);
+		await expect(form.getByText("The server did not answer, so this may not be saved.")).toBeVisible();
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await expect(form).toHaveCount(0);
+		await expect(page.getByText("Slow tools", { exact: true })).toHaveCount(0);
+		await page.clock.runFor(10_000);
+		await expect(page.getByText("Slow tools", { exact: true })).toBeVisible();
 	});
 
 	test("says that the edits were saved when only the test run fails", async ({ page }) => {
