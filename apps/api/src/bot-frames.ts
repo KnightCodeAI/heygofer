@@ -1,5 +1,4 @@
 import {
-	answerOpenQuestions,
 	answerOwnerCard,
 	type BotComputersConfig,
 	cardsChanged,
@@ -8,6 +7,8 @@ import {
 	inputKnown,
 	type BotRunner,
 	type OwnerAnswerConfig,
+	questionsAnswered,
+	queueInput,
 	transcribeFile,
 	wakeBot,
 	recallText,
@@ -26,6 +27,7 @@ import {
 	pausedText,
 	SettingsStore,
 } from "@heygofer/core/bots";
+import { answerQuestions } from "@heygofer/core/channels";
 import { type FileStore, withAttachedFiles } from "@heygofer/core/files";
 import { accountCredentials } from "@heygofer/core/vault";
 import { addHostEntry, hostEntry, viewOfFrames, withReplyContext } from "@heygofer/core/threads";
@@ -74,7 +76,6 @@ export async function botFrame(
 				return !settings.purpose.trim() && !settings.instructions.trim();
 			}));
 		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, replied?.kind === "message" ? (replied.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined));
-		await answerOpenQuestions(work.cards, accountId, botId, frame.text);
 		const typed = withReplyContext(frame.text, {
 			...(setup ? { setup: true } : {}),
 			...(frame.replyTo ? { replyTo: frame.replyTo } : {}),
@@ -87,15 +88,22 @@ export async function botFrame(
 		const toComputer = (files: readonly { id: string; name: string }[]) =>
 			copyFilesToComputer({ database: work.database, files: work.files, ...(work.computers ? { computers: work.computers } : {}) }, accountId, botId, "attachments", files);
 		const content = attachments.length ? await withAttachedFiles(work.files, accountId, typed, attachments, await seesImages(work, accountId, botId), toComputer) : typed;
-		await wakeRun(work.pool, work.runner, accountId, botId, {
-			requestId: frame.requestId,
-			content,
-			recall: recallText(frame.text),
-			typed: true,
-			spoke,
-			outside: null,
-			...(frame.later ? { whenBusy: "followUp" as const } : {}),
+		const answers = await work.database.account(accountId, async (sql) => {
+			const cards = await answerQuestions(sql, botId, frame.text);
+			await queueInput(sql, accountId, botId, {
+				requestId: frame.requestId,
+				content,
+				recall: recallText(frame.text),
+				typed: true,
+				spoke,
+				outside: null,
+				...(cards.length ? { answers: cards } : {}),
+				...(frame.later ? { whenBusy: "followUp" as const } : {}),
+			});
+			return cards;
 		});
+		wakeBot(work.pool, work.runner, accountId, botId);
+		await questionsAnswered(work.cards, accountId, botId, answers);
 	} else if (frame.type === "stop") await wakeRun(work.pool, work.runner, accountId, botId, { kind: "stop", requestId: crypto.randomUUID(), why: STOPPED_BY_HAND });
 	else if (frame.type === "answer") await answerOwnerCard(work.cards, accountId, botId, frame.entryId, frame.value);
 	else if (frame.type === "retry") await retryRun(work, accountId, botId, frame.entryId);

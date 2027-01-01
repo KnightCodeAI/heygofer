@@ -30,6 +30,7 @@ export {
 	siteChecker,
 } from "./gate.ts";
 export {
+	actsOnOwnersComputer,
 	COMPUTER_CHECK_INSTRUCTIONS,
 	computerActionShown,
 	computerCheckInput,

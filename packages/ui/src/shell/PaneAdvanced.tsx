@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { BotSettings, type SettingsPage } from "../features/bot/BotSettings.tsx";
 import { ChevronLeft, ChevronRight } from "../primitives/icons/index.ts";
 import { LANGUAGES, SPEEDS, setVoicePrefs, useVoicePrefs } from "../framework/voice-prefs.ts";
-import { VoiceChoice } from "../shared/VoiceChoices.tsx";
+import { VoiceChoice, VoicesNotLoaded } from "../shared/VoiceChoices.tsx";
 import { Select } from "../primitives/Select.tsx";
 import { Toggle } from "../primitives/Toggle.tsx";
 import { BOTS, type BotList, useStore, useTyped } from "../client/store.ts";
@@ -67,6 +67,7 @@ export function PaneAdvanced({ bot, page: opened }: { bot: Bot; page?: SettingsP
 				<Row label="Voice">
 					<VoiceChoice botId={bot.id} />
 				</Row>
+				<VoicesNotLoaded />
 				<Row label="Speed">
 					<Select
 						label="Speed"

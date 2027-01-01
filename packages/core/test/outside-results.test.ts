@@ -88,7 +88,7 @@ describe("fenceOutsideResult", () => {
 				expect(told.length, name).toBeLessThan(2);
 				if (told[0]?.includes("sed -n")) {
 					expect(told[0]).toContain(
-						`sed -n '${offset}p' 'data/it'\\''s.csv' | tail -c +${Buffer.byteLength(shown[0]!) + 1}`,
+						`sed -n '${offset}p' 'data/it'\\''s.csv' | tail -c +${Buffer.byteLength(shown[0]!) + 1} | head -c 46000`,
 					);
 					shown[0] = lines[offset - 1]!;
 				}
@@ -98,6 +98,38 @@ describe("fenceOutsideResult", () => {
 			}
 			expect(seen.join("\n").replaceAll("~ ", "~"), name).toBe(lines.join("\n"));
 		}
+	});
+
+	it("reads a line too long to show to its end with the commands the note gives", () => {
+		const line = Buffer.from(`${"0123456789".repeat(30_000)}the end`);
+		const first = fenceOutsideResult(call("read", { arguments: { path: "one-line.json" } }), {
+			...said(line.subarray(0, 51_200).toString()),
+			diagnostics: [{ severity: "info", code: "truncated", message: "The first line is too long." }],
+		});
+		const told = first.diagnostics![0]!.message;
+		const [, from, size, next] = /tail -c \+(\d+) \| head -c (\d+), then the same with \+(\d+),/
+			.exec(told)!
+			.map(Number);
+		expect(next).toBe(from! + size!);
+		const seen = [textOf(first).split("\n")[1]!];
+		for (let at = from! - 1; at < line.length; at += size!) {
+			const printed = textOf(fenceOutsideResult(call("bash"), said(line.subarray(at, at + size!).toString())));
+			expect(printed).not.toContain("left out");
+			seen.push(printed.split("\n")[1]!);
+		}
+		expect(seen.join("")).toBe(line.toString());
+	});
+
+	it("says that more lines follow only when they do", () => {
+		const text = Array.from({ length: 1_948 }, (_, index) => `line ${index + 1}\n`).join("");
+		const whole = fenceOutsideResult(call("read"), said(text));
+		expect(whole.diagnostics).toBeUndefined();
+		expect(textOf(whole)).toContain("\nline 1948\n(end of outside text");
+		const cut = fenceOutsideResult(call("read"), {
+			...said(text),
+			diagnostics: [{ severity: "info", code: "truncated", message: "Showing lines. Use offset=1949 to continue." }],
+		});
+		expect(cut.diagnostics![0]!.message).toMatch(/Use offset=1949 to continue\.$/);
 	});
 
 	it("shares one room between the texts around a picture, and cuts none that fit together", () => {

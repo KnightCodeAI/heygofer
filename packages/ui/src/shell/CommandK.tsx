@@ -15,6 +15,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { BotAvatar } from "../primitives/avatar/BotAvatar.tsx";
 import { closeTopEscapeLayer, useEscapeLayer } from "../framework/escape.ts";
+import { isSearchKey, searchKeyWasPressed } from "../framework/early-search.ts";
 import { useTopLayer } from "../framework/layer.tsx";
 import { useReturnFocus } from "../framework/return-focus.ts";
 import { SETTINGS_NAV } from "./SettingsDialog.tsx";
@@ -22,7 +23,7 @@ import { useBots } from "../client/store.ts";
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type Hit, useSearch } from "./Search.tsx";
 import { Shortcuts } from "./Shortcuts.tsx";
-import { useDerivedState, useEventListener, usePointerMoved, pageWindow } from "../framework/hooks.ts";
+import { useDerivedState, useEventListener, usePointerMoved, usePromise, pageWindow } from "../framework/hooks.ts";
 
 export interface CommandKProps {
 	open: boolean;
@@ -59,6 +60,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 	useEscapeLayer(close, open);
 	const pointerMoved = usePointerMoved();
 	const choice = useRef<() => void>(undefined);
+	const field = useRef<HTMLInputElement>(null);
 	const go = (to: Route) => () => navigate(to);
 	const actions = useMemo<Row[]>(() => {
 		const action = (key: string, title: string, icon: ReactNode, run: () => void, detail?: string): Row => ({
@@ -140,6 +142,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 								<Search size={16} />
 							</span>
 							<input
+								ref={field}
 								className="kb-palette__input"
 								placeholder="Search"
 								aria-label="Search"
@@ -167,7 +170,14 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 						{failed && (
 							<div className="kb-palette__empty" role="alert">
 								Could not search your messages, pages and skills.{" "}
-								<button type="button" className="kb-link-button" onClick={retry}>
+								<button
+									type="button"
+									className="kb-link-button"
+									onClick={() => {
+										field.current?.focus();
+										retry();
+									}}
+								>
 									Try again
 								</button>
 							</div>
@@ -226,9 +236,11 @@ function HitLead({ hit }: { hit: Hit }) {
 
 export function useCommandKShortcut(onOpen: () => void): void {
 	useEventListener<KeyboardEvent>(pageWindow, "keydown", (event) => {
-		if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-			event.preventDefault();
-			onOpen();
-		}
+		if (!isSearchKey(event)) return;
+		event.preventDefault();
+		onOpen();
 	});
+	usePromise(async () => {
+		if (searchKeyWasPressed()) onOpen();
+	}, []);
 }

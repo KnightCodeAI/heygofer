@@ -26,14 +26,14 @@ test("an app whose sign-in ended waits in the Inbox and one press opens the app"
 	await expect(account).toContainText("Reconnect Gmail");
 	await account.getByRole("button", { name: "Reconnect", exact: true }).click();
 	await expect(page).toHaveURL(/\/connectors\/gmail/);
-	await expect(page.getByRole("status").filter({ hasText: "Gmail needs you to sign in again" })).toBeVisible();
+	await expect(page.getByRole("status").filter({ hasText: "Sign in to Gmail before bots can use it" })).toBeVisible();
 	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
 	await expect(page.getByRole("checkbox", { name: /Add Gmail's skills/ })).not.toBeChecked();
 });
 
 test("Connect apps has no red dot for an app that no message in the Inbox speaks of", async ({ page }) => {
 	const seed = defaultSeed();
-	seed.catalog.find((entry) => entry.id === "gmail")!.connection = { status: "reconnect", connectedAt: Date.now() };
+	seed.catalog.find((entry) => entry.id === "gmail")!.connection = { status: "reconnect", connectedAt: Date.now(), pending: true };
 	seed.inbox = [];
 	await page.route("**/__seed/unfinished.json", (route) => route.fulfill({ json: seed }));
 	const inbox = page.waitForResponse("**/__seed/unfinished.json");

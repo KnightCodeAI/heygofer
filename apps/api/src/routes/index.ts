@@ -1,11 +1,12 @@
 import type { Bot, RouteName, RouteRequest, RouteResponse, SignInState } from "@heygofer/protocol";
-import { onboarding, readAccount, updateAccount, AccountState, listSecurityEvents, recordSecurityEvent } from "@heygofer/core/account";
+import { onboarding, readAccount, updateAccount, AccountState, listSecurityEvents, OnceRequest, recordSecurityEvent, takeDeviceTimeZone } from "@heygofer/core/account";
 import { type BotInboxConfig, type BotsVoice, type LiveCalls, resolveInboxItem, setPaused } from "@heygofer/adapters";
 import { claimHandle, issueTicket, listDevices, type OAuthConfig, type Principal, signOutDevices } from "@heygofer/core/auth";
 import { ApiKeyError, createApiKey, listApiKeys, listApiTasks, revokeApiKey } from "@heygofer/core/api";
 import {
 	BotError,
 	botEntity,
+	connectedApps,
 	createBot,
 	instructionVersions,
 	listBots,
@@ -198,46 +199,95 @@ const providerAccess = (deps: RouteDependencies, principal: Principal): Provider
 
 const TICKET_TTL_MS = 60_000;
 
-export async function newBot(deps: RouteDependencies, principal: Principal, { templateId, ...fields }: RouteRequest<"createBot">): Promise<Bot> {
-	const template = templateId ? TEMPLATES.find((candidate) => candidate.id === templateId) : undefined;
-	if (templateId && !template) throw notFound(`template ${templateId}`);
-	if (await inAccount(deps, principal, (sql) => nameTaken(sql, fields.name)))
-		throw new HttpError(409, "name_taken", `You already have a bot called ${fields.name.trim()}. Give this one another name.`);
+const NOT_GIVEN: Partial<Bot> = {
+	purpose: "",
+	instructions: "",
+	starters: [],
+	appIds: [],
+	approvals: "default",
+	computerAccess: true,
+	preparation: true,
+	showTools: false,
+	suggestSkills: true,
+	finishCheck: true,
+	notify: "input",
+	privateComputer: false,
+	disabledTools: [],
+	sites: {},
+	caps: {},
+};
+
+const templateOf = (id: string | undefined) => TEMPLATES.find((candidate) => candidate.id === id);
+
+const templateFields = (id: string | undefined): Partial<Bot> => {
+	const template = templateOf(id);
+	if (!template) return {};
+	const { description: purpose, instructions, avatar, connectors: appIds, starters } = template;
+	return { purpose, instructions, avatar, appIds, ...(starters?.length ? { starters } : {}) };
+};
+
+async function useTemplate(sql: Sql, accountId: string, botId: string, id: string | undefined, before?: string): Promise<void> {
+	if (id === before) return;
+	const [template, old] = [templateOf(id), templateOf(before)];
+	const routines = new RoutineStore(sql, accountId, botId);
+	const untouched = (await routines.list()).filter(({ active, name, prompt }) => !active && old?.routines?.some((one) => one.name === name && one.prompt === prompt));
+	for (const routine of untouched) await routines.delete(routine.id);
+	for (const { name, prompt } of template?.routines ?? [])
+		await routines.create({ name, prompt, triggers: [], grant: { actions: [], targets: [], limits: {} }, active: false });
+	if (Boolean(template?.manager) === Boolean(old?.manager)) return;
+	const store = new SettingsStore(sql, accountId, botId);
+	await store.write({ ...(await store.read()), manager: template?.manager === true });
+}
+
+export async function newBot(deps: RouteDependencies, principal: Principal, { templateId, requestId, ...fields }: RouteRequest<"createBot">): Promise<Bot> {
+	if (templateId && !templateOf(templateId)) throw notFound(`template ${templateId}`);
 	await refuseUnknownModel(deps, principal, fields.model);
-	const model = fields.model ?? (await fillDefaultModel(providerAccess(deps, principal)));
-	const bot = await botCall(() =>
-		inAccount(deps, principal, async (sql) => {
-			const created = await createBot(sql, principal.accountId, {
-				...(template
-					? {
-							purpose: template.description,
-							instructions: template.instructions,
-							avatar: template.avatar,
-							appIds: template.connectors,
-							...(template.starters?.length ? { starters: template.starters } : {}),
-						}
-					: {}),
-				...defined(fields),
-				...(model ? { model } : {}),
-				name: fields.name,
-			});
-			if (template?.manager) {
-				const store = new SettingsStore(sql, principal.accountId, created.id);
-				await store.write({ ...(await store.read()), manager: true });
-			}
-			for (const routine of template?.routines ?? [])
-				await new RoutineStore(sql, principal.accountId, created.id).create({ name: routine.name, prompt: routine.prompt, triggers: [], grant: { actions: [], targets: [], limits: {} }, active: false });
-			return botEntity(sql, principal.accountId, created.id);
-		}),
-	);
-	await botCreated(deps.nudges, { accountId: principal.accountId, id: bot.id, preparation: bot.preparation });
+	const { accountId } = principal;
+	const wanted = { ...templateFields(templateId), ...defined(fields), name: fields.name.trim() };
+	const save = (making: boolean, model?: Bot["model"]) =>
+		botCall(() =>
+			inAccount(deps, principal, async (sql) => {
+				const once = new OnceRequest(sql, accountId, "bot", requestId);
+				const earlier = await once.earlier();
+				const patch: Partial<Bot> = {};
+				let id = earlier?.id;
+				if (earlier) {
+					Object.assign(patch, once.changed<Partial<Bot>>(earlier, wanted, NOT_GIVEN));
+					if (patch.appIds) patch.appIds = [...new Set([...patch.appIds, ...(await connectedApps(sql, accountId))])];
+					await updateBot(sql, accountId, earlier.id, { ...patch, archived: false });
+					await useTemplate(sql, accountId, earlier.id, templateId, earlier.of);
+				} else {
+					if (await nameTaken(sql, wanted.name)) throw new BotError(409, "name_taken", `You already have a bot called ${wanted.name}. Give this one another name.`);
+					if (!making) return undefined;
+					id = (await createBot(sql, accountId, { ...wanted, ...(model ? { model } : {}) })).id;
+					await useTemplate(sql, accountId, id, templateId);
+				}
+				await once.keep(id!, wanted, templateId);
+				return { bot: await botEntity(sql, accountId, id!), patch };
+			}),
+		);
+	const saved = (await save(fields.model !== undefined, fields.model)) ?? (await save(true, await fillDefaultModel(providerAccess(deps, principal))));
+	const { bot, patch } = saved!;
+	await botCreated(deps.nudges, { accountId, id: bot.id, preparation: bot.preparation });
+	return tellOfChange(deps, principal, patch, bot);
+}
+
+async function tellOfChange(deps: RouteDependencies, principal: Principal, patch: Partial<Bot>, bot: Bot): Promise<Bot> {
+	if (patch.model !== undefined) await deps.modelChanged(principal, bot.id, bot.model);
+	if ([patch.computerAccess, patch.disabledTools, patch.approvals, patch.appIds].some((value) => value !== undefined))
+		await deps.connectorRoutes.toolsChanged(bot.id);
+	if (patch.preparation !== undefined) await preparationChanged(deps.nudges, principal.accountId, bot.id, patch.preparation);
 	return changed(deps, principal, bot);
 }
 
 export const HANDLERS: Handlers = {
 	getAccount: async (deps, principal) => inAccount(deps, principal, (sql) => readAccount(sql, principal.accountId)),
 	updateAccount: async (deps, principal, patch) => inAccount(deps, principal, (sql) => updateAccount(sql, principal.accountId, defined(patch))),
-	claimHandle: async (deps, principal, { handle }) => ({ result: await claimHandle(deps.database, principal.accountId, handle) }) as RouteResponse<"claimHandle">,
+	claimHandle: async (deps, principal, { handle, timeZone }) => {
+		const result = await claimHandle(deps.database, principal.accountId, handle);
+		if (result === "ok" && timeZone) await inAccount(deps, principal, (sql) => takeDeviceTimeZone(sql, principal.accountId, timeZone));
+		return { result };
+	},
 	listSignInMethods: async (deps, principal) => {
 		const { rows } = await inAccount(deps, principal, (sql) =>
 			sql.query<{ provider: string; email: string | null }>("SELECT provider, email FROM identities WHERE account_id = $1", [principal.accountId]),
@@ -415,11 +465,7 @@ export const HANDLERS: Handlers = {
 		const bot = await botCall(() =>
 			inAccount(deps, principal, (sql) => updateBot(sql, principal.accountId, botId, defined(patch) as Partial<Bot>)),
 		);
-		if (patch.model !== undefined) await deps.modelChanged(principal, botId, bot.model);
-		if (patch.computerAccess !== undefined || patch.disabledTools !== undefined || patch.approvals !== undefined)
-			await deps.connectorRoutes.toolsChanged(botId);
-		if (patch.preparation !== undefined) await preparationChanged(deps.nudges, principal.accountId, botId, patch.preparation);
-		return changed(deps, principal, bot);
+		return tellOfChange(deps, principal, defined(patch) as Partial<Bot>, bot);
 	},
 	listBotTools: async (deps, principal, { botId }) => {
 		await botCall(() => inAccount(deps, principal, (sql) => ownedBot(sql, botId)));

@@ -45,6 +45,31 @@ describe.skipIf(!testServerUrl)("groups", () => {
 	};
 	const groupOf = async (client: Browser, name: string, memberIds: string[]) =>
 		(await (await client.post("/api/groups", { name, memberIds, leadId: memberIds[0] })).json()) as Group;
+
+	it("makes a group once when its answer was lost and the owner tries again with other members", async () => {
+		const { client, bots } = await team(["Lin", "Mia", "Noa"]);
+		const [lin, mia, noa] = bots.map((bot) => bot.id) as [string, string, string];
+		const requestId = crypto.randomUUID();
+		const make = async (name: string, memberIds: string[], request?: string) =>
+			(await (await client.post("/api/groups", { name, memberIds, leadId: memberIds[0], ...(request ? { requestId: request } : {}) })).json()) as Group;
+		const made = await make("Lin and Mia", [lin, mia], requestId);
+		expect(await make("Noa and Lin", [noa, lin], requestId)).toMatchObject({ id: made.id, name: "Noa and Lin", memberIds: [noa, lin], leadId: noa });
+		await client.patch(`/api/groups/${made.id}`, { name: "Plans" });
+		expect(await make("Noa and Lin", [noa, lin], requestId)).toMatchObject({ id: made.id, name: "Plans" });
+		expect(await make("Noa and Lin", [noa, lin, mia], requestId)).toMatchObject({ id: made.id, name: "Plans", memberIds: [noa, lin, mia] });
+		expect((await make("Lin and Mia", [lin, mia])).id).not.toBe(made.id);
+		const moved = crypto.randomUUID();
+		const trio = await make("Trio", [lin, mia], moved);
+		await client.patch(`/api/groups/${trio.id}`, { memberIds: [lin, noa] });
+		const asked = await client.post("/api/groups", { name: "Trio", memberIds: [lin, mia], leadId: mia, requestId: moved });
+		expect(await asked.json()).toMatchObject({ id: trio.id, memberIds: [lin, noa], leadId: lin });
+		const twin = crypto.randomUUID();
+		const twins = await Promise.all([make("Twins", [lin, mia], twin), make("Twins", [lin, mia], twin)]);
+		expect(twins[0].id).toBe(twins[1].id);
+		const { groups } = (await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] };
+		expect(groups.map((group) => group.name)).toEqual(["Plans", "Lin and Mia", "Trio", "Twins"]);
+	}, 60_000);
+
 	const entries = async (accountId: string, botId: string) => scopedDatabase(pool).account(accountId, (sql) => hostEntries(sql, botId));
 
 	it("in a group of three, a bot that passes posts nothing and a cancelled turn's late result is rejected", async () => {
@@ -464,6 +489,29 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		await expect.poll(async () => (await messageBot(accountId, a!.id)({ to: "HopB", text: "build status?", intent: "question" })).isError, { timeout: 20_000 }).toBe(false);
 		socket.ws.close();
 	}, 60_000);
+
+	it("counts on from another bot's request after its card is answered, also when another answer came in between", async () => {
+		const { client, accountId, bots } = await team(["HopC", "HopD"]);
+		const [c, d] = bots;
+		await script({ forBot: { HopC: [{ tool: "ask_owner", args: { question: "Which tea?", choices: ["Rooibos", "Sencha"] } }, "Hello.", "Rooibos it is."] } });
+		const hop = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'chain_hop'", [c!.id])).rows[0]?.value;
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: c!.id });
+		await expect.poll(() => socket.view(c!.id), { timeout: 10_000 }).toBeDefined();
+		expect(await receiveBotMessage(messages, accountId, message(d!.id, "HopD", c!.id, 4))).toBe(true);
+		const card = async () => (await entries(accountId, c!.id)).find((entry) => entry.kind === "card" && entry.card.type === "question");
+		await expect.poll(card, { timeout: 30_000 }).toBeDefined();
+		await expect.poll(() => socket.view(c!.id)?.running, { timeout: 30_000 }).toBe(false);
+		expect(await hop()).toBe("4");
+		await receiveBotMessage(messages, accountId, { ...message(d!.id, "HopD", c!.id, 2), intent: "result" });
+		await expect.poll(() => socket.messages(c!.id), { timeout: 30_000 }).toContain("assistant: Hello.");
+		expect(await hop()).toBe("2");
+		await expect.poll(() => socket.view(c!.id)?.running, { timeout: 30_000 }).toBe(false);
+		socket.send({ type: "answer", botId: c!.id, entryId: (await card())!.id, requestId: "a-hop", value: "Rooibos" });
+		await expect.poll(() => socket.messages(c!.id), { timeout: 30_000 }).toContain("assistant: Rooibos it is.");
+		expect(await hop()).toBe("4");
+		socket.ws.close();
+	}, 90_000);
 
 	it("pauses a bot: its chat, other bots and its group turns are refused until it is resumed", async () => {
 		const { client, accountId, bots } = await team(["Sleeper", "Waker", "Third"]);

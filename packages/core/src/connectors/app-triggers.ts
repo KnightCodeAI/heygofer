@@ -1,7 +1,8 @@
 import { isDeleted } from "../auth/accounts.ts";
 import type { IntegrationProvider, Sql } from "@heygofer/ports";
 import { readDoc, writeDoc } from "../account/docs.ts";
-import type { Connection, ConnectorsConfig } from "./account.ts";
+import type { ConnectorsConfig } from "./account.ts";
+import type { Connection } from "./connection.ts";
 
 type AppEvent = { id: string; name: string; description: string };
 

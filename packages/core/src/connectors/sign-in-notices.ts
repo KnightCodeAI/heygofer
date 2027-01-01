@@ -2,7 +2,7 @@ import type { InboxItem } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { readDoc, updateDoc } from "../account/docs.ts";
 import { Inbox } from "../inbox/inbox.ts";
-import type { Connection } from "./account.ts";
+import { type Connection, connectionNow } from "./connection.ts";
 
 export const CONNECTIONS = "connections";
 export const MAIN_LABEL = "Main";
@@ -84,7 +84,7 @@ export class NoticeWork {
 				CONNECTIONS,
 				() => ({}) as Record<string, Connection>,
 				(connections) => {
-					if (connections[app.id]) connections[app.id] = { ...connections[app.id]!, status: "reconnect" };
+					if (connections[app.id]) connections[app.id] = connectionNow(connections[app.id], "reconnect");
 				},
 			);
 		const label = main.label ?? (rows.some((row) => row.extra) ? MAIN_LABEL : undefined);

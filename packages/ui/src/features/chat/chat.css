@@ -854,7 +854,6 @@
 		padding-right: var(--kb-space-8);
 	}
 }
-.kb-transcript,
 .kb-composer {
 	--kb-composer-spring: linear(
 		0,

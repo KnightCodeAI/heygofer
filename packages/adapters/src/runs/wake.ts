@@ -30,6 +30,8 @@ export type BotInput =
 			content: UserInput;
 			whenBusy?: "steer" | "followUp" | "idle";
 			afterCard?: string;
+			answers?: string[];
+			carries?: OutsideSource;
 			outside?: OutsideSource | null;
 			grant?: Grant;
 			recall?: string;
@@ -69,12 +71,13 @@ const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
 export const noteInput = (
 	note: string,
 	requestId: string,
-	card = requestId.slice(requestId.indexOf(":") + 1),
+	{ card, carries }: { card?: string; carries?: OutsideSource | undefined } = {},
 ): BotInput => ({
 	requestId,
 	content: hostNote(note),
 	whenBusy: "followUp",
-	afterCard: card,
+	afterCard: card ?? requestId.slice(requestId.indexOf(":") + 1),
+	...(carries ? { carries } : {}),
 });
 
 export async function cardNoteQueued(sql: Sql, botId: string, card: string): Promise<boolean> {
