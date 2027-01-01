@@ -296,6 +296,54 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		expect(mailed).not.toContain("bob@uma.example");
 	}, 90_000);
 
+	it("does not use a yes for the next card when the app sends it again after an error", async () => {
+		const { client, bot } = await owner("Ruth");
+		const chat = await linked(client);
+		const yes = () =>
+			fetch(`${front}/hooks/telegram`, {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": TELEGRAM_TEST_SECRET },
+				body: JSON.stringify({ update_id: 1, message: { message_id: 4242, chat: { id: chat, type: "private" }, from: { id: chat }, text: "Yes" } }),
+			});
+		await script("Ruth", [mailTo("dana@ruth.example"), "", mailTo("erin@ruth.example"), ""]);
+		await write(chat, "Mail Dana");
+		await card(chat, "dana@ruth.example");
+		await idle(bot.id);
+		await harness.database.query("CREATE FUNCTION broken() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''broken''; END'");
+		await harness.database.query("CREATE TRIGGER broken BEFORE UPDATE OR DELETE ON inbox_items FOR EACH ROW EXECUTE FUNCTION broken()");
+		try {
+			await yes();
+			await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Something went wrong, so your answer may not count\. Look at the card in HeyGofer: http/);
+		} finally {
+			await harness.database.query("DROP TRIGGER broken ON inbox_items");
+			await harness.database.query("DROP FUNCTION broken()");
+		}
+		await write(chat, "Mail Erin");
+		await card(chat, "erin@ruth.example");
+		await idle(bot.id);
+		expect((await yes()).status).toBe(200);
+		expect([await pending(client, bot.id), mailed.includes("erin@ruth.example")]).toEqual([1, false]);
+	}, 120_000);
+
+	it("does not say that a mail was declined when it was allowed in the meantime", async () => {
+		const { client, bot } = await owner("Vera");
+		const chat = await linked(client);
+		await script("Vera", [mailTo("bob@vera.example"), ""]);
+		await write(chat, "Mail Bob");
+		await card(chat, "bob@vera.example");
+		await idle(bot.id);
+		const holder = new pg.Client({ connectionString: harness.database.ownerUrl });
+		await holder.connect();
+		await holder.query("BEGIN");
+		await holder.query("UPDATE approvals SET state = 'allowed' WHERE bot_id = $1", [bot.id]);
+		const declining = write(chat, "no");
+		await expect.poll(async () => (await harness.database.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")).rows[0]?.n, { timeout: 20_000 }).toBeGreaterThan(0);
+		await holder.query("COMMIT");
+		await holder.end();
+		await declining;
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^"Email bob@vera\.example.*" was already answered or has expired\.$/);
+	}, 90_000);
+
 	it("takes a yes with the bot's name when another bot showed a card after it", async () => {
 		const { chat, bob, dana, ada } = await twoCards("Hedda", "Gerda");
 		await write(chat, "Hedda, yes");

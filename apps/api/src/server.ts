@@ -42,7 +42,7 @@ import {
 } from "@heygofer/adapters";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
-import { answerClientApproval, botApprovals, type OutsideSource } from "@heygofer/core/approvals";
+import { answerClientApproval, botApprovals, getApproval, type OutsideSource } from "@heygofer/core/approvals";
 import { COMPUTER_DENIED_NOTE, viewOfFrames } from "@heygofer/core/threads";
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
@@ -182,7 +182,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		await resolveInboxItem({ pool, database, jobs: composition.jobs, ...push }, accountId, { approvalId: approval.id });
 		await cardsChanged(pool, botId);
 		if (decision === "allow" && result === "ok") return `Allowed: ${approval.action.title}.`;
-		if (decision === "deny" && (result === "ok" || result === "revoked")) return `Declined: ${approval.action.title}.`;
+		if (decision === "deny" && (await database.account(accountId, (sql) => getApproval(sql, card)))?.state === "denied") return `Declined: ${approval.action.title}.`;
 		return `"${approval.action.title}" was already answered or has expired.`;
 	};
 	const speech = voice({
