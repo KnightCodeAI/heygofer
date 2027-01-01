@@ -1,12 +1,4 @@
-import { isPlaceholder } from "./placeholder.ts";
-import {
-	BREAK_AND_LABEL,
-	ESCAPED_BREAK,
-	type KeepsValue,
-	LABEL_START,
-	REDACTED,
-	withoutLabelled,
-} from "./redact-labelled.ts";
+import { BREAK_AND_LABEL, ESCAPED_BREAK, LABEL_START, REDACTED, withoutLabelled } from "./redact-labelled.ts";
 
 export { REDACTED };
 
@@ -78,30 +70,20 @@ function withoutCards(text: string): string {
 	return kept + text.slice(from);
 }
 
-function without(text: string, keeps: KeepsValue): string {
+function without(text: string, keepsToFillIn: boolean): string {
 	const pass = (from: string) =>
 		withoutCards(
-			TOKENS.reduce(
-				(out, token) =>
-					out.replace(token, (all: string, at: number, whole: string) =>
-						keeps(whole, at, at + all.length) ? all : REDACTED,
-					),
-				from,
-			)
-				.replace(QUERY, (all: string, name: string, at: number, whole: string) =>
-					keeps(whole, at + name.length, at + all.length) ? all : `${name}${REDACTED}`,
-				)
-				.replace(URL_LOGIN, (all: string, user: string, at: number, whole: string) =>
-					keeps(whole, at + user.length, at + all.length - 1) ? all : `${user}${REDACTED}@`,
-				),
+			TOKENS.reduce((out, token) => out.replace(token, REDACTED), from)
+				.replace(QUERY, (_match, name: string) => `${name}${REDACTED}`)
+				.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`),
 		);
 	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
-	return withoutLabelled(once === text ? once : pass(once), keeps);
+	return withoutLabelled(once === text ? once : pass(once), keepsToFillIn);
 }
 
-export const redactSecrets = (text: string): string => without(text, () => false);
+export const redactSecrets = (text: string): string => without(text, false);
 
-export const holdsSecret = (text: string): boolean => without(text, isPlaceholder) !== text;
+export const holdsSecret = (text: string): boolean => without(text, true) !== text;
 
 export function redactedStart(text: string, max: number, read = max + 2 * SECRET_MAX): string {
 	const start = text.length > read ? redactSecrets(text.slice(0, read)).slice(0, -SECRET_MAX) : redactSecrets(text);

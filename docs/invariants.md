@@ -168,12 +168,10 @@ What follows the quote that closes a string is kept: `say "password: a",b"` keep
 that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A value in
 a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except one before
 a quote and an escaped line break with a label on its line, and over a label with its value inside the link, as in
-`?key=a:secret:b&page=2`. The next parameter is found after `&amp;` and `\u0026` too. A longer name in a link, as in
-`?refresh_token=a&page=2`, ends at `&` as well when only parameters follow, up to the next label or the end of the link.
-When something else follows, as in `?token=a&b` or `?token=a&sig="b`, the value runs on to the next space: it may be a
-secret with a `&` in it. The value of a plain name such as `token` also runs on over `\u0026`, as it always did, so in
-`?token=a\u0026page=2` the page goes too. Outside a link only a `&` right before the next label is kept, as in
-`token=a&api_key=b`.
+`?key=a:secret:b&page=2`. The next parameter is found after `&amp;` and `\u0026` too. A name that is also a label, such
+as `token` or `password`, is read a second time as a label, so there the value runs on over `&` to the next space: of
+`?token=a&page=2` the page goes too. The longer names do the same, as in `?refresh_token=a&page=2`. Only `access_token`
+in a link is no label, so `?access_token=a&page=2` keeps its page.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
 quoting, and `'password': "it's"` counts too. A value that was cut off ends at the first of these: the end of the
@@ -185,27 +183,15 @@ and `forgot-password`. At most 32 open strings are remembered, the outermost 16 
 quotes would otherwise take seconds to read. The strings that hold a value are among them, whether the stray quotes come
 before or after they open.
 
-A skill may name the value to fill in, so only the check that refuses a skill (`holdsSecret`) passes a value that is one
-of a few forms as a whole: `your-api-key`, `<your token>`, `${API_KEY}`, `$API_KEY`, `${{ secrets.API_KEY }}`,
-`process.env.API_KEY`, `sk-...`, `xoxb-xxxx` and other known beginnings, `...`, `xxxx`, or nothing at all. `Bearer` may
-stand before it. The same goes for the password in `postgres://me:<password>@db`. What stands in `<…>` or after a `$`
-ends with a word such as key, token or password, and the words after `your-` come from a fixed list in `placeholder.ts`,
-so `<hunter2>`, `$UMMER22` and `your-x7Gk29QpLm4v` still count as secrets. So does `changeme`: it is a real password in
-places.
-
-After the value the line, the string or the pair must end; only after `=` or a link may another word follow, as in
-`API_KEY=your-key python run.py`. After a value in a link, what counts is what follows the whole link. When the string
-ends or a word follows, the next four words are looked at too: a word of six or more with a letter and a digit in it is
-refused. A word with `=`, `/`, `.` or `:` in it is more often a path or a link, so it is refused only from 16 characters
-on, with a capital, a small letter and a digit, when it does not start like a path or a link or end like a file. Of
-another setting, as in `API_KEY=your-key OPENAI_MODEL=gpt-4o`, only its value is looked at, from 8 characters on, in the
-same way. So a name such as `gpt-4o-mini` in a comment is refused, though it is harmless. Also refused is a quoted one
-after "to" or "with", as in "set `password: your-password` to hunter2". Not seen are a real secret made of letters only
-there, one on the next line, one after a comma (`password: your-password, really: hunter2`), one made of plain words
-that end like a name for it (`<dragon password>`), a short one with `/`, `.`, `:` or `=` in it (`sword.fish.99`,
-`admin:hunter2`), a long one without capitals that has one of those in it, one that starts with a hyphen, one of a
-setting that has no capital or no digit (`OTHER=hunter2`), one in the parameters after the value in the same link, and a
-value made of punctuation only (`"!!!"`). Stored text loses such a value like any other.
+The longer names would also refuse a skill that says `export OPENAI_API_KEY=your-key`. So the check that refuses a skill
+(`holdsSecret`) passes a value to fill in, but only after such a name. The whole value must be one of a few forms:
+`your-api-key`, `<your token>`, `$API_KEY`, `${API_KEY}`, `${{ secrets.API_KEY }}`, `process.env.API_KEY`,
+`os.environ["API_KEY"]`, letters that end in `...` or `xxx` (`sk-...`, `SG.xxxx`), or punctuation only. What stands
+after `your-`, in `<…>` or after a `$` ends with a word such as key, token or password, so `<hunter2>`, `$UMMER22` and
+`your-x7Gk29QpLm4v` count as secrets. So does `changeme`: it is a real password in places. After `password`, `api_key`
+and the other short names, in a link, and after a known beginning such as `sk-` with 16 characters, the check refuses
+every value, as it did before the longer names. What stands beside a value to fill in is not looked at:
+`DB_PASSWORD=your-password # hunter2` passes, as it did before. Stored text loses such a value like any other.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -326,7 +312,7 @@ every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A to
 start on a word boundary or right after an escape, a label also after a `_`, and a card after an escape or anything but
 a letter or digit; text may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with
 a secret in it, such as the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and
-`{"password": "abcd"}`.
+`{"password": "<yours>"}`.
 
 ### P14. Expired or malformed signed tokens are refused
 
