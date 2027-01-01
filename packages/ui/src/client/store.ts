@@ -48,6 +48,12 @@ const HIDDEN_REFRESH_MS = 5_000;
 
 const SAVE_MS = 30_000;
 
+export const answerInTime = <T>(answer: Promise<T>, late: () => void): Promise<T> =>
+	withTimeout(answer, SAVE_MS, () => {
+		answer.then(late, late);
+		return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
+	});
+
 const FIXED_KEYS = ["link:", "file:", "page-versions:", "instructions:", "bot-tools:", "catch-up"];
 
 type UnmadeBot = { name: string; avatar: Avatar; template?: Template | undefined };
@@ -163,12 +169,7 @@ export class BotsStore {
 				let saved = false;
 				try {
 					const current = entry.confirmed as T;
-					const request = send(change(current), current);
-					await withTimeout(request, SAVE_MS, () => {
-						const readAgain = () => this.reload(key);
-						request.then(readAgain, readAgain);
-						return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
-					});
+					await answerInTime(send(change(current), current), () => this.reload(key));
 					saved = true;
 				} finally {
 					entry.changes = entry.changes?.filter((one) => one !== step);

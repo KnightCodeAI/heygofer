@@ -757,11 +757,11 @@ export class AccountConnectors {
 		});
 	}
 
-	async appAccounts(appId: string): Promise<AppAccount[]> {
-		return (await this.refreshAppAccounts(appId)).accounts;
+	async appAccounts(appId: string, signal?: AbortSignal): Promise<AppAccount[]> {
+		return (await this.refreshAppAccounts(appId, signal)).accounts;
 	}
 
-	async refreshAppAccounts(appId: string): Promise<{ accounts: AppAccount[]; changed: boolean }> {
+	async refreshAppAccounts(appId: string, signal?: AbortSignal): Promise<{ accounts: AppAccount[]; changed: boolean }> {
 		let changed = false;
 		const rows = await this.#scope(
 			async (sql) =>
@@ -794,7 +794,10 @@ export class AccountConnectors {
 		for (const row of rows.filter((one) => one.extra)) {
 			let state = extraStatus(row);
 			if (state === "pending" && row.approved && provider) {
-				const now = await provider.connectionStatus(row.id).catch(() => "");
+				const now = await provider.connectionStatus(row.id, signal).catch((error: unknown) => {
+					if (signal?.aborted) throw error;
+					return "";
+				});
 				if (now === "ACTIVE" || ENDED_STATES.has(now)) {
 					state = now === "ACTIVE" ? "connected" : "reconnect";
 					changed = true;
@@ -885,15 +888,16 @@ export class AccountConnectors {
 	async connectionFor(
 		appId: string,
 		account?: string,
+		signal?: AbortSignal,
 	): Promise<{ id: string; label: string; main: boolean } | undefined> {
 		const wanted = account?.trim().toLowerCase();
 		if (!wanted) {
 			const id = await this.latestConnection(appId);
 			if (!id) return undefined;
-			const label = (await this.appAccounts(appId))[0]?.label ?? MAIN_LABEL;
+			const label = (await this.appAccounts(appId, signal))[0]?.label ?? MAIN_LABEL;
 			return { id, label, main: true };
 		}
-		const accounts = await this.appAccounts(appId);
+		const accounts = await this.appAccounts(appId, signal);
 		const found = accounts.find((one) => one.label.toLowerCase() === wanted);
 		if (!found)
 			throw new Error(

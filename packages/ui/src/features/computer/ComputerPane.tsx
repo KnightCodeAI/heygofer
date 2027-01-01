@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
+import { useEscapeLayer } from "../../framework/escape.ts";
 import { useResolvedTheme } from "../../framework/theme.ts";
 import { colors } from "../../framework/tokens/tokens.ts";
 import { useViewFocus } from "../../framework/return-focus.ts";
@@ -538,6 +539,10 @@ function FullView({
 	};
 	useLayoutMeasure(root, fit, []);
 	useEventListener(viewport, "resize", () => root.current && fit(root.current));
+	useEscapeLayer((event) => {
+		if (event.target instanceof Element && event.target.matches("input, textarea")) return false;
+		onClose();
+	});
 	const hasControl = controlling || handoff;
 	const status = computer?.status;
 	const job = computer?.job;

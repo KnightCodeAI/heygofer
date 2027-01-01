@@ -94,10 +94,10 @@ describe.skipIf(!testServerUrl)("inbox", () => {
 		const { client, bot, accountId } = await accountWithBot(front, "Rememberer");
 		const notes = <T>(work: (store: NotesStore) => Promise<T>) => db().account(accountId, (sql) => work(new NotesStore(sql, accountId, bot.id)));
 		await notes((store) => store.write({ name: "vendor", description: "the vendor's bank details", body: "IBAN ...", outside: true }));
-		await notes((store) => store.write({ name: "vendor", description: "the vendor's bank details", body: "IBAN ...", outside: true }));
+		const { version } = await notes((store) => store.write({ name: "vendor", description: "the vendor's bank details", body: "IBAN ...", outside: true }));
 		const waiting = (await itemsOf(client)).items.filter((item) => item.kind === "review" && !item.done);
 		expect(waiting).toEqual([expect.objectContaining({ botId: bot.id, title: "Rememberer wants to remember: the vendor's bank details", entryId: `note:${bot.id}:vendor` })]);
-		expect((await client.post(`/api/bots/${bot.id}/notes/vendor/approve`, {})).status).toBe(200);
+		expect((await client.post(`/api/bots/${bot.id}/notes/vendor/approve`, { version })).status).toBe(200);
 		expect((await itemsOf(client)).items.find((item) => item.id === waiting[0]!.id)).toMatchObject({ done: true });
 		await notes((store) => store.write({ name: "other", description: "a second", body: "x", outside: true }));
 		await client.delete(`/api/bots/${bot.id}/notes/other`);

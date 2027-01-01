@@ -299,9 +299,6 @@
 	"packages/ui/src/features/connectors/ConnectFlow.tsx": {
 		"bots(no-comments)": 1
 	},
-	"packages/ui/src/features/connectors/sign-in-window.ts": {
-		"bots(no-comments)": 3
-	},
 	"packages/ui/src/features/routines/RoutineCalendar.tsx": {
 		"bots(no-comments)": 2
 	},

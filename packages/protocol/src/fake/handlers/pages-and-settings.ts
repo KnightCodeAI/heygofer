@@ -277,7 +277,11 @@ export function pageHandlers(ctx: FakeContext) {
 
 		getBilling: () => state.billing,
 		subscribe: () => ({ url: "/__fake/checkout?plan=monthly" }),
-		cancelSubscription: () => Object.assign(state.billing, { renewsAt: undefined }),
+		cancelSubscription: () =>
+			Object.assign(state.billing, {
+				endsAt: state.billing.plan === "trial" ? state.billing.trialEndsAt : state.billing.renewsAt,
+				renewsAt: undefined,
+			}),
 		topUp: ({ amount }) => {
 			const fee = Math.round((amount * FEE_RATE + FEE_FIXED) * 100) / 100;
 			const credited = Math.round(((amount - fee) / CREDIT_MARKUP) * 100) / 100;

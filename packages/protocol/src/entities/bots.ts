@@ -204,6 +204,7 @@ export const NoteSchema = Type.Object({
 	type: Lit(["fact", "preference", "decision", "reference"] as const),
 	body: Type.String(),
 	updatedAt: Time,
+	version: Opt(Type.Number({ description: "Changes whenever the note is written again." })),
 	shared: Type.Boolean(),
 	outside: Type.Boolean({ description: "Written by a run that outside text started or entered." }),
 	pending: Opt(
