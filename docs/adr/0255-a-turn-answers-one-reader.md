@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Code: `packages/adapters/src/channels/turn-chats.ts` (`waitsForOtherChat`, `noteWhoSpeaks`),
+  `packages/adapters/src/channels/turn-marks.ts`, `packages/core/src/channels/card-turns.ts`,
   `packages/core/src/channels/replies.ts` (`readerOf`, `readersOf`, `waitingChats`),
   `packages/adapters/src/runs/wake.ts` (`submitInput`, `takeStored`), `packages/adapters/src/bots/host.ts` (`onWake`)
 
@@ -33,9 +34,11 @@ that asks for something, because it may pass the answer on to a room.
    would mark the owner's running turn, and the owner's message that waited behind a room's would run under the room's
    marks. The marks of a turn go only when the engine has no turn: the bot's stored state still says "idle" for a moment
    after a turn began, and the owner's next words must not clear the mark of what they forwarded into it. A message
-   that a failed run left waiting keeps them, too. A card keeps the marks of the turn that asked, and the turn that goes
-   on after its answer gets them again. The owner's words are noted for the approval check at the same moment, so words
-   that wait never count for the stranger's turn before them. Whether another bot asked is noted then as well.
+   that a failed run left waiting keeps them, too. The owner's words are noted for the approval check at the same
+   moment, so words that wait never count for the stranger's turn before them. Whether another bot asked is noted then
+   as well, and forgotten when anybody else's input begins a turn.
+   All this takes the lane's lock, as a routine that starts does, so a routine that starts beside the chat at that
+   moment keeps its marks.
 7. When an input waited for a turn that has ended by now, the inputs after it wait too, until all are taken in their
    order again. Otherwise a later message could start a turn before an earlier one. The bot stays open until the end of
    a turn is worked through and while it takes a message, and a shutdown waits up to ten seconds for both. A worker that
@@ -44,6 +47,25 @@ that asks for something, because it may pass the answer on to a room.
 8. Waiting messages are taken as soon as the turn's answer is sent. The notes and the skill review of a turn come after
    that, by themselves. They read only up to that turn's last entry and keep its outside mark, so what a room says next
    is never noted as the owner's words.
+
+9. A card keeps the marks of the turn that asked, also those the turn got after it asked, and those of a routine that
+   runs beside the chat. The turn that goes on after the card's answer starts from clean marks and gets these. The kept
+   marks go when that turn is admitted or the card ends. A note about a card nobody kept marks for changes none, so no
+   turn loses a mark it would have had.
+   The turn gets the computer when the owner allowed that very card, or when the turn that asked already had it. A turn
+   that joins marks from two turns has the computer only if both had it: a "Yes" that also answers a stranger's question
+   must not give the stranger the computer.
+   A card that the owner's press on a page or in an app's panel asks for belongs to no turn. It gets clean marks, not
+   those of the turn that happens to run.
+   Cards that waited when the marks per card came in have none. The migration `0080_cards_before_kept_marks` treats each
+   as asked by somebody else, because nothing says who asked. The bot asks once too often for the owner's own.
+   The owner may also answer a question in words, in the app or in their own direct chat. Those words are stored
+   together with the answer and name the cards they answered (`answers`), so their turn gets these marks, too.
+10. A note that carries what a tool answered marks its turn as one that read outside text (`carries`). It has no
+    `outside`, which would make the owner's own request count as somebody else's.
+11. When a mark is cleared, the last entry of its turn is kept (`marked_until`). A notes pass that has not read past
+    that entry counts as outside, whichever of the two came first. The entry that starts a routine's run counts as
+    words, too: a run that fails before the bot answers leaves only that.
 
 ## Consequences
 

@@ -39,7 +39,7 @@ import { botOutput, SHARE_FILE_MAX, shareFileTool } from "@heygofer/core/files";
 import { loadQuickJSWasm } from "@knightcode/codemode";
 import { InlineCodemodeSandbox } from "@knightcode/codemode/portable";
 import { addHostEntry, ASKED_OWNER, COMPUTER_ALLOWED_NOTE } from "@heygofer/core/threads";
-import { ownWords } from "@heygofer/core/web";
+import { ownWords, type Refused, refusedWith } from "@heygofer/core/web";
 import { AUTHENTICATOR_FIELD, classifyLoginFailure, vaultEnvironment } from "@heygofer/core/vault";
 import { appendAccountEvent } from "@heygofer/db";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
@@ -47,15 +47,7 @@ import type { ToolRegistration } from "@knightcode/durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@knightcode/durable/tools";
 import { Connection, RemoteExecutionEnv } from "@knightcode/env";
 import type { Database, ObjectStorage } from "@heygofer/ports";
-import {
-	type BotActionsConfig,
-	cardsChanged,
-	gateContext,
-	noteCard,
-	OTHERS_KEY,
-	postFiles,
-	RUN_KEY,
-} from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, gateContext, noteCard, postFiles } from "./actions.ts";
 import { tellWaitingChats } from "./channels.ts";
 import {
 	acquireComputer,
@@ -66,8 +58,8 @@ import {
 } from "./computers.ts";
 import { computerBrowser, computerDesktop, computerFillLogin } from "../computers/screen-actions.ts";
 import { resolveInboxItem } from "./inbox.ts";
+import { COMPUTER_ALLOWED_KEY, OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 
-export const COMPUTER_ALLOWED_KEY = "current-run:computer";
 const RENEW_WHILE_OPEN_MS = 5 * 60_000;
 const COMPUTER_REASK_MS = 10 * 60_000;
 
@@ -430,9 +422,10 @@ export function computerUseAdapter(actions: BotActionsConfig, accountId: string,
 		kind: "neither",
 		tellsDone: true,
 		send: async (action) => {
-			await actions.database.account(accountId, (sql) =>
-				markOutside(sql, accountId, botId, COMPUTER_ALLOWED_KEY, "web"),
-			);
+			if (!action.approvalId)
+				await actions.database.account(accountId, (sql) =>
+					markOutside(sql, accountId, botId, COMPUTER_ALLOWED_KEY, "web"),
+				);
 			await actions.tellBot?.(accountId, botId, COMPUTER_ALLOWED_NOTE, `computer-allowed:${action.id}`);
 			return { ok: true, confirmed: true };
 		},
@@ -441,7 +434,7 @@ export function computerUseAdapter(actions: BotActionsConfig, accountId: string,
 
 export function checkedComputerTool(
 	tool: ToolRegistration,
-	check: (tool: string, args: Record<string, unknown>, page?: string) => Promise<string | undefined>,
+	check: (tool: string, args: Record<string, unknown>, page?: string) => Promise<Refused | undefined>,
 	page?: () => string | undefined,
 ): ToolRegistration {
 	const execute = tool.execute as (...args: unknown[]) => unknown;
@@ -449,7 +442,7 @@ export function checkedComputerTool(
 		...tool,
 		execute: (async (...args: unknown[]) => {
 			const refused = await check(tool.name, (args[0] ?? {}) as Record<string, unknown>, page?.());
-			if (refused) return ownWords(refused);
+			if (refused) return refusedWith(refused);
 			return execute(...args);
 		}) as ToolRegistration["execute"],
 	} as ToolRegistration;

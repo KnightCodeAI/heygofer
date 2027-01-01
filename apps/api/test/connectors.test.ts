@@ -298,7 +298,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
 		await allowApp(client, await start());
 		await start();
-		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect((await entryOf(client, "gmail"))?.connection).toEqual({ status: "reconnect", connectedAt: expect.any(Number) });
 		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND NOT approved", [accountId]);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
@@ -311,9 +311,11 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const connected = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { entry: CatalogEntry; authorizeUrl: string };
 		expect(connected.authorizeUrl).toMatch(/\/connect\/ca_\d+\?next=/);
 		expect(connected.entry.connection?.status).toBe("reconnect");
-		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
-		await allowApp(client, connected.authorizeUrl);
-		expect((await entryOf(otherClient(client), "gmail"))?.connection?.status).toBe("connected");
+		expect((await entryOf(client, "gmail"))?.connection).toMatchObject({ status: "reconnect", pending: true });
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		expect((await entryOf(client, "gmail"))?.connection?.pending).toBe(true);
+		await allowApp(client, authorizeUrl);
+		expect((await entryOf(otherClient(client), "gmail"))?.connection).toEqual({ status: "connected", connectedAt: expect.any(Number) });
 		expect((await held(accountId)).rows.map((row) => row.app_id)).toEqual(["gmail"]);
 		await client.delete("/api/connections/gmail");
 		expect((await held(accountId)).rows).toEqual([]);
@@ -1109,6 +1111,22 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const executed = ((await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { tool: string; connected_account_id: string }[] }).executed;
 		expect(executed.filter((call) => call.tool === "GMAIL_SEND_EMAIL" && mine.includes(call.connected_account_id))).toHaveLength(1);
 	}, 60_000);
+
+	it("marks the turn that reads an allowed app call's answer as one with outside text, also when the owner's message is read before it", async () => {
+		const { client, bot, accountId } = await gmailBot("Marker");
+		await client.patch("/api/connections/gmail", { permissions: { reads: "approval", writes: "approval", tools: {} } });
+		await turn(client, bot.id, "Whose Gmail is it?", "GMAIL_GET_PROFILE", { user_id: "me" }, { waits: true });
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id])).rows;
+		await client.post(`/api/bots/${bot.id}/pause`, {});
+		await harness.database.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('r-marker', $1, $2, $3)", [accountId, bot.id, JSON.stringify({ requestId: "r-marker", content: "Good morning", outside: null })]);
+		const pending = (await approvalsOf(client, bot.id)).find((approval) => approval.state === "pending")!;
+		await client.post(`/api/approvals/${pending.id}`, { decision: "allow" });
+		expect((await client.post(`/api/bots/${bot.id}/resume`, {})).status).toBe(200);
+		const read = async () =>
+			((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; user: string }[] }).requests.some((request) => request.bot === "Marker" && /The approved tool[\s\S]*owner@example\.com/.test(request.user));
+		await expect.poll(read, { timeout: 30_000 }).toBe(true);
+		expect(await marks()).toEqual([{ run_id: "current-run", source: "web" }]);
+	}, 90_000);
 
 	it("tells the bot why an app refused: a failed read was not done, a failed write may have been", async () => {
 		const { client, bot, accountId } = await gmailBot("Reasons");

@@ -9,6 +9,7 @@ import {
 	stepLine,
 	StepRecorder,
 } from "../src/computers/index.ts";
+import { refusedWith } from "../src/web/own-words.ts";
 
 const view = (visit: number, url = "https://bank.example/") =>
 	`URL: ${url}\nTitle: Bank\nPage text:\nHello\n\nElements:\n[${visit + 1}] textbox "Search"\n[${visit + 2}] button "Search"\n[${visit + 3}] link "Statements"\n[${visit + 4}] textbox "Password"`;
@@ -163,5 +164,22 @@ describe("saved steps", () => {
 			["browser_snapshot", undefined],
 			["browser_act", "502"],
 		]);
+	});
+
+	it("says why a check stopped the replay, after our own words", async () => {
+		const recorder = new StepRecorder();
+		recorder.record("browser_navigate", { url: "https://bank.example/" }, result(view(100)));
+		const saved = newSavedSteps("Open", recorder.steps()) as SavedSteps;
+		const refusal = refusedWith({
+			said: "Not done: the check stopped it. The reason:",
+			about: `Odd ${"x".repeat(400)}`,
+		});
+		const browser_navigate = { execute: async () => refusal } as unknown as ToolRegistration;
+		const stopped = await replaySteps(saved, {}, { browser_navigate });
+		expect(stopped).toMatchObject({
+			ok: false,
+			refused: "Not done: the check stopped it. The reason:",
+			reason: expect.stringContaining(`Not done: the check stopped it. The reason: Odd ${"x".repeat(296)}`),
+		});
 	});
 });

@@ -627,6 +627,9 @@
 	background-color: rgb(20, 20, 20);
 	color: var(--kb-color-text);
 }
+.kb-computer-full:focus {
+	outline: none;
+}
 .kb-computer-full__bar {
 	display: flex;
 	flex: none;

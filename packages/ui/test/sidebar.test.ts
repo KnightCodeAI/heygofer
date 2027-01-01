@@ -28,7 +28,12 @@ it("shows three catalog logo images beside Connect apps", async () => {
 		createElement(
 			StoreContext.Provider,
 			{ value: store },
-			createElement(Sidebar, { route: { name: "connectors" }, onSearch: () => {} }),
+			createElement(Sidebar, {
+				route: { name: "connectors" },
+				onSearch: () => {},
+				showArchived: false,
+				onShowArchived: () => {},
+			}),
 		),
 	);
 	const button = html.match(/<button[^>]*aria-label="Connect apps"[^>]*>([\s\S]*?)<\/button>/)?.[1];

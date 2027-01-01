@@ -88,6 +88,20 @@ it("does not add a second row of retries when a failed read is tried again by ha
 	}
 });
 
+it("goes on waiting for a newer try when an older one fails last", async () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	const answers: { give: (data: unknown) => void; fail: (error: Error) => void }[] = [];
+	const entry = store.read("home", () => new Promise((give, fail) => void answers.push({ give, fail })));
+	store.reload("home");
+	answers[0]!.fail(new ApiError(404, "not_found"));
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(entry.error).toBeUndefined();
+	expect(entry.pending).toBeDefined();
+	answers[1]!.give("loaded");
+	await vi.waitFor(() => expect(store.peek("home")).toBe("loaded"));
+});
+
 it("reads every loaded screen again after a reconnect, except what never changes", () => {
 	let ready: (resumed: boolean) => void = () => {};
 	const socket = {
@@ -216,6 +230,32 @@ it("keeps every quick change when the server's event about the first one comes i
 	expect(off()).toEqual(["one", "two", "three"]);
 });
 
+it("keeps a saved change when the server's event about an older one comes late", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const bot = (disabledTools: string[]) => ({ id: "b1", disabledTools }) as unknown as Bot;
+	let server: string[] = [];
+	store.read<BotList>(BOTS, async () => {
+		const read = { bots: [bot(server)], groups: [], sections: [], pins: [] };
+		await new Promise((done) => setTimeout(done, 5));
+		return read;
+	});
+	await vi.waitFor(() => expect(store.peek(BOTS)).toBeDefined());
+	const turnOff = (tool: string) =>
+		store.save<BotList>(
+			BOTS,
+			(list) => ({ ...list, bots: list.bots.map((b) => bot(withItem(b.disabledTools ?? [], tool, true))) }),
+			async (list) => void (server = list.bots[0]!.disabledTools ?? []),
+		);
+	await Promise.all([turnOff("one"), turnOff("two")]);
+	emit({ kind: "bot", bot: bot(["one"]) });
+	await turnOff("three");
+	expect(server).toEqual(["one", "two", "three"]);
+});
+
 it("does not send a refused change again with the next one", async () => {
 	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
 	let server = ["old"];
@@ -263,6 +303,49 @@ it("goes on to the next change when one is never answered, and says so", async (
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+it("reads the list again when the answer to a change that ran out of time comes after all", async () => {
+	vi.useFakeTimers();
+	try {
+		const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+		let server = ["a"];
+		store.read("rules", async () => server);
+		await vi.advanceTimersByTimeAsync(0);
+		const slow = store.save<string[]>(
+			"rules",
+			(rules) => withItem(rules, "b", true),
+			(next) => new Promise<void>((done) => setTimeout(() => done(void (server = next)), 35_000)),
+		);
+		const said = expect(slow).rejects.toThrow("may not be saved");
+		await vi.advanceTimersByTimeAsync(31_000);
+		await said;
+		expect(store.peek("rules")).toEqual(["a"]);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(store.peek("rules")).toEqual(["a", "b"]);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("drops typed text only when the save it was sent with is done and it is still the same", async () => {
+	const { typed } = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	let done = () => {};
+	const save = () => new Promise<void>((resolve) => (done = resolve));
+	typed.set("rules", "X");
+	const first = typed.keep("rules", "X", save());
+	expect(typed.saving("rules")).toBe(true);
+	typed.set("rules", "Y");
+	done();
+	await first;
+	expect(typed.saving("rules")).toBe(false);
+	expect(typed.get("rules")).toBe("Y");
+	const second = typed.keep("rules", "Y", save());
+	done();
+	await second;
+	expect(typed.get("rules")).toBeUndefined();
+	await expect(typed.keep("rules", "Y", Promise.reject(new Error("refused")))).rejects.toThrow("refused");
+	expect(typed.saving("rules")).toBe(false);
 });
 
 it("does not tell every screen about each key typed in a box that waits to be saved", () => {

@@ -30,7 +30,8 @@ import type { Sql } from "@heygofer/ports";
 import { AgentDoc, type ToolRegistration } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput } from "../runs/wake.ts";
-import { type BotActionsConfig, cardsChanged, gateContext, RUN_KEY } from "./actions.ts";
+import { type BotActionsConfig, cardsChanged, gateContext } from "./actions.ts";
+import { RUN_KEY } from "../channels/turn-marks.ts";
 import { botCreated } from "./nudges.ts";
 import { rearmBot, routinesChanged } from "./routines.ts";
 

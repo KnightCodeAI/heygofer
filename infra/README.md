@@ -128,7 +128,7 @@ computers (Docker computers need the Docker socket, which a cluster does not giv
    pods are gone, which takes up to a minute:
 
    ```sh
-   kubectl -n heygofer scale deployment --all --replicas=0
+   kubectl -n heygofer scale deployment/api deployment/worker --replicas=0
    kubectl -n heygofer wait --for=delete pod -l app.kubernetes.io/name=heygofer --timeout=120s
    ```
 
