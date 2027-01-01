@@ -337,7 +337,7 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const REPORT = `${SHARED_DIR}/report.md`;
 		const TRYING = "The computer could not be saved, so it stays awake and tries again every 10 minutes while nobody uses it. If no save works within 24 hours of the first failure, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST = "The computer stopped without a save. The work since its last save is lost.";
-		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again once nobody uses it, at the earliest in 10 minutes. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
+		const NOT_STOPPED = "The computer could not be saved, so it did not stop. It tries again within 10 minutes once nobody uses it. If that fails too, it goes to sleep the next time it is idle, and the work since its last save is lost.";
 		const LOST_EARLIER = "Earlier the computer stopped without a save, and you could not be told then. The work between that stop and the save before it is lost.";
 		const working = async (name: string, cents = 1_000) => {
 			const made = await account(name, cents);
@@ -787,6 +787,26 @@ describe.skipIf(!testServerUrl)("computers", () => {
 				throw new Error("the export broke off");
 			});
 			expect(await stopFailsWhileABotWaits(computer, "state", "running")).toEqual({ refused: "maintenance" });
+			expect(fake.files.get(REPORT)?.data).toBe("newer than the save");
+			await alarm(computer);
+			expect(fake.running).toBe(false);
+			expect(await report(computer)).toBe("newer than the save");
+		});
+
+		it("does not put the last save over newer files when a Stop is pressed while a bot takes the computer", async () => {
+			const { computer, fake } = await working("Pressedbetween");
+			await saveComputer(config, computer, "earlier");
+			fake.files.set(REPORT, { owner: "bot", mode: 0o644, data: "newer than the save" });
+			const account = config.database.account.bind(config.database);
+			let reads = 0;
+			vi.spyOn(config.database, "account").mockImplementation(async (accountId, work) => {
+				const found = await account(accountId, work);
+				if (++reads === 2) await startMaintenance({ ...config, database: { ...config.database, account } }, computer, "stop");
+				return found;
+			});
+			await acquireComputer(config, computer, "b1", "run");
+			vi.mocked(config.database.account).mockRestore();
+			expect(reads).toBeGreaterThan(1);
 			expect(fake.files.get(REPORT)?.data).toBe("newer than the save");
 			await alarm(computer);
 			expect(fake.running).toBe(false);

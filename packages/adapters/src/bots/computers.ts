@@ -123,13 +123,9 @@ export async function acquireComputer(
 ): Promise<{ holdId: string } | HoldRefused> {
 	const { accountId, botId: privateBot } = parseComputerName(computer);
 	if (privateBot && botId !== privateBot) throw new Error("This computer belongs to another bot.");
-	const inMaintenance = async () =>
-		(await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "maintenance";
-	if (await inMaintenance()) return { refused: "maintenance" };
-	const refused = await withComputer(config, computer, async () => {
-		if (await inMaintenance()) return "maintenance" as const;
-		return (await ensureRunning(config, computer)) ? undefined : ("spending_limit" as const);
-	});
+	if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "maintenance")
+		return { refused: "maintenance" };
+	const refused = await withComputer(config, computer, () => ensureRunning(config, computer));
 	if (refused) return { refused };
 	const holdId = await inAccount(config, accountId, (sql) =>
 		addHold(sql, accountId, computer, botId, kind, clock(config), ttlMs),
@@ -456,11 +452,16 @@ export async function withComputer<T>(
 	}
 }
 
-async function ensureRunning(config: BotComputersConfig, computer: string): Promise<boolean> {
+async function ensureRunning(
+	config: BotComputersConfig,
+	computer: string,
+): Promise<HoldRefused["refused"] | undefined> {
 	const { accountId } = parseComputerName(computer);
 	const provider = config.provider(computer);
-	if ((await inAccount(config, accountId, (sql) => computerState(sql, computer))) === "running") {
-		if (await provider.reconnect(computer)) return true;
+	const state = await inAccount(config, accountId, (sql) => computerState(sql, computer));
+	if (state === "maintenance") return "maintenance";
+	if (state === "running") {
+		if (await provider.reconnect(computer)) return undefined;
 		await settleBlock(config, computer);
 		await inAccount(config, accountId, async (sql) => {
 			await sql.query("DELETE FROM computer_holds WHERE computer = $1", [computer]);
@@ -474,11 +475,11 @@ async function ensureRunning(config: BotComputersConfig, computer: string): Prom
 		await inAccount(config, accountId, (sql) =>
 			setComputerMeta(sql, accountId, computer, "stopped_reason", "spending_limit"),
 		);
-		return false;
+		return "spending_limit";
 	}
 	try {
 		await start(config, computer, provider);
-		return true;
+		return undefined;
 	} catch (error) {
 		try {
 			await putAway(config, computer, provider);
