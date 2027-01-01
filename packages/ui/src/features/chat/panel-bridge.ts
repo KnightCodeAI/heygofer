@@ -54,9 +54,11 @@ export class PanelBridge {
 			this.#host.post({ jsonrpc: "2.0", id, result: await this.#answer(message.method, params) });
 		} catch (error) {
 			const shaped =
-				typeof error === "object" && error !== null && "code" in error
-					? error
-					: failure(-32000, error instanceof Error ? error.message : String(error));
+				error instanceof Error
+					? failure(-32000, error.message)
+					: typeof error === "object" && error !== null && "code" in error
+						? error
+						: failure(-32000, String(error));
 			this.#host.post({ jsonrpc: "2.0", id, error: shaped });
 		}
 	}

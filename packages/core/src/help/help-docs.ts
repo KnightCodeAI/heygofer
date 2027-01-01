@@ -228,8 +228,9 @@ release at github.com/KnightCodeAI/heygofer/releases.
 - Subscription sign-ins that open only on your own computer.
 - On Windows the app updates itself: it downloads a new version in the
   background and offers to restart (Account > Check for Updates… checks now).
-- Sign out with Account > Sign out, or Settings > General. That ends the
-  session on the server and turns off "Let bots use this computer".
+- Sign out with Account > Sign out, in Settings > General, or with Log out in
+  the menu at the bottom of the sidebar. That ends the session on the server
+  and turns off "Let bots use this computer".
 - A server of your own: Account > Change server… takes its address and signs
   you out of the one you leave, then the app restarts on the new one and you
   sign in there.
@@ -298,6 +299,10 @@ It sees the list of notes every time and recalls the relevant ones in full
 before answering. Notes older than a day show their age.
 
 - Read, download or delete notes in the bot's Library.
+- A note written after the bot read outside text, such as a mail or a web page,
+  waits for you: the bot does not use it until you press Keep. If the bot wrote
+  it again after you opened the list, Keep does not keep it and shows you the new
+  text first.
 - "Share with all my bots" moves chosen notes to shared memory; notes that look
   private stay where they are.
 - When you connect Gmail, your bots read your recent sent email once and save a

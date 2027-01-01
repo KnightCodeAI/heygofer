@@ -199,6 +199,7 @@ function Editor({
 	const shownColor =
 		color ?? freeRoutineColor((everyRoutine?.routines ?? []).filter((r) => r.id !== routine?.id).map((r) => r.color));
 	const [busy, setBusy] = useState(false);
+	const [testing, setTesting] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [today] = useState(() => dayOf(Date.now()));
 	const [version, setVersion] = useState(routine?.updatedAt);
@@ -273,7 +274,7 @@ function Editor({
 		watch: watchOn ? { ...watch, url: watch.url.trim() } : routine?.watch ? null : undefined,
 	};
 	const canSave = Boolean(prompt.trim() && fields.name) && !watchBad && !busy;
-	const save = async (over?: number) => {
+	const save = async (over?: number, stay?: boolean): Promise<boolean> => {
 		setBusy(true);
 		const seen = over ?? version;
 		try {
@@ -294,14 +295,41 @@ function Editor({
 			store.reload("routines:all");
 			store.reloadAll("routine-calendar:");
 			store.reloadAll("runs:");
+			if (stay) return true;
 			toast({ text: `Saved "${fields.name}"`, tone: "success", bot, mood: "approving" });
 			onClose();
+			return true;
 		} catch (error) {
 			if (!(error instanceof ApiError && error.status === 409) || !routine) throw error;
 			const latest = await store.api.getRoutine({ id: routine.id });
 			setNewer(latest);
+			return false;
 		} finally {
 			setBusy(false);
+		}
+	};
+	const testRun = async (id: string) => {
+		if (testing) return;
+		setTesting(true);
+		const edited = dirty;
+		let saved = false;
+		try {
+			if (edited && !(await save(undefined, true))) return;
+			saved = edited;
+			await store.api.testRoutine({ id });
+			store.reload(runsKey);
+			toast({
+				text: edited ? "Saved, and test run started" : "Test run started",
+				detail: `"${fields.name}" shows in the chat and in Run history.`,
+				tone: "success",
+				bot,
+				mood: "working",
+			});
+		} catch (error) {
+			if (!saved || !(error instanceof ApiError) || error.status === 401) throw error;
+			toast({ text: "Saved, but the test run did not start", detail: error.message, tone: "error" });
+		} finally {
+			setTesting(false);
 		}
 	};
 	return (
@@ -497,20 +525,10 @@ function Editor({
 							<Button
 								variant="secondary"
 								size="sm"
-								onClick={() =>
-									void store.api.testRoutine({ id: routine.id }).then(() => {
-										store.reload(runsKey);
-										toast({
-											text: "Test run started",
-											detail: `"${routine.name}" shows in the chat and in Run history.`,
-											tone: "success",
-											bot,
-											mood: "working",
-										});
-									})
-								}
+								disabled={testing || (dirty && (!canSave || newer !== undefined))}
+								onClick={() => void testRun(routine.id)}
 							>
-								Test run
+								{testing ? "Starting…" : dirty ? "Save and test run" : "Test run"}
 							</Button>
 						)}
 						<Button variant="primary" size="sm" disabled={!canSave} onClick={() => void save()}>
