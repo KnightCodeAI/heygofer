@@ -1,0 +1,181 @@
+import { defaultSeed } from "@heygofer/protocol";
+import type { Locator, Page } from "@playwright/test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { expect, REAL, test } from "./fixtures.ts";
+
+const GAVE_UP = "The server did not answer, so this may not be saved. Try again.";
+
+const menu = async (page: Page, item: string) => {
+	await page.locator(".kb-sidebar").getByRole("button", { name: "Reviewer actions", exact: true }).click();
+	await page.getByRole("menuitem", { name: item }).click();
+};
+
+type Form = {
+	what: string;
+	path: string;
+	route: string;
+	seconds?: number;
+	open: (page: Page) => Promise<Locator>;
+	send: string;
+	kept: (page: Page) => Locator;
+};
+
+const FORMS: Form[] = [
+	{
+		what: "an API key",
+		path: "/settings/api",
+		route: "createApiKey",
+		open: async (page) => {
+			await page.getByRole("button", { name: "Make a key" }).click();
+			const form = page.getByRole("dialog", { name: "Make an API key" });
+			await form.getByLabel("Key name").fill("Nightly report");
+			return form;
+		},
+		send: "Make key",
+		kept: (page) => page.getByText("Nightly report", { exact: true }),
+	},
+	{
+		what: "a local model server",
+		path: "/settings/providers",
+		route: "saveLocalServer",
+		open: async (page) => {
+			await page.getByRole("button", { name: "Add a server" }).click();
+			const form = page.getByRole("dialog", { name: "Add a local model server" });
+			await form.getByLabel("Server address").fill("http://localhost:11434");
+			await form.getByLabel("Server name").fill("Desk Ollama");
+			return form;
+		},
+		send: "Add server",
+		kept: (page) => page.getByText("Desk Ollama", { exact: true }),
+	},
+	{
+		what: "a new bot",
+		path: "/new",
+		route: "createBot",
+		open: async (page) => {
+			const form = page.getByRole("dialog", { name: "Create new bot" });
+			await form.getByLabel("Bot name").fill("Ledger");
+			return form;
+		},
+		send: "Create bot",
+		kept: (page) => page.locator(".kb-sidebar").getByText("Ledger", { exact: true }),
+	},
+	{
+		what: "a bot's new name",
+		path: "/bots/analyst",
+		route: "updateBot",
+		open: async (page) => {
+			await menu(page, "Rename");
+			const form = page.getByRole("dialog", { name: "Rename Reviewer" });
+			await form.getByLabel("Name").fill("Proofreader");
+			return form;
+		},
+		send: "Rename",
+		kept: (page) => page.locator(".kb-sidebar").getByText("Proofreader", { exact: true }),
+	},
+	{
+		what: "skills from GitHub",
+		path: "/skills",
+		route: "addGitHubSkills",
+		seconds: 120,
+		open: async (page) => {
+			await page.getByRole("button", { name: "From GitHub" }).click();
+			const form = page.getByRole("dialog", { name: "Add skills from GitHub" });
+			await form.getByLabel("Repository URL").fill("https://github.com/example/skills");
+			await form.getByRole("button", { name: "Preview" }).click();
+			await expect(form.getByRole("checkbox").first()).toBeChecked();
+			return form;
+		},
+		send: "Add",
+		kept: (page) => page.getByText("release-notes", { exact: true }),
+	},
+];
+
+test.describe("a form the server is slow to answer", () => {
+	test.skip(REAL, "the fake backend answers late");
+
+	for (const { what, path, route, seconds = 30, open, send, kept } of FORMS)
+		test(`stays until it knows, then says so and can be left: ${what}`, async ({ page }) => {
+			await page.clock.install();
+			await page.goto(`${path}?slow=${route}:${(seconds + 10) * 1_000}`);
+			const form = await open(page);
+			await form.getByRole("button", { name: new RegExp(`^${send}`) }).click();
+			const cancel = form.getByRole("button", { name: "Cancel" });
+			await expect(cancel).toBeDisabled();
+			await page.keyboard.press("Escape");
+			await page.clock.runFor((seconds - 2) * 1_000);
+			await expect(cancel).toBeDisabled();
+			await page.clock.runFor(3_000);
+			await expect(form.getByText(GAVE_UP)).toBeVisible();
+			await cancel.click();
+			await expect(form).toHaveCount(0);
+			await expect(kept(page)).toHaveCount(0);
+			await page.clock.runFor(12_000);
+			await expect(kept(page).first()).toBeVisible();
+		});
+
+	test("a provider's key stays typed until the provider has answered", async ({ page }) => {
+		const seed = defaultSeed();
+		seed.providers.push({ provider: "example", name: "Example", kind: "api_key", status: "available" });
+		await page.route("**/__seed/key.json", (route) => route.fulfill({ json: seed }));
+		await page.clock.install();
+		await page.goto("/settings/providers?seed=key&slow=connectProvider:40000");
+		const add = page.getByRole("button", { name: "Add key" });
+		await add.click();
+		const panel = page.locator("form.kb-prov__panel");
+		const key = panel.getByLabel(/API key$/);
+		await key.press("Escape");
+		await expect(panel).toHaveCount(0);
+		await add.click();
+		await key.fill("sk-test");
+		await panel.getByRole("button", { name: "Save key" }).click();
+		await expect(panel.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		await key.press("Escape");
+		await expect(key).toHaveValue("sk-test");
+		await page.clock.runFor(31_000);
+		await expect(page.locator("[data-sileo-toast]").first()).toContainText(GAVE_UP);
+		await expect(key).toHaveValue("sk-test");
+		await expect(panel.getByRole("button", { name: "Cancel" })).toBeEnabled();
+		await page.clock.runFor(10_000);
+		await expect(panel).toHaveCount(0);
+		await expect(page.locator('[data-provider="example"]')).toContainText("Connected");
+	});
+
+	test("an upload of several skills stops at the one without an answer, and keeps what was not sent", async ({ page }, info) => {
+		const folder = info.outputPath("skills");
+		for (const name of ["first", "second", "third"]) {
+			mkdirSync(`${folder}/${name}`, { recursive: true });
+			writeFileSync(`${folder}/${name}/SKILL.md`, `---\nname: ${name}-skill\ndescription: The ${name} one\n---\n\nDo it.\n`);
+		}
+		await page.clock.install();
+		await page.goto("/skills?slow=createSkill:130000");
+		await page.getByRole("button", { name: "Upload" }).click();
+		const form = page.getByRole("dialog", { name: "Upload skills" });
+		await form.getByLabel("Choose a folder").setInputFiles(folder);
+		await form.getByRole("button", { name: "Add 3 skills" }).click();
+		await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		await page.clock.runFor(121_000);
+		await expect(form.getByRole("alert")).toHaveText(`first-skill: ${GAVE_UP} 2 skills were not sent.`);
+		await expect(form.getByRole("button", { name: "Add 3 skills" })).toBeEnabled();
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await expect(form).toHaveCount(0);
+	});
+
+	test("an upload tried again sends only the skills that were refused", async ({ page }, info) => {
+		const folder = info.outputPath("skills");
+		for (const name of ["first", "second"]) {
+			mkdirSync(`${folder}/${name}`, { recursive: true });
+			writeFileSync(`${folder}/${name}/SKILL.md`, `---\nname: ${name}-skill\ndescription: The ${name} one\n---\n\nDo it.\n`);
+		}
+		await page.goto("/skills?refuse=createSkill:403:1");
+		await page.getByRole("button", { name: "Upload" }).click();
+		const form = page.getByRole("dialog", { name: "Upload skills" });
+		await form.getByLabel("Choose a folder").setInputFiles(folder);
+		await form.getByRole("button", { name: "Add 2 skills" }).click();
+		await expect(form.getByRole("alert")).toContainText("first-skill: Refused for this test.");
+		await form.getByRole("button", { name: "Add 1 skill", exact: true }).click();
+		await expect(form).toHaveCount(0);
+		await expect(page.getByText("first-skill", { exact: true })).toHaveCount(1);
+		await expect(page.getByText("second-skill", { exact: true })).toHaveCount(1);
+	});
+});

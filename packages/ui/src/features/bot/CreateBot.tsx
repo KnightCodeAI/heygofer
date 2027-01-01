@@ -10,7 +10,7 @@ import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Tabs } from "../../primitives/Tabs.tsx";
 import { navigate } from "../../framework/routes.ts";
-import { BOTS, type BotList, useStore } from "../../client/store.ts";
+import { answerInTime, BOTS, type BotList, useStore } from "../../client/store.ts";
 import { ImportAgent } from "./ImportAgent.tsx";
 import { Templates } from "./Templates.tsx";
 import { flushSync } from "react-dom";
@@ -49,7 +49,10 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 		setError(undefined);
 		setNoModel(undefined);
 		try {
-			const bot = await store.api.createBot({ name: name.trim(), avatar, templateId: template?.id, requestId });
+			const bot = await answerInTime(
+				store.api.createBot({ name: name.trim(), avatar, templateId: template?.id, requestId }),
+				() => store.reload(BOTS),
+			);
 			store.set<BotList>(
 				BOTS,
 				(list) => list && { ...list, bots: [...list.bots.filter((other) => other.id !== bot.id), bot] },
@@ -60,7 +63,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			navigate({ name: "bot", botId: bot.id, pane: "closed" });
 		} catch (cause) {
 			if (cause instanceof ApiError && cause.code === "model_required") {
-				const found = await store.api.listModels({}).catch(() => undefined);
+				const found = await answerInTime(store.api.listModels({}), () => undefined).catch(() => undefined);
 				setNoModel(found?.models.length ? "models" : "providers");
 			} else setError(describeError(cause));
 			react("confused");
@@ -100,7 +103,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && close()}
+			onOpenChange={(open) => !open && !busy && close()}
 			title={tab === "import" ? "Import an agent" : "Create new bot"}
 			width={440}
 			className="kb-create"
@@ -118,7 +121,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 					<>
 						{tabs}
 						<span className="kb-create__spacer" />
-						<Button variant="secondary" onClick={close} data-ref="cancel">
+						<Button variant="secondary" disabled={busy} onClick={close} data-ref="cancel">
 							Cancel
 						</Button>
 						{tab === "create" && (
