@@ -33,6 +33,11 @@ export const Opt = <T extends TSchema>(schema: T) => Type.Optional(schema);
 
 export const Obj = <P extends TProperties>(properties: P) => Type.Object(properties);
 
+export const SeenMarks = Type.Integer({
+	minimum: 0,
+	description: "The unread number the screen had. Only so many marks are taken off; without it, all of them.",
+});
+
 export const None = Obj({});
 
 export const Ok = Obj({ ok: Type.Literal(true) });

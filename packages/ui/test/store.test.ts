@@ -190,6 +190,47 @@ it("shows a change at once, sends quick changes in order, and reads the list aga
 	expect(store.peek("rules")).toEqual(["c"]);
 });
 
+it("keeps a mark that changed while the list was being read", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const server = { bot: 0, group: 3 };
+	const list = () => ({
+		bots: [{ id: "b1", unread: server.bot }],
+		groups: [{ id: "g1", unread: server.group }],
+		sections: [],
+		pins: [],
+	});
+	const answers: (() => void)[] = [];
+	store.read(BOTS, () => {
+		const now = list();
+		return new Promise((answer) => answers.push(() => answer(now)));
+	});
+	const settled = () => new Promise((resolve) => setTimeout(resolve));
+	answers.shift()!();
+	await settled();
+	const shown = () => {
+		const { bots, groups } = store.peek<BotList>(BOTS)!;
+		return [bots[0]!.unread, groups[0]!.unread];
+	};
+	for (const [event, expected] of [
+		[{ kind: "bot-status", botId: "b1", unread: 1 }, [1, 3]],
+		[{ kind: "group", group: { id: "g1", unread: 0 } }, [1, 0]],
+	] as const) {
+		store.reload(BOTS);
+		[server.bot, server.group] = expected;
+		emit(event as unknown as ServerEvent);
+		expect(shown()).toEqual(expected);
+		while (answers.length > 0) answers.shift()!();
+		await settled();
+		expect(shown()).toEqual(expected);
+	}
+	emit({ kind: "bot-status", botId: "b1", unread: 2 } as ServerEvent);
+	expect(answers).toHaveLength(0);
+});
+
 it("keeps every quick change when the server's event about the first one comes in between", async () => {
 	let emit: (event: ServerEvent) => void = () => {};
 	const socket = {

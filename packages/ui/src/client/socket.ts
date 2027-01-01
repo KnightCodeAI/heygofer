@@ -63,6 +63,7 @@ export class ThreadSocket {
 	private readonly signedOutListeners = new Set<() => void>();
 	private wasReady = false;
 	private readonly errorListeners = new Set<(code: string) => void>();
+	private readonly submitListeners = new Set<(target: ThreadTarget) => void>();
 	private readonly queue: ClientFrame[] = [];
 	private readonly unacked = new Map<string, Waiting>();
 
@@ -129,11 +130,17 @@ export class ThreadSocket {
 		return () => this.errorListeners.delete(listener);
 	}
 
+	onSubmit(listener: (target: ThreadTarget) => void): () => void {
+		this.submitListeners.add(listener);
+		return () => this.submitListeners.delete(listener);
+	}
+
 	submit(
 		target: ThreadTarget,
 		text: string,
 		extra: { attachments?: string[]; replyTo?: string; quote?: string; routineId?: string; setup?: boolean } = {},
 	): { id: string; delivered: Promise<void> } {
+		for (const listener of this.submitListeners) listener(target);
 		const requestId = crypto.randomUUID();
 		const delivered = this.deliver({
 			type: "submit",

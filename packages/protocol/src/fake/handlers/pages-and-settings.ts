@@ -1,4 +1,4 @@
-import type { LocalModelServer } from "../../entities.ts";
+import { type LocalModelServer, unreadAfter } from "../../entities.ts";
 import type { FakeContext } from "../context.ts";
 import { CREDIT_MARKUP, FEE_FIXED, FEE_RATE, FakeHttpError, type Handlers, defined } from "../support.ts";
 
@@ -147,8 +147,9 @@ export function pageHandlers(ctx: FakeContext) {
 			hub.emit({ kind: "group", group });
 			return group;
 		},
-		markGroupRead: ({ groupId }) => {
-			const group = Object.assign(find(state.groups, groupId, "group"), { unread: 0 });
+		markGroupRead: ({ groupId, seen }) => {
+			const group = find(state.groups, groupId, "group");
+			group.unread = unreadAfter(group.unread, seen);
 			hub.emit({ kind: "group", group });
 			return group;
 		},

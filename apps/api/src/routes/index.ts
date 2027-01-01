@@ -490,11 +490,13 @@ export const HANDLERS: Handlers = {
 		await deps.cardsChanged(principal.accountId, botId);
 		return bot;
 	},
-	markUnread: async (deps, principal, { botId, unread }) => {
+	markUnread: async (deps, principal, { botId, unread, seen }) => {
 		const bot = await botCall(() =>
 			inAccount(deps, principal, async (sql) => {
 				const current = await botEntity(sql, principal.accountId, await ownedBot(sql, botId));
-				return setBotFlags(sql, principal.accountId, botId, { unread: unread ? Math.max(1, current.unread) : 0 });
+				if (unread) return setBotFlags(sql, principal.accountId, botId, { unread: Math.max(1, current.unread) });
+				await new AccountState(sql, principal.accountId).lowerUnread("bots", botId, seen);
+				return botEntity(sql, principal.accountId, botId);
 			}),
 		);
 		return changed(deps, principal, bot);

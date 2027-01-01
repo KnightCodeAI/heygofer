@@ -248,6 +248,9 @@ export type PinnedMessage = Static<typeof PinnedMessageSchema>;
 /** The most messages pinned in one chat. */
 export const PINS_MAX = 20;
 
+export const unreadAfter = (unread: number, seen?: number): number =>
+	seen === undefined ? 0 : Math.max(0, unread - seen);
+
 export const OpenWorkItemSchema = Type.Object({ id: Id, text: Type.String(), done: Type.Boolean(), createdAt: Time });
 
 export type OpenWorkItem = Static<typeof OpenWorkItemSchema>;

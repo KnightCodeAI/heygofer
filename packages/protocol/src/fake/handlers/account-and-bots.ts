@@ -1,6 +1,6 @@
 import type { RouteResponse } from "../../api.ts";
 import { AVATAR_COLORS, AVATAR_SHAPES } from "../../avatars.ts";
-import { type Bot, type Group, PINS_MAX, checkName } from "../../entities.ts";
+import { type Bot, type Group, PINS_MAX, checkName, unreadAfter } from "../../entities.ts";
 import type { Recipe } from "../../recipe.ts";
 import { freeRoutineColor } from "../../routine-colors.ts";
 import { TEAM_FORMAT, TEAM_VERSION } from "../../team.ts";
@@ -302,7 +302,8 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		},
 		archiveBot: ({ botId }) => updateBot(botId, { archived: true, pinned: false }),
 		restoreBot: ({ botId }) => updateBot(botId, { archived: false }),
-		markUnread: ({ botId, unread }) => updateBot(botId, { unread: unread ? Math.max(1, bot(botId).unread) : 0 }),
+		markUnread: ({ botId, unread, seen }) =>
+			updateBot(botId, { unread: unread ? Math.max(1, bot(botId).unread) : unreadAfter(bot(botId).unread, seen) }),
 		setPins: ({ itemIds }) => {
 			state.pins = itemIds;
 			return { itemIds };

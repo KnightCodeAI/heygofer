@@ -1,4 +1,4 @@
-import type { Account, Section } from "@heygofer/protocol";
+import { type Account, type Section, unreadAfter } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { readDoc, updateDoc } from "./docs.ts";
 
@@ -67,6 +67,11 @@ export class AccountState {
 			sidebar[kind][id] = { ...sidebar[kind][id], unread };
 		});
 		return unread;
+	}
+	async lowerUnread(kind: "bots" | "groups", id: string, seen?: number): Promise<void> {
+		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
+			sidebar[kind][id] = { ...sidebar[kind][id], unread: unreadAfter(sidebar[kind][id]?.unread ?? 0, seen) };
+		});
 	}
 	async setGroupFlags(groupId: string, flags: GroupFlags): Promise<void> {
 		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {

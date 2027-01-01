@@ -67,6 +67,19 @@ test("a chat marked unread by hand while open stays marked until the owner comes
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
 });
 
+test("a mark set by hand ends when the owner writes in that chat, and the answers put none on", async ({ page }) => {
+	await page.goto("/bots/designer");
+	await markUnread(page, "Designer");
+	await look(page);
+	await expect(row(page, "Designer")).toHaveAccessibleDescription("1 unread");
+	await say(page, "Plan the week");
+	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
+	await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0, { timeout: 20_000 });
+	await look(page);
+	await row(page, "Reviewer").click();
+	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
+});
+
 test("on a phone, a pane over the chat keeps its mark until the chat shows again", async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/bots/reviewer?pane=details");
@@ -108,6 +121,21 @@ test("a routine's page over the chat keeps the mark until the chat shows", async
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("2 unread");
 	await row(page, "Reviewer").click();
 	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("");
+});
+
+test("a chat behind its bot's memory, a routine's editor or Clear chat keeps its mark until that closes", async ({ page }) => {
+	test.skip(REAL, "the real backend gives the routine another id");
+	await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
+	for (const place of ["/memory", "/routines/new", "/routines/rt-pr", "?clear=1"]) {
+		await page.goto(`/bots/reviewer${place}`);
+		await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toBeVisible();
+		await hide(page, false);
+		await look(page);
+		const mark = page.locator('nav a[href="/bots/reviewer"]').first();
+		await expect(mark, place).toHaveAttribute("aria-description", "2 unread");
+		await page.keyboard.press("Escape");
+		await expect(mark, place).not.toHaveAttribute("aria-description");
+	}
 });
 
 test("a chat or group behind Connect apps keeps its mark until that closes", async ({ page }) => {

@@ -75,6 +75,10 @@ export class BotsStore {
 		this.socket = socket;
 		socket.onEvent((event) => this.applyEvent(event));
 		socket.onReady?.((resumed) => resumed && this.refreshAll());
+		socket.onSubmit?.((target) => {
+			if ("botId" in target && this.peek<string>(KEPT_UNREAD) === target.botId)
+				this.set<string>(KEPT_UNREAD, () => undefined);
+		});
 		if (typeof document !== "undefined") {
 			let hiddenAt: number | undefined;
 			document.addEventListener("visibilitychange", () => {
@@ -225,9 +229,13 @@ export class BotsStore {
 		for (const listener of this.listeners) listener();
 	}
 
+	private botsMayComeOld(): boolean {
+		return this.saves.has(BOTS) || this.entries.get(BOTS)?.pending !== undefined;
+	}
+
 	private applyEvent(event: ServerEvent): void {
 		if (event.kind === "bot") {
-			if (this.saves.has(BOTS) || this.entries.get(BOTS)?.pending) this.reload(BOTS);
+			if (this.botsMayComeOld()) this.reload(BOTS);
 			else this.set<BotList>(BOTS, (list) => list && { ...list, bots: upsert(list.bots, event.bot) });
 			this.reload("bots:archived");
 			this.reloadAll("managed:");
@@ -242,6 +250,7 @@ export class BotsStore {
 				BOTS,
 				(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
 			);
+			if (this.botsMayComeOld()) this.reload(BOTS);
 		} else if (event.kind === "bot-activity") {
 			if (getPrefs().replySound && !watching(event.botId)) playReplySound();
 			this.reload(`files:${event.botId}:bot-output`);
@@ -265,9 +274,10 @@ export class BotsStore {
 						),
 					},
 			);
-		} else if (event.kind === "group")
+		} else if (event.kind === "group") {
 			this.set<BotList>(BOTS, (list) => list && { ...list, groups: upsert(list.groups, event.group) });
-		else if (event.kind === "computer")
+			if (this.botsMayComeOld()) this.reload(BOTS);
+		} else if (event.kind === "computer")
 			this.set(event.botId ? `${COMPUTER}:${event.botId}` : COMPUTER, () => event.state);
 		else if (event.kind === "cursor")
 			this.set<BotCursor>(cursorKey(event.botId), (prev) => stepCursor(prev, event, performance.now()));
@@ -295,6 +305,7 @@ export interface BotList {
 }
 
 export const BOTS = "bots";
+export const KEPT_UNREAD = "kept-unread";
 export const INBOX = "inbox";
 export const COMPUTER = "computer";
 export const computerKey = (bot: { id: string; privateComputer?: boolean } | undefined) =>

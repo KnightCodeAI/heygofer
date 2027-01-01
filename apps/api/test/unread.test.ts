@@ -203,6 +203,26 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("takes off only the marks a screen had seen, so a slow screen leaves a newer answer marked", async () => {
+		await harness.models.script({ byBot: { Ines: "ok", Jory: "ok" } });
+		const { client, bot, accountId } = await accountWithBot(front, "Ines");
+		const second = (await (await client.post("/api/bots", { name: "Jory" })).json()) as Bot;
+		const group = (await (await client.post("/api/groups", { name: "Trip", memberIds: [bot.id, second.id], leadId: bot.id })).json()) as Group;
+		for (const [kind, id, path, body] of [["bots", bot.id, `/api/bots/${bot.id}/unread`, { unread: false }], ["groups", group.id, `/api/groups/${group.id}/read`, {}]] as const) {
+			const raise = () => routines.database.account(accountId, (sql) => new AccountState(sql, accountId).raiseUnread(kind, id));
+			await raise();
+			await raise();
+			expect((await (await client.post(path, { ...body, seen: 1 })).json()) as Bot | Group).toMatchObject({ id, unread: 1 });
+			expect(await unreadOf(client, id)).toBe(1);
+			await client.post(path, { ...body, seen: 5 });
+			expect(await unreadOf(client, id)).toBe(0);
+			await raise();
+			await raise();
+			await client.post(path, body);
+			expect(await unreadOf(client, id)).toBe(0);
+		}
+	}, 60_000);
+
 	it("marks a group for each member's answer, clears it when read, and refuses another account", async () => {
 		await harness.models.script({ byBot: { Mara: "ok", Nils: "ok" } });
 		const { client, bot } = await accountWithBot(front, "Mara");

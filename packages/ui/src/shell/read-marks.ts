@@ -1,10 +1,8 @@
 import type { Bot, Group } from "@heygofer/protocol";
-import { BOTS, useChatLoaded, useStore } from "../client/store.ts";
+import { BOTS, KEPT_UNREAD, useChatLoaded, useStore } from "../client/store.ts";
 import { usePageVisible } from "../framework/document.ts";
 import { pageWindow, useEventListener, useInterval, usePromise, useStayed } from "../framework/hooks.ts";
 import { currentHref, isOverlay, parseRoute } from "../framework/routes.ts";
-
-export const KEPT_UNREAD = "kept-unread";
 
 const ASK_AGAIN_MS = 10_000;
 const LOOKED_AT_MS = 1_000;
@@ -30,8 +28,8 @@ export function useReadMarks(open: Bot | Group | undefined): string | undefined 
 		async () => {
 			if (!seen) return;
 			await ("memberIds" in seen
-				? store.api.markGroupRead({ groupId: seen.id })
-				: store.api.markUnread({ botId: seen.id, unread: false }));
+				? store.api.markGroupRead({ groupId: seen.id, seen: seen.unread })
+				: store.api.markUnread({ botId: seen.id, unread: false, seen: seen.unread }));
 		},
 		marked ? [seen.id, seen.unread] : null,
 	);
