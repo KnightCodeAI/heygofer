@@ -237,7 +237,11 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
 	);
-	const chosen = await context.connectors.connectionFor(appId, ownAccountParameter ? undefined : account);
+	const chosen = await context.connectors.connectionFor(
+		appId,
+		ownAccountParameter ? undefined : account,
+		context.signal,
+	);
 	if (!chosen) throw new OwnRefusal(`${appId} has no Composio connection.`);
 	const connectionId = chosen.id;
 	if (tool.toolkit.slug !== appId) throw new Error(`${slug} is not a tool for ${appId}.`);

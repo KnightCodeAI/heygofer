@@ -70,6 +70,7 @@ finished answer is shared: while a lookup runs, another account asks for itself,
 longer work. That a person is in a channel is kept for ten minutes, that they are not, and the channel's kind, for one.
 Not found in a read that ran out of time is kept for twenty seconds only, and what an event has read in full itself
 counts before it. All count from when Slack was asked, and an answer never takes the place of one that was asked for
-later. So an account whose person left a channel still hears what is written there for up to ten minutes. For a minute
-after a channel is made private, a mention or reaction there can reach other accounts' routines, a post that mentions
-the app included. For a minute after it is made public, or after the person joined, what others do there can be missed.
+later, nor one that ran out of time the place of a full one that still holds. So an account whose person left a channel
+still hears what is written there for up to ten minutes. For a minute after a channel is made private, a mention or
+reaction there can reach other accounts' routines, a post that mentions the app included. For a minute after it is made
+public, or after the person joined, what others do there can be missed.

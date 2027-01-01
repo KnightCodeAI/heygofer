@@ -370,6 +370,17 @@ describe("a Slack lookup that fails", () => {
 		expect([await reads, await isMember(4, post)]).toEqual([true, true]);
 	});
 
+	it("keeps a full answer when another account of the same person began to ask meanwhile and ran out of time", async () => {
+		shortWaits({ 5_000: 5_000, 15_000: 100 });
+		const app = answering(async (_path, token, signal) => {
+			await slowly(signal, token === "xoxb-a" ? 20 : undefined);
+			return Response.json({ ok: true, members: ["U1"] });
+		});
+		const heard = (account: string) => app.isMember(account, "T1:G1", "U1", new Map());
+		expect(await Promise.all([heard("a"), heard("b")])).toEqual([true, true]);
+		expect(await heard("c")).toBe(true);
+	});
+
 	it("does not take a person it knows for gone because a page ran out of time", async () => {
 		const { isMember } = members({ 1: ["U2"], 2: ["U1"] }, Promise.resolve());
 		expect(await isMember(2, new Map())).toBe(true);

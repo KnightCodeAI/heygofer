@@ -1,3 +1,4 @@
+import { ApiError } from "@heygofer/protocol";
 import { describe, expect, it } from "vitest";
 import { PanelBridge, type PanelHost } from "../src/features/chat/panel-bridge.ts";
 
@@ -70,6 +71,12 @@ describe("an MCP App panel's host", () => {
 		await bridge.receive({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 5000 } });
 		await bridge.receive({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 3 } });
 		expect(sizes).toEqual([720, 48]);
+	});
+	it("gives the panel the server's refusal as a plain error it can read on the other side of the frame", async () => {
+		const words = "One of your Block rules covers this, so it did not run.";
+		const { bridge, sent } = setup({ callTool: async () => Promise.reject(new ApiError(403, "blocked", words)) });
+		await bridge.receive({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "refresh" } });
+		expect(structuredClone(sent)).toEqual([{ jsonrpc: "2.0", id: 5, error: { code: -32000, message: words } }]);
 	});
 	it("says when a call is refused, and answers unknown methods with -32601", async () => {
 		const { bridge, sent } = setup({

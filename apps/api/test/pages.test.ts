@@ -202,7 +202,11 @@ describe.skipIf(!testServerUrl)("pages", () => {
 			const pressed = await client.post(`/api/pages/${page.id}/buttons/page`, { action: { kind: "connector", appId: "gmail", tool: "GMAIL_SEND_EMAIL", args }, label: "Send" });
 			return [pressed.status, ((await pressed.json()) as { message?: string }).message];
 		};
-		const silence = (stop: AbortSignal) => new Promise<void>((_, reject) => stop.addEventListener("abort", () => reject(stop.reason as Error)));
+		const silent: AbortSignal[] = [];
+		const silence = (stop: AbortSignal) => {
+			silent.push(stop);
+			return new Promise<void>((_, reject) => stop.addEventListener("abort", () => reject(stop.reason as Error)));
+		};
 		const timeout = AbortSignal.timeout.bind(AbortSignal);
 		const hurried = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms >= 10_000 ? ms / 20 : ms));
 		const account = (path: string) => path.startsWith("/connected_accounts/");
@@ -215,16 +219,19 @@ describe.skipIf(!testServerUrl)("pages", () => {
 			"nothing there": [async () => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) })), {}],
 		};
 		const told: Record<string, unknown> = {};
+		const leftWaiting: string[] = [];
 		try {
 			for (const [name, [trouble, args]] of Object.entries(cases)) {
 				before = trouble;
 				told[name] = await press(args);
+				if (silent.some((stop) => !stop.aborted)) leftWaiting.push(name);
 			}
 		} finally {
 			before = undefined;
 			hurried.mockRestore();
 		}
 		expect(told).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, [502, "Composio did not answer, so nothing was sent. Try again in a minute."]])));
+		expect(leftWaiting, "no question to Composio goes on after the button was answered").toEqual([]);
 		expect((await harness.database.query("SELECT 1 FROM approvals WHERE account_id = $1", [accountId])).rowCount).toBe(0);
 		expect((await press({}))[0]).toBe(200);
 	}, 60_000);
