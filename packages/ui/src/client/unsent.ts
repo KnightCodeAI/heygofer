@@ -6,6 +6,7 @@ export type UnsentMessage = { frame: SubmitFrame; at: number; sentWith?: SentWit
 
 const PREFIX = "kb.unsent:";
 export const SEND_WITHIN_MS = 24 * 60 * 60_000;
+export const LATE = "late";
 
 export class UnsentMessages {
 	private readonly storage: Storage | undefined;

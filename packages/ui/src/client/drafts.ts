@@ -1,6 +1,6 @@
-import type { Entry } from "@heygofer/protocol";
+import { ApiError, type Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
-import type { UnsentMessage } from "./unsent.ts";
+import { LATE, type UnsentMessage } from "./unsent.ts";
 
 export interface ChatDraft {
 	text: string;
@@ -32,7 +32,7 @@ const toldOf = (entry: Entry): readonly string[] =>
 export class ChatDesks {
 	private readonly desks = new Map<string, ChatDesk>();
 	private readonly listeners = new Set<() => void>();
-	private readonly unheard = new Map<string, { key: string; draft: ChatDraft }>();
+	private readonly unheard = new Map<string, { key: string; draft: ChatDraft; inBox?: boolean }>();
 
 	subscribe = (listener: () => void): (() => void) => {
 		this.listeners.add(listener);
@@ -63,8 +63,12 @@ export class ChatDesks {
 		this.unheard.set(id, { key, draft });
 	}
 
-	refused(id: string): void {
-		this.unheard.delete(id);
+	refused(id: string, error: unknown): "arrived" | "not sent" {
+		const own = this.unheard.get(id);
+		const late = error instanceof ApiError && error.code === LATE;
+		if (late && own) this.unheard.set(id, { ...own, inBox: true });
+		else this.unheard.delete(id);
+		return late && !own ? "arrived" : "not sent";
 	}
 
 	hears(entries: readonly Entry[]): boolean {
@@ -78,7 +82,8 @@ export class ChatDesks {
 				if (!own) continue;
 				this.unheard.delete(id);
 				this.pending(own.key, (rows) => rows.filter((row) => row.id !== id));
-				if (entry.kind === "event") this.putBack(own.key, own.draft);
+				if (own.inBox) this.takeBack(own.key, own.draft, entry);
+				else if (entry.kind === "event") this.putBack(own.key, own.draft);
 			}
 	}
 
@@ -106,15 +111,18 @@ export class ChatDesks {
 			...(sentWith?.replyTo ? { replyTo: sentWith.replyTo } : {}),
 			...(frame.quote ? { quote: frame.quote } : {}),
 		};
-		if (!delivered) return this.putBack(key, draft);
+		if (!delivered) {
+			this.unheard.set(id, { key, draft, inBox: true });
+			return this.putBack(key, draft);
+		}
 		this.sent(id, key, draft);
 		if (text) this.pending(key, (rows) => [...rows, { id, text, at }]);
 		try {
 			await delivered;
 			this.pending(key, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
-			this.refused(id);
 			this.pending(key, (rows) => rows.filter((row) => row.id !== id));
+			if (this.refused(id, error) === "arrived") return;
 			this.putBack(key, draft);
 			throw error;
 		}
@@ -127,6 +135,17 @@ export class ChatDesks {
 			...(unsent.missing ? { missing: [...unsent.missing, ...(now.missing ?? [])] } : {}),
 			replyTo: now.replyTo ?? unsent.replyTo,
 			quote: now.quote ?? unsent.quote,
+		}));
+	}
+
+	private takeBack(key: string, { text, files, missing, replyTo, quote }: ChatDraft, heard: Entry): void {
+		if (heard.kind !== "message" || this.read(key).draft.text !== text) return;
+		this.draft(key, (now) => ({
+			text: "",
+			files: now.files.filter((file) => !files.includes(file)),
+			missing: now.missing?.filter((name) => !missing?.includes(name)),
+			...(now.replyTo?.id === replyTo?.id ? { replyTo: undefined } : {}),
+			...(now.quote === quote ? { quote: undefined } : {}),
 		}));
 	}
 

@@ -4,6 +4,7 @@ import {
 	createFakeBackend,
 	defaultSeed,
 	encodeFrame,
+	type Entry,
 	type WebSocketLike,
 } from "@heygofer/protocol";
 import { describe, expect, it, vi } from "vitest";
@@ -111,6 +112,54 @@ describe("messages that were not delivered", () => {
 		await settle(open);
 		expect(open.sent).toHaveLength(before);
 		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("leave the box again when the chat shows that they had arrived, whatever page finds out", async () => {
+		const storage = memory();
+		const open = page(storage);
+		await settle(open);
+		const arrived = (id: string) => [{ kind: "message", role: "user", id: "m9", sentAs: id, text: "Pay" }] as Entry[];
+		const late = new ApiError(400, "late", "");
+		const draft = { text: "Pay", files: [] };
+		const { desks } = open;
+		const box = () => desks.read("bot:inbox").draft.text;
+
+		desks.sent("r1", "bot:inbox", draft);
+		expect(desks.refused("r1", late)).toBe("not sent");
+		desks.putBack("bot:inbox", draft);
+		expect(box()).toBe("Pay");
+		desks.hear(arrived("r1"));
+		expect(box()).toBe("");
+
+		desks.sent("r2", "bot:inbox", draft);
+		desks.hear(arrived("r2"));
+		expect(desks.refused("r2", late)).toBe("arrived");
+
+		const frame = { type: "submit" as const, botId: "inbox", text: "Pay", requestId: "r3" };
+		await desks.restore({ frame, at: 0 }, undefined);
+		expect(box()).toBe("Pay");
+		desks.draft("bot:inbox", () => ({ text: "Pay twice" }));
+		desks.hear(arrived("r3"));
+		expect(box()).toBe("Pay twice");
+	});
+
+	it("are kept again when the same account signs in again in the same page", async () => {
+		const storage = memory();
+		let signedIn = true;
+		const open = page(storage, true, () =>
+			signedIn ? Promise.resolve("ticket") : Promise.reject(new ApiError(401, "unauthorized", "signed out")),
+		);
+		await settle(open);
+		open.socket.submit({ botId: "inbox" }, "waiting");
+		signedIn = false;
+		open.socket.close();
+		open.socket.reopen();
+		await settle(open);
+		expect(Object.keys(storage)).toEqual([]);
+		signedIn = true;
+		open.socket.resume();
+		await settle(open);
+		expect(Object.keys(storage)).toHaveLength(1);
 	});
 
 	it("are given back when the server answers for another account than the page's", async () => {

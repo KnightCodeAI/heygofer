@@ -284,9 +284,8 @@ export function Thread({
 			await delivered;
 			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
-			store.desks.refused(id);
 			store.desks.pending(chatKey, (rows) => rows.filter((row) => row.id !== id));
-			throw error;
+			if (store.desks.refused(id, error) === "not sent") throw error;
 		}
 	};
 

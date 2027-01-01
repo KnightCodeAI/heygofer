@@ -131,7 +131,9 @@ export function Inbox() {
 											<span className="kb-list__main">
 												<span className="kb-list__title">{item.title}</span>
 												<span className="kb-list__meta">
-													{group.key !== "pinned" ? "" : `${bot?.name ?? "Your account"} · `}
+													{group.key !== "pinned"
+														? ""
+														: `${bot?.name ?? (item.botId === "account" ? "Your account" : "A bot")} · `}
 													{KIND_LABELS[item.kind]} · {formatStamp(item.createdAt)}
 												</span>
 												{item.detail && <span className="kb-list__detail">{item.detail}</span>}

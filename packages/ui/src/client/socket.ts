@@ -10,7 +10,7 @@ import {
 } from "@heygofer/protocol";
 import { applyImmutable } from "@knightcode/chord/delta";
 import { getPrefs } from "../framework/prefs.ts";
-import { SEND_WITHIN_MS, type SentWith, type UnsentMessage, UnsentMessages } from "./unsent.ts";
+import { LATE, SEND_WITHIN_MS, type SentWith, type UnsentMessage, UnsentMessages } from "./unsent.ts";
 
 export type ThreadTarget = { botId: string } | { groupId: string };
 
@@ -34,7 +34,7 @@ const isAcked = (frame: ClientFrame): frame is Acked => frame.type === "submit" 
 type Waiting = { frame: Acked; at: number; sentWith?: SentWith; accept: () => void; refuse: (error: ApiError) => void };
 
 const isLate = (at: number) => Date.now() - at > SEND_WITHIN_MS;
-const LATE = "Your message waited for more than a day, so it was not sent.";
+const TOO_LATE = "Your message waited for more than a day. It may not have been sent.";
 const OTHER_ACCOUNT = "Another account is signed in now, so your message was not sent.";
 
 const REFUSED = { submit: "Your message was not accepted.", answer: "Your answer was not accepted." };
@@ -226,7 +226,8 @@ export class ThreadSocket {
 
 	private giveBackLate(): void {
 		for (const { frame, at } of this.unacked.values())
-			if (frame.type === "submit" && isLate(at)) this.settled(frame.requestId)?.refuse(new ApiError(400, "late", LATE));
+			if (frame.type === "submit" && isLate(at))
+				this.settled(frame.requestId)?.refuse(new ApiError(400, LATE, TOO_LATE));
 	}
 
 	private requeue(): void {
@@ -298,6 +299,7 @@ export class ThreadSocket {
 		this.close();
 		this.unsentMessages.forget();
 		this.ended = true;
+		this.restored = undefined;
 		const dropped = this.queue.splice(0);
 		this.queue.push(...dropped.filter(isAcked));
 		for (const { type } of dropped) if (isOnce(type)) this.lose(type, "surely");
