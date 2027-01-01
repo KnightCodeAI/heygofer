@@ -2,7 +2,7 @@ import { type DesktopFrame, type ExecResult, OFFLINE, type ScreenResult } from "
 import { LeaseHeldError, withLease } from "@heygofer/db";
 import { topics } from "@heygofer/db";
 import type pg from "pg";
-import type { DesktopRelay, DesktopRequest } from "./relay.ts";
+import { type DesktopRelay, type DesktopRequest, mayHaveHappened } from "./relay.ts";
 
 const EXEC_TIMEOUT_MS = 10 * 60_000;
 const SESSION_RECHECK_MS = 30_000;
@@ -15,6 +15,7 @@ export interface DesktopLinkDeps {
 	verifyTicket(ticket: string): Promise<{ accountId: string; sessionId: string } | undefined>;
 	sessionLive(accountId: string, sessionId: string): Promise<boolean>;
 	sessionRecheckMs?: number;
+	answerWithinMs?: number;
 }
 
 export interface DesktopSocket {
@@ -30,7 +31,7 @@ export function desktopLink(
 	let linked: { sessionId: string; checkedAt: number; tls: boolean } | undefined;
 	let open = true;
 	type Answer = Extract<DesktopFrame, { kind: "exec-result" | "screen-result" }>;
-	const pending = new Map<string, (answer: Answer | undefined) => void>();
+	const pending = new Map<string, (answer: Answer | "cut") => void>();
 	const tunnels = new Map<string, { data(base64: string): void; closed(reason?: string): void }>();
 	let stopHolding: (() => void) | undefined;
 
@@ -43,7 +44,7 @@ export function desktopLink(
 	const ended = () => {
 		open = false;
 		stopHolding?.();
-		for (const settle of pending.values()) settle(undefined);
+		for (const settle of pending.values()) settle("cut");
 		pending.clear();
 		for (const tunnel of tunnels.values()) tunnel.closed("offline");
 		tunnels.clear();
@@ -70,14 +71,14 @@ export function desktopLink(
 
 	const ask = async (
 		frame: Extract<DesktopFrame, { kind: "exec" | "screen" }>,
-	): Promise<Answer | "late" | undefined> => {
+	): Promise<Answer | "late" | "cut" | undefined> => {
 		gone();
 		if (!(await stillSignedIn())) return undefined;
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
 				pending.delete(frame.id);
 				resolve("late");
-			}, EXEC_TIMEOUT_MS);
+			}, deps.answerWithinMs ?? EXEC_TIMEOUT_MS);
 			pending.set(frame.id, (settled) => {
 				clearTimeout(timer);
 				resolve(settled);
@@ -85,7 +86,11 @@ export function desktopLink(
 			socket.send(JSON.stringify(frame satisfies DesktopFrame));
 		});
 	};
-	const LATE = "The owner's computer did not answer in time.";
+	const unanswered = (why: "late" | "cut", request: DesktopRequest) => ({
+		ok: false as const,
+		own: true as const,
+		error: `${why === "late" ? "The owner's computer did not answer in time." : "The connection to the owner's computer ended before it answered."}${mayHaveHappened(request)}`,
+	});
 
 	async function* execOnDesktop(request: Extract<DesktopRequest, { kind: "exec" }>): AsyncIterable<string> {
 		const { botId, session, command } = request;
@@ -93,8 +98,8 @@ export function desktopLink(
 		const result: ExecResult =
 			answer === undefined
 				? { ok: false, own: true, error: OFFLINE }
-				: answer === "late"
-					? { ok: false, own: true, error: LATE }
+				: answer === "late" || answer === "cut"
+					? unanswered(answer, request)
 					: answer.kind !== "exec-result"
 						? { ok: false, own: true, error: "The desktop app answered something else." }
 						: answer.refused
@@ -111,11 +116,13 @@ export function desktopLink(
 		const result: ScreenResult =
 			answer === undefined
 				? { ok: false, own: true, error: OFFLINE }
-				: answer === "late"
-					? { ok: false, own: true, error: LATE }
+				: answer === "late" || answer === "cut"
+					? unanswered(answer, request)
 					: answer.kind !== "screen-result"
 						? { ok: false, own: true, error: "The desktop app answered something else." }
-						: answer.result;
+						: answer.result.ok
+							? answer.result
+							: { ok: false, error: answer.result.error };
 		yield JSON.stringify(result);
 	}
 

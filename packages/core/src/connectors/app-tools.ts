@@ -108,7 +108,7 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							if (hasFileSlots(schema) && deps.readFile && provider.upload)
 								input = await pinFiles(schema, input, deps.readFile);
 							else if (hasFileSlots(schema) && (await givesFiles(schema, input)))
-								return ownWords(`${definition.slug} takes a file, which this bot cannot send to apps yet.`);
+								return ownWords(`This tool takes a file, which this bot cannot send to apps yet.`);
 							const other = current.account.main ? undefined : current.account.label;
 							const result = await deps.gate(
 								{
@@ -156,8 +156,7 @@ export async function appToolTarget(
 	args: Record<string, unknown>,
 	context: AppToolContext,
 ): Promise<string> {
-	const account = accountOf(asStored(args));
-	return account ? accountTarget(appId, (await resolveTool(appId, tool, context, account)).account) : appId;
+	return accountTarget(appId, (await resolveTool(appId, tool, context, accountOf(asStored(args)))).account);
 }
 
 export async function executeAppTool(
@@ -184,9 +183,9 @@ export async function executeAppTool(
 	if (hasFileSlots(schema)) {
 		const { provider } = resolved;
 		if (!context.readFile || !provider.upload) {
-			if (await givesFiles(schema, args)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
+			if (await givesFiles(schema, input)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
 		} else
-			input = await uploadFiles(schema, args, context.readFile, async (file) => {
+			input = await uploadFiles(schema, input, context.readFile, async (file) => {
 				refuseAfterStop(context.signal);
 				return provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes });
 			});
@@ -240,7 +239,11 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
 	);
-	const chosen = await context.connectors.connectionFor(appId, ownAccountParameter ? undefined : account);
+	const chosen = await context.connectors.connectionFor(
+		appId,
+		ownAccountParameter ? undefined : account,
+		context.signal,
+	);
 	if (!chosen) throw new OwnRefusal(`${appId} has no Composio connection.`);
 	const connectionId = chosen.id;
 	if (tool.toolkit.slug !== appId) throw new Error(`${slug} is not a tool for ${appId}.`);

@@ -7,7 +7,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { withItem } from "../../framework/lists.ts";
 import { useResource, useStore } from "../../client/store.ts";
-import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
+import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { usePromise } from "../../framework/hooks.ts";
 
 export function ThisComputer() {
@@ -49,10 +49,15 @@ export function ThisComputer() {
 
 function KeptOutApps() {
 	const store = useStore();
-	const { data: account } = useResource("account", (api) => api.getAccount({}));
+	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
 	const [draft, setDraft] = useState("");
 	const [problem, setProblem] = useState<string>();
-	if (!account) return null;
+	if (!account)
+		return error ? (
+			<SettingsSection title="Apps bots stay out of">
+				<NotLoaded error={error} onRetry={reload} what="the apps you keep bots out of" />
+			</SettingsSection>
+		) : null;
 	const apps = account.keptOutApps ?? [];
 	const save = (app: string, on: boolean, typed = "") =>
 		store

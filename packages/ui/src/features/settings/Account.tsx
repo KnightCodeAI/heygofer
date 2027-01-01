@@ -17,7 +17,7 @@ import { useDesktopHost, usePlatform } from "../../framework/platform.ts";
 import { type Prefs, setPref, usePref } from "../../framework/prefs.ts";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useTakenParam } from "../../framework/routes.ts";
-import { signOut } from "../../client/sign-out.ts";
+import { useSignOut } from "../../shared/sign-out.ts";
 import { importAccount, readAccountExport } from "./account-import.ts";
 import { DevicePush } from "./DevicePush.tsx";
 import { SignedInDevices } from "./Devices.tsx";
@@ -65,6 +65,7 @@ export function Account() {
 	const [theme, setTheme] = useState<ThemePreference>(getThemePreference);
 	const [deleting, setDeleting] = useState(false);
 	const [leaving, setLeaving] = useState(false);
+	const signOut = useSignOut();
 	const web = usePlatform() === "web";
 	const desktop = useDesktopHost();
 	const onWeb = (step: string) => {
@@ -104,16 +105,7 @@ export function Account() {
 	};
 	const leave = async () => {
 		setLeaving(true);
-		try {
-			await (desktop ? desktop.signOut() : signOut());
-		} catch (cause) {
-			setLeaving(false);
-			toast({
-				text: "You could not be signed out",
-				detail: cause instanceof Error ? cause.message : undefined,
-				tone: "error",
-			});
-		}
+		if (!(await signOut())) setLeaving(false);
 	};
 	const importFile = useRef<HTMLInputElement>(null);
 	const [importing, setImporting] = useState(false);

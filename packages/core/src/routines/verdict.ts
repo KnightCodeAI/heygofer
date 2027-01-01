@@ -74,11 +74,10 @@ async function failedWrites(sql: Sql, botId: string, requestId: string): Promise
 }
 
 export async function unfinishedWork(sql: Sql, botId: string, requestId: string): Promise<string | undefined> {
-	const named = (names: string[]) => storedText(names.join(", ").slice(0, FAIL_REASON_MAX));
-	const undone = await failedWrites(sql, botId, requestId);
-	if (undone.length > 0) return `could not do this: ${named(undone.map((write) => write.what))}`;
-	const unread = await failedReads(sql, botId, requestId);
-	return unread.length > 0 ? `could not read ${named(unread.map(([app]) => app))}` : undefined;
+	const undone = (await failedWrites(sql, botId, requestId)).length;
+	if (undone > 0) return `could not do ${undone === 1 ? "one thing" : `${undone} things`} it tried`;
+	const unread = (await failedReads(sql, botId, requestId)).map(([app]) => app).join(", ");
+	return unread ? `could not read ${storedText(unread.slice(0, FAIL_REASON_MAX))}` : undefined;
 }
 
 export const reasonForBot = (reason: string) =>

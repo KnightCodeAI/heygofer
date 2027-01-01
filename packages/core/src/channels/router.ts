@@ -250,7 +250,7 @@ async function cardsBot(
 		const tapped = await tappedCard(sql, tap);
 		if (!tapped) return undefined;
 		const shared = !stored.botId && (await sharedByBots(sql, stored.accountId));
-		return { botId: tapped.botId, how: shared ? "card" : "only" };
+		return { botId: tapped.botId, how: shared && tapped.words ? "card" : "only" };
 	});
 }
 

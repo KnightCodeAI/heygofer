@@ -36,7 +36,7 @@ export async function sayInOwnersChat(
 		link,
 		text,
 		byItself: true,
-		cards,
+		own: cards,
 		attempt: 1,
 		...(result ? { createdAt: result.since } : {}),
 	};

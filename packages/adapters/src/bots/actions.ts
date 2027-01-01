@@ -25,7 +25,7 @@ import {
 	isOwnersChat,
 	reportId,
 	waitForCards,
-	yesIsFor,
+	wordsOfRun,
 	waitingChats,
 	waitingOnCard,
 	YES_OR_NO,
@@ -263,6 +263,7 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			const purchase = approval.action.spend !== undefined || approval.why?.kind === "spend";
 			if (config.channels)
 				await tellWaitingChats(
+					config.database,
 					config.channels,
 					botId,
 					asking,
@@ -303,11 +304,10 @@ export async function noteCard(
 		if (link.routed) await noteSpokeUp(sql, link);
 		return [...waiting, named(link)];
 	};
-	return config.database.account(accountId, async (sql) => {
-		const shown = await chats(sql);
-		for (const chat of shown) if (isOwnersChat(chat)) await yesIsFor(sql, chat, cards);
-		return shown;
-	});
+	const marks = [...cards, ...asking.map(wordsOfRun)];
+	return (await config.database.account(accountId, chats)).map((chat) =>
+		isOwnersChat(chat) ? { ...chat, marks } : chat,
+	);
 }
 
 export async function ownerSpoke(

@@ -96,14 +96,15 @@ export function slack(config: SlackConfig) {
 		return undefined;
 	};
 
-	const answers = new Map<string, { asked: number; until: number; found: unknown }>();
+	const answers = new Map<string, { asked: number; until: number; found: unknown; late: boolean }>();
 	const running = new Map<string, Promise<{ found: unknown; used: SlackLearned }>>();
-	const keep = <T>(key: string, found: T, asked: number, keepMs: number): T => {
+	const keep = <T>(key: string, found: T, asked: number, keepMs: number, late = false): T => {
 		const held = answers.get(key);
-		if (held && held.asked > asked) return held.found as T;
+		const fuller = held && !held.late && (held.asked > asked || (late && held.until > asked));
+		if (fuller || (held && late && held.asked > asked)) return held.found as T;
 		answers.delete(key);
 		if (answers.size >= SLACK_NAMES_HELD) answers.delete(answers.keys().next().value!);
-		answers.set(key, { asked, until: asked + keepMs, found });
+		answers.set(key, { asked, until: asked + (late ? OUT_OF_TIME_TTL_MS : keepMs), found, late });
 		return found;
 	};
 	const lookUp = async <T>(
@@ -133,7 +134,7 @@ export function slack(config: SlackConfig) {
 			return answer.body;
 		});
 		if (found === undefined) return { found, used };
-		return { found: keep(question.key, found, since, late ? OUT_OF_TIME_TTL_MS : question.keepFor(found)), used };
+		return { found: keep(question.key, found, since, question.keepFor(found), late), used };
 	};
 	const kept = async <T>(
 		accountId: string,
@@ -142,21 +143,24 @@ export function slack(config: SlackConfig) {
 		question: SlackQuestion<T>,
 	): Promise<T | undefined> => {
 		const held = answers.get(question.key);
-		if (held && held.until > Date.now()) return held.found as T;
 		const joined = Date.now();
 		let since = joined;
 		let known = true;
+		let asksAgain = false;
 		let late = false;
 		const already = await question.look(async (path) => {
 			const answer = settled(learned.get(path));
 			if (answer) since = Math.min(since, answer.asked);
 			else known = false;
+			asksAgain ||= !answer && learned.has(path);
 			late ||= answer?.body === OUT_OF_TIME;
 			return answer?.body;
 		});
+		const readInFull = known && !late && already !== undefined;
+		if (held && held.until > joined && !readInFull && !(held.late && asksAgain)) return held.found as T;
 		if (known) {
 			if (already === undefined) return undefined;
-			return keep(question.key, already, since, late ? OUT_OF_TIME_TTL_MS : question.keepFor(already));
+			return keep(question.key, already, since, question.keepFor(already), late);
 		}
 		const own = `${accountId} ${question.key}`;
 		let underway = running.get(own);

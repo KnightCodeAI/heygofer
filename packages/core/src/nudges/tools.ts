@@ -19,7 +19,13 @@ function shownRead(read: Read): string {
 			...read,
 			records: read.records.map((record) => ({ ...record, data: bounded(record.data, each) })),
 		});
-		return fitsFenced(shown) || budget < 1_000 ? shown : fitted(budget / 2);
+		if (fitsFenced(shown)) return shown;
+		if (budget >= 1_000) return fitted(budget / 2);
+		return JSON.stringify({
+			...read,
+			records: read.records.map(({ id }) => ({ id })),
+			shortened: "Too long to show: only the records' ids are here. Read them with {sourceId, ids}, a few at a time.",
+		});
 	};
 	return fitted(RESULT_ROOM.bytes);
 }

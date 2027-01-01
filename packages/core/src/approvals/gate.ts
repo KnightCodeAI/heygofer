@@ -49,6 +49,7 @@ import {
 import { decideWhy, modelReviewer, modelRulesCheck, reviewerCall, ruleMatches, sendConfirmed } from "./policy.ts";
 import { decideSite, modelSiteReview } from "./site-check.ts";
 import { siteRuleRefusal } from "./site-rules.ts";
+import type { Refused } from "../web/own-words.ts";
 import { approvalSettings, LIST_RULES_MAX, updateApprovalSettings } from "./settings.ts";
 
 export interface GateContext {
@@ -452,7 +453,7 @@ export async function giveUpDelivery(
 
 export function siteChecker(
 	context: GateContext,
-): ((url: string) => Promise<string | undefined>) & { trust(urls: readonly string[]): void } {
+): ((url: string) => Promise<Refused | undefined>) & { trust(urls: readonly string[]): void } {
 	const passed = new Set<string>();
 	const check = async (url: string) => {
 		const { database, accountId, botId } = context;
@@ -485,7 +486,7 @@ export function siteChecker(
 
 export function computerChecker(
 	context: GateContext,
-): (tool: string, args: Record<string, unknown>, page?: string) => Promise<string | undefined> {
+): (tool: string, args: Record<string, unknown>, page?: string) => Promise<Refused | undefined> {
 	const passed = new Set<string>();
 	return async (tool, args, page) => {
 		if (actsOnOwnersComputer(tool, args) && (await context.runGrant())?.tellOnly) return ONLY_TELLS_REFUSAL;

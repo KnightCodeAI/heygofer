@@ -1,4 +1,4 @@
-import type { Bot, ChannelLink, ModelRef } from "@heygofer/protocol";
+import type { Account, Bot, ChannelLink, ModelRef } from "@heygofer/protocol";
 import { Trash2, X } from "../../primitives/icons/index.ts";
 import { useState } from "react";
 import { ModelPicker, modelKey, useModels } from "../../shared/models/ModelPicker.tsx";
@@ -291,9 +291,12 @@ function RoutinesInChat() {
 	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
 	if (!account) return <NotLoaded error={error} onRetry={reload} what="your routine settings" />;
 	const save = (routinesInChat: boolean) =>
-		void store.api
-			.updateAccount({ routinesInChat })
-			.then(() => store.reload("account"))
+		void store
+			.save<Account>(
+				"account",
+				(current) => ({ ...current, routinesInChat }),
+				() => store.api.updateAccount({ routinesInChat }),
+			)
 			.catch((cause: unknown) =>
 				toast({
 					text: "That was not saved",

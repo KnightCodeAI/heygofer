@@ -101,7 +101,13 @@ export const CatalogEntrySchema = Type.Object(
 				description: "One line naming a third party that processes this app's data, when one does.",
 			}),
 		),
-		connection: Opt(Type.Object({ status: Lit(["connected", "reconnect", "off"] as const), connectedAt: Time })),
+		connection: Opt(
+			Type.Object({
+				status: Lit(["connected", "reconnect", "off"] as const),
+				connectedAt: Time,
+				pending: Opt(Type.Boolean({ description: "Its first sign-in was started and never finished." })),
+			}),
+		),
 		accounts: Opt(
 			Type.Array(AppAccountSchema, {
 				description: "A connected app's accounts, when it has more than its main one or the main one was named.",

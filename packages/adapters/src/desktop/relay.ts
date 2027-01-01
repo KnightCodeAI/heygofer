@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { assertLeaseHeld, type Fanout, type HeldLease, inAccount, publish, type Signal, topics } from "@heygofer/db";
 import type pg from "pg";
+import { actsOnOwnersComputer } from "@heygofer/core/approvals";
 import { LOCAL_BUSY, type ScreenRequest } from "@heygofer/core/desktop";
 
 export type DesktopRequest =
 	| { kind: "exec"; botId: string; session: string; command: string }
 	| { kind: "tunnel"; target: string; request: string; tls?: boolean; background?: boolean }
 	| ({ kind: "screen" } & ScreenRequest);
+
+export const mayHaveHappened = (request: DesktopRequest): string =>
+	request.kind === "exec" ||
+	(request.kind === "screen" && actsOnOwnersComputer("my_screen_act", { actions: request.actions }))
+		? " It may have happened: look before doing it again."
+		: "";
 
 export type ReplyChunk = { seq: number; data: string } | { seq: number; end: true } | { seq: number; error: string };
 
@@ -92,7 +99,8 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						if ("end" in chunk) return;
 						yield chunk.data;
 					}
-					if (Date.now() > deadline) throw new DesktopGone("Your computer did not answer in time.");
+					if (Date.now() > deadline)
+						throw new DesktopGone(`Your computer did not answer in time.${mayHaveHappened(request)}`);
 					if (Date.now() - lastChecked > LEASE_CHECK_MS) {
 						const {
 							rows: [seen],
@@ -106,7 +114,9 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						);
 						const waiting = seen?.state === "queued";
 						if (!seen || (!waiting && !seen.served && dropped))
-							throw new DesktopGone("Your computer stopped answering. The request was not sent again.");
+							throw new DesktopGone(
+								`Your computer stopped answering. The request was not sent again.${mayHaveHappened(request)}`,
+							);
 						dropped = !waiting && !seen.served;
 						if (waiting && Date.now() - asked > TAKE_WITHIN_MS) {
 							const untaken = await inAccount(pool, accountId, (db) =>

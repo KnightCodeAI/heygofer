@@ -25,11 +25,7 @@ export function ManagedBots({ bot }: { bot: Bot }) {
 			{!data && <NotLoaded error={error} onRetry={reload} what="the bots it manages" />}
 			{(data ? others : []).map((other) => (
 				<label key={other.id} className="kb-recipe__check kb-member">
-					<Checkbox
-						checked={managed.has(other.id)}
-						disabled={!data}
-						onCheckedChange={(checked) => set(other, checked)}
-					/>
+					<Checkbox checked={managed.has(other.id)} onCheckedChange={(checked) => set(other, checked)} />
 					<span className="kb-member__avatar" data-avatar-box="">
 						<BotAvatar bot={other} size={20} pointerArea=".kb-member" />
 					</span>

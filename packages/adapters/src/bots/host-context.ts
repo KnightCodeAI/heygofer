@@ -14,7 +14,7 @@ import type { TypingSign } from "../channels/typing.ts";
 import { quickUpdatesModel, watchQuickUpdates } from "./quick-updates.ts";
 import { type BotRoutinesConfig, chainedReport, tellGaveUp } from "./routines.ts";
 import { SettingsStore, meta } from "@heygofer/core/bots";
-import { pendingReplies, reportId } from "@heygofer/core/channels";
+import { waitingRuns, reportId } from "@heygofer/core/channels";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
 import { modelHelper } from "@heygofer/core/memory";
 import { addHostEntry } from "@heygofer/core/threads";
@@ -129,11 +129,11 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		const root = String((await harness.root(context)).id);
 		const run = await routineRunIn(database, harness, accountId, botId, from.conversationId);
 		const pending =
-			root === from.conversationId ? await database.account(accountId, (sql) => pendingReplies(sql, botId)) : [];
+			root === from.conversationId ? await database.account(accountId, (sql) => waitingRuns(sql, botId)) : [];
 		const answers = run ? [reportId(run.requestId)] : [];
-		for (const row of pending) {
-			const submission = await harness.submission(row.submissionId as never, context);
-			if (submission && (await submission.status(context)).status === "placed") answers.push(row.requestId);
+		for (const waiting of pending) {
+			const submission = await harness.submission(waiting.run as never, context);
+			if (submission && (await submission.status(context)).status === "placed") answers.push(waiting.answers);
 		}
 		return answers;
 	};

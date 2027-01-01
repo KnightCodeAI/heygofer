@@ -262,7 +262,7 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 			await fireRoutine({ pool, database: scopedDatabase(pool), runner: () => started.api.runner, jobs: started.composition.jobs }, accountId, routine, { firedAt: Date.now(), title: "Ran", startedBy: "routine", lateMs: 0 });
 			const last = async () => ((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: Run[] }).runs[0];
 			await expect.poll(async () => (await last())?.endedAt, { timeout: 30_000 }).toBeDefined();
-			expect((await requests("Orderer")).at(-1)!.recent).toContain("could not do this: POST");
+			expect((await requests("Orderer")).at(-1)!.recent).toContain("could not do one thing it tried");
 			expect(await last()).toMatchObject({ status: "failed", summary: expect.stringContaining("/status/500 with Shop API") });
 		} finally {
 			await pool.end();
