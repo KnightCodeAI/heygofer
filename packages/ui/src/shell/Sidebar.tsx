@@ -52,11 +52,11 @@ import { openOnlyByKeyboard } from "../framework/document.ts";
 import { NotLoaded } from "../primitives/settings-parts.tsx";
 import { useLayer } from "../framework/layer.tsx";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../primitives/Menu.tsx";
-import { usePlatform } from "../framework/platform.ts";
+import { useDesktopHost, usePlatform } from "../framework/platform.ts";
 import { MobileApp } from "./MobileApp.tsx";
 import { NameDialog } from "./NameDialog.tsx";
 import { useIsPhone } from "./MobileNav.tsx";
-import { signOut } from "../client/sign-out.ts";
+import { useSignOut } from "../shared/sign-out.ts";
 import { useToast } from "../primitives/Toast.tsx";
 import { BOTS, type BotList, INBOX, useBots, useConversation, useResource, useStore } from "../client/store.ts";
 import { chatMarkdown, exportFileName } from "../features/chat/export-markdown.ts";
@@ -1008,7 +1008,9 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 	const percent = included ? Math.min(100, Math.round((used / included) * 100)) : 0;
 	const planLabel = billing?.plan === "trial" ? "Trial" : billing?.plan === "active" ? "HeyGofer plan" : "No plan";
 	const [mobile, setMobile] = useState(false);
-	const web = usePlatform() === "web";
+	const desktop = useDesktopHost();
+	const canSignOut = usePlatform() === "web" || desktop !== undefined;
+	const signOut = useSignOut();
 	return (
 		<div className="kb-sidebar__footer" data-ref="sidebar-footer">
 			{account && !account.name && (
@@ -1084,8 +1086,8 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 							Get HeyGofer for mobile
 						</MenuItem>
 					</MenuSub>
-					{web && <MenuSeparator />}
-					{web && (
+					{canSignOut && <MenuSeparator />}
+					{canSignOut && (
 						<MenuItem icon={<LogOut size={14} />} onSelect={() => void signOut()}>
 							Log out
 						</MenuItem>

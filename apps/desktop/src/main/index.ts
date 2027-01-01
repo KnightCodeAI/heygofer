@@ -207,7 +207,16 @@ async function changeServer(): Promise<void> {
 	if (!chosen || chosen === BOTS_ORIGIN) return;
 	if (!(await signOut("The server was not changed"))) return window?.webContents.reload();
 	computerLink.saveOff();
-	saveServer(app.getPath("userData"), chosen);
+	try {
+		saveServer(app.getPath("userData"), chosen);
+	} catch (error) {
+		console.error("change server: the new address was not saved", error);
+		dialog.showErrorBox(
+			"The server was not changed",
+			"You are signed out, but the new address could not be saved on this computer. Try again in a moment.",
+		);
+		return window?.webContents.reload();
+	}
 	app.relaunch();
 	app.exit(0);
 }

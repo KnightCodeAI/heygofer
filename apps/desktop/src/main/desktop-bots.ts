@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createApiClient } from "@heygofer/protocol";
 import {
 	ComputerLink,
 	connectComputerLink,
 	type ExecAnswer,
-	type LinkSettings,
 	LocalComputerPolicy,
+	linkSettings,
 	runInShell,
 } from "./computer-link.ts";
 import type { SignInQuestion } from "../shared/host-protocol.ts";
@@ -15,6 +15,7 @@ import { browserInteraction, connectProviders } from "./connect.ts";
 import type { ScreenDeps } from "./screen/screen.ts";
 import { HOSTED_ORIGIN } from "./server.ts";
 import { BotsSession, type Keychain } from "./session.ts";
+import { writeWhole } from "./whole-file.ts";
 
 const SIGN_IN_TIMEOUT_MS = 60 * 60_000;
 const EXCHANGE_TIMEOUT_MS = 30_000;
@@ -25,6 +26,8 @@ const EXPIRED = "That sign-in took too long. Press Sign in to start again.";
 const UNKEPT = "Your sign-in could not be saved on this computer. Press Sign in to try again.";
 const FILES_HELD =
 	"Another program is using the files of your sign-in, so the next start of the app could sign you in again. Try again in a moment.";
+const SESSION_HELD =
+	"Another program is using the file of your sign-in, so it is still on this computer, and another server could get to see it. Try again in a moment.";
 const UNREACHED = "HeyGofer could not be reached. Press Sign in to try again.";
 
 export interface BotsStatus {
@@ -98,7 +101,7 @@ export class DesktopBots {
 	}
 
 	#lastAccount(): string | undefined {
-		return existsSync(this.#accountFile) ? readFileSync(this.#accountFile, "utf8") : undefined;
+		return (existsSync(this.#accountFile) && readFileSync(this.#accountFile, "utf8")) || undefined;
 	}
 
 	signIn(): Promise<BotsStatus> {
@@ -205,7 +208,7 @@ export class DesktopBots {
 				this.#forgetAllowed();
 				if (this.#lastAccount() !== accountId) this.#computer?.disable();
 				this.#session.save(token);
-				writeFileSync(this.#accountFile, accountId, { mode: 0o600 });
+				writeWhole(this.#accountFile, accountId);
 			} catch (error) {
 				this.#session.signOut();
 				await this.#session.revoke(token);
@@ -323,10 +326,10 @@ export class DesktopBots {
 		const file = join(this.#dir, "bots-computer.json");
 		this.#computer = new ComputerLink({
 			settings: {
-				read: () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as LinkSettings) : {}),
+				read: () => (existsSync(file) ? linkSettings(readFileSync(file, "utf8")) : {}),
 				write: (settings) => {
 					if (!settings.onFor) this.#forgetAllowed();
-					writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
+					writeWhole(file, JSON.stringify(settings));
 				},
 			},
 			account: () => this.status().accountId,
@@ -372,9 +375,13 @@ export class DesktopBots {
 		const ended = this.#session.end();
 		this.#leave(SIGNED_OUT);
 		const held =
-			(existsSync(this.#sessionFile) && existsSync(this.#accountFile)) || this.#session.leftWithoutServer;
+			existsSync(this.#sessionFile) && existsSync(this.#accountFile)
+				? FILES_HELD
+				: this.#session.leftWithoutServer
+					? SESSION_HELD
+					: undefined;
 		await Promise.all([ended, exchange]);
-		if (held) throw new Error(FILES_HELD);
+		if (held) throw new Error(held);
 	}
 
 	#leave(why: string): void {

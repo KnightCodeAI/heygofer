@@ -46,6 +46,24 @@ describe("notes", () => {
 		expect(notes).toMatchObject([{ name: "fair", pending: true }]);
 		expect(notes[0]!.letGo).toBeUndefined();
 	});
+
+	it("keeps only the version of a note that the owner read", async () => {
+		const { fake, api } = client();
+		const botId = fake.state.bots[0]!.id;
+		const note = {
+			name: "fair",
+			description: "The fair",
+			type: "fact" as const,
+			outside: true,
+			shared: false,
+			updatedAt: 1,
+		};
+		fake.state.notes[botId] = [{ ...note, body: "In June", version: 2, pending: true }];
+		await expect(api.approveNote({ botId, name: "fair", version: 1 })).rejects.toMatchObject({ status: 409 });
+		expect(fake.state.notes[botId]).toMatchObject([{ pending: true }]);
+		await api.approveNote({ botId, name: "fair", version: 2 });
+		expect(fake.state.notes[botId]![0]!.pending).toBeUndefined();
+	});
 });
 
 describe("webhooks", () => {

@@ -2063,7 +2063,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			return `${out.isError ? "ERROR " : ""}${out.output[0]!.text}`;
 		};
 		const seen = await call({ action: "seen", keys: ["https://flats.example/1", "https://flats.example/2", "https://flats.example/3"] });
-		expect(seen).toContain("- https://flats.example/1: reported 2026-");
+		expect(seen).toMatch(/- https:\/\/flats\.example\/1: reported \d{4}-\d\d-\d\d/);
 		expect(seen).toContain("(Two rooms, 1400)");
 		expect(seen).toContain("- https://flats.example/2: skipped");
 		expect(seen).toContain("- https://flats.example/3: new");

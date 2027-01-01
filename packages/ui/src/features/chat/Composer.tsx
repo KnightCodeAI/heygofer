@@ -186,7 +186,7 @@ export function Composer({
 		field.current?.focus();
 		field.current?.setSelectionRange(position, position);
 	};
-	const filled = text.trim() !== "" || files.length > 0;
+	const filled = text.trim() !== "" || files.length > 0 || bigPaste !== undefined;
 	const stacked = useStackedField(field, text) || files.length > 0;
 	const multiline = stacked || Boolean(replyTo) || Boolean(quote);
 	useSlideOnChange(() => field.current, stacked);
@@ -199,9 +199,9 @@ export function Composer({
 	}
 	const send = () => {
 		const trimmed = text.trim();
-		if ((!trimmed && files.length === 0) || blocked || listening) return;
-		onSend(trimmed, { files, replyTo, quote });
-		change(() => ({ text: "", files: [], missing: undefined, replyTo: undefined, quote: undefined }));
+		if (!filled || blocked || listening) return;
+		onSend(trimmed, { files: withPaste(files, bigPaste), replyTo, quote });
+		change(() => ({ text: "", files: [], missing: undefined, replyTo: undefined, quote: undefined, paste: undefined }));
 	};
 	const addFiles = (list: FileList | null) => {
 		if (!list) return;
@@ -281,19 +281,16 @@ export function Composer({
 							<div className="kb-composer__rows">
 								{bigPaste && (
 									<div className="kb-composer__context" role="group" aria-label="Long paste">
-										<span className="kb-chip">
-											<FileText size={12} />
-											<span className="kb-chip__label">Pasted {bigPaste.text.length.toLocaleString()} characters</span>
-										</span>
+										<Chip
+											icon={<FileText size={12} />}
+											label={`Pasted ${bigPaste.text.length.toLocaleString()} characters`}
+											onRemove={() => setBigPaste(undefined)}
+										/>
 										<button
 											type="button"
 											className="kb-chip"
 											onClick={() => {
-												setFiles((current) => [
-													...current,
-													new File([bigPaste.text], `pasted-${current.length + 1}.txt`, { type: "text/plain" }),
-												]);
-												setBigPaste(undefined);
+												change((now) => ({ files: withPaste(now.files, bigPaste), paste: undefined }));
 												field.current?.focus();
 											}}
 										>
@@ -379,7 +376,8 @@ export function Composer({
 									if (pasted.length <= LARGE_PASTE) return;
 									event.preventDefault();
 									const target = event.currentTarget;
-									setBigPaste({ text: pasted, start: target.selectionStart, end: target.selectionEnd });
+									const paste = { text: pasted, start: target.selectionStart, end: target.selectionEnd };
+									change((now) => ({ files: withPaste(now.files, now.paste), paste }));
 								}}
 								onKeyDown={(event) => {
 									if (open && options.length > 0) {
@@ -542,6 +540,11 @@ export function findTrigger(text: string, caret: number): Trigger | undefined {
 export const LARGE_PASTE = 4_000;
 
 const NONE_MISSING: readonly string[] = [];
+
+function withPaste(files: File[], paste: { text: string } | undefined): File[] {
+	if (!paste) return files;
+	return [...files, new File([paste.text], `pasted-${files.length + 1}.txt`, { type: "text/plain" })];
+}
 
 function Chip({
 	label,
