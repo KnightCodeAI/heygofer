@@ -37,7 +37,7 @@ import { blankBot, firstTasks } from "./BotIntro.tsx";
 import { ChatNotice, useChatNotice } from "./ChatNotice.tsx";
 import { BUILT_IN_COMMANDS, commandWords } from "./commands.ts";
 import { Composer, type Draft, type Suggestion } from "./Composer.tsx";
-import type { ChatActions } from "./Message.tsx";
+import type { ChatActions, MessageFacts } from "./Message.tsx";
 import { lastSeen, stillWaiting } from "./waiting.ts";
 import { usePinAction, usePins } from "./PinnedMenu.tsx";
 import { Transcript } from "./Transcript.tsx";
@@ -46,7 +46,7 @@ import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
 import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { useLatest, usePromise } from "../../framework/hooks.ts";
+import { useLatest, usePromise, useSteady } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
 
 export function Thread({
@@ -64,6 +64,7 @@ export function Thread({
 	intro,
 	placeholder,
 	extraActions,
+	facts,
 }: {
 	target: ThreadTarget;
 	view: ConversationView | undefined;
@@ -79,9 +80,21 @@ export function Thread({
 	intro?: ReactNode;
 	placeholder?: string;
 	extraActions?: Partial<ChatActions>;
+	facts?: MessageFacts;
 }) {
 	const store = useStore();
 	const { notice, offline, notify, dismiss } = useChatNotice();
+	const prepared = useMemo<ChatActions["prepared"]>(
+		() => ({
+			load: (id) => store.api.getPrepared({ id }),
+			control: async (id, action, minutes) => {
+				const work = await store.api.controlPrepared({ id, action, ...(minutes !== undefined ? { minutes } : {}) });
+				store.reload(INBOX);
+				return work;
+			},
+		}),
+		[store],
+	);
 	const dictate = useMemo(
 		() => async (clip: Uint8Array) =>
 			(
@@ -189,19 +202,11 @@ export function Thread({
 				});
 			else if (decision !== "deny") onReact?.("approving");
 		},
-		botName: (id) => bots.get(id)?.name ?? name,
 		openApprovalSettings: () => navigate({ name: "settings", section: "approvals" }),
 		takeControl: (entryId) =>
 			botId && navigate(`/bots/${encodeURIComponent(botId)}/computer?control=1&handoff=${encodeURIComponent(entryId)}`),
 		openComputer: () => botId && navigate(`/bots/${encodeURIComponent(botId)}/computer`),
-		prepared: {
-			load: (id) => store.api.getPrepared({ id }),
-			control: async (id, action, minutes) => {
-				const work = await store.api.controlPrepared({ id, action, ...(minutes !== undefined ? { minutes } : {}) });
-				store.reload(INBOX);
-				return work;
-			},
-		},
+		prepared,
 		undoSettings: (entryId) => botId && void store.api.undoSettingsChange({ botId, entryId }).then(refreshBots),
 		saveSkillDraft: (entryId, draft) =>
 			botId &&
@@ -210,7 +215,9 @@ export function Thread({
 				onReact?.("proud");
 			}),
 		discardSkillDraft: (entryId) => botId && void store.api.discardSkillDraft({ botId, entryId }),
-		answerSecret: (entryId, answer) => botId && void store.api.answerSecretRequest({ botId, entryId, ...answer }),
+		answerSecret: async (entryId, answer) => {
+			if (botId) await store.api.answerSecretRequest({ botId, entryId, ...answer });
+		},
 		runSetup: (skill) => void store.socket.submit(target, `/${skill}`),
 		testSkillDraft: (draft) => void store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
 		addDraftToRoutine: (draft) =>
@@ -265,7 +272,6 @@ export function Thread({
 					pin: (message, pinned) => {
 						void pin(message, pinned).then(() => notify({ text: pinned ? "Pinned" : "Unpinned", tone: "success" }));
 					},
-					pinned: (entryId) => pinIds.has(entryId),
 				}
 			: {}),
 		...extraActions,
@@ -323,6 +329,7 @@ export function Thread({
 		}
 	};
 
+	const answer = useSteady({ send: (text: string) => send(text, { files: [] }) });
 	const streamReplies = usePref("streamReplies");
 	const modelInComposer = usePref("modelInComposer");
 	const chatBot = botId ? bots.get(botId) : undefined;
@@ -385,13 +392,14 @@ export function Thread({
 				{openPage ? (
 					<PageStage pageId={openPage} onClose={() => setViewParam("page", null)} />
 				) : (
-					<AnswerSend.Provider value={(text) => send(text, { files: [] })}>
+					<AnswerSend.Provider value={answer.send}>
 						<Transcript
 							view={streamReplies || !shown ? shown : withoutStreaming(shown)}
 							bots={bots}
 							botId={botId}
 							botName={name}
 							actions={actions}
+							facts={{ ...facts, pinned: (entryId) => pinIds.has(entryId) }}
 							focus={entry}
 							tail={
 								tail ?? (

@@ -1,6 +1,6 @@
 import type { Page } from "@heygofer/protocol";
 import { Copy, ExternalLink, Globe, Lock, X } from "../../primitives/icons/index.ts";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { IconButton } from "../../primitives/IconButton.tsx";
 import { Popover } from "../../primitives/Popover.tsx";
@@ -9,21 +9,31 @@ import { isGone, NotLoaded } from "../../primitives/settings-parts.tsx";
 import { useResource, useStore } from "../../client/store.ts";
 import { PageBlocks } from "./blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "./PageFrame.tsx";
-import { useEventListener, pageWindow } from "../../framework/hooks.ts";
+import { useEventListener, useLeave, pageWindow } from "../../framework/hooks.ts";
 import { useCopy } from "../../primitives/use-copy.ts";
+import { useViewFocus } from "../../framework/return-focus.ts";
 
 export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => void }) {
 	const { data: page, error, reload } = useResource(`page:${pageId}`, (api) => api.getPage({ id: pageId }));
+	const root = useRef<HTMLDivElement>(null);
+	useViewFocus(root);
 	useEventListener<KeyboardEvent>(
 		pageWindow,
 		"keydown",
 		(event) => event.key === "Escape" && !event.defaultPrevented && onClose(),
 	);
 	return (
-		<div className="kb-page-stage" role="dialog" aria-label={page?.title ?? "Page"} data-ref="page-stage">
+		<div
+			ref={root}
+			className="kb-page-stage"
+			role="dialog"
+			tabIndex={-1}
+			aria-label={page?.title ?? "Page"}
+			data-ref="page-stage"
+		>
 			<header className="kb-page-stage__bar">
 				<IconButton label="Back to chat" icon={<X size={16} />} onClick={onClose} />
-				{page && <PageTitle page={page} />}
+				{page && <PageTitle key={page.id} page={page} />}
 				{page ? <ShareButton page={page} /> : <span />}
 			</header>
 			{isGone(error) ? (
@@ -49,34 +59,55 @@ export function PageStage({ pageId, onClose }: { pageId: string; onClose: () => 
 
 function PageTitle({ page }: { page: Page }) {
 	const store = useStore();
-	const [editing, setEditing] = useState(false);
-	const [value, setValue] = useState(page.title);
-	const save = async () => {
-		setEditing(false);
+	const [edit, setEdit] = useState<{ from: string; value: string }>();
+	const [refused, setRefused] = useState<string>();
+	const saves = useRef(0);
+	const save = async ({ from, value }: { from: string; value: string }) => {
+		setEdit(undefined);
 		const title = value.trim();
-		if (!title || title === page.title) return setValue(page.title);
-		const next = await store.api.updatePage({ id: page.id, baseVersion: page.version, title });
-		store.set(`page:${page.id}`, () => next);
+		const again = title === refused;
+		setRefused(undefined);
+		if (!title || (title === from && !again)) return;
+		const mine = ++saves.current;
+		let version = 0;
+		try {
+			await store.save<Page>(
+				`page:${page.id}`,
+				(now) => ({ ...now, title, version: Math.max(now.version, version) }),
+				async (_, { version: baseVersion }) => {
+					({ version } = await store.api.updatePage({ id: page.id, baseVersion, title }));
+				},
+			);
+		} catch (error) {
+			if (mine === saves.current) setRefused(title);
+			throw error;
+		}
 		store.reload("pages");
 	};
-	if (editing)
+	const leave = useLeave<HTMLInputElement>(() => {
+		if (edit) void save(edit);
+	});
+	if (edit)
 		return (
 			<span className="kb-page-stage__title">
 				<span aria-hidden="true">{page.icon ?? "📄"}</span>
 				<input
 					className="kb-page-stage__title-input"
 					aria-label="Page title"
-					value={value}
+					value={edit.value}
 					autoFocus
-					onFocus={(event) => event.currentTarget.select()}
-					onChange={(event) => setValue(event.target.value)}
-					onBlur={() => void save()}
+					onFocus={(event) => {
+						leave.onFocus(event);
+						event.currentTarget.select();
+					}}
+					onChange={(event) => setEdit({ ...edit, value: event.target.value })}
+					onBlur={leave.onBlur}
 					onKeyDown={(event) => {
 						if (event.key === "Enter") event.currentTarget.blur();
 						if (event.key === "Escape") {
 							event.preventDefault();
-							setValue(page.title);
-							setEditing(false);
+							setRefused(undefined);
+							setEdit(undefined);
 						}
 					}}
 				/>
@@ -87,7 +118,7 @@ function PageTitle({ page }: { page: Page }) {
 			type="button"
 			className="kb-page-stage__title"
 			aria-label={`${page.title}, rename`}
-			onClick={() => setEditing(true)}
+			onClick={() => setEdit({ from: page.title, value: refused ?? page.title })}
 		>
 			<span aria-hidden="true">{page.icon ?? "📄"}</span>
 			<span className="kb-page-stage__title-text">{page.title}</span>

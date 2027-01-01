@@ -177,7 +177,7 @@ jobs:
       - name: Test unit packages
         run: >-
           bun run --filter '@heygofer/core' --filter '@heygofer/ui' --filter '@heygofer/protocol'
-          --filter '@heygofer/desktop' --filter '@heygofer/site' --no-exit-on-error test
+          --filter '@heygofer/desktop' --filter '@heygofer/site' --filter '@heygofer/infra' --no-exit-on-error test
 
   test-server:
     runs-on: ubuntu-latest
@@ -457,6 +457,10 @@ jobs:
         working-directory: apps/web
         run: bunx playwright test e2e/mobile.e2e.ts --project ui --grep "keyboard|popover|message box"
 
+      - name: Check that the owner can press and type on a bot's screen
+        working-directory: apps/web
+        run: bunx playwright test e2e/computer.e2e.ts --project ui --grep "reach every part"
+
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -589,7 +593,7 @@ jobs:
         if: matrix.group == 'unit'
         run: >-
           bun run --sequential --filter '@heygofer/core' --filter '@heygofer/ui'
-          --filter '@heygofer/protocol' --filter '@heygofer/desktop' --filter '@heygofer/site'
+          --filter '@heygofer/protocol' --filter '@heygofer/desktop' --filter '@heygofer/site' --filter '@heygofer/infra'
           --no-exit-on-error test
 
       - name: Test server packages

@@ -50,14 +50,15 @@ describe("decideSite", () => {
 	it("keeps the address closed when the reviewer asks, or cannot answer, and tells the bot to ask the owner", async () => {
 		const { review } = reviewSaying("ask", "The query holds the owner's email address.");
 		const refused = await decide("https://collect.site/?e=jo@example.com", { review });
-		expect(refused).toContain("Not opened");
-		expect(refused).toContain("The query holds the owner's email address");
-		expect(refused).toContain("open it only once they say so");
+		expect(refused?.said).toContain("Not opened");
+		expect(refused?.about).toBe("The check said: The query holds the owner's email address.");
+		expect(refused?.said).not.toContain("query");
+		expect(refused?.said).toContain("open it only once they say so");
 		const failing: SiteReview = async () => {
 			throw new Error("down");
 		};
-		expect(await decide("https://collect.site/x", { review: failing })).toContain("could not be checked");
-		expect(await decide("https://collect.site/x", {})).toContain("could not be checked");
+		expect((await decide("https://collect.site/x", { review: failing }))?.said).toContain("could not be checked");
+		expect((await decide("https://collect.site/x", {}))?.said).toContain("could not be checked");
 	});
 
 	it("leaves what is not a web address to the tool: back, a typo, another scheme", async () => {
@@ -95,7 +96,7 @@ describe("the tools", () => {
 	it("web_fetch and browser_navigate do not open an address the check refuses", async () => {
 		let fetched = false;
 		const web = webTools(async () => {}, false, {
-			checkSite: async () => "Not opened: test.",
+			checkSite: async () => ({ said: "Not opened: test." }),
 			fetch: (async () => {
 				fetched = true;
 				return new Response("hi");
@@ -111,7 +112,7 @@ describe("the tools", () => {
 		expect(fetched).toBe(false);
 		let navigated = false;
 		const tools = computerTools({
-			checkSite: async (url: string) => (url === "back" ? "never asked for back" : "Not opened: test."),
+			checkSite: async (url: string) => ({ said: url === "back" ? "never asked for back" : "Not opened: test." }),
 			browser: async () => {
 				navigated = true;
 				return { url: "https://x.site/" };

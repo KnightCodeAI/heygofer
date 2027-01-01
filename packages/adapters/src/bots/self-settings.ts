@@ -15,7 +15,7 @@ import { appendAccountEvent, publish, topics } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
 import type pg from "pg";
 import { queueInput } from "../runs/wake.ts";
-import { RUN_KEY } from "./actions.ts";
+import { RUN_KEY } from "../channels/turn-marks.ts";
 import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 

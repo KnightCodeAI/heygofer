@@ -298,7 +298,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const start = async () => ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl;
 		await allowApp(client, await start());
 		await start();
-		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
+		expect((await entryOf(client, "gmail"))?.connection).toEqual({ status: "reconnect", connectedAt: expect.any(Number) });
 		await harness.database.query("UPDATE integration_accounts SET state_until = now() WHERE account_id = $1 AND NOT approved", [accountId]);
 		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("connected");
 		await expect.poll(async () => (await held(accountId)).rows.length, { timeout: 10_000 }).toBe(1);
@@ -311,9 +311,11 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const connected = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { entry: CatalogEntry; authorizeUrl: string };
 		expect(connected.authorizeUrl).toMatch(/\/connect\/ca_\d+\?next=/);
 		expect(connected.entry.connection?.status).toBe("reconnect");
-		expect((await entryOf(client, "gmail"))?.connection?.status).toBe("reconnect");
-		await allowApp(client, connected.authorizeUrl);
-		expect((await entryOf(otherClient(client), "gmail"))?.connection?.status).toBe("connected");
+		expect((await entryOf(client, "gmail"))?.connection).toMatchObject({ status: "reconnect", pending: true });
+		const { authorizeUrl } = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		expect((await entryOf(client, "gmail"))?.connection?.pending).toBe(true);
+		await allowApp(client, authorizeUrl);
+		expect((await entryOf(otherClient(client), "gmail"))?.connection).toEqual({ status: "connected", connectedAt: expect.any(Number) });
 		expect((await held(accountId)).rows.map((row) => row.app_id)).toEqual(["gmail"]);
 		await client.delete("/api/connections/gmail");
 		expect((await held(accountId)).rows).toEqual([]);
@@ -671,6 +673,94 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		}
 	}, 60_000);
 
+	it("stays disconnected when Disconnect is pressed while a sign-in is being finished, whichever step it is at", async () => {
+		const { client, accountId } = await accountWithBot(front, "Two tabs owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Two tabs hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const start = async () => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			return () => client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-t`);
+		};
+		const left = async () => (await harness.database.query("SELECT provider FROM provider_credentials WHERE account_id = $1", [accountId])).rows;
+		let listed = 0;
+		const steps = [
+			{ hold: oauth.expireUntil, reached: () => oauth.seen.token?.get("code") === "code-t", endedAfter: ["refresh-1", "access-1"] },
+			{ hold: oauth.listToolsAfter, reached: () => oauth.listed() > listed, endedAfter: [] },
+		];
+		for (const { hold, reached, endedAfter } of steps) {
+			const finish = await start();
+			const answer = Promise.withResolvers<void>();
+			listed = oauth.listed();
+			delete oauth.seen.token;
+			hold(answer.promise);
+			try {
+				const finished = finish();
+				await expect.poll(reached, { timeout: 15_000 }).toBe(true);
+				expect(await (await client.delete(`/api/connections/${id}`)).json()).toEqual({ ok: true });
+				oauth.seen.revoked.length = 0;
+				answer.resolve();
+				expect(decodeURIComponent((await finished).headers.get("location")!).replaceAll("+", " ")).toContain("This app was disconnected before its sign-in was finished");
+			} finally {
+				answer.resolve();
+				hold(undefined);
+			}
+			expect((await entryOf(client, id))!.connection).toBeUndefined();
+			expect(await left()).toEqual([]);
+			expect(oauth.seen.revoked.map(({ token }) => token)).toEqual(endedAfter);
+		}
+	}, 60_000);
+
+	it("stays disconnected when Connect renews the sign-in while Disconnect is between its two steps", async () => {
+		const { client, accountId } = await accountWithBot(front, "Renewing owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Renewed hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+		await client.get(`/api/mcp/callback?state=${encodeURIComponent(new URL(authorizeUrl).searchParams.get("state")!)}&code=code-n`);
+		expect((await entryOf(client, id))!.connection?.status).toBe("connected");
+		const answer = Promise.withResolvers<void>();
+		const listed = oauth.listed();
+		oauth.listToolsAfter(answer.promise);
+		try {
+			const connecting = client.post(`/api/connections/${id}`, { skills: false });
+			await expect.poll(() => oauth.listed(), { timeout: 15_000 }).toBeGreaterThan(listed);
+			await harness.database.query("UPDATE account_docs SET value = value - $2 WHERE account_id = $1 AND key = 'connections'", [accountId, id]);
+			answer.resolve();
+			expect(await (await connecting).text()).toContain("This app was disconnected before its sign-in was finished");
+		} finally {
+			answer.resolve();
+			oauth.listToolsAfter(undefined);
+		}
+		expect((await entryOf(client, id))!.connection).toBeUndefined();
+		expect((await harness.database.query("SELECT provider FROM provider_credentials WHERE account_id = $1", [accountId])).rows).toEqual([]);
+	}, 60_000);
+
+	it("does not call an app connected by an old sign-in when it was disconnected and a new one was started meanwhile", async () => {
+		const { client } = await accountWithBot(front, "Restarting owner");
+		const { id } = (await (await client.post("/api/connections", { name: "Restarted hub", url: `${oauth.origin}/mcp`, auth: { kind: "oauth" } })).json()) as CatalogEntry;
+		const start = async () => {
+			const { authorizeUrl } = (await (await client.post(`/api/connections/${id}`, { skills: false })).json()) as { authorizeUrl: string };
+			const state = new URL(authorizeUrl).searchParams.get("state")!;
+			return async () => decodeURIComponent((await client.get(`/api/mcp/callback?state=${encodeURIComponent(state)}&code=code-r`)).headers.get("location")!).replaceAll("+", " ");
+		};
+		const status = async () => (await entryOf(client, id))!.connection?.status;
+		const answer = Promise.withResolvers<void>();
+		const listed = oauth.listed();
+		const old = await start();
+		oauth.listToolsAfter(answer.promise);
+		try {
+			const finished = old();
+			await expect.poll(() => oauth.listed(), { timeout: 15_000 }).toBeGreaterThan(listed);
+			await client.delete(`/api/connections/${id}`);
+			const again = await start();
+			answer.resolve();
+			expect(await finished).toContain("This app was disconnected before its sign-in was finished");
+			expect(await status()).toBe("reconnect");
+			expect(await again()).not.toContain("disconnected");
+			expect(await status()).toBe("connected");
+		} finally {
+			answer.resolve();
+			oauth.listToolsAfter(undefined);
+		}
+	}, 60_000);
+
 	it("disconnects an app whose sign-in cannot be read, takes a new client ID for it, and changes nothing when the database fails", async () => {
 		const { client, accountId } = await accountWithBot(front, "Damaged owner");
 		const query = (text: string, values: unknown[] = []) => harness.database.query(text, values);
@@ -1021,6 +1111,22 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const executed = ((await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { tool: string; connected_account_id: string }[] }).executed;
 		expect(executed.filter((call) => call.tool === "GMAIL_SEND_EMAIL" && mine.includes(call.connected_account_id))).toHaveLength(1);
 	}, 60_000);
+
+	it("marks the turn that reads an allowed app call's answer as one with outside text, also when the owner's message is read before it", async () => {
+		const { client, bot, accountId } = await gmailBot("Marker");
+		await client.patch("/api/connections/gmail", { permissions: { reads: "approval", writes: "approval", tools: {} } });
+		await turn(client, bot.id, "Whose Gmail is it?", "GMAIL_GET_PROFILE", { user_id: "me" }, { waits: true });
+		const marks = async () => (await harness.database.query<{ run_id: string; source: string }>("SELECT run_id, source FROM provenance WHERE bot_id = $1", [bot.id])).rows;
+		await client.post(`/api/bots/${bot.id}/pause`, {});
+		await harness.database.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('r-marker', $1, $2, $3)", [accountId, bot.id, JSON.stringify({ requestId: "r-marker", content: "Good morning", outside: null })]);
+		const pending = (await approvalsOf(client, bot.id)).find((approval) => approval.state === "pending")!;
+		await client.post(`/api/approvals/${pending.id}`, { decision: "allow" });
+		expect((await client.post(`/api/bots/${bot.id}/resume`, {})).status).toBe(200);
+		const read = async () =>
+			((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; user: string }[] }).requests.some((request) => request.bot === "Marker" && /The approved tool[\s\S]*owner@example\.com/.test(request.user));
+		await expect.poll(read, { timeout: 30_000 }).toBe(true);
+		expect(await marks()).toEqual([{ run_id: "current-run", source: "web" }]);
+	}, 90_000);
 
 	it("tells the bot why an app refused: a failed read was not done, a failed write may have been", async () => {
 		const { client, bot, accountId } = await gmailBot("Reasons");
@@ -1390,6 +1496,33 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect(refused.status).toBe(400);
 		expect(((await refused.json()) as { message: string }).message).toBe("The panel may not call admin_reset.");
 		expect(((await (await action("not a call")).json()) as { message: string }).message).toMatch(/may not call/);
+		await client.patch("/api/settings/approvals", { block: [{ id: "no_refresh", kind: "tool", value: "weather.refresh_weather" }] });
+		const blocked = await action({ name: "refresh_weather", arguments: { city: "Agra" } });
+		expect([blocked.status, await blocked.text()]).toEqual([403, expect.stringContaining("One of your Block rules covers this")]);
+
+		const buttons = [{}, { account: "Work" }].map((args, at) => ({ type: "button", id: `b${at}`, label: "Refresh", action: { kind: "connector", appId: "weather", tool: "show_weather", args } }));
+		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 1 });
+		const page = await scopedDatabase(pool).account(accountId, (sql) => new PageStore(sql, accountId).create(bot.id, "Weather", buttons as never, bot.id));
+		await pool.end();
+		const press = (id = "b0") => client.post(`/api/pages/${page.id}/buttons/${id}`, {});
+		expect((await press()).status).toBe(200);
+		const refuses = async (pressed: Promise<Response>, words: string) => {
+			const answer = await pressed;
+			expect([answer.status, await answer.text()]).toEqual([400, expect.stringContaining(words)]);
+		};
+		const allowed = (tool: string) => client.patch("/api/connections/weather", { permissions: { tools: { show_weather: tool }, reads: "auto", writes: "auto" } });
+		await allowed("blocked");
+		await refuses(press(), "show_weather is blocked in this app's permissions.");
+		await allowed("auto");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: [] });
+		await refuses(press(), "This bot has no access to weather.");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["weather"] });
+		await client.patch("/api/settings/approvals", { block: [] });
+		await client.delete("/api/connections/weather");
+		for (const id of ["b0", "b1"]) await refuses(press(id), "weather needs to be connected first.");
+		await refuses(action({ name: "refresh_weather", arguments: { city: "Goa" } }), "weather needs to be connected first.");
+		expect((await client.delete("/api/servers/weather")).status).toBe(200);
+		await refuses(press(), "This bot has no access to weather.");
 	}, 60_000);
 
 	it("revokes the account's Composio connections when it is deleted, and removes its panels", async () => {

@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { capName, capResets, reachedCap } from "@heygofer/core/billing";
 import { noteCap } from "./caps.ts";
-import { isArchived, isPaused, meta, noteActivity, SettingsStore, setMeta } from "@heygofer/core/bots";
+import { isArchived, isPaused, meta, noteActivity, SettingsStore } from "@heygofer/core/bots";
 import { moveToCardRun } from "@heygofer/core/channels";
 import { type BotMessage, MESSAGE_MAX, type SendResult } from "@heygofer/core/groups";
 import { type FileStore, getFile, putFile } from "@heygofer/core/files";
@@ -29,17 +29,6 @@ export interface BotMessagesConfig {
 
 export async function chainHop(database: Database, accountId: string, botId: string): Promise<number> {
 	return Number((await database.account(accountId, (sql) => meta(sql, botId, "chain_hop"))) || 0);
-}
-
-export async function noteChain(
-	database: Database,
-	{ accountId, botId }: RunningBot,
-	chain: NonNullable<Extract<BotInput, { content: unknown }>["chain"]>,
-): Promise<void> {
-	await database.account(accountId, async (sql) => {
-		await setMeta(sql, accountId, botId, "chain_hop", String(chain.hop));
-		await setMeta(sql, accountId, botId, "chain_intent", chain.intent);
-	});
 }
 
 export async function otherBots(

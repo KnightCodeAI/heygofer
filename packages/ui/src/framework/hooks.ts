@@ -6,6 +6,7 @@ import {
 	type SetStateAction,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -22,6 +23,29 @@ export function useLatest<T>(value: T): RefObject<T> {
 		ref.current = value;
 	});
 	return ref;
+}
+
+type Handler = (...given: never[]) => unknown;
+type HandlersOf<T> = { [Name in keyof T as NonNullable<T[Name]> extends Handler ? Name : never]: T[Name] };
+
+export function useSteady<T extends object>(handlers: T): HandlersOf<T> {
+	const latest = useLatest(handlers);
+	const names = Object.keys(handlers)
+		.filter((name) => typeof handlers[name as keyof T] === "function")
+		.join();
+	return useMemo(() => {
+		const steady = Object.fromEntries(
+			names
+				.split(",")
+				.filter(Boolean)
+				.map((name) => [
+					name,
+					(...given: unknown[]) =>
+						(latest.current as Record<string, (...args: unknown[]) => unknown>)[name]?.(...given),
+				]),
+		);
+		return steady as HandlersOf<T>;
+	}, [names, latest]);
 }
 
 export function useEventListener<E extends Event = Event>(
@@ -85,9 +109,11 @@ export function usePointerMoved(): () => boolean {
 		},
 		{ capture: true },
 	);
-	useEventListener(pageWindow, "blur", () => {
+	const forget = () => {
 		last.current = undefined;
-	});
+	};
+	useEventListener(pageWindow, "blur", forget);
+	useEventListener(pageWindow, "focus", forget);
 	return () => last.current?.moved === true;
 }
 

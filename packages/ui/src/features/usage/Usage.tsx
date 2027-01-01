@@ -4,9 +4,13 @@ import { BotAvatarView } from "../../primitives/avatar/BotAvatarView.tsx";
 import { Button } from "../../primitives/Button.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
+import { useToast } from "../../primitives/Toast.tsx";
+import { useEscapeLayer } from "../../framework/escape.ts";
+import { useLeave } from "../../framework/hooks.ts";
 import { NotLoaded, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore } from "../../client/store.ts";
+import { typedAmount } from "../../shared/typed-amount.ts";
 import { ModelUse } from "./ModelUse.tsx";
 import { UsageChart } from "./UsageChart.tsx";
 import { around, paceOf, utcMonth } from "./pace.ts";
@@ -27,6 +31,7 @@ const DAY = 86_400_000;
 
 function SpendingLimit({ value }: { value: number | null }) {
 	const store = useStore();
+	const toast = useToast();
 	const [typing, setTyping] = useState<string>();
 	const [problem, setProblem] = useState<string>();
 	const field = useRef<HTMLInputElement>(null);
@@ -37,28 +42,35 @@ function SpendingLimit({ value }: { value: number | null }) {
 			: [...LIMITS, { value: current, label: `$${Number.isInteger(value) ? value : value?.toFixed(2)}` }]),
 		{ value: CUSTOM, label: "Custom…" },
 	];
-	const save = (next: number | null) => {
-		store.set<Billing>("billing", (billing) => billing && { ...billing, spendingLimit: next });
-		void store.api
-			.setSpendingLimit({ limit: next })
-			.then((saved) => store.set("billing", () => saved))
-			.catch(() => store.reload("billing"));
-	};
+	const save = (next: number | null) =>
+		void store
+			.save<Billing>(
+				"billing",
+				(billing) => ({ ...billing, spendingLimit: next }),
+				() => store.api.setSpendingLimit({ limit: next }),
+			)
+			.catch(() => toast({ text: "Your spending limit did not change", detail: "Try again.", tone: "error" }));
 	const saveTyped = () => {
 		if (typing === undefined) return;
-		const raw = typing.trim().replace(/[$,\s]/g, "");
-		if (!raw) {
+		if (!typing.replace(/[$\s]/g, "")) {
 			setTyping(undefined);
 			return setProblem(undefined);
 		}
-		const amount = Number(raw);
-		if (!Number.isFinite(amount) || amount <= 0)
-			return setProblem("Type an amount above $0, such as 75 or 12.50, or choose None for no limit.");
-		const cents = Math.round(amount * 100) / 100;
+		const cents = Math.round(typedAmount(typing) * 100) / 100;
+		if (!(cents > 0)) {
+			const wrong = "Type an amount above $0, such as 75 or 12.50, or choose None for no limit.";
+			if (!field.current) toast({ text: "Your spending limit did not change", detail: wrong, tone: "warning" });
+			return setProblem(wrong);
+		}
 		setProblem(undefined);
 		setTyping(undefined);
 		if (cents !== value) save(cents);
 	};
+	const leave = useLeave<HTMLInputElement>(saveTyped);
+	useEscapeLayer(() => {
+		setTyping(undefined);
+		setProblem(undefined);
+	}, typing !== undefined);
 	return (
 		<div className="kb-spend">
 			<div className="kb-spend__controls">
@@ -76,14 +88,8 @@ function SpendingLimit({ value }: { value: number | null }) {
 								setTyping(event.target.value);
 								setProblem(undefined);
 							}}
-							onBlur={saveTyped}
-							onKeyDown={(event) => {
-								if (event.key === "Enter") saveTyped();
-								if (event.key === "Escape") {
-									setTyping(undefined);
-									setProblem(undefined);
-								}
-							}}
+							{...leave}
+							onKeyDown={(event) => event.key === "Enter" && saveTyped()}
 						/>
 					</span>
 				)}
@@ -172,28 +178,23 @@ export function Usage() {
 	} = useResource("usage", (api) => api.listUsage({ from: Date.now() - 30 * DAY }));
 	const { data: bots } = useBots();
 	const [now] = useState(() => new Date());
-	const { data: archived } = useResource("bots:archived", (api) => api.listBots({ archived: true }));
-	if (!billing)
-		return billingError ? (
-			<p className="kb-usage-note">
-				Couldn't load your usage.{" "}
-				<Button variant="subtle" size="sm" onClick={reloadBilling}>
-					Try again
-				</Button>
-			</p>
-		) : null;
+	const { data: archived, error: archivedError } = useResource("bots:archived", (api) =>
+		api.listBots({ archived: true }),
+	);
+	if (!billing && !billingError) return null;
 	const chart =
 		usage || !usageError ? (
 			<UsageChart rows={usage?.rows ?? []} />
 		) : (
 			<NotLoaded error={usageError} onRetry={reloadUsage} what="what your bots used" />
 		);
-	const modelUse = bots && archived && (usage || usageError) && (
-		<ModelUse bots={bots.bots} archived={archived.bots} rows={usage?.rows} />
+	const modelUse = bots && (archived || archivedError) && (usage || usageError) && (
+		<ModelUse bots={bots.bots} archived={archived?.bots} rows={usage?.rows} />
 	);
-	if (!billing.metered)
+	if (!billing?.metered)
 		return (
 			<>
+				{!billing && <NotLoaded error={billingError} onRetry={reloadBilling} what="your plan" />}
 				{chart}
 				{modelUse}
 			</>

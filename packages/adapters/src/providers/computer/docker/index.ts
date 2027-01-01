@@ -32,6 +32,18 @@ export class DockerComputerProvider extends BridgedComputerProvider {
 		return fetch(this.#url(path), { ...init, headers });
 	}
 
+	async #managed(init: RequestInit = {}): Promise<Response> {
+		try {
+			return await this.#supervisor("", init);
+		} catch (error) {
+			throw new Error(
+				"The computer supervisor does not answer. With COMPUTER_PROVIDER=docker, the server's owner starts it by " +
+					'running the installer with --docker-computers: infra/README.md, "Computers".',
+				{ cause: error },
+			);
+		}
+	}
+
 	async bridge(path: string, init: RequestInit = {}): Promise<Response> {
 		const headers = new Headers(init.headers);
 		headers.set("x-bridge-token", await this.#options.bridgeToken());
@@ -60,13 +72,13 @@ export class DockerComputerProvider extends BridgedComputerProvider {
 
 	async provision(_id: string): Promise<void> {
 		const env = { ...(await this.#options.env?.()), BRIDGE_TOKEN: await this.#options.bridgeToken() };
-		const started = await this.#supervisor("", { method: "PUT", body: JSON.stringify({ env }) });
+		const started = await this.#managed({ method: "PUT", body: JSON.stringify({ env }) });
 		if (!started.ok) throw new Error(`the computer did not start: ${await started.text()}`);
 		await this.#ready();
 	}
 
 	async reconnect(_id: string): Promise<boolean> {
-		const answer = await this.#supervisor("");
+		const answer = await this.#managed();
 		if (!answer.ok) throw new Error(`the computer supervisor is unavailable (${answer.status})`);
 		if (!((await answer.json()) as { running: boolean }).running) return false;
 		if (!(await this.bridge("/health")).ok) throw new Error("the computer bridge is unavailable");

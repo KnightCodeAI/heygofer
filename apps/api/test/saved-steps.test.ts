@@ -105,7 +105,7 @@ describe.skipIf(!testServerUrl)("saved steps", () => {
 		await script({ forBot: { Clerk: [{ tool: "tool_search", args: { query: "saved_steps" } }, { tool: "saved_steps", args: { action: "replay", label: "Download statement" } }, "It needs the month."] } });
 		socket.send({ type: "submit", botId: bot.id, text: "and the next one", requestId: "r-third" });
 		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 40_000 }).toBe("assistant: It needs the month.");
-		expect((await results("Clerk")).some((text) => text.includes('"Download statement" needs values for: month.'))).toBe(true);
+		expect((await results("Clerk")).some((text) => text.includes("These saved steps need values for: month."))).toBe(true);
 		expect((await client.delete(`/api/bots/${bot.id}/saved-steps/${entry!.id}`)).status).toBe(200);
 		expect(await list()).toEqual([]);
 		expect((await client.delete(`/api/bots/${bot.id}/saved-steps/${entry!.id}`)).status).toBe(404);
