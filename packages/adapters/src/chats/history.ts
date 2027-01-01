@@ -95,6 +95,19 @@ async function pageAround(
 	return { entries, running: view.running, hasEarlier: from !== undefined, ...(from === undefined ? {} : { from }) };
 }
 
+async function sinceStored(
+	{ database }: ChatHistoryConfig,
+	accountId: string,
+	botId: string,
+	{ entries }: ConversationView,
+	from: string,
+): Promise<Entry[]> {
+	const at = entries.findIndex((entry) => entry.id === from);
+	if (at >= 0) return entries.slice(at);
+	const [begins] = await database.account(accountId, (sql) => entriesFrom(sql, botId, storedId(from), 1));
+	return entries.filter((entry) => entry.createdAt >= (timeOf(begins) ?? 0));
+}
+
 export async function chatHistory(
 	config: ChatHistoryConfig,
 	accountId: string,
@@ -114,16 +127,7 @@ export async function chatHistory(
 	const wanted = Math.max(1, Math.min(limit, PAGE_MAX));
 	const older = view.hasEarlier ? view.from : undefined;
 	if (around !== undefined) return pageAround(config, accountId, botId, view, storedId(around), wanted);
-	const live = keep(
-		older === undefined
-			? view.entries
-			: view.entries.slice(
-					Math.max(
-						0,
-						view.entries.findIndex((entry) => entry.id === older),
-					),
-				),
-	);
+	const live = keep(older === undefined ? view.entries : await sinceStored(config, accountId, botId, view, older));
 	const at = before === undefined ? live.length : live.findIndex((entry) => entry.id === before);
 	const shown = live.slice(Math.max(0, at - wanted), Math.max(0, at));
 	const page = (entries: Entry[], from: string | undefined): ConversationView => ({
@@ -188,14 +192,13 @@ export async function quotedFrom(
 	quote: string,
 	messageId?: string,
 ): Promise<string | undefined> {
-	const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+	if (!quote.trim()) return undefined;
+	const named = messageId ? await chatMessage(config, accountId, botId, messageId) : undefined;
+	if (named) return named.from;
+	const plain = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 	const words = plain(quote);
-	if (!words) return undefined;
-	const sources = messageId
-		? [await chatMessage(config, accountId, botId, messageId)]
-		: saidIn(viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries).filter((said) =>
-				plain(said.text).includes(words),
-			);
-	const source = sources.find((said) => said?.from) ?? sources[0];
+	const said = saidIn(viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries);
+	const sources = words ? said.filter(({ text }) => plain(text).includes(words)) : [];
+	const source = sources.find(({ from }) => from) ?? sources[0];
 	return source ? source.from : "an earlier message";
 }

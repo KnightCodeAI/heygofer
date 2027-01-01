@@ -72,12 +72,13 @@ export const THREAD_HANDLERS: Handlers = {
 		}),
 	}),
 	react: async (deps, principal, { botId, entryId, emoji }) => {
-		await inBot(deps, principal, botId, async (sql) => {
-			const reactions = JSON.parse((await meta(sql, botId, "reactions")) || "{}");
-			await setMeta(sql, principal.accountId, botId, "reactions", JSON.stringify(toggleReaction(reactions, entryId, emoji)));
+		const reactions = await inBot(deps, principal, botId, async (sql) => {
+			const all = toggleReaction(JSON.parse((await meta(sql, botId, "reactions")) || "{}"), entryId, emoji);
+			await setMeta(sql, principal.accountId, botId, "reactions", JSON.stringify(all));
+			return all[entryId] ?? [];
 		});
 		await deps.cardsChanged(principal.accountId, botId);
-		return { ok: true };
+		return { ok: true, reactions };
 	},
 	clearConversation: async (deps, principal, { botId }) => {
 		const { approvals, cards } = await inBot(deps, principal, botId, async (sql) => {

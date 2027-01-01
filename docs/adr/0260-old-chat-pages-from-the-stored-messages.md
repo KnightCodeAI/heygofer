@@ -30,12 +30,23 @@ be reached by its owner.
   hold `kettle-blue.pdf` as one word, and "blue" would not find it. The account rules keep Postgres from using the
   text index in either case (ADR 0253).
 - Results are the 50 newest. When there are more, the search says so.
+- The index also holds text that the chat hides: a routine's prompt at every run, the quoted message in a reply, an
+  answer to another bot. So search goes on with older matches until it has 50 that are shown, and never takes the
+  newest matches for the newest messages. Prompts and quoted text are dropped before any turn is read, because they
+  are many and cheap to tell.
+- A search has five seconds for all it reads, and holds its place in the queue for all of it. What it found by then is
+  shown with the note that there may be more. A search the browser no longer waits for stops.
+- A reaction on an old message is answered with the reactions the message then has, and the browser puts them on the
+  page it keeps: the live view says nothing about messages that are not in it.
 
 ## Consequences
 
 A chat of 50,000 messages opens as quickly as a short one, and a page takes about 0.04 seconds. One search over it
-takes 0.4 to 0.9 seconds for one word and 1.2 for two very common ones. After five seconds it gives up on messages,
-says so, and still gives the bots, groups, pages and skills.
+takes 0.4 to 0.9 seconds for one word and 1.2 for two very common ones. When five seconds were not enough to look at
+any match, it says that messages could not be searched, and still gives the bots, groups, pages and skills.
+
+A word that stands in thousands of answers to other bots, and in no newer message of the owner's chat, can use up the
+five seconds before an old message with it is reached. The search then says to add a word.
 
 The first search after this change indexes messages that no run has indexed yet, about 5,000 to 10,000 a second. After
 two seconds it searches what is indexed, says that some old messages are still being prepared, and goes on indexing.

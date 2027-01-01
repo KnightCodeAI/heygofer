@@ -42,8 +42,10 @@ export function conversationHandlers(ctx: FakeContext) {
 		},
 		getGroupHistory: ({ groupId, ...page }) => history(`group:${find(state.groups, groupId, "group").id}`, page),
 		react: ({ botId, entryId, emoji }) => react(`bot:${bot(botId).id}`, entryId, emoji),
-		reactInGroup: ({ groupId, entryId, emoji }) =>
-			react(`group:${find(state.groups, groupId, "group").id}`, entryId, emoji),
+		reactInGroup: ({ groupId, entryId, emoji }) => {
+			react(`group:${find(state.groups, groupId, "group").id}`, entryId, emoji);
+			return { ok: true };
+		},
 		getExchange: ({ botId, entryId }) => {
 			const entries = threadView(`bot:${bot(botId).id}`).entries;
 			const row = entries.find((e) => e.id === entryId);

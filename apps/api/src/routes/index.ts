@@ -133,7 +133,7 @@ export interface RouteDependencies {
 	};
 }
 
-export type Handler<N extends RouteName> = (deps: RouteDependencies, principal: Principal, request: RouteRequest<N>) => Promise<RouteResponse<N>>;
+export type Handler<N extends RouteName> = (deps: RouteDependencies, principal: Principal, request: RouteRequest<N>, signal?: AbortSignal) => Promise<RouteResponse<N>>;
 export type Handlers = { [N in RouteName]?: Handler<N> };
 
 export class HttpError extends Error {

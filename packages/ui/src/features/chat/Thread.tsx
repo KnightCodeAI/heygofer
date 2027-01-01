@@ -283,7 +283,10 @@ export function Thread({
 		react: (entryId, emoji) => {
 			const felt = EMOJI_REACTIONS[emoji];
 			if (felt) onReact?.(felt);
-			if ("botId" in target) void store.api.react({ botId: target.botId, entryId, emoji });
+			if ("botId" in target)
+				void store.api
+					.react({ botId: target.botId, entryId, emoji })
+					.then(({ reactions }) => store.socket.keepReactions(target, entryId, reactions));
 			else void store.api.reactInGroup({ groupId: target.groupId, entryId, emoji });
 		},
 		reply: (entry) => write({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) } }),

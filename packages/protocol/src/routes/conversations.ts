@@ -2,6 +2,7 @@ import {
 	ApprovalSchema,
 	BotSchema,
 	ComputerStateSchema,
+	ReactionSchema,
 	SignInSchema,
 	ConversationViewSchema,
 	FileKindSchema,
@@ -87,7 +88,8 @@ export const CONVERSATION_ROUTES = [
 		"POST",
 		"/api/bots/:botId/entries/:entryId/reactions",
 		Obj({ botId: Id, entryId: Id, emoji: Type.String() }),
-		Ok,
+		Obj({ ok: Type.Literal(true), reactions: Type.Array(ReactionSchema) }),
+		"Puts the reaction on the message, or takes it back. Answers with all reactions of that message.",
 	),
 	route(
 		"undoSettingsChange",

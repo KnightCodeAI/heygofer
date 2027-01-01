@@ -300,6 +300,7 @@ export const EntrySchema = Type.Union(
 );
 
 export type Entry = Static<typeof EntrySchema>;
+export type Reaction = Static<typeof ReactionSchema>;
 
 export type RoutineRunEntry = Extract<Entry, { kind: "routine-run" }>;
 

@@ -4,12 +4,13 @@ import {
 	type ConversationView,
 	decodeFrame,
 	encodeFrame,
+	type Reaction,
 	type ServerEvent,
 	type ServerFrame,
 	type WebSocketLike,
 } from "@heygofer/protocol";
 import { applyImmutable } from "@knightcode/chord/delta";
-import { type ShownChat, type Kept, keptOf, shownOf, withFound, withPage } from "./older-messages.ts";
+import { type ShownChat, type Kept, keptOf, shownOf, withFound, withPage, withReactions } from "./older-messages.ts";
 import { getPrefs } from "../framework/prefs.ts";
 
 export type ThreadTarget = { botId: string } | { groupId: string };
@@ -101,6 +102,10 @@ export class ThreadSocket {
 
 	keepFound(target: ThreadTarget, page: ConversationView): void {
 		this.keep(target, (kept, live) => withFound(kept, live, page));
+	}
+
+	keepReactions(target: ThreadTarget, entryId: string, reactions: Reaction[]): void {
+		this.keep(target, (kept) => withReactions(kept, entryId, reactions));
 	}
 
 	onEvent(listener: (event: ServerEvent) => void): () => void {

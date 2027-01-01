@@ -217,6 +217,7 @@ export {
 	type Card,
 	type RoutineRunSource,
 	type Entry,
+	type Reaction,
 	type RoutineRunEntry,
 	type ConversationView,
 	type SearchHit,

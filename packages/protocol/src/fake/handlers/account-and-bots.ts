@@ -169,6 +169,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			said.sort((a, b) => b.at - a.at);
 			const messagesSearched = state.messagesSearched?.shift() ?? "all";
 			if (messagesSearched === "none") return { hits, messagesSearched };
+			if (messagesSearched === "cut") return { hits, moreMessages: true };
 			return { hits: [...hits, ...said], ...(messagesSearched === "part" ? { messagesSearched } : {}) };
 		},
 		getPushKey: () => ({

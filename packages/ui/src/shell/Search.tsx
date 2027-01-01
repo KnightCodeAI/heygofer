@@ -27,7 +27,7 @@ export function useSearch(query: string): {
 	const remote = usePromise(
 		async (signal) => {
 			await delay(150, signal);
-			return store.api.search({ q: needle });
+			return store.api.search({ q: needle }, { signal });
 		},
 		needle.length >= 2 ? [store, needle] : null,
 	);

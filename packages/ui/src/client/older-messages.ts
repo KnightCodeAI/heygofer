@@ -1,4 +1,4 @@
-import type { ConversationView, Entry } from "@heygofer/protocol";
+import type { ConversationView, Entry, Reaction } from "@heygofer/protocol";
 
 interface Stretch {
 	entries: Entry[];
@@ -84,6 +84,16 @@ export function withFound(kept: Kept, live: ConversationView, page: Conversation
 	if (at < 0) return { ...kept, far: { entries: page.entries, ...next } };
 	const ids = idsOf(near);
 	return { near: { entries: [...without(page.entries, ids), ...(kept.near?.entries ?? [])], ...next } };
+}
+
+export function withReactions(kept: Kept, entryId: string, reactions: Reaction[]): Kept {
+	const change = (stretch: Stretch): Stretch => ({
+		...stretch,
+		entries: stretch.entries.map((entry) =>
+			entry.kind === "message" && entry.id === entryId ? { ...entry, reactions } : entry,
+		),
+	});
+	return { ...(kept.near ? { near: change(kept.near) } : {}), ...(kept.far ? { far: change(kept.far) } : {}) };
 }
 
 export const holds = (entries: readonly Entry[], id: string): boolean =>

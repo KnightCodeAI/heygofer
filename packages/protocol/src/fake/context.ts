@@ -11,6 +11,7 @@ import type {
 	Onboarding,
 	Page,
 	PinnedMessage,
+	Reaction,
 	RoutineRunEntry,
 	Run,
 	SavedSteps,
@@ -369,17 +370,20 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 			...(hasEarlier && page[0] ? { from: page[0].id } : {}),
 		};
 	}
-	function react(key: ThreadKey, entryId: string, emoji: string): { ok: true } {
+	function react(key: ThreadKey, entryId: string, emoji: string): { ok: true; reactions: Reaction[] } {
 		const index = threadView(key).entries.findIndex((e) => e.id === entryId);
-		const entry = index < 0 ? undefined : message(threadView(key).entries[index]!);
+		const found = threadView(key).entries[index] ?? state.olderEntries?.[key]?.find((e) => e.id === entryId);
+		const entry = found && message(found);
 		if (!entry) throw new FakeHttpError(404, "not_found", `no message ${entryId}`);
 		const reactions = (entry.reactions ?? []).map((r) => ({ ...r }));
 		const existing = reactions.find((r) => r.emoji === emoji);
 		if (!existing) reactions.push({ emoji, count: 1, mine: true });
 		else if (existing.mine) Object.assign(existing, { count: existing.count - 1, mine: false });
 		else Object.assign(existing, { count: existing.count + 1, mine: true });
-		hub.commit(key, [["s", ["entries", index, "reactions"], reactions.filter((r) => r.count > 0)]]);
-		return { ok: true };
+		const left = reactions.filter((r) => r.count > 0);
+		if (index < 0) entry.reactions = left;
+		else hub.commit(key, [["s", ["entries", index, "reactions"], left]]);
+		return { ok: true, reactions: left };
 	}
 	function savePage(page: Page, patch: Partial<Page>): Page {
 		const versions = pageHistory.get(page.id) ?? [];

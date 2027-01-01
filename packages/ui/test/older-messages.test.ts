@@ -1,6 +1,15 @@
 import type { ConversationView, Entry, ServerFrame, WebSocketLike } from "@heygofer/protocol";
 import { describe, expect, it } from "vitest";
-import { holds, keptOf, onlyShown, pageBefore, shownOf, withFound, withPage } from "../src/client/older-messages.ts";
+import {
+	holds,
+	keptOf,
+	onlyShown,
+	pageBefore,
+	shownOf,
+	withFound,
+	withPage,
+	withReactions,
+} from "../src/client/older-messages.ts";
 import { ThreadSocket } from "../src/client/socket.ts";
 
 const said = (id: number, text = `said ${id}`): Entry => ({
@@ -82,6 +91,19 @@ describe("older messages above the live chat", () => {
 		const jumped = page(many(200, 220), "200");
 		expect(ids(shownOf(jumped, keptOf(jumped, live, kept)))).toEqual(range(200, 220));
 		expect(keptOf(page([]), live, kept)).toEqual({});
+	});
+
+	it("changes the reactions of a loaded message, near the chat or around a found one", () => {
+		const live = page(many(81, 100), "81");
+		const kept = withPage(withFound({}, live, page(many(11, 20), "11")), live, "81", page(many(61, 80), "61"));
+		const thumb = [{ emoji: "+1", count: 1, mine: true }];
+		const reacted = ["15", "70"].reduce((all, id) => withReactions(all, id, thumb), kept);
+		const shown = shownOf(live, reacted);
+		expect(shown.entries.flatMap((entry) => (entry.kind === "message" && entry.reactions ? [entry.id] : []))).toEqual([
+			"15",
+			"70",
+		]);
+		expect(shown.gaps).toEqual(shownOf(live, kept).gaps);
 	});
 
 	it("goes on over pages with nothing to show, and stops at the first message", async () => {

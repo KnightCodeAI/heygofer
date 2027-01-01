@@ -179,6 +179,35 @@ test("a reply in a routine's conversation goes back to the old message it answer
 	await expect(sheet.locator('[data-entry="t2"]')).toBeInViewport();
 });
 
+test("a reaction on an old message shows at once, and pressing it again takes it back", async ({ page }) => {
+	await open(page, "/bots/inbox?entry=o21");
+	const row = page.locator('[data-entry="o21"]');
+	const reaction = row.locator(".kb-reaction");
+	await expect(row).toContainText("The locksmith is Ottoline Brack");
+	await row.hover();
+	await row.getByRole("button", { name: "React" }).click();
+	await page.getByRole("button", { name: "👍" }).first().click();
+	await expect(reaction).toHaveCount(1);
+	await reaction.click();
+	await expect(reaction).toHaveCount(0);
+});
+
+test("Search says that older messages were not looked at, also when it found nothing", async ({ page }) => {
+	await open(page, "/bots/inbox", "", (seed) => {
+		seed.messagesSearched = ["cut", "cut"];
+	});
+	await expect(line(page, "Newer line 29")).toHaveCount(1);
+	await page.keyboard.press("Control+k");
+	const dialog = page.getByRole("dialog", { name: "Search" });
+	const note = dialog.getByText("Nothing in your newest messages. Add a word to find an older one.");
+	await dialog.getByRole("combobox").fill("locksmith");
+	await expect(note).toBeVisible();
+	await expect(dialog.getByText("Nothing matches")).toHaveCount(0);
+	await dialog.getByRole("combobox").fill("inbox");
+	await expect(dialog.locator("#kb-hit-0")).toContainText("Inbox");
+	await expect(note).toBeVisible();
+});
+
 test("Search keeps its other results and says when messages were not all searched", async ({ page }) => {
 	await open(page, "/bots/inbox", "", (seed) => {
 		seed.messagesSearched = ["none", "part"];

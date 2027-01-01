@@ -47,6 +47,8 @@ const TYPES: Record<Hit["kind"], string> = {
 	skill: "Skill",
 };
 
+const NONE_AMONG_NEWEST = "Nothing in your newest messages. Add a word to find an older one.";
+
 export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const [query, setQuery] = useDerivedState("", [open]);
 	const [selected, setSelected] = useDerivedState(0, [query]);
@@ -187,7 +189,9 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 						{rows.length === 0 ? (
 							!failed &&
 							!messagesSearched && (
-								<div className="kb-palette__empty">{searching ? "Searching…" : "Nothing matches"}</div>
+								<div className="kb-palette__empty">
+									{searching ? "Searching…" : moreMessages ? NONE_AMONG_NEWEST : "Nothing matches"}
+								</div>
 							)
 						) : (
 							<div className="kb-palette__results" id="kb-palette-results" role="listbox" aria-label="Results">
@@ -212,7 +216,11 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 									</button>
 								))}
 								{moreMessages && (
-									<p className="kb-palette__empty">These are the newest messages. Add a word to find an older one.</p>
+									<p className="kb-palette__empty">
+										{hits.some((hit) => hit.kind === "message")
+											? "These are the newest messages. Add a word to find an older one."
+											: NONE_AMONG_NEWEST}
+									</p>
 								)}
 							</div>
 						)}

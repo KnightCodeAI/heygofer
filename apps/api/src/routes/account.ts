@@ -27,7 +27,7 @@ export const ACCOUNT_HANDLERS: Handlers = {
 		await deps.database.account(principal.accountId, (sql) => sql.query("DELETE FROM passkeys WHERE id = $1", [id]));
 		return { ok: true };
 	},
-	search: async (deps, principal, { q }) => {
+	search: async (deps, principal, { q }, signal) => {
 		const accountId = principal.accountId;
 		const needle = q.toLowerCase();
 		const hits: SearchHit[] = [];
@@ -49,8 +49,8 @@ export const ACCOUNT_HANDLERS: Handlers = {
 		const said = await searchChats(deps.database, accountId, q, {
 			bots: new Map(bots.map(({ id, settings }) => [id, settings.name])),
 			groups: new Map(groups.map((group) => [group.id, group.name])),
-		}).catch((error: unknown) => {
-			console.error("search: messages", error);
+		}, signal).catch((error: unknown) => {
+			if (!signal?.aborted) console.error("search: messages", error);
 			return undefined;
 		});
 		if (!said) return { hits, messagesSearched: "none" };

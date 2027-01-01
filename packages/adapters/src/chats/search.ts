@@ -1,13 +1,22 @@
 import { GROUP_EVENT } from "@heygofer/core/groups";
 import { askedTerms, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
-import { project, splitAttachments, turnOf, type ViewExtras } from "@heygofer/core/threads";
+import {
+	project,
+	ROUTINE_RUN_ENTRY,
+	splitAttachments,
+	splitReplyContext,
+	turnOf,
+	type ViewExtras,
+} from "@heygofer/core/threads";
 import type { Database, Sql } from "@heygofer/ports";
 import { type Entry, previewLine, type SearchHit } from "@heygofer/protocol";
-import type { EntryRecord } from "@knightcode/durable";
+import { type EntryRecord, ROOT_CONVERSATION_ID } from "@knightcode/durable";
 import { viewExtras } from "../bots/actions.ts";
 import { indexNewMessages } from "./message-index.ts";
 
 export const MESSAGES_FOUND_MAX = 50;
+const ROWS = 500;
+const HITS_AT_ONCE = 10;
 const TERMS_MAX = 10;
 const SEARCH_MS = 5_000;
 const SNIPPET = 140;
@@ -15,68 +24,140 @@ const SNIPPET_BEFORE = 40;
 
 type MessageHit = SearchHit & { at: number };
 type Shown = { id: string; text: string; files: string[]; routineId?: string };
+type SaidRow = { id: string; entry: string; at: string; headed: string | null; prompt: boolean };
+
+class OutOfTime extends Error {}
+const outOfTime = (error: unknown) => error instanceof OutOfTime || (error as { code?: unknown }).code === "57014";
 
 export async function searchChats(
 	database: Database,
 	accountId: string,
 	query: string,
 	names: { bots: ReadonlyMap<string, string>; groups: ReadonlyMap<string, string> },
+	signal?: AbortSignal,
 ): Promise<{ hits: SearchHit[]; more: boolean; late: boolean }> {
 	const terms = askedTerms(query)
 		.filter((term) => !term.part)
 		.slice(0, TERMS_MAX);
 	if (terms.length === 0) return { hits: [], more: false, late: false };
 	const late = !(await indexNewMessages(database, accountId));
-	const read = async (sql: Sql) => {
-		await sql.query(`SET LOCAL statement_timeout = ${SEARCH_MS}`);
-		return {
-			said: await saidToBots(sql, terms, [...names.bots.keys()]),
-			posted: await postedByHost(sql, terms, [...names.bots.keys()]),
-			groups: await saidInGroups(sql, terms, [...names.groups.keys()]),
-		};
-	};
-	const found = await searchInTurn(accountId, () => database.account(accountId, read));
 	const words = terms.map((term) => new RegExp(beginning(term, "(?<![\\p{L}\\p{N}])"), "v"));
-	const hits: MessageHit[] = [];
-	for (const [botId, rows] of Map.groupBy(found.said, (row) => row.id)) {
-		const title = names.bots.get(botId);
-		if (title === undefined) continue;
-		const extras = await viewExtras(database, accountId, botId);
-		const turns = await database.account(accountId, (sql) =>
-			turnsOf(
-				sql,
-				botId,
-				rows.map((row) => Number(row.entry)),
-			),
-		);
-		const all = turns.flatMap((turn) => shownIn(turn, extras));
-		for (const row of rows) {
-			const shown = all.find(({ id }) => id === row.entry || id.startsWith(`${row.entry}-forward-`));
-			const snippet = shown && snippetOf(shown, words);
-			if (!shown || snippet === undefined) continue;
-			const routine = shown.routineId ? { routineId: shown.routineId } : {};
-			hits.push({ kind: "message", id: shown.id, botId, title, snippet, at: Number(row.at), ...routine });
+	const found = await searchInTurn(
+		accountId,
+		async () => {
+			const until = Date.now() + SEARCH_MS;
+			const inTime = <T>(read: (sql: Sql) => Promise<T>): Promise<T> => {
+				signal?.throwIfAborted();
+				const left = until - Date.now();
+				if (left <= 0) throw new OutOfTime();
+				return database.account(accountId, async (sql) => {
+					await sql.query(`SET LOCAL statement_timeout = ${left}`);
+					return read(sql);
+				});
+			};
+			const extras = new Map<string, ViewExtras>();
+			const extrasOf = async (botId: string) => {
+				const known = extras.get(botId) ?? (await viewExtras(database, accountId, botId));
+				extras.set(botId, known);
+				return known;
+			};
+			async function* said() {
+				for await (const rows of pagesOf((skip) =>
+					inTime((sql) => saidToBots(sql, terms, [...names.bots.keys()], skip)),
+				)) {
+					yield [];
+					const mayShow = rows.filter(
+						(row) => !row.prompt && (row.headed === null || ownWordsMatch(row.headed, words)),
+					);
+					for (let from = 0; from < mayShow.length; from += HITS_AT_ONCE)
+						yield await saidHits(mayShow.slice(from, from + HITS_AT_ONCE));
+				}
+			}
+			async function saidHits(rows: readonly SaidRow[]): Promise<MessageHit[]> {
+				const hits: MessageHit[] = [];
+				for (const [botId, ofBot] of Map.groupBy(rows, (row) => row.id)) {
+					const title = names.bots.get(botId);
+					if (title === undefined) continue;
+					const known = await extrasOf(botId);
+					const ids = ofBot.map((row) => Number(row.entry));
+					const turns = await inTime((sql) => turnsOf(sql, botId, ids, until));
+					const all = turns.flatMap((turn) => shownIn(turn, known));
+					for (const row of ofBot) {
+						const shown = all.find(({ id }) => id === row.entry || id.startsWith(`${row.entry}-forward-`));
+						const snippet = shown && snippetOf(shown, words);
+						if (!shown || snippet === undefined) continue;
+						const routine = shown.routineId ? { routineId: shown.routineId } : {};
+						hits.push({ kind: "message", id: shown.id, botId, title, snippet, at: Number(row.at), ...routine });
+					}
+				}
+				return hits;
+			}
+			async function* posted() {
+				for await (const rows of pagesOf((skip) =>
+					inTime((sql) => postedByHost(sql, terms, [...names.bots.keys()], skip)),
+				))
+					yield rows.flatMap((row) =>
+						wordsOf(row.entry).flatMap((shown): MessageHit[] => {
+							const title = names.bots.get(row.id);
+							const snippet = snippetOf(shown, words);
+							if (title === undefined || snippet === undefined) return [];
+							return [{ kind: "message", id: shown.id, botId: row.id, title, snippet, at: Number(row.at) }];
+						}),
+					);
+			}
+			async function* inGroups() {
+				for await (const rows of pagesOf((skip) =>
+					inTime((sql) => saidInGroups(sql, terms, [...names.groups.keys()], skip)),
+				))
+					yield rows.flatMap((row): MessageHit[] => {
+						const title = names.groups.get(row.id);
+						const { text, files } = row.author === "user" ? splitAttachments(row.text) : { text: row.text };
+						const snippet = snippetOf({ text, files: (files ?? []).map((file) => file.name) }, words);
+						if (title === undefined || snippet === undefined) return [];
+						const id = `${row.id}-${row.seq}`;
+						return [{ kind: "message", id, groupId: row.id, title, snippet, at: Number(row.at) }];
+					});
+			}
+			return [await newest(posted()), await newest(inGroups()), await newest(said())];
+		},
+		signal,
+	);
+	const hits = found.flatMap((source) => source.hits).sort((a, b) => b.at - a.at);
+	return {
+		hits: hits.slice(0, MESSAGES_FOUND_MAX),
+		more: hits.length > MESSAGES_FOUND_MAX || found.some((source) => source.more),
+		late,
+	};
+}
+
+async function* pagesOf<Row>(read: (skip: number) => Promise<Row[]>): AsyncGenerator<Row[]> {
+	for (let skip = 0; ; skip += ROWS) {
+		const rows = await read(skip);
+		yield rows;
+		if (rows.length < ROWS) return;
+	}
+}
+
+async function newest(found: AsyncIterable<MessageHit[]>): Promise<{ hits: MessageHit[]; more: boolean }> {
+	const hits = new Map<string, MessageHit>();
+	let searched = false;
+	try {
+		for await (const some of found) {
+			searched = true;
+			for (const hit of some) hits.set(`${hit.botId ?? hit.groupId} ${hit.id}`, hit);
+			if (hits.size > MESSAGES_FOUND_MAX) return { hits: [...hits.values()], more: true };
 		}
+	} catch (error) {
+		if (!searched || !outOfTime(error)) throw error;
+		return { hits: [...hits.values()], more: true };
 	}
-	for (const row of found.posted) {
-		const title = names.bots.get(row.id);
-		if (title === undefined) continue;
-		for (const shown of wordsOf(row.entry)) {
-			const snippet = snippetOf(shown, words);
-			if (snippet !== undefined)
-				hits.push({ kind: "message", id: shown.id, botId: row.id, title, snippet, at: Number(row.at) });
-		}
-	}
-	for (const row of found.groups) {
-		const title = names.groups.get(row.id);
-		const { text, files } = row.author === "user" ? splitAttachments(row.text) : { text: row.text };
-		const snippet = snippetOf({ text, files: (files ?? []).map((file) => file.name) }, words);
-		if (title !== undefined && snippet !== undefined)
-			hits.push({ kind: "message", id: `${row.id}-${row.seq}`, groupId: row.id, title, snippet, at: Number(row.at) });
-	}
-	hits.sort((a, b) => b.at - a.at);
-	const cut = [found.said, found.posted, found.groups].some((rows) => rows.length === MESSAGES_FOUND_MAX);
-	return { hits: hits.slice(0, MESSAGES_FOUND_MAX), more: cut || hits.length > MESSAGES_FOUND_MAX, late };
+	return { hits: [...hits.values()], more: false };
+}
+
+function ownWordsMatch(stored: string, words: readonly RegExp[]): boolean {
+	const { text } = splitAttachments(stored);
+	const own = `${stored.slice(0, stored.length - text.length)}\n${splitReplyContext(text).text}`.toLowerCase();
+	return words.every((word) => word.test(own));
 }
 
 const SINCE_CLEARED =
@@ -94,47 +175,55 @@ function matching(terms: readonly SearchTerm[], chats: readonly string[]): { whe
 	};
 }
 
-async function saidToBots(sql: Sql, terms: readonly SearchTerm[], bots: readonly string[]) {
+async function saidToBots(sql: Sql, terms: readonly SearchTerm[], bots: readonly string[], skip: number) {
 	const { where, values } = matching(terms, bots);
-	const { rows } = await sql.query<{ id: string; entry: string; at: string }>(
-		`SELECT bot_id AS id, entry, at FROM history_search h
-		 WHERE bot_id = ${CHATS} AND ${where} AND at >= ${SINCE_CLEARED}
-		 ORDER BY at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
-		values,
+	const { rows } = await sql.query<SaidRow>(
+		`SELECT id, entry, at, CASE WHEN role = 'user' AND text LIKE '<%' THEN text END AS headed,
+			role = 'user' AND text LIKE 'Routine "%' AND EXISTS (SELECT 1 FROM durable_entries e
+				WHERE e.storage_key = 'bot:' || h.id AND e.conversation_id = $${values.length + 1} AND e.id = h.entry
+					AND e.record::json ->> 'kind' = $${values.length + 2}) AS prompt
+		 FROM (SELECT bot_id AS id, entry, at, role, text FROM history_search h
+			WHERE bot_id = ${CHATS} AND ${where} AND at >= ${SINCE_CLEARED}
+			ORDER BY at DESC, bot_id, entry DESC LIMIT ${ROWS} OFFSET ${skip}) h
+		 ORDER BY at DESC, id, entry DESC`,
+		[...values, ROOT_CONVERSATION_ID, ROUTINE_RUN_ENTRY],
 	);
 	return rows;
 }
 
-async function postedByHost(sql: Sql, terms: readonly SearchTerm[], bots: readonly string[]) {
+async function postedByHost(sql: Sql, terms: readonly SearchTerm[], bots: readonly string[], skip: number) {
 	const { where, values } = matching(terms, bots);
 	const { rows } = await sql.query<{ id: string; entry: Entry; at: string }>(
 		`SELECT bot_id AS id, entry, created_at AS at FROM (
-			SELECT bot_id, entry, created_at, concat_ws(' ', entry ->> 'text',
+			SELECT bot_id, id, entry, created_at, concat_ws(' ', entry ->> 'text',
 				(SELECT string_agg(value ->> 'name', ' ') FROM jsonb_array_elements(COALESCE(entry -> 'attachments', '[]'))),
 				(SELECT string_agg(value ->> 'text', ' ') FROM jsonb_array_elements(COALESCE(entry -> 'messages', '[]')))) AS text
 			FROM host_entries WHERE bot_id = ${CHATS} AND entry ->> 'kind' IN ('message', 'routine-run')) h
-		 WHERE ${where} AND created_at >= ${SINCE_CLEARED} ORDER BY created_at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
+		 WHERE ${where} AND created_at >= ${SINCE_CLEARED}
+		 ORDER BY created_at DESC, bot_id, id DESC LIMIT ${ROWS} OFFSET ${skip}`,
 		values,
 	);
 	return rows;
 }
 
-async function saidInGroups(sql: Sql, terms: readonly SearchTerm[], groups: readonly string[]) {
+async function saidInGroups(sql: Sql, terms: readonly SearchTerm[], groups: readonly string[], skip: number) {
 	const { where, values } = matching(terms, groups);
 	const { rows } = await sql.query<{ id: string; seq: number; author: string; text: string; at: string }>(
 		`SELECT group_id AS id, seq, author, text, at FROM group_messages
 		 WHERE group_id = ${CHATS} AND ${where} AND author <> $${values.length + 1}
-		 ORDER BY at DESC LIMIT ${MESSAGES_FOUND_MAX}`,
+		 ORDER BY at DESC, group_id, seq DESC LIMIT ${ROWS} OFFSET ${skip}`,
 		[...values, GROUP_EVENT],
 	);
 	return rows;
 }
 
-async function turnsOf(sql: Sql, botId: string, ids: readonly number[]): Promise<EntryRecord[][]> {
+async function turnsOf(sql: Sql, botId: string, ids: readonly number[], until: number): Promise<EntryRecord[][]> {
 	const turns: EntryRecord[][] = [];
-	for (const id of ids)
-		if (!turns.some((turn) => turn.some((record) => Number(record.id) === id)))
-			turns.push(await turnOf(sql, botId, id));
+	for (const id of ids) {
+		if (turns.some((turn) => turn.some((record) => Number(record.id) === id))) continue;
+		if (Date.now() > until) throw new OutOfTime();
+		turns.push(await turnOf(sql, botId, id));
+	}
 	return turns;
 }
 
