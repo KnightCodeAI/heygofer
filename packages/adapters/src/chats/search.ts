@@ -1,5 +1,5 @@
 import { GROUP_EVENT } from "@heygofer/core/groups";
-import { askedTerms, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
+import { askedTerms, lowered, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
 import {
 	project,
 	ROUTINE_RUN_ENTRY,
@@ -35,11 +35,11 @@ export async function searchChats(
 	query: string,
 	names: { bots: ReadonlyMap<string, string>; groups: ReadonlyMap<string, string> },
 	signal?: AbortSignal,
-): Promise<{ hits: SearchHit[]; more: boolean; late: boolean }> {
+): Promise<{ hits: SearchHit[]; more: boolean; late: boolean; noWord?: true }> {
 	const terms = askedTerms(query)
 		.filter((term) => !term.part)
 		.slice(0, TERMS_MAX);
-	if (terms.length === 0) return { hits: [], more: false, late: false };
+	if (terms.length === 0) return { hits: [], more: false, late: false, noWord: true };
 	const late = !(await indexNewMessages(database, accountId));
 	const words = terms.map((term) => new RegExp(beginning(term, "(?<![\\p{L}\\p{N}])"), "v"));
 	const found = await searchInTurn(
@@ -83,11 +83,13 @@ export async function searchChats(
 					const turns = await inTime((sql) => turnsOf(sql, botId, ids, until));
 					const all = turns.flatMap((turn) => shownIn(turn, known));
 					for (const row of ofBot) {
-						const shown = all.find(({ id }) => id === row.entry || id.startsWith(`${row.entry}-forward-`));
-						const snippet = shown && snippetOf(shown, words);
-						if (!shown || snippet === undefined) continue;
-						const routine = shown.routineId ? { routineId: shown.routineId } : {};
-						hits.push({ kind: "message", id: shown.id, botId, title, snippet, at: Number(row.at), ...routine });
+						for (const shown of all) {
+							if (shown.id !== row.entry && !shown.id.startsWith(`${row.entry}-forward-`)) continue;
+							const snippet = snippetOf(shown, words);
+							if (snippet === undefined) continue;
+							const routine = shown.routineId ? { routineId: shown.routineId } : {};
+							hits.push({ kind: "message", id: shown.id, botId, title, snippet, at: Number(row.at), ...routine });
+						}
 					}
 				}
 				return hits;
@@ -156,15 +158,20 @@ async function newest(found: AsyncIterable<MessageHit[]>): Promise<{ hits: Messa
 
 function ownWordsMatch(stored: string, words: readonly RegExp[]): boolean {
 	const { text } = splitAttachments(stored);
-	const own = `${stored.slice(0, stored.length - text.length)}\n${splitReplyContext(text).text}`.toLowerCase();
+	const own = lowered(`${stored.slice(0, stored.length - text.length)}\n${splitReplyContext(text).text}`);
 	return words.every((word) => word.test(own));
 }
 
 const SINCE_CLEARED =
 	"COALESCE((SELECT NULLIF(value, '')::bigint FROM bot_meta m WHERE m.bot_id = h.bot_id AND m.key = 'cleared_at'), 0)";
 
+const withSeparateAccents = (words: readonly string[]) =>
+	[...new Set(words.flatMap((word) => [word, word.normalize("NFD")]))].join("|");
+
 const beginning = (term: SearchTerm, before: string) =>
-	term.within ? term.word.replaceAll(".", "[.]") : `${before}(${spellings(term).join("|")})`;
+	term.within
+		? `(${withSeparateAccents([term.word.replaceAll(".", "[.]")])})`
+		: `${before}(${withSeparateAccents(spellings(term))})`;
 
 const CHATS = "ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
 
@@ -251,13 +258,13 @@ function wordsOf(entry: Entry): Shown[] {
 }
 
 function snippetOf({ text, files }: Pick<Shown, "text" | "files">, words: readonly RegExp[]): string | undefined {
-	const all = [text, ...files].join("\n").toLowerCase();
+	const all = lowered([text, ...files].join("\n"));
 	if (!words.every((word) => word.test(all))) return undefined;
 	const line = previewLine(text, Number.MAX_SAFE_INTEGER);
-	const lower = line.toLowerCase();
+	const lower = lowered(line);
 	const places = words.map((word) => lower.search(word)).filter((place) => place >= 0);
 	if (places.length === 0)
-		return files.find((name) => words.some((word) => word.test(name.toLowerCase()))) ?? previewLine(text, SNIPPET);
+		return files.find((name) => words.some((word) => word.test(lowered(name)))) ?? previewLine(text, SNIPPET);
 	const at = Math.min(...places);
 	if (at <= SNIPPET - SNIPPET_BEFORE) return previewLine(text, SNIPPET);
 	const start = line.indexOf(" ", at - SNIPPET_BEFORE) + 1;

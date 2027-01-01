@@ -32,7 +32,7 @@ export { REDACTED, redactedStart, redactSecrets } from "./redact.ts";
 export { searchInTurn } from "./search-turns.ts";
 export { type Embedder, type NoteHit, openAiCompatibleEmbedder, searchNotes } from "./search.ts";
 export { looksPrivate, type SharedNotes, shareNotes } from "./shared.ts";
-export { askedTerms, type SearchTerm, spellings } from "./words.ts";
+export { askedTerms, lowered, type SearchTerm, spellings } from "./words.ts";
 export { type MemoryToolContext, memoryTools, type NoteCheck } from "./tools.ts";
 export {
 	learnWritingStyle,

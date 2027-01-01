@@ -28,14 +28,19 @@ be reached by its owner.
   `project`, given the hit's whole turn and nothing else, shows it and the words are in what it shows.
 - Search takes a word as the beginning of a word in the message, not as one of Postgres's text-search words: those
   hold `kettle-blue.pdf` as one word, and "blue" would not find it. The account rules keep Postgres from using the
-  text index in either case (ADR 0253).
+  text index in either case (ADR 0253). An accent stored as a sign of its own (Mac file names) is found by asking for
+  both spellings: making every stored text alike in the query took a second more in a chat of 50,000 messages.
+- A question without a word of two letters or digits ("c++", "q&a") is not searched, and the answer says so.
+- One stored message can be several messages on the screen: the owner's comment and each forward. Each is looked at and
+  found by its own id.
 - Results are the 50 newest. When there are more, the search says so.
 - The index also holds text that the chat hides: a routine's prompt at every run, the quoted message in a reply, an
   answer to another bot. So search goes on with older matches until it has 50 that are shown, and never takes the
   newest matches for the newest messages. Prompts and quoted text are dropped before any turn is read, because they
   are many and cheap to tell.
 - A search has five seconds for all it reads, and holds its place in the queue for all of it. What it found by then is
-  shown with the note that there may be more. A search the browser no longer waits for stops.
+  shown with the note that there may be more. A search the browser no longer waits for stops at
+  its next step.
 - A reaction on an old message is answered with the reactions the message then has, and the browser puts them on the
   page it keeps: the live view says nothing about messages that are not in it.
 
@@ -45,8 +50,9 @@ A chat of 50,000 messages opens as quickly as a short one, and a page takes abou
 takes 0.4 to 0.9 seconds for one word and 1.2 for two very common ones. When five seconds were not enough to look at
 any match, it says that messages could not be searched, and still gives the bots, groups, pages and skills.
 
-A word that stands in thousands of answers to other bots, and in no newer message of the owner's chat, can use up the
-five seconds before an old message with it is reached. The search then says to add a word.
+The turn of every answer to another bot is read, so a word that stands in about a thousand of them, and in no newer
+message of the owner's chat, can use up the five seconds before an old message with it is reached. The search then
+says to add a word.
 
 The first search after this change indexes messages that no run has indexed yet, about 5,000 to 10,000 a second. After
 two seconds it searches what is indexed, says that some old messages are still being prepared, and goes on indexing.

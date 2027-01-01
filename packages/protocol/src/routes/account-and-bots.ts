@@ -177,9 +177,9 @@ export const ACCOUNT_ROUTES = [
 			hits: Type.Array(SearchHitSchema),
 			moreMessages: Opt(Type.Boolean({ description: "More messages match than the newest ones given here." })),
 			messagesSearched: Opt(
-				Type.With(Type.Union([Type.Literal("part"), Type.Literal("none")]), {
+				Type.With(Type.Union([Type.Literal("part"), Type.Literal("none"), Type.Literal("no-word")]), {
 					description:
-						'"part": some old messages are still being prepared for search. "none": the search of messages failed. The other hits are whole.',
+						'"part": some old messages are still being prepared for search. "none": the search of messages failed. "no-word": `q` has no word of two letters or digits, so messages were not searched. The other hits are whole.',
 				}),
 			),
 		}),

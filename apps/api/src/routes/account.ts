@@ -57,7 +57,7 @@ export const ACCOUNT_HANDLERS: Handlers = {
 		return {
 			hits: [...hits, ...said.hits],
 			...(said.more ? { moreMessages: true } : {}),
-			...(said.late ? { messagesSearched: "part" } : {}),
+			...(said.noWord ? { messagesSearched: "no-word" } : said.late ? { messagesSearched: "part" } : {}),
 		};
 	},
 };

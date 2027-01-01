@@ -134,7 +134,8 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			return { ok: true };
 		},
 		search: ({ q }) => {
-			const needle = q.toLowerCase();
+			const lowered = (text: string) => text.replaceAll("İ", "I").toLowerCase();
+			const needle = lowered(q);
 			const hits: RouteResponse<"search">["hits"] = [];
 			for (const b of state.bots)
 				if (b.name.toLowerCase().includes(needle))
@@ -152,7 +153,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			].flatMap(({ key, title, chat }) =>
 				wholeThread(key).flatMap((entry) => {
 					const m = message(entry);
-					if (!m?.text.toLowerCase().includes(needle)) return [];
+					if (!m || !lowered(m.text).includes(needle)) return [];
 					return [
 						{
 							kind: "message" as const,
@@ -167,6 +168,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 				}),
 			);
 			said.sort((a, b) => b.at - a.at);
+			if (!/[\p{L}\p{N}]{2}/u.test(q)) return { hits, messagesSearched: "no-word" };
 			const messagesSearched = state.messagesSearched?.shift() ?? "all";
 			if (messagesSearched === "none") return { hits, messagesSearched };
 			if (messagesSearched === "cut") return { hits, moreMessages: true };

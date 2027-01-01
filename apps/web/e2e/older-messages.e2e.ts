@@ -208,6 +208,24 @@ test("Search says that older messages were not looked at, also when it found not
 	await expect(note).toBeVisible();
 });
 
+test("Search says when the typed text has no word to look for, and sends it as it was typed", async ({ page }) => {
+	await open(page, "/bots/inbox", "", (seed) => {
+		seed.threads["bot:inbox"]!.entries.push(said("i1", 6_001, "The flight to İstanbul"));
+	});
+	await expect(line(page, "Newer line 29")).toHaveCount(1);
+	await page.keyboard.press("Control+k");
+	const dialog = page.getByRole("dialog", { name: "Search" });
+	const note = dialog.getByText("Your messages were not searched. Type a word of two letters or more.");
+	for (const typed of ["$5", "5", "c++"]) {
+		await dialog.getByRole("combobox").fill(typed);
+		await expect(note).toBeVisible();
+		await expect(dialog.getByText("Nothing matches")).toHaveCount(0);
+	}
+	await dialog.getByRole("combobox").fill("İstanbul");
+	await expect(dialog.getByRole("option").filter({ hasText: "The flight to İstanbul" })).toHaveCount(1);
+	await expect(note).toHaveCount(0);
+});
+
 test("Search keeps its other results and says when messages were not all searched", async ({ page }) => {
 	await open(page, "/bots/inbox", "", (seed) => {
 		seed.messagesSearched = ["none", "part"];

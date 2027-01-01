@@ -17,19 +17,21 @@ export function useSearch(query: string): {
 	hits: Hit[];
 	moreMessages: boolean;
 	messagesSearched?: "part" | "none";
+	noWord: boolean;
 	searching: boolean;
 	failed: boolean;
 	retry: () => void;
 } {
 	const store = useStore();
 	const { data } = useBots();
-	const needle = query.trim().toLowerCase();
+	const asked = query.trim();
+	const needle = asked.toLowerCase();
 	const remote = usePromise(
 		async (signal) => {
 			await delay(150, signal);
-			return store.api.search({ q: needle }, { signal });
+			return store.api.search({ q: asked }, { signal });
 		},
-		needle.length >= 2 ? [store, needle] : null,
+		needle.length >= 2 ? [store, asked] : null,
 	);
 	const { retry } = remote;
 	const failed = needle.length >= 2 && remote.error !== undefined;
@@ -57,10 +59,12 @@ export function useSearch(query: string): {
 		const fromServer = (found?.hits ?? [])
 			.map((hit) => toHit(hit))
 			.filter((hit): hit is Hit => hit !== undefined && !seen.has(hit.key));
+		const answered = searching ? undefined : found?.messagesSearched;
 		return {
 			hits: [...local, ...fromServer],
 			moreMessages: found?.moreMessages === true,
-			...(found?.messagesSearched && !searching ? { messagesSearched: found.messagesSearched } : {}),
+			...(answered === "part" || answered === "none" ? { messagesSearched: answered } : {}),
+			noWord: needle.length === 1 || answered === "no-word",
 			searching,
 			failed,
 			retry,

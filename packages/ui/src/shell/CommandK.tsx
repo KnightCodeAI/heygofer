@@ -48,12 +48,13 @@ const TYPES: Record<Hit["kind"], string> = {
 };
 
 const NONE_AMONG_NEWEST = "Nothing in your newest messages. Add a word to find an older one.";
+const NO_WORD = "Your messages were not searched. Type a word of two letters or more.";
 
 export function CommandK({ open, onOpenChange }: CommandKProps) {
 	const [query, setQuery] = useDerivedState("", [open]);
 	const [selected, setSelected] = useDerivedState(0, [query]);
 	const [shortcuts, setShortcuts] = useState(false);
-	const { hits, moreMessages, messagesSearched, searching, failed, retry } = useSearch(query);
+	const { hits, moreMessages, messagesSearched, noWord, searching, failed, retry } = useSearch(query);
 	const route = useRoute();
 	const layer = useTopLayer(open);
 	const returnFocus = useReturnFocus(open, layer);
@@ -190,7 +191,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 							!failed &&
 							!messagesSearched && (
 								<div className="kb-palette__empty">
-									{searching ? "Searching…" : moreMessages ? NONE_AMONG_NEWEST : "Nothing matches"}
+									{searching ? "Searching…" : noWord ? NO_WORD : moreMessages ? NONE_AMONG_NEWEST : "Nothing matches"}
 								</div>
 							)
 						) : (
@@ -215,6 +216,7 @@ export function CommandK({ open, onOpenChange }: CommandKProps) {
 										<span className="kb-visually-hidden">{row.type}</span>
 									</button>
 								))}
+								{noWord && query.trim().length > 1 && <p className="kb-palette__empty">{NO_WORD}</p>}
 								{moreMessages && (
 									<p className="kb-palette__empty">
 										{hits.some((hit) => hit.kind === "message")
