@@ -21,7 +21,7 @@ import {
 	TaskSchema,
 	VaultItemSchema,
 } from "../entities.ts";
-import { Id, None, Obj, Ok, Opt, route } from "./define.ts";
+import { Id, None, Obj, Ok, Opt, RequestId, route } from "./define.ts";
 import { Type } from "typebox";
 
 export const PAGE_ROUTES = [
@@ -148,7 +148,12 @@ export const PAGE_ROUTES = [
 		"createGroup",
 		"POST",
 		"/api/groups",
-		Obj({ name: Type.String({ minLength: 1 }), memberIds: GroupSchema.properties.memberIds, leadId: Id }),
+		Obj({
+			name: Type.String({ minLength: 1 }),
+			memberIds: GroupSchema.properties.memberIds,
+			leadId: Id,
+			requestId: RequestId,
+		}),
 		GroupSchema,
 	),
 	route("getGroup", "GET", "/api/groups/:groupId", Obj({ groupId: Id }), GroupSchema),

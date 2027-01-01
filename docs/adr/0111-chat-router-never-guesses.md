@@ -11,8 +11,9 @@ unsure.
 
 ## Decision
 
-- Order: a pinned chat goes to its bot; a message naming a bot ("@Ada", "Ada, ...") goes to it, even a paused one (it
-  answers that it is paused); otherwise the router model decides.
+- Order: a tap on a card's button goes to the card's bot; a pinned chat goes to its bot; a message
+  naming a bot ("@Ada", "Ada, ...") goes to it, even a paused one (it answers that it is paused); otherwise the router
+  model decides.
 - The router is asked even during a follow-up: found live, "plan my week" sent right after a code question stayed with
   the code reviewer when follow-ups skipped the router.
 - An answer that does not parse, names no bot of the account, has confidence below 0.6, fails or takes over 8 s is not

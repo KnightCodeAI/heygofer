@@ -115,9 +115,19 @@ desktop apps.
   Teams show it typing, except in a room it only listens in. It stops when the
   bot answers or waits for you. On WhatsApp your message is marked as read at
   the same time.
-- In your direct chat with a bot, reply yes or no to answer the approval it is
-  waiting on; /status, /stop, /pause, /resume, /usage and /memory answer at
-  once. Rooms never answer cards.
+- In your direct chat with a bot, reply yes or no to answer the approval it
+  asked for there. When something else could be meant, it asks you first.
+  "No, send it to Eve instead" declines it and gives the bot those words.
+  /status, /stop, /pause, /resume, /usage and /memory answer at once. Rooms
+  never answer cards.
+- What a routine finds, or needs your yes for, comes to the direct chat you
+  wrote from last, on by default (Settings, Chat apps, Routines). A chat you
+  linked before this came gets it once you write there. WhatsApp only takes such
+  messages within a day of your last one; after that they go to your next chat,
+  or stay in the app.
+- Where several bots share a chat, each message starts with the bot's name. A
+  button answers the card it stands on. A typed answer needs the name too when
+  more than one bot waits for you, such as "Cleo, yes".
 - Mail and messages from other people are outside text: they can steer a bot,
   but never widen what it may do.
 - Another bot in a Discord, Slack or Telegram room can write to yours too. After
@@ -140,8 +150,9 @@ back when it wakes.
   If the save before sleep fails, the computer stays awake and tries again
   every ten minutes, and tells you in the chat of the bot that used it last.
   Once a day has passed since the first failure, it sleeps the next time it
-  is idle; at your spending limit it sleeps at once. The work since its last
-  save is then lost, and the chat tells you so.
+  is idle and two tries, ten minutes apart, have failed; at your spending
+  limit it sleeps at once. The work since its last save is then lost, and the
+  chat tells you so.
 - Two-step sign-ins: add the site's authenticator key to its login in the
   vault as a field named "one-time code" (the otpauth:// link in the site's
   setup QR code, or the setup key shown beside it). The bot fills the current
@@ -228,8 +239,9 @@ release at github.com/KnightCodeAI/heygofer/releases.
 - Subscription sign-ins that open only on your own computer.
 - On Windows the app updates itself: it downloads a new version in the
   background and offers to restart (Account > Check for Updates… checks now).
-- Sign out with Account > Sign out, or Settings > General. That ends the
-  session on the server and turns off "Let bots use this computer".
+- Sign out with Account > Sign out, in Settings > General, or with Log out in
+  the menu at the bottom of the sidebar. That ends the session on the server
+  and turns off "Let bots use this computer".
 - A server of your own: Account > Change server… takes its address and signs
   you out of the one you leave, then the app restarts on the new one and you
   sign in there.
@@ -290,6 +302,10 @@ It sees the list of notes every time and recalls the relevant ones in full
 before answering. Notes older than a day show their age.
 
 - Read, download or delete notes in the bot's Library.
+- A note written after the bot read outside text, such as a mail or a web page,
+  waits for you: the bot does not use it until you press Keep. If the bot wrote
+  it again after you opened the list, Keep does not keep it and shows you the new
+  text first.
 - "Share with all my bots" moves chosen notes to shared memory; notes that look
   private stay where they are.
 - When you connect Gmail, your bots read your recent sent email once and save a
@@ -391,6 +407,13 @@ without asking.
 A run with nothing to tell you stays quiet. That does not hide a broken
 sign-in: when it could not read one of your apps and has nothing to report,
 it shows as failed with the app's reason.
+
+If you talk to your bots in a chat app such as Telegram or WhatsApp, a routine's
+result also goes to your direct chat there: the one you wrote from last. So does
+a question it needs your yes for, and a note when a routine is paused or could
+not read an app. In your quiet hours a result waits until they end. Quiet runs
+and tests send nothing, and nothing goes to a room. Turn it off in Settings,
+Chat apps, under Routines.
 
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes

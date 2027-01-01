@@ -13,6 +13,7 @@ import { refusing } from "./refusal.ts";
 export interface ConnectorRoutes {
 	connectors(accountId: string): AccountConnectors;
 	toolsChanged(botId: string): Promise<void>;
+	actionTarget(accountId: string, botId: string, action: { appId: string; tool: string; args: Record<string, unknown> }): Promise<string>;
 	sandboxOrigin: string;
 }
 
@@ -121,13 +122,16 @@ export const CONNECTOR_HANDLERS: Handlers = {
 		const call = (typeof action === "object" && action !== null ? action : {}) as { name?: unknown; arguments?: unknown };
 		const name = typeof call.name === "string" ? call.name : "";
 		const args = typeof call.arguments === "object" && call.arguments !== null && !Array.isArray(call.arguments) ? (call.arguments as Record<string, unknown>) : {};
-		if (!name || !(await connectorsOf(deps, principal).mcpPanelMayCall(card.appId, name)))
+		const connectors = connectorsOf(deps, principal);
+		if (name && (await connectors.mcpPermission(card.appId, name)) === undefined) throw new HttpError(400, "connector", `${card.appId} needs to be connected first.`);
+		if (!name || !(await connectors.mcpPanelMayCall(card.appId, name)))
 			throw new HttpError(400, "panel", `The panel may not call ${name || "that tool"}.`);
 		const result = await gate(
 			deps.gateContext(principal, botId),
 			{ tool: `${card.appId}.${name}`, title: `${card.title.split(":")[0]}: ${name} (from its panel)`, target: card.appId, args },
 			{ alwaysAsk: true },
 		);
+		if (result.decision === "refuse") throw new HttpError(403, "blocked", "One of your Block rules covers this, so it did not run.");
 		await deps.cardsChanged(principal.accountId, botId);
 		if (result.decision !== "ask") return {};
 		const approval = await deps.database.account(principal.accountId, (sql) => getApproval(sql, result.approvalId));

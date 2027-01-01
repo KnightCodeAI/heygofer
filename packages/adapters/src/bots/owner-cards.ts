@@ -1,9 +1,7 @@
 import { meta, ownerSpokeAt, setMeta } from "@heygofer/core/bots";
 import { blockedAdvice, noteSignIn, otherRoutesHint } from "@heygofer/core/computers";
 import { answeredCard, answerNote, ownerCardTools } from "@heygofer/core/inbox";
-import { cardsEnded } from "@heygofer/core/channels";
 import { cardAnswerNote, hostEntries, patchCard } from "@heygofer/core/threads";
-import type { Card } from "@heygofer/protocol";
 import type { Database } from "@heygofer/ports";
 import type { ToolRegistration } from "@knightcode/durable";
 import { type BotActionsConfig, cardsChanged, noteCard } from "./actions.ts";
@@ -153,7 +151,16 @@ export async function ownerWaits(
 	await needsYouChanged(actions, accountId, [botId]);
 	await cardsChanged(actions.pool, botId);
 	await notifyOwner(actions, accountId, botId, "input", title);
-	if (actions.channels) await tellWaitingChats(actions.channels, botId, asking, title, typed, choices);
+	if (actions.channels)
+		await tellWaitingChats(
+			actions.database,
+			actions.channels,
+			botId,
+			asking,
+			title,
+			typed,
+			choices.length ? { card: entryId, words: choices } : undefined,
+		);
 }
 
 async function holdForTakeover(
@@ -228,21 +235,12 @@ async function handBackComputer(
 	await handBackControl(computers, await botComputerName(database, accountId, botId), botId);
 }
 
-export async function answerOpenQuestions(
+export async function questionsAnswered(
 	config: OwnerAnswerConfig,
 	accountId: string,
 	botId: string,
-	text: string,
+	answered: readonly string[],
 ): Promise<void> {
-	const answer = (card: Card) => (card.type === "question" ? answeredCard(card, text) : undefined);
-	const answered = await config.database.account(accountId, async (sql) => {
-		const ids: string[] = [];
-		for (const entry of await hostEntries(sql, botId))
-			if (entry.kind === "card" && answer(entry.card) && (await patchCard(sql, botId, entry.id, answer)))
-				ids.push(entry.id);
-		await cardsEnded(sql, botId, ids);
-		return ids;
-	});
 	for (const entryId of answered) await resolveInboxItem(config.inbox, accountId, { entryId });
 	if (answered.length > 0) await cardsChanged(config.inbox.pool, botId);
 }

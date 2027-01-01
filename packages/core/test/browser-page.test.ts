@@ -24,7 +24,9 @@ function bench(
 		fillLogin: async () => ({}),
 		showScreen: async () => "screen.png",
 		checkSite: async (url) =>
-			url.includes("private") ? (refused.push(url), "Not opened: that address could carry private data.") : undefined,
+			url.includes("private")
+				? (refused.push(url), { said: "Not opened: that address could carry private data." })
+				: undefined,
 	});
 	const call = async (name: string, args: Record<string, unknown>) =>
 		(await tools
@@ -83,7 +85,7 @@ describe("browser_page", () => {
 			[{ action: "new_tab" }, "needs url"],
 			[{ action: "evaluate" }, "needs script"],
 			[{ action: "upload", ref: "7" }, "needs paths"],
-			[{ action: "fly" }, 'Unknown action "fly"'],
+			[{ action: "fly" }, "Unknown action: use tabs"],
 		] as const) {
 			const result = await call("browser_page", args);
 			expect(result.isError).toBe(true);
@@ -154,7 +156,7 @@ describe("browser_act", () => {
 	it("says a step that stopped partway may have happened", () => {
 		const shown = browserOutput({ error: "The click stopped partway (closed).", uncertain: true });
 		expect(shown.isError).toBe(true);
-		expect(shown.output[0]).toMatchObject({ text: expect.stringContaining("may have happened") });
+		expect(shown.output.at(-1)).toMatchObject({ text: expect.stringContaining("may have happened") });
 	});
 });
 

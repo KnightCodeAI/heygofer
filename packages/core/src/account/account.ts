@@ -1,7 +1,7 @@
 import { type Account, KEPT_OUT_MAX, keptOutAppName, type Onboarding } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { capLimits } from "./cap-limits.ts";
-import { readDoc, updateDoc, writeDoc } from "./docs.ts";
+import { readDoc, updateDoc } from "./docs.ts";
 import { AccountState, type Profile } from "./state.ts";
 
 export const ONBOARDING = ["providers", "bot", "app", "approvals", "chat-app"] as const;
@@ -34,6 +34,7 @@ export async function readAccount(sql: Sql, accountId: string): Promise<Account>
 		...(profile.usageCaps ? { usageCaps: profile.usageCaps } : {}),
 		...(profile.talkingStyle ? { talkingStyle: profile.talkingStyle } : {}),
 		...(profile.quickUpdates !== undefined ? { quickUpdates: profile.quickUpdates } : {}),
+		...(profile.routinesInChat !== undefined ? { routinesInChat: profile.routinesInChat } : {}),
 		createdAt: Number(row?.created_at ?? 0),
 	};
 }
@@ -53,6 +54,7 @@ export async function updateAccount(
 			| "usageCaps"
 			| "talkingStyle"
 			| "quickUpdates"
+			| "routinesInChat"
 		>
 	>,
 ): Promise<Account> {
@@ -101,8 +103,15 @@ export async function markOnboarding(sql: Sql, accountId: string, id: (typeof ON
 	);
 }
 
-export async function touch(sql: Sql, accountId: string, now = Date.now()): Promise<number | undefined> {
-	const previous = await readDoc<number | undefined>(sql, accountId, "last_activity", () => undefined);
-	await writeDoc(sql, accountId, "last_activity", now);
-	return previous;
+export const caughtUpAt = (sql: Sql, accountId: string): Promise<number | undefined> =>
+	readDoc<number | undefined>(sql, accountId, "last_activity", () => undefined);
+
+export async function markCaughtUp(sql: Sql, accountId: string, until: number): Promise<void> {
+	await updateDoc(
+		sql,
+		accountId,
+		"last_activity",
+		() => 0,
+		(seen) => Math.max(seen, Math.min(until, Date.now())),
+	);
 }

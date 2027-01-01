@@ -30,6 +30,7 @@ async function clientNotes(notes: NotesStore): Promise<Note[]> {
 		type: note.type,
 		body: note.body,
 		updatedAt: note.updatedAt,
+		version: note.version,
 		shared: false,
 		outside: note.outside ?? false,
 		...(note.endsOn ? { endsOn: note.endsOn } : {}),
@@ -62,8 +63,10 @@ export const MEMORY_HANDLERS: Handlers = {
 		if (!(await inBot(deps, principal, botId, (notes) => notes.bringBack(name)))) throw notFound(`note ${name}`);
 		return { ok: true };
 	},
-	approveNote: async (deps, principal, { botId, name }) => {
-		if (!(await inBot(deps, principal, botId, (notes) => notes.approve(name)))) throw notFound(`note ${name}`);
+	approveNote: async (deps, principal, { botId, name, version }) => {
+		const kept = await inBot(deps, principal, botId, (notes) => notes.approve(name, version));
+		if (!kept) throw notFound(`note ${name}`);
+		if (kept === "changed") throw new HttpError(409, "conflict", "This note changed since you opened it, so it was not kept. Read it again first.");
 		return { ok: true };
 	},
 	shareNotes: async (deps, principal, { botId, names }) =>

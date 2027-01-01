@@ -14,13 +14,15 @@ import {
 	mergeCatalog,
 	sourceOf,
 } from "./catalog.ts";
-import { type FetchPolicy, guardedFetch } from "../web/guarded-fetch.ts";
-import { REGISTRY_QUERY, type RegistryServer, registrySearchUrl, registryServers } from "./registry.ts";
+import type { FetchPolicy } from "../web/guarded-fetch.ts";
+import { type RegistryServer, searchRegistry } from "./registry.ts";
 import { capped, panelKey, panelResource } from "./mcp-apps.ts";
 import { outcomeUnknown } from "./app-tools.ts";
 import { SignInNeeded } from "./mcp-failures.ts";
-import { McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
+import { ENDED_MEANWHILE, McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
+import { type Connection, connectionNow } from "./connection.ts";
 import { DEFAULT_PERMISSIONS, permissionFor } from "./permissions.ts";
+import { type AppAccount, extraStatus, mainAccount } from "./app-accounts.ts";
 import { latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
 import { CATALOG_CACHE, integrationEntries, readGlobal } from "./catalog-cache.ts";
 import { addAppSkills, addPluginParts, HELPER_PRESETS, type HelperPreset } from "./plugin-parts.ts";
@@ -28,13 +30,6 @@ import { pluginEntries, pluginParts } from "./plugin-index.ts";
 import { SkillLibrary } from "../skills/library.ts";
 import { giveAppToBots } from "../bots/bots.ts";
 import { type AppSignIn, newAppSignIn } from "./app-sign-in.ts";
-
-export interface Connection {
-	status: "connected" | "reconnect";
-	connectedAt: number;
-	usageNote?: string;
-	permissions?: CatalogEntry["permissions"];
-}
 
 export interface ConnectorsConfig {
 	database: Database;
@@ -53,23 +48,10 @@ const CONNECTIONS = "connections";
 export const MAIN_LABEL = "Main";
 const APP_ACCOUNTS_MAX = 5;
 const ENDED_STATES = new Set(["EXPIRED", "FAILED", "INACTIVE"]);
-
-export interface AppAccount {
-	id: string;
-	label: string;
-	main: boolean;
-	status: "connected" | "pending" | "reconnect";
-}
 const CUSTOM = "custom-servers";
 const CUSTOM_MAX = 50;
 const SIGN_IN_CHECKS = 3;
 const APPROVAL_HOLD_MS = 2_000;
-
-const extraStatus = (row: Pick<AppAccount, "status"> & { approved: boolean; open: boolean }): AppAccount["status"] =>
-	row.approved || (row.status === "pending" && row.open) ? row.status : "reconnect";
-
-const mainAccount = <Row extends { extra: boolean; approved: boolean }>(rows: readonly Row[]): Row | undefined =>
-	rows.findLast((row) => !row.extra && row.approved) ?? rows.findLast((row) => !row.extra);
 const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
 
 const notRevoked = (error: unknown) => console.error("revoke superseded", error);
@@ -164,7 +146,7 @@ export class AccountConnectors {
 						CONNECTIONS,
 						() => ({}) as Record<string, Connection>,
 						(current) => {
-							if (current[row.app_id]) current[row.app_id] = { ...current[row.app_id]!, status: "connected" };
+							if (current[row.app_id]) current[row.app_id] = connectionNow(current[row.app_id], "connected");
 						},
 					);
 					await markOnboarding(sql, this.#accountId, "app");
@@ -246,14 +228,14 @@ export class AccountConnectors {
 					: {};
 				const connection = connections[entry.id];
 				if (!connection) return { ...entry, ...direct };
-				const { connectedAt, usageNote, permissions } = connection;
+				const { connectedAt, pending, usageNote, permissions } = connection;
 				const status =
 					connection.status === "connected" && server?.health?.status === "signin" ? "reconnect" : connection.status;
 				const accounts = accountsOf(entry.id, status === "connected");
 				return {
 					...entry,
 					...direct,
-					connection: { status, connectedAt },
+					connection: { status, connectedAt, ...(pending ? { pending } : {}) },
 					...(accounts ? { accounts } : {}),
 					...(usageNote ? { usageNote } : {}),
 					...(permissions ? { permissions } : {}),
@@ -323,11 +305,8 @@ export class AccountConnectors {
 				CONNECTIONS,
 				() => ({}) as Record<string, Connection>,
 				(connections) => {
-					connections[appId] = {
-						...connections[appId],
-						status: authorizeUrl ? "reconnect" : "connected",
-						connectedAt: Date.now(),
-					};
+					const status = authorizeUrl ? "reconnect" : "connected";
+					connections[appId] = connectionNow(connections[appId], status, Date.now());
 				},
 			);
 			if (!authorizeUrl) await markOnboarding(sql, this.#accountId, "app");
@@ -337,27 +316,30 @@ export class AccountConnectors {
 		return { entry: (await this.#entry(appId))!, ...(authorizeUrl ? { authorizeUrl } : {}) };
 	}
 
-	async #setConnection(appId: string, status: "connected" | "reconnect"): Promise<void> {
+	async #setConnection(appId: string, status: "connected" | "reconnect", onlyKnown = false): Promise<boolean> {
 		const first = status === "connected" && (await this.connections())[appId]?.status !== "connected";
-		if (first) await this.#log("app", `Connected ${await this.#appName(appId)}`);
-		await this.#scope(async (sql) => {
+		const set = await this.#scope(async (sql) => {
+			let gone = false;
 			await updateDoc(
 				sql,
 				this.#accountId,
 				CONNECTIONS,
 				() => ({}) as Record<string, Connection>,
 				(connections) => {
-					connections[appId] = {
-						...connections[appId],
-						status,
-						connectedAt: connections[appId]?.connectedAt ?? Date.now(),
-					};
+					gone = onlyKnown && !connections[appId];
+					if (gone) return;
+					connections[appId] = connectionNow(connections[appId], status);
 				},
 			);
+			if (gone) return false;
 			if (status === "connected") await markOnboarding(sql, this.#accountId, "app");
 			if (first) await giveAppToBots(sql, this.#accountId, appId);
+			return true;
 		});
-		if (first) this.#config.onConnected?.(this.#accountId, appId);
+		if (!first || !set) return set;
+		await this.#log("app", `Connected ${await this.#appName(appId)}`);
+		this.#config.onConnected?.(this.#accountId, appId);
+		return true;
 	}
 
 	async #appName(appId: string): Promise<string> {
@@ -373,39 +355,37 @@ export class AccountConnectors {
 		options: { skills: boolean; apiKey?: string; client?: { id: string; secret?: string } },
 	): Promise<{ entry: CatalogEntry; authorizeUrl?: string }> {
 		const servers = this.servers();
+		const known = Boolean((await this.connections())[appId]);
 		if (options.apiKey) await servers.setToken(appId, options.apiKey);
 		if (options.client) {
 			await servers.setClient(appId, options.client);
-			if ((await this.connections())[appId]) await this.#setConnection(appId, "reconnect");
+			await this.#setConnection(appId, "reconnect", true);
 		}
 		const authorizeUrl = auth === "oauth" ? await servers.startSignIn(appId) : undefined;
-		if (authorizeUrl) await this.#setConnection(appId, "reconnect");
+		if (authorizeUrl) await this.#setUnlessEnded(appId, "reconnect", known);
 		else {
-			const health = await servers.check(appId);
+			const health = await (auth === "oauth" ? servers.checkSignedIn(appId) : servers.check(appId));
 			if (health.status !== "ok") throw new Error(health.error ?? "The server did not answer.");
-			await this.#setConnection(appId, "connected");
+			await this.#setUnlessEnded(appId, "connected", known || auth === "oauth");
 		}
 		return { entry: (await this.#entry(appId))!, ...(authorizeUrl ? { authorizeUrl } : {}) };
 	}
 
 	async finishServerSignIn(state: string, code: string, iss?: string): Promise<string> {
 		const appId = await this.servers().finishSignIn(state, code, iss);
-		await this.servers().check(appId);
-		await this.#setConnection(appId, "connected");
+		await this.servers().checkSignedIn(appId);
+		await this.#setUnlessEnded(appId, "connected", true);
 		return appId;
 	}
 
-	async searchRegistry(query: string): Promise<RegistryServer[]> {
-		const words = query.trim();
-		if (words.length < REGISTRY_QUERY.min || words.length > REGISTRY_QUERY.max)
-			throw new Error(`Search with ${REGISTRY_QUERY.min} to ${REGISTRY_QUERY.max} characters.`);
-		const response = await guardedFetch(
-			registrySearchUrl(words),
-			{ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
-			this.servers().policy(),
-		);
-		if (!response.ok) throw new Error(`The MCP registry answered ${response.status}.`);
-		return registryServers(await response.json());
+	async #setUnlessEnded(appId: string, status: "connected" | "reconnect", onlyKnown: boolean): Promise<void> {
+		if (await this.#setConnection(appId, status, onlyKnown)) return;
+		await this.servers().signOut(appId);
+		throw new Error(ENDED_MEANWHILE);
+	}
+
+	searchRegistry(query: string): Promise<RegistryServer[]> {
+		return searchRegistry(query, this.servers().policy());
 	}
 
 	testServer(
@@ -777,11 +757,11 @@ export class AccountConnectors {
 		});
 	}
 
-	async appAccounts(appId: string): Promise<AppAccount[]> {
-		return (await this.refreshAppAccounts(appId)).accounts;
+	async appAccounts(appId: string, signal?: AbortSignal): Promise<AppAccount[]> {
+		return (await this.refreshAppAccounts(appId, signal)).accounts;
 	}
 
-	async refreshAppAccounts(appId: string): Promise<{ accounts: AppAccount[]; changed: boolean }> {
+	async refreshAppAccounts(appId: string, signal?: AbortSignal): Promise<{ accounts: AppAccount[]; changed: boolean }> {
 		let changed = false;
 		const rows = await this.#scope(
 			async (sql) =>
@@ -814,7 +794,10 @@ export class AccountConnectors {
 		for (const row of rows.filter((one) => one.extra)) {
 			let state = extraStatus(row);
 			if (state === "pending" && row.approved && provider) {
-				const now = await provider.connectionStatus(row.id).catch(() => "");
+				const now = await provider.connectionStatus(row.id, signal).catch((error: unknown) => {
+					if (signal?.aborted) throw error;
+					return "";
+				});
 				if (now === "ACTIVE" || ENDED_STATES.has(now)) {
 					state = now === "ACTIVE" ? "connected" : "reconnect";
 					changed = true;
@@ -905,15 +888,16 @@ export class AccountConnectors {
 	async connectionFor(
 		appId: string,
 		account?: string,
+		signal?: AbortSignal,
 	): Promise<{ id: string; label: string; main: boolean } | undefined> {
 		const wanted = account?.trim().toLowerCase();
 		if (!wanted) {
 			const id = await this.latestConnection(appId);
 			if (!id) return undefined;
-			const label = (await this.appAccounts(appId))[0]?.label ?? MAIN_LABEL;
+			const label = (await this.appAccounts(appId, signal))[0]?.label ?? MAIN_LABEL;
 			return { id, label, main: true };
 		}
-		const accounts = await this.appAccounts(appId);
+		const accounts = await this.appAccounts(appId, signal);
 		const found = accounts.find((one) => one.label.toLowerCase() === wanted);
 		if (!found)
 			throw new Error(

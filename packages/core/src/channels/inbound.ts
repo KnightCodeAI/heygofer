@@ -76,7 +76,7 @@ export async function telegramMessages(routing: ChannelRouting, messages: Inboun
 				message.externalChat.startsWith("-") &&
 				(await database.system("telegram: sender", (sql) => linkFor(sql, "telegram", message.externalUser)))
 					?.accountId !== stored.accountId;
-			const link = await routeChat(database, routing.judge, stored, message.text, outside);
+			const link = await routeChat(database, routing.judge, stored, message, outside);
 			if (!link) {
 				if (message.fromBot) continue;
 				await routing.telegramNotice(message.externalChat, "Make a bot in HeyGofer first.");
@@ -102,7 +102,7 @@ export async function telegramMessages(routing: ChannelRouting, messages: Inboun
 export async function slackDirect(routing: ChannelRouting, messages: InboundMessage[]): Promise<void> {
 	for (const message of messages) {
 		const stored = await routing.database.system("slack: route", (sql) => linkFor(sql, "slack", message.externalChat));
-		const link = stored && (await routeChat(routing.database, routing.judge, stored, message.text, false));
+		const link = stored && (await routeChat(routing.database, routing.judge, stored, message, false));
 		if (link) await routing.toBot(link, message, { outside: false });
 	}
 }
@@ -147,7 +147,7 @@ export async function slackChannelPost(routing: ChannelRouting, message: Inbound
 	const owner = (await database.system("slack: installer", (sql) => slackInstaller(sql, team!, stored.accountId)))
 		?.ownerUserId;
 	const outside = !owner || message.externalUser !== owner;
-	const link = await routeChat(database, routing.judge, stored, message.text, outside);
+	const link = await routeChat(database, routing.judge, stored, message, outside);
 	if (link) await routing.toBot(link, message, { outside });
 }
 

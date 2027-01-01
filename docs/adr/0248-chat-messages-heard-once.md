@@ -30,6 +30,9 @@ without its type, or not at all.
   the message was heard, it is answered 200 and nothing is done.
 - When reading fails, the row goes and the error is answered, so the next delivery is heard.
 - The row says "heard", the chat waits for its answer and the bot has its input, all in one transaction.
+- A typed yes or no for a card counts as heard before the card is answered. Example: "Yes" allowed the mail to Dana,
+  then the database failed, and the app sent the "Yes" again a minute later. By then the mail to Erin was waiting, and
+  it went out. Now the worst case is a card that still waits, or an answer without a confirmation in the chat.
 - A mail is kept in the bot's inbox before the bot hears it. When its sender's mail server delivers it again within five
   days, the kept mail is handed to the bot once more, which does nothing if the bot heard it. The bot gets the text that
   was kept, not the one that came now, and only when the sender is the same. Example: Mallory got a copy of a mail from

@@ -9,6 +9,8 @@ export interface OAuthSeen {
 export async function startOAuthMcpServer({ registers = true }: { registers?: boolean } = {}): Promise<{
 	answerRevocation(status: number | "not offered", error?: string): void;
 	expireUntil(renewed: Promise<void> | undefined): void;
+	listToolsAfter(ready: Promise<void> | undefined): void;
+	listed(): number;
 	accept(access: string): void;
 	paths: string[];
 	answerRegistration(status: number, client?: string): void;
@@ -21,6 +23,8 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 	let revocation: number | undefined = 200;
 	let refusedWith: string | undefined;
 	let held: Promise<void> | undefined;
+	let listing: Promise<void> | undefined;
+	let listed = 0;
 	const paths: string[] = [];
 	let origin = "";
 	let accepted = "access-1";
@@ -71,6 +75,10 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 					.end();
 			const message = JSON.parse(await read(request)) as { id?: number; method: string; params?: { protocolVersion?: string } };
 			if (message.id === undefined) return response.writeHead(202).end();
+			if (message.method === "tools/list") {
+				listed++;
+				await listing;
+			}
 			const result =
 				message.method === "initialize"
 					? { protocolVersion: message.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "oauth-test", version: "1" } }
@@ -84,7 +92,7 @@ export async function startOAuthMcpServer({ registers = true }: { registers?: bo
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 	const sentSecret = () => seen.token?.get("client_secret") ?? (basic ? Buffer.from(basic.slice(6), "base64").toString().split(":")[1] : undefined);
-	return { origin, seen, sentSecret, answerRegistration: (status, client = "client-1") => void ([refusal, registered] = [status, client]), answerRevocation: (status, error) => void ([revocation, refusedWith] = [status === "not offered" ? undefined : status, error]), expireUntil: (renewed) => void (held = renewed), accept: (access) => void (accepted = access), paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { origin, seen, sentSecret, answerRegistration: (status, client = "client-1") => void ([refusal, registered] = [status, client]), answerRevocation: (status, error) => void ([revocation, refusedWith] = [status === "not offered" ? undefined : status, error]), expireUntil: (renewed) => void (held = renewed), listToolsAfter: (ready) => void (listing = ready), listed: () => listed, accept: (access) => void (accepted = access), paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 function read(request: IncomingMessage): Promise<string> {

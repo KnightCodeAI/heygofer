@@ -2,7 +2,7 @@ import { jsonbText } from "@heygofer/protocol";
 import { defineTool } from "@knightcode/durable";
 import type { Database, Sql } from "@heygofer/ports";
 import { arr, num, obj, opt, str } from "@knightcode/schema";
-import { endOfPart, RESULT_ROOM } from "../web/output-size.ts";
+import { endOfPart, fitsFenced, RESULT_ROOM } from "../web/output-size.ts";
 import { ownWords } from "../web/own-words.ts";
 import { botAddress } from "./mail-addresses.ts";
 
@@ -141,8 +141,22 @@ const asMail = (row: Row): StoredMail => ({
 
 const LIST_MAX = 20;
 const EXCERPT = 300;
-const READ_ROOM = { chars: 20_000, bytes: 40_000, lines: RESULT_ROOM.lines };
+const READ_ROOM = { ...RESULT_ROOM, chars: 20_000 };
+const HEAD_MAX = 500;
+const FILES_SHOWN = 20;
 const WAIT_MAX_SECONDS = 120;
+
+const headOf = (mail: StoredMail, max: number) => ({
+	...mail,
+	from: cut(mail.from, max),
+	subject: cut(mail.subject, max),
+});
+
+const filesOf = ({ files }: StoredMail) => ({
+	files: files.slice(0, FILES_SHOWN).map((file) => ({ ...file, name: cut(file.name, 200), mime: cut(file.mime, 100) })),
+	...(files.length > FILES_SHOWN ? { filesNotShown: files.length - FILES_SHOWN } : {}),
+});
+
 export function inboxTools(deps: {
 	database: Database;
 	accountId: string;
@@ -212,12 +226,20 @@ export function inboxTools(deps: {
 						);
 						return rows[0] ? asMail(rows[0]) : undefined;
 					});
-					if (!found) return ownWords(`No mail ${args.id} in your inbox.`);
+					if (!found) return ownWords("No mail with that id in your inbox.");
 					const offset = Math.max(0, Math.floor(args.textOffset ?? 0));
 					const rest = found.text.slice(offset);
-					const text = rest.slice(0, endOfPart(rest, READ_ROOM, JSON.stringify));
-					const next = offset + text.length < found.text.length ? offset + text.length : undefined;
-					return json({ ...found, text, ...(next !== undefined ? { nextTextOffset: next } : {}) });
+					const shown = (text: string) => {
+						const next = offset + text.length;
+						return {
+							...headOf(found, HEAD_MAX),
+							...filesOf(found),
+							text,
+							...(next < found.text.length ? { nextTextOffset: next } : {}),
+						};
+					};
+					const end = endOfPart(rest, READ_ROOM, (part) => JSON.stringify(shown(part)));
+					return json(shown(rest.slice(0, end)));
 				}
 				const deadline = Date.now() + Math.min(Math.max(args.waitSeconds ?? 0, 0), WAIT_MAX_SECONDS) * 1000;
 				let arrived = false;
@@ -247,18 +269,22 @@ export function inboxTools(deps: {
 				} finally {
 					stop?.();
 				}
-				const listed = mails.map((mail) => ({
-					...mail,
-					text: mail.text.slice(0, EXCERPT),
-					files: mail.files.map((file) => file.name),
-				}));
+				const listed = (max: number) =>
+					mails.map((mail) => ({
+						...headOf(mail, max),
+						text: mail.text.slice(0, max),
+						files: mail.files.slice(0, FILES_SHOWN).map((file) => cut(file.name, max)),
+					}));
 				const nextSince = args.since !== undefined ? (mails.at(-1)?.receivedAt ?? args.since) : undefined;
 				const myAddress = await ownAddress();
-				return json({
-					mails: listed,
+				const answer = (max: number) => ({
+					mails: listed(max),
 					...(nextSince !== undefined ? { nextSince } : {}),
 					...(myAddress ? { myAddress } : {}),
 				});
+				let max = EXCERPT;
+				while (max > 10 && !fitsFenced(JSON.stringify(answer(max)))) max = Math.floor(max / 2);
+				return json(answer(max));
 			},
 		}),
 		defineTool({
@@ -280,4 +306,5 @@ export function inboxTools(deps: {
 	];
 }
 
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const json = (value: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }] });

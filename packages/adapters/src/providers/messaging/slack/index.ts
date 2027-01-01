@@ -1,12 +1,13 @@
 import { hmac, hmacVerify, randomToken } from "@heygofer/core/auth";
 import type {
+	CardChoices,
 	ChannelDelivery,
 	ChannelLink,
 	ChannelOutbound,
 	ChannelSender,
 	SlackChoice,
 } from "@heygofer/core/channels";
-import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, toSlackMrkdwn } from "@heygofer/core/channels";
+import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, tapData, toSlackMrkdwn } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
 
 export interface SlackConfig {
@@ -30,12 +31,14 @@ const SLACK_NAMES_HELD = 5_000;
 const MEMBER_PAGES_MAX = 20;
 const LOOKUP_WAIT_MS = 5_000;
 const MEMBERS_WAIT_MS = 15_000;
+const OUT_OF_TIME_TTL_MS = 20_000;
 const LOOKUP_TRIES = 2;
+const EVENT_WAITS = 3;
 const SLACK_FAULTS: ReadonlySet<string | undefined> = new Set(["internal_error", "fatal_error", "service_unavailable"]);
 
 const OUT_OF_TIME = Symbol("the pages did not all come in time");
 
-type SlackAnswer = { asked: number; body: unknown };
+type SlackAnswer = { asked: number; body: unknown; waits?: number };
 export type SlackLearned = Map<string, SlackAnswer>;
 type Ask = (path: string) => Promise<unknown>;
 interface SlackQuestion<T> {
@@ -74,6 +77,8 @@ const SLACK_EMOJI: Record<string, string> = {
 };
 
 const unanswered = ({ body }: { body: unknown }) => body === undefined || body === OUT_OF_TIME;
+const settled = (answer: SlackAnswer | undefined) =>
+	answer && (!unanswered(answer) || (answer.waits ?? 0) >= EVENT_WAITS) ? answer : undefined;
 
 export function slack(config: SlackConfig) {
 	const api = config.apiUrl ?? "https://slack.com/api";
@@ -91,14 +96,15 @@ export function slack(config: SlackConfig) {
 		return undefined;
 	};
 
-	const answers = new Map<string, { asked: number; until: number; found: unknown }>();
+	const answers = new Map<string, { asked: number; until: number; found: unknown; late: boolean }>();
 	const running = new Map<string, Promise<{ found: unknown; used: SlackLearned }>>();
-	const keep = <T>(key: string, found: T, asked: number, keepMs: number): T => {
+	const keep = <T>(key: string, found: T, asked: number, keepMs: number, late = false): T => {
 		const held = answers.get(key);
-		if (held && held.asked > asked) return held.found as T;
+		const fuller = held && !held.late && (held.asked > asked || (late && held.until > asked));
+		if (fuller || (held && late && held.asked > asked)) return held.found as T;
 		answers.delete(key);
 		if (answers.size >= SLACK_NAMES_HELD) answers.delete(answers.keys().next().value!);
-		answers.set(key, { asked, until: asked + keepMs, found });
+		answers.set(key, { asked, until: asked + (late ? OUT_OF_TIME_TTL_MS : keepMs), found, late });
 		return found;
 	};
 	const lookUp = async <T>(
@@ -109,11 +115,12 @@ export function slack(config: SlackConfig) {
 	): Promise<{ found: T | undefined; used: SlackLearned }> => {
 		const used: SlackLearned = new Map();
 		let since = Date.now();
+		let late = false;
 		const token = await config.token(accountId, team);
 		if (!token) return { found: undefined, used };
 		const allPages = question.pages ? AbortSignal.timeout(MEMBERS_WAIT_MS) : undefined;
 		const found = await question.look(async (path) => {
-			let answer = learned.get(path);
+			let answer = settled(learned.get(path));
 			if (!answer) {
 				const page = AbortSignal.timeout(LOOKUP_WAIT_MS);
 				const asked = Date.now();
@@ -121,11 +128,13 @@ export function slack(config: SlackConfig) {
 				answer = { asked, body: body ?? (allPages?.aborted ? OUT_OF_TIME : undefined) };
 				if (body ? !question.pages : !page.aborted && !allPages?.aborted) return body;
 			}
-			if (!unanswered(answer) || !learned.has(path)) used.set(path, answer);
+			used.set(path, answer);
 			since = Math.min(since, answer.asked);
+			late ||= answer.body === OUT_OF_TIME;
 			return answer.body;
 		});
-		return { found: found === undefined ? undefined : keep(question.key, found, since, question.keepFor(found)), used };
+		if (found === undefined) return { found, used };
+		return { found: keep(question.key, found, since, question.keepFor(found), late), used };
 	};
 	const kept = async <T>(
 		accountId: string,
@@ -134,17 +143,25 @@ export function slack(config: SlackConfig) {
 		question: SlackQuestion<T>,
 	): Promise<T | undefined> => {
 		const held = answers.get(question.key);
-		if (held && held.until > Date.now()) return held.found as T;
 		const joined = Date.now();
 		let since = joined;
 		let known = true;
+		let asksAgain = false;
+		let late = false;
 		const already = await question.look(async (path) => {
-			const answer = learned.get(path);
+			const answer = settled(learned.get(path));
 			if (answer) since = Math.min(since, answer.asked);
 			else known = false;
+			asksAgain ||= !answer && learned.has(path);
+			late ||= answer?.body === OUT_OF_TIME;
 			return answer?.body;
 		});
-		if (known) return already === undefined ? undefined : keep(question.key, already, since, question.keepFor(already));
+		const readInFull = known && !late && already !== undefined;
+		if (held && held.until > joined && !readInFull && !(held.late && asksAgain)) return held.found as T;
+		if (known) {
+			if (already === undefined) return undefined;
+			return keep(question.key, already, since, question.keepFor(already), late);
+		}
 		const own = `${accountId} ${question.key}`;
 		let underway = running.get(own);
 		if (!underway) {
@@ -152,10 +169,14 @@ export function slack(config: SlackConfig) {
 			running.set(own, underway);
 		}
 		const { found, used } = await underway;
+		let waits = 0;
 		for (const [path, answer] of used) {
-			const older = `older ${path}`;
-			const askedBefore = unanswered(answer) && answer.asked < joined && !learned.has(older);
-			if (!learned.has(path)) learned.set(askedBefore ? older : path, answer);
+			const before = learned.get(path);
+			waits = Math.max(waits, before?.waits ?? 0);
+			if (settled(before)) continue;
+			if (unanswered(answer)) waits++;
+			if (answer.body === OUT_OF_TIME) waits += answer.asked < joined ? 1 : EVENT_WAITS - 1;
+			learned.set(path, { ...answer, waits });
 		}
 		return found as T | undefined;
 	};
@@ -198,14 +219,14 @@ export function slack(config: SlackConfig) {
 			};
 		};
 		let ts: string | undefined;
-		const choices = message.choices?.slice(0, 25) ?? [];
-		const texts = (said.trim() ? splitMarkdown(said, choices.length ? SECTION_LIMIT : 3_500) : []).map(toSlackMrkdwn);
-		const carried = choices.length > 0 && texts.length > 0 && texts.at(-1)!.length <= SECTION_LIMIT;
+		const { choices } = message;
+		const texts = (said.trim() ? splitMarkdown(said, choices ? SECTION_LIMIT : 3_500) : []).map(toSlackMrkdwn);
+		const carried = choices && texts.length > 0 && texts.at(-1)!.length <= SECTION_LIMIT;
 		const posts: [string, unknown[] | undefined][] = texts.map((text, index) => [
 			text,
 			carried && index === texts.length - 1 ? choiceBlocks(text, choices) : undefined,
 		]);
-		if (choices.length && !carried) posts.push(["Tap an answer.", choiceBlocks("Tap an answer.", choices)]);
+		if (choices && !carried) posts.push(["Tap an answer.", choiceBlocks("Tap an answer.", choices)]);
 		for (const [text, blocks] of posts) {
 			const { response, body } = await post(text, blocks);
 			if (!body.ok) return refused("Slack", response, ts !== undefined, body.error ? ` (${body.error})` : "");
@@ -408,16 +429,16 @@ export type Slack = ReturnType<typeof slack>;
 
 const SECTION_LIMIT = 3_000;
 
-function choiceBlocks(text: string, choices: readonly string[]): unknown[] {
+function choiceBlocks(text: string, { card, words }: CardChoices): unknown[] {
 	return [
 		{ type: "section", text: { type: "mrkdwn", text } },
 		{
 			type: "actions",
-			elements: choices.map((choice, index) => ({
+			elements: words.slice(0, 25).map((word, index) => ({
 				type: "button",
 				action_id: `choice-${index}`,
-				text: { type: "plain_text", text: choice.slice(0, 75) },
-				value: choice.slice(0, 2_000),
+				text: { type: "plain_text", text: word.slice(0, 75) },
+				value: tapData(card, index),
 			})),
 		},
 	];

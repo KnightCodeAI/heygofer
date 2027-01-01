@@ -17,7 +17,7 @@ import {
 	TriggerSchema,
 	UsageRowSchema,
 } from "../entities.ts";
-import { Id, None, Obj, Ok, Opt, RoutineFields, SkillFields, route } from "./define.ts";
+import { Id, None, Obj, Ok, Opt, RequestId, RoutineFields, SkillFields, route } from "./define.ts";
 import { Type } from "typebox";
 
 const Disconnected = Obj({
@@ -305,7 +305,13 @@ export const CONNECTOR_ROUTES = [
 		Obj({ runs: Type.Array(Obj({ routineId: Id, botId: Id, at: Type.Number() })) }),
 		"The runs the account's routines have scheduled from `from` to `to` (up to six weeks), in time order.",
 	),
-	route("createRoutine", "POST", "/api/routines", Obj({ botId: Id, ...RoutineFields }), RoutineSchema),
+	route(
+		"createRoutine",
+		"POST",
+		"/api/routines",
+		Obj({ botId: Id, ...RoutineFields, requestId: RequestId }),
+		RoutineSchema,
+	),
 	route(
 		"updateRoutine",
 		"PATCH",

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Sparkles } from "../../../primitives/icons/index.ts";
 import { Button } from "../../../primitives/Button.tsx";
 import { Dialog } from "../../../primitives/Dialog.tsx";
+import { NotLoaded } from "../../../primitives/settings-parts.tsx";
 import { usePromise } from "../../../framework/hooks.ts";
 
 type NudgeData = Extract<Card, { type: "nudge" }>;
@@ -60,9 +61,8 @@ export function PreparedDialog({
 }) {
 	const loaded = usePromise(() => actions.load(id), [id]);
 	const [answered, setWork] = useState<PreparedWork | undefined>();
-	const [failed, setError] = useState<string | undefined>();
+	const [error, setError] = useState<string | undefined>();
 	const work = answered ?? loaded.data;
-	const error = failed ?? (loaded.error === undefined ? undefined : "This prepared work is no longer available.");
 	const answer = (action: Parameters<PreparedActions["control"]>[1], minutes?: number) =>
 		void actions
 			.control(id, action, minutes)
@@ -114,7 +114,15 @@ export function PreparedDialog({
 		>
 			<div className="kb-dialog__body kb-prepared" data-ref="prepared-body">
 				{error && <p role="alert">{error}</p>}
-				{!work && !error && <p>Loading…</p>}
+				{!work && loaded.error === undefined && <p>Loading…</p>}
+				{!work && (
+					<NotLoaded
+						error={loaded.error}
+						onRetry={loaded.retry}
+						what="this prepared work"
+						gone="This prepared work is no longer available."
+					/>
+				)}
 				{work && (
 					<>
 						<p data-ref="prepared-summary">{work.summary}</p>
