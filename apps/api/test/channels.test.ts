@@ -357,7 +357,6 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		for (const [chat, mode] of [["701", "direct"], ["-702", "listen"], ["-703", "mentions"]] as const) await setLink(accountId, bot.id, "telegram", chat, mode);
 		const typed = async (chat: string) => ((await (await fetch(`${telegram.url}/test/typing`)).json()) as { chat_id: string; at: number }[]).filter((one) => one.chat_id === chat).map((one) => one.at);
 		const answer = (chat: number, text: string) => expect.poll(async () => (await telegramSent(chat)).map((message) => message.text), { timeout: 30_000 }).toContain(text);
-		const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 		await answering("Typist", [{ text: "It is at nine.", delayMs: 9_000 }]);
 		await postTelegramUpdate(front, 701, "when is the standup?");
@@ -366,7 +365,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect(shown.length).toBeGreaterThanOrEqual(2);
 		expect(shown.length).toBeLessThanOrEqual(4);
 		for (const [index, at] of shown.slice(1).entries()) expect(at - shown[index]!).toBeGreaterThan(3_500);
-		await pause(5_000);
+		await new Promise((resolve) => setTimeout(resolve, 5_000));
 		expect(await typed("701")).toEqual(shown);
 
 		await answering("Typist", [{ text: "Lunch is at one.", delayMs: 3_000 }]);
@@ -619,8 +618,8 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await postTelegramUpdate(front, 571, "Book me a trip");
 		await expect.poll(async () => (await sent()).find((m) => m.text.startsWith("Which city?")), { timeout: 20_000 }).toBeDefined();
 		const asked = (await sent()).find((m) => m.text.startsWith("Which city?"))!;
-		expect(asked.reply_markup?.inline_keyboard.map((row) => row.map((button) => [button.text, button.callback_data]))).toEqual([[["Paris", "Paris"]], [["Rome", "Rome"]]]);
-		expect((await tap("Rome", 900_001)).status).toBe(200);
+		expect(asked.reply_markup?.inline_keyboard.map((row) => row.map((button) => [button.text, button.callback_data]))).toEqual([[["Paris", expect.stringMatching(/^0:card-/)]], [["Rome", expect.stringMatching(/^1:card-/)]]]);
+		expect((await tap(asked.reply_markup!.inline_keyboard[1]![0]!.callback_data, 900_001)).status).toBe(200);
 		await expect.poll(async () => (await sent()).map((m) => m.text), { timeout: 30_000 }).toContain("Rome it is.");
 		const card = await harness.database.query<{ answer: string }>("SELECT entry->'card'->>'answer' AS answer FROM host_entries WHERE bot_id = $1 AND entry->'card'->>'type' = 'question'", [bot.id]);
 		expect(card.rows[0]?.answer).toBe("Rome");
@@ -628,7 +627,7 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		await expect.poll(async () => (await sent()).find((m) => m.text.startsWith("Email dana@example.com")), { timeout: 20_000 }).toBeDefined();
 		const approval = (await sent()).find((m) => m.text.startsWith("Email dana@example.com"))!;
 		expect(approval.reply_markup?.inline_keyboard.flat().map((button) => button.text)).toEqual(["Yes", "No"]);
-		expect((await tap("Yes", 900_002)).status).toBe(200);
+		expect((await tap(approval.reply_markup!.inline_keyboard.flat()[0]!.callback_data, 900_002)).status).toBe(200);
 		await expect.poll(async () => (await sent()).map((m) => m.text), { timeout: 30_000 }).toEqual(expect.arrayContaining([expect.stringMatching(/^Allowed: Email dana@example\.com/)]));
 		await postTelegramUpdate(front, 571, "Plan a call");
 		await expect.poll(async () => (await sent()).find((m) => m.text.startsWith("Which day? / What time?")), { timeout: 20_000 }).toBeDefined();
@@ -1271,8 +1270,13 @@ describe.skipIf(!testServerUrl)("channels", () => {
 		expect((await routed()).length).toBe(before + 1);
 		expect((await routed()).at(-1)!.user).toMatch(/last talking with Pixel, just now/);
 		await scriptRoute("what's for dinner", "Atlas");
+		await answering("Atlas", [{ text: "Atlas here", delayMs: 2_000 }]);
 		await postTelegramUpdate(front, 8801, "what's for dinner tonight?");
 		await expect.poll(() => userMessages("Atlas"), { timeout: 20_000 }).toContain("what's for dinner tonight?");
+		const asking = Date.now();
+		const lastTalked = async () => Number((await harness.database.query<{ at: string }>("SELECT last_routed_at AS at FROM channel_links WHERE channel = 'telegram' AND external_chat = '8801'")).rows[0]!.at);
+		await expect.poll(lastTalked, { timeout: 20_000 }).toBeGreaterThan(asking);
+		expect((await telegramSent(8801)).map((m) => m.text)).toContainEqual(expect.stringMatching(/Atlas:.*Atlas here/));
 		await harness.database.query("UPDATE channel_links SET last_routed_at = $1 WHERE channel = 'telegram' AND external_chat = '8801'", [Date.now() - 10 * 60_000]);
 		await scriptRoute("book me a table for two", "Atlas");
 		await postTelegramUpdate(front, 8801, "book me a table for two");
