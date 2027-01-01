@@ -15,7 +15,7 @@ import {
 	OLD_BUTTON,
 	otherWordsCame,
 	afterWords,
-	cardShown,
+	askInChat,
 	isOwnersChat,
 	type CardChoices,
 	botTurn,
@@ -174,13 +174,15 @@ async function takeMessage(
 		return;
 	}
 	const say = async (text: string) => {
-		await commands?.senders[link.channel]
+		const sent = await commands?.senders[link.channel]
 			.send({ ...link, routed: false }, { text })
 			.catch((error: unknown) => console.error(`bot ${botId}: answer to a card`, error));
+		return sent ?? undefined;
 	};
-	if (oldButton) return say(OLD_BUTTON);
-	if (tap && !tapped?.words) return say(CARD_ENDED);
-	if (typed?.said) return say(typed.said);
+	if (oldButton) return void (await say(OLD_BUTTON));
+	if (tap && !tapped?.words) return void (await say(CARD_ENDED));
+	const { said, marks } = typed ?? {};
+	if (said) return void (await (marks ? askInChat(database, link, marks, () => say(said)) : say(said)));
 	const decision = tapped?.kind === "approval" && answers && inOwnChat ? approvalReply(inbound.text) : typed?.decision;
 	const card = tap?.card ?? typed?.card;
 	if (decision && card && commands?.approvals) {
@@ -536,6 +538,7 @@ export async function deliverReplies(
 			...(row.references ? { references: row.references } : {}),
 			...(row.subject ? { subject: row.subject } : {}),
 			...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}),
+			submissionId: row.submissionId,
 			own: [wordsOfRun(row.submissionId)],
 			attempt: 1,
 		};
@@ -557,6 +560,7 @@ export interface OutgoingReply {
 	subject?: string;
 	createdAt?: number;
 	byItself?: boolean;
+	submissionId?: string;
 	own?: string[];
 	attempt: number;
 }
@@ -669,12 +673,12 @@ export async function voiceNotesFor(
 	database: Database,
 	config: BotChannelsConfig,
 	bot: { accountId: string; botId: string },
-	row: { requestId: string; createdAt?: number },
+	row: { requestId: string; createdAt?: number; submissionId?: string },
 ): Promise<OutboundAudio[]> {
 	if (!config.voiceNotes || row.createdAt === undefined) return [];
 	const { accountId, botId } = bot;
 	const notes = await database.account(accountId, (sql) =>
-		voiceNotesAnswering(sql, botId, row.requestId, row.createdAt!),
+		voiceNotesAnswering(sql, botId, row.requestId, row.createdAt!, row.submissionId),
 	);
 	const where = `${config.appOrigin}/bots/${encodeURIComponent(botId)}`;
 	const audio: OutboundAudio[] = [];
@@ -702,24 +706,28 @@ export async function tellWaitingChats(
 ): Promise<void> {
 	const where = `${config.appOrigin}/bots/${encodeURIComponent(botId)}`;
 	for (const { marks, ...link } of chats) {
-		const sent = await config.senders[link.channel]
-			.send(link, {
-				text: waitingNotice(link, title, where, typed),
-				purpose: "waiting",
-				...(choices && link.mode === "direct"
-					? {
-							choices: {
-								card: choices.card,
-								words: choices.words.map((word) => (link.called ? `${link.called}, ${word}` : word)),
-							},
-						}
-					: {}),
-			})
-			.catch((error: unknown) => console.error(`bot ${botId}: waiting notice`, error));
-		if (sent?.ok && marks)
-			await database
-				.account(link.accountId, (sql) => cardShown(sql, link, marks))
-				.catch((error: unknown) => console.error(`bot ${botId}: noting a card in ${link.channel}`, error));
+		const send = async () => {
+			const sent = await config.senders[link.channel]
+				.send(link, {
+					text: waitingNotice(link, title, where, typed),
+					purpose: "waiting",
+					...(choices && link.mode === "direct"
+						? {
+								choices: {
+									card: choices.card,
+									words: choices.words.map((word) => (link.called ? `${link.called}, ${word}` : word)),
+								},
+							}
+						: {}),
+				})
+				.catch((error: unknown) => console.error(`bot ${botId}: waiting notice`, error));
+			return sent ?? undefined;
+		};
+		if (marks)
+			await askInChat(database, link, marks, send).catch((error: unknown) =>
+				console.error(`bot ${botId}: noting a card in ${link.channel}`, error),
+			);
+		else await send();
 	}
 }
 

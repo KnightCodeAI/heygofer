@@ -31,17 +31,19 @@ that it waited for a yes, or that it was paused.
    When two bots wait, the owner is asked which one, with what each waits for. When one bot has two cards here,
    questions count too, the owner is asked to use the buttons. When anybody said something after the card, a bare "yes"
    may be for that ("Shall I also check the wind?", or a routine's "Shall I book it?"). So `channel_links.yes_for` names
-   the card that a bare "yes" answers. Showing a card sets it, once the chat app took the message: a card that did not
-   arrive is not one the owner says yes to. Words of the owner or of any bot there clear it, except the words of the
+   the card that a typed "yes" answers. Showing a card sets it, once the chat app took the message: a card that did not
+   arrive is not one the owner says yes to. While the message is on its way, a mark of its own stands there, and the card
+   takes its place only if that mark is still there, so words that came in between are not missed. Words of the owner or of any bot there clear it, except the words of the
    turn that asked (`run:<submission>`), which bots often write beside a card. With it cleared, the owner is told 'To
-   approve "…", reply "yes" once more', which sets it again, so the next "yes" counts. A command such as /status changes
+   approve "…", reply "yes" once more', which sets it again in the same way, so the next "yes" counts. A command such as /status changes
    nothing. The answer to one of two cards clears it: the bot goes on in a new turn, and its words there may ask
    something else. Comparing times instead took the bot's words of the same turn for something else, or missed those of
    other turns.
 
-   The bot's name says which bot, not which question: "Ada, yes" after Ada asked something else is asked about too. What
-   another bot says or shows does not matter for it (`named:<card>`), so "Mia, yes" and then "Noor, yes" answer two
-   cards.
+   The bot's name says which bot, not which question: "Ada, yes" after Ada or anybody else said or showed something is
+   asked about too. That costs one more message when two bots wait. Marks that outlived the words of other bots were
+   tried: a "no" that asked which card was meant left a mark that took the next "yes", and so did a card that the
+   question had not named.
 
    A "no" is remembered as a no (`no:<card>`). The owner is told how to decline, and a "yes" after that starts at the
    question how to approve. Kept as one mark for both, "no" and then "yes, that one" sent the mail the owner had

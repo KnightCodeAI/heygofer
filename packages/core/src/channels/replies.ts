@@ -7,7 +7,7 @@ import { hostEntries, patchCard } from "../threads/host-entries.ts";
 import { isQuiet, LISTEN_NOTE, ROOM_RULES_NOTE, TEXTING_NOTE, withForwards } from "../threads/live-view.ts";
 import { forgetCardTurns } from "./card-turns.ts";
 import { extractCharts } from "./chart-svg.ts";
-import { otherWordsCame } from "./owners-chat.ts";
+import { otherWordsCame, wordsOfRun } from "./owners-chat.ts";
 import { type AnsweringChat, type AskedChat, type ChannelLink, type InboundMessage, isOwnersChat } from "./contract.ts";
 
 export const CHANNEL_TITLES: Record<string, string> = {
@@ -397,15 +397,28 @@ export async function pendingReplies(sql: Sql, botId: string): Promise<WaitingRe
 	}));
 }
 
+export async function waitingRuns(sql: Sql, botId: string): Promise<{ run: string; answers: string }[]> {
+	const { rows } = await sql.query<{ run: string; request_id: string | null }>(
+		`SELECT submission_id AS run, request_id FROM channel_replies WHERE bot_id = $1 AND submission_id IS NOT NULL AND NOT parked
+			UNION SELECT card_run, NULL FROM channel_replies WHERE bot_id = $1 AND card_run IS NOT NULL
+			UNION SELECT jsonb_array_elements_text(later_runs), NULL FROM channel_replies WHERE bot_id = $1`,
+		[botId],
+	);
+	return rows.map(({ run, request_id }) => ({ run, answers: request_id ?? wordsOfRun(run) }));
+}
+
 export async function voiceNotesAnswering(
 	sql: Sql,
 	botId: string,
 	requestId: string,
 	since: number,
+	submissionId?: string,
 ): Promise<{ id: string; name: string; mime: string }[]> {
 	const { rows } = await sql.query<{ entry: { attachments?: { id: string; name: string; mime: string }[] } }>(
-		"SELECT entry FROM host_entries WHERE bot_id = $1 AND created_at >= $2 AND id LIKE 'files-%' AND entry -> 'answers' @> jsonb_build_array($3::text) ORDER BY created_at, id",
-		[botId, since, requestId],
+		`SELECT entry FROM host_entries WHERE bot_id = $1 AND id LIKE 'files-%'
+			AND (created_at >= $2 AND entry -> 'answers' @> jsonb_build_array($3::text)
+				OR entry -> 'answers' @> jsonb_build_array($4::text)) ORDER BY created_at, id`,
+		[botId, since, requestId, submissionId === undefined ? null : wordsOfRun(submissionId)],
 	);
 	return rows.flatMap((row) => (row.entry.attachments ?? []).filter((file) => file.mime.startsWith("audio/")));
 }

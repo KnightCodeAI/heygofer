@@ -178,11 +178,12 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		if (approval.action.spend !== undefined || approval.why?.kind === "spend")
 			return `"${approval.action.title}" is a purchase: confirm it with your passkey in HeyGofer: ${where}`;
 		const { result } = await answerClientApproval(gateContext(actions, accountId, botId), approval.id, decision);
-		if (decision === "deny" && approval.action.tool === "computer.use") await tellBot(accountId, botId, COMPUTER_DENIED_NOTE, `computer-denied:${approval.id}`);
+		const denied = decision === "deny" && (await database.account(accountId, (sql) => getApproval(sql, card)))?.state === "denied";
+		if (denied && approval.action.tool === "computer.use") await tellBot(accountId, botId, COMPUTER_DENIED_NOTE, `computer-denied:${approval.id}`);
 		await resolveInboxItem({ pool, database, jobs: composition.jobs, ...push }, accountId, { approvalId: approval.id });
 		await cardsChanged(pool, botId);
 		if (decision === "allow" && result === "ok") return `Allowed: ${approval.action.title}.`;
-		if (decision === "deny" && (await database.account(accountId, (sql) => getApproval(sql, card)))?.state === "denied") return `Declined: ${approval.action.title}.`;
+		if (denied) return `Declined: ${approval.action.title}.`;
 		return `"${approval.action.title}" was already answered or has expired.`;
 	};
 	const speech = voice({

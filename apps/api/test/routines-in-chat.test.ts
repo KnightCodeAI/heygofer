@@ -282,7 +282,18 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		expect([await pending(client, bot.id), mailed.includes("bob@nell.example")]).toEqual([0, false]);
 	}, 120_000);
 
-	it("does not take a yes for a card that did not reach the chat", async () => {
+	it("does not take a yes for either of two cards after a no asked which one was meant", async () => {
+		const { client, chat, bob, dana, ada, cleo } = await twoCards("Ivy", "Joan");
+		await write(chat, "no");
+		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^Which one is that for\? Reply "(Ivy|Joan), no"/);
+		for (const [name, to] of [["Ivy", bob], ["Joan", dana]] as const) {
+			await write(chat, `${name}, yes`);
+			await expect.poll(() => last(chat), { timeout: 20_000 }).toBe(`To approve "Email ${to}: Hi", reply "${name}, yes" once more.`);
+		}
+		expect([await pending(client, ada), await pending(client, cleo), mailed.filter((to) => to === bob || to === dana)]).toEqual([1, 1, []]);
+	}, 120_000);
+
+	it("does not take a yes for a card that did not reach the chat, nor for a question about it that did not", async () => {
 		const { client, bot } = await owner("Uma");
 		const chat = await linked(client);
 		await fetch(`${telegram.url}/test/refuse`, { method: "POST", body: JSON.stringify([403]) });
@@ -290,6 +301,10 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await write(chat, "Mail Bob");
 		await expect.poll(() => pending(client, bot.id), { timeout: 30_000 }).toBe(1);
 		await idle(bot.id);
+		await fetch(`${telegram.url}/test/refuse`, { method: "POST", body: JSON.stringify([403]) });
+		await write(chat, "yes");
+		const refused = async () => ((await (await fetch(`${telegram.url}/test/refuse`)).json()) as number[]).length;
+		await expect.poll(refused, { timeout: 20_000 }).toBe(0);
 		expect((await texts(chat)).slice(1)).toEqual([]);
 		await write(chat, "yes");
 		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^To approve "Email bob@uma\.example/);
@@ -344,12 +359,18 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await expect.poll(() => last(chat), { timeout: 20_000 }).toMatch(/^"Email bob@vera\.example.*" was already answered or has expired\.$/);
 	}, 90_000);
 
-	it("takes a yes with the bot's name when another bot showed a card after it", async () => {
+	it("asks about a yes with the bot's name once more when another bot showed a card or spoke after it", async () => {
 		const { chat, bob, dana, ada } = await twoCards("Hedda", "Gerda");
+		const again = async (name: string, to: string) => {
+			await write(chat, `${name}, yes`);
+			await expect.poll(() => last(chat), { timeout: 20_000 }).toBe(`To approve "Email ${to}: Hi", reply "${name}, yes" once more.`);
+		};
+		await again("Hedda", bob);
 		await write(chat, "Hedda, yes");
 		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("Hedda: The mail to Bob is out.");
 		expect(mailed.filter((to) => to === bob || to === dana)).toEqual([bob]);
 		await idle(ada);
+		await again("Gerda", dana);
 		await write(chat, "Gerda, yes");
 		await expect.poll(() => last(chat), { timeout: 30_000 }).toBe("Gerda: The mail to Dana is out.");
 		expect(mailed.filter((to) => to === bob || to === dana)).toEqual([bob, dana]);

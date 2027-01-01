@@ -10,6 +10,7 @@ import {
 	runsWaitedOn,
 	voiceNotesAnswering,
 	waitingOnCard,
+	waitingRuns,
 	waitOnRunInstead,
 } from "@heygofer/core/channels";
 import { scopedDatabase } from "@heygofer/db";
@@ -105,6 +106,38 @@ describe.skipIf(!testServerUrl)("the chat that waits for an answer after a card"
 		expect(second.requestId).not.toBe(first.requestId);
 		const notes = (row: typeof first) => inBot((sql) => voiceNotesAnswering(sql, BOT, row.requestId, row.createdAt!));
 		expect([(await notes(first)).length, (await notes(second)).length]).toEqual([1, 0]);
+	});
+
+	it("sends a voice note with the answer of its own turn, also when that turn ran before the first words were sent", async () => {
+		await asked("bob", "dana");
+		await answered("bob", "2");
+		await answered("dana", "3");
+		const tagged = await inBot((sql) => waitingRuns(sql, BOT));
+		expect(tagged.toSorted((a, b) => a.run.localeCompare(b.run))).toEqual([
+			{ run: "1", answers: "said" },
+			{ run: "2", answers: "run:2" },
+			{ run: "3", answers: "run:3" },
+		]);
+		await inBot((sql) => sql.query("DELETE FROM host_entries WHERE bot_id = $1", [BOT]));
+		for (const { run, answers } of tagged)
+			await inBot((sql) =>
+				sql.query("INSERT INTO host_entries (account_id, bot_id, id, entry, created_at) VALUES ($1, $2, $3, $4, $5)", [
+					ACCOUNT,
+					BOT,
+					`files-${run}`,
+					JSON.stringify({ answers: [answers], attachments: [{ id: run, name: "n", mime: "audio/mpeg" }] }),
+					Date.now(),
+				]),
+			);
+		const sent: string[][] = [];
+		do {
+			const row = await only();
+			const notes = await inBot((sql) =>
+				voiceNotesAnswering(sql, BOT, row.requestId, row.createdAt!, row.submissionId),
+			);
+			sent.push(notes.map((note) => note.id));
+		} while ((await wordsSent()) === "moved");
+		expect(sent).toEqual([["1"], ["2"], ["3"]]);
 	});
 
 	it("waits for the answer of every card that was answered before the bot came to rest", async () => {
