@@ -1227,7 +1227,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect(unsaid).toMatchObject({ failed: true, failReason: expect.stringMatching(undone) });
 			await expect.poll(row, { timeout: 10_000 }).toMatchObject({ status: "failed" });
 			expect(told().at(-1)).toMatch(/^Routine "Inbox check" could not do everything\. Gmail, Send Email: /);
-			expect(((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests.findLast((request) => request.bot === "Checker" && request.tool?.includes("nothing is new"))?.tool).toMatch(/This run could not do this: Gmail, Send Email, so it cannot say that nothing is new\./);
+			expect(((await (await fetch(models("/__requests"))).json()) as { requests: { bot?: string; tool?: string }[] }).requests.findLast((request) => request.bot === "Checker" && request.tool?.includes("nothing is new"))?.tool).toMatch(/This run could not do one thing it tried, so it cannot say that nothing is new\./);
 		} finally {
 			socket.ws.close();
 			await pool.end();

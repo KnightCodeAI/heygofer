@@ -32,7 +32,8 @@ before the end of that run is worked through, and its writes and cards are not t
   the second mail was the first one. The model is refused `nothing_new` and can report it.
 - A run that ends with a report stays "Done", because the bot may have done the work another way and the owner can
   read what it says. The reason stands under it in the run history.
-- `my_routines` refuses `nothing_new`, so the model reports instead.
+- `my_routines` refuses `nothing_new`, so the model reports instead. The refusal counts the writes and does not name
+  them: a server chooses its tools' names, and what `my_routines` says reaches the model as our own words.
 
 A write whose outcome is unknown says first that it may have gone through, so the owner checks before asking again.
 It is never sent again by itself.
