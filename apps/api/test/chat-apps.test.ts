@@ -159,7 +159,7 @@ describe.skipIf(!testServerUrl)("chat apps", () => {
 		await expect.poll(asked, { timeout: 20_000 }).toBeDefined();
 		expect(asked()!.body).toMatchObject({
 			type: "interactive",
-			interactive: { type: "button", action: { buttons: [{ reply: { id: "Paris", title: "Paris" } }, { reply: { id: "Rome", title: "Rome" } }] } },
+			interactive: { type: "button", action: { buttons: [{ reply: { id: expect.stringMatching(/^0:card-/), title: "Paris" } }, { reply: { id: expect.stringMatching(/^1:card-/), title: "Rome" } }] } },
 		});
 		expect((await deliver({ id: "q3", type: "interactive", interactive: { type: "button_reply", button_reply: { id: "Rome", title: "Rome" } } })).status).toBe(200);
 		await expect.poll(() => sentTo("whatsapp", "15557654321"), { timeout: 30_000 }).toContain("Rome it is.");

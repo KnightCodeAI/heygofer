@@ -115,9 +115,19 @@ desktop apps.
   Teams show it typing, except in a room it only listens in. It stops when the
   bot answers or waits for you. On WhatsApp your message is marked as read at
   the same time.
-- In your direct chat with a bot, reply yes or no to answer the approval it is
-  waiting on; /status, /stop, /pause, /resume, /usage and /memory answer at
-  once. Rooms never answer cards.
+- In your direct chat with a bot, reply yes or no to answer the approval it
+  asked for there. When something else could be meant, it asks you first.
+  "No, send it to Eve instead" declines it and gives the bot those words.
+  /status, /stop, /pause, /resume, /usage and /memory answer at once. Rooms
+  never answer cards.
+- What a routine finds, or needs your yes for, comes to the direct chat you
+  wrote from last, on by default (Settings, Chat apps, Routines). A chat you
+  linked before this came gets it once you write there. WhatsApp only takes such
+  messages within a day of your last one; after that they go to your next chat,
+  or stay in the app.
+- Where several bots share a chat, each message starts with the bot's name. A
+  button answers the card it stands on. A typed answer needs the name too when
+  more than one bot waits for you, such as "Cleo, yes".
 - Mail and messages from other people are outside text: they can steer a bot,
   but never widen what it may do.
 - Another bot in a Discord, Slack or Telegram room can write to yours too. After
@@ -397,6 +407,13 @@ without asking.
 A run with nothing to tell you stays quiet. That does not hide a broken
 sign-in: when it could not read one of your apps and has nothing to report,
 it shows as failed with the app's reason.
+
+If you talk to your bots in a chat app such as Telegram or WhatsApp, a routine's
+result also goes to your direct chat there: the one you wrote from last. So does
+a question it needs your yes for, and a note when a routine is paused or could
+not read an app. In your quiet hours a result waits until they end. Quiet runs
+and tests send nothing, and nothing goes to a room. Turn it off in Settings,
+Chat apps, under Routines.
 
 Routines can work together, across your bots. A routine can read other
 routines' latest reports each time it runs, run after another routine finishes
