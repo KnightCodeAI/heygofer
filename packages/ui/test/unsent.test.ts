@@ -1,5 +1,12 @@
-import { ApiError, type ClientFrame, createFakeBackend, encodeFrame, type WebSocketLike } from "@heygofer/protocol";
-import { describe, expect, it } from "vitest";
+import {
+	ApiError,
+	type ClientFrame,
+	createFakeBackend,
+	defaultSeed,
+	encodeFrame,
+	type WebSocketLike,
+} from "@heygofer/protocol";
+import { describe, expect, it, vi } from "vitest";
 import { ChatDesks } from "../src/client/drafts.ts";
 import { ThreadSocket } from "../src/client/socket.ts";
 import { SEND_WITHIN_MS, UnsentMessages } from "../src/client/unsent.ts";
@@ -15,7 +22,7 @@ function memory(): Storage {
 	return values as unknown as Storage;
 }
 
-function page(storage: Storage, deaf = false, ticket = async () => "ticket") {
+function page(storage: Storage, deaf = false, ticket = async () => "ticket", accountId?: string) {
 	const fake = createFakeBackend();
 	const sent: ClientFrame[] = [];
 	const connect = (): WebSocketLike => {
@@ -28,7 +35,7 @@ function page(storage: Storage, deaf = false, ticket = async () => "ticket") {
 		};
 		return socket;
 	};
-	const socket = new ThreadSocket(connect, ticket, new UnsentMessages(storage));
+	const socket = new ThreadSocket(connect, ticket, new UnsentMessages(storage), accountId);
 	const desks = new ChatDesks();
 	socket.onKept((message, delivered) => void desks.restore(message, delivered));
 	socket.watch({ botId: "inbox" }, () => undefined);
@@ -58,6 +65,61 @@ describe("messages that were not delivered", () => {
 		const later = page(storage);
 		await settle(later);
 		expect(later.sent).toEqual([]);
+	});
+
+	it("go out before what was written since the next page opened", async () => {
+		const storage = memory();
+		const killed = page(storage, true);
+		await settle(killed);
+		killed.socket.submit({ botId: "inbox" }, "Book the 9:00 train");
+
+		const next = page(storage);
+		const { delivered } = next.socket.submit({ botId: "inbox" }, "No, book the 11:00");
+		await settle(next);
+		await delivered;
+		expect(next.sent).toMatchObject([{ text: "Book the 9:00 train" }, { text: "No, book the 11:00" }]);
+		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("are kept from the start by a page that knows its account and never connected", async () => {
+		const storage = memory();
+		const { account } = defaultSeed();
+		const offline = page(storage, true, () => new Promise(() => undefined), account.id);
+		offline.socket.submit({ botId: "inbox" }, "sent before the first connection");
+		await settle(offline);
+
+		const next = page(storage, false, undefined, account.id);
+		await settle(next);
+		expect(next.sent).toMatchObject([{ text: "sent before the first connection" }]);
+	});
+
+	it("come back into the box of a page that stayed open for more than a day", async () => {
+		const storage = memory();
+		const open = page(storage, true);
+		await settle(open);
+		const clock = vi.spyOn(Date, "now");
+		try {
+			const sent = open.socket.submit({ botId: "inbox" }, "from Friday").delivered.catch((error: unknown) => error);
+			clock.mockReturnValue(Date.now() + SEND_WITHIN_MS + 1);
+			open.socket.close();
+			open.socket.reopen();
+			expect(await sent).toMatchObject({ code: "late" });
+		} finally {
+			clock.mockRestore();
+		}
+		const before = open.sent.length;
+		await settle(open);
+		expect(open.sent).toHaveLength(before);
+		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("are given back when the server answers for another account than the page's", async () => {
+		const storage = memory();
+		const old = page(storage, false, undefined, "someone-else");
+		const sent = old.socket.submit({ botId: "inbox" }, "for the other account").delivered;
+		await Promise.all([expect(sent).rejects.toMatchObject({ code: "other_account" }), settle(old)]);
+		expect(old.sent).toEqual([]);
+		expect(Object.keys(storage)).toEqual([]);
 	});
 
 	it("are put back in the message box, not sent, when they are more than a day old", async () => {

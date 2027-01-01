@@ -1,5 +1,5 @@
 import { type BotMessagesConfig, otherBots, receiveBotMessage, sendBotMessage } from "@heygofer/adapters";
-import { type BotMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@heygofer/core/groups";
+import { type BotMessage, groupMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@heygofer/core/groups";
 import { hostEntries } from "@heygofer/core/threads";
 import { assertLeaseHeld, scopedDatabase, withLease } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -419,6 +419,20 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups[0]?.preview).toBe("By train then.");
 		socket.ws.close();
 	}, 90_000);
+
+	it("names no author for a quote whose words two bots wrote, unless the owner replies to one of them", async () => {
+		const { accountId, client, bots } = await team(["Ana", "Ben"]);
+		const [ana, ben] = bots;
+		const group = await groupOf(client, "Deploys", [ana!.id, ben!.id]);
+		const turns = new GroupTurns(scopedDatabase(pool), accountId);
+		await turns.post(group.id, ana!.id, "The deploy failed at 9:00. The disk was full.");
+		await turns.post(group.id, ben!.id, "I saw it too: The deploy failed at 9:00.");
+		const heard = (written: { quote: string; replyTo?: string }) =>
+			scopedDatabase(pool).account(accountId, (sql) => groupMessage(sql, group.id, { text: "why?", ...written }));
+		expect(await heard({ quote: "The deploy failed at 9:00." })).not.toMatch(/Ana|Ben/);
+		expect(await heard({ quote: "The disk was full." })).toContain('<quote from="Ana ');
+		expect(await heard({ quote: "The deploy failed at 9:00.", replyTo: `${group.id}-1` })).toContain('<quote from="Ana ');
+	}, 60_000);
 
 	it("with Auto answer, a message naming no one goes to the member the router picks, and to the lead when it picks none", async () => {
 		const { client, bots } = await team(["Quill", "Rover"]);

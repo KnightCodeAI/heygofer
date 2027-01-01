@@ -50,7 +50,7 @@ export function groupInbox(
 			items: shown.filter((i) => !i.pinned && i.botId === bot.id).sort(newest),
 		}))
 		.filter((g) => g.items.length > 0);
-	const account = shown.filter((i) => !i.pinned && !bots.some((bot) => bot.id === i.botId)).sort(newest);
+	const account = shown.filter((i) => !i.pinned && i.botId === "account").sort(newest);
 	return [
 		...(pinned.length ? [{ key: "pinned", title: "Pinned", items: pinned }] : []),
 		...(account.length ? [{ key: "account", title: "Your account", items: account }] : []),

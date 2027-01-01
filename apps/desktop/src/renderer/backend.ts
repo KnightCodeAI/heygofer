@@ -22,6 +22,7 @@ export const host = (): Host => window.botsHost;
 export interface BotsBackend {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+	accountId?: string;
 }
 
 export type BotsState = { kind: "loading" } | { kind: "signed-out" } | { kind: "ready"; backend: BotsBackend };
@@ -57,6 +58,7 @@ function realBackend(origin: string, accountId: string): BotsBackend {
 	};
 	const sockets = origin.replace(/^http/, "ws");
 	return {
+		accountId,
 		api: createApiClient(send, origin),
 		connect: () =>
 			new WebSocket(`${sockets}/api/socket?account=${encodeURIComponent(accountId)}`) as unknown as WebSocketLike,

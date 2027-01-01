@@ -62,14 +62,15 @@ import { useDerivedState, useEventListener, pageWindow } from "./framework/hooks
 export interface BotsAppProps {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+	accountId?: string;
 	platform: "web" | "desktop";
 	sidebarHeader?: ReactNode;
 	desktop?: DesktopHost;
 }
 
-export function BotsApp({ api, connect, platform, sidebarHeader, desktop }: BotsAppProps) {
+export function BotsApp({ api, connect, accountId, platform, sidebarHeader, desktop }: BotsAppProps) {
 	useState(() => platform === "desktop" && routeInMemory());
-	const store = useBotsStore(api, connect);
+	const store = useBotsStore(api, connect, accountId);
 	useScrollHover();
 	useInputModality();
 	useThemeOnPage(platform === "web");

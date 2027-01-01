@@ -39,6 +39,10 @@ describe("groupInbox", () => {
 			["Your account", ["f"]],
 		]);
 	});
+	it("leaves out what an archived bot left open", () => {
+		const groups = groupInbox([item("g", "archived", 1)], [bot("reviewer")], "open");
+		expect(groups).toEqual([]);
+	});
 	it("filters unread and done", () => {
 		expect(
 			groupInbox(items, [bot("reviewer"), bot("inbox")], "unread").flatMap((g) => g.items.map((i) => i.id)),

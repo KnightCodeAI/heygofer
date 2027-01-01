@@ -107,10 +107,12 @@ export async function groupMessage(
 				[groupId, GROUP_EVENT, flat(quote)],
 			)
 		: { rows: [] };
-	const source = [...replies, ...holding.rows].find((row) => flat(wordsOf(row)).includes(flat(quote ?? "")));
+	const holds = (row: Said) => flat(wordsOf(row)).includes(flat(quote ?? ""));
+	const [source, ...others] = replies.some(holds) ? replies : holding.rows.filter(holds);
+	const sure = others.every((row) => row.author === source!.author);
 	const nameOf = (row: Said | undefined) => (row && !ofOwner(row) ? (row.name ?? "a bot that left") : undefined);
 	const replyFrom = nameOf(replied);
-	const quoteFrom = quote === undefined ? undefined : nameOf(source);
+	const quoteFrom = quote === undefined || !sure ? undefined : nameOf(source);
 	return withReplyContext(text, {
 		...(replyTo && replied ? { replyTo, replyText: wordsOf(replied), ...(replyFrom ? { replyFrom } : {}) } : {}),
 		...(quote === undefined ? {} : { quote, ...(quoteFrom ? { quoteFrom } : {}) }),

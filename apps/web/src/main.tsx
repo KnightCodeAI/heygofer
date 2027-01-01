@@ -33,7 +33,7 @@ if (import.meta.env.DEV && location.pathname === "/__gallery") {
 		show(<SignIn options={await signInOptions()} />);
 	} else if (signedIn && !signedIn.handle) show(<ChooseHandle api={client.api} suggestion={suggestHandle(signedIn.name)} mailDomain={(await signInOptions())?.mailDomain} />);
 	else {
-		show(<BotsApp api={client.api} connect={client.connect} platform="web" />);
+		show(<BotsApp api={client.api} connect={client.connect} accountId={signedIn?.id ?? client.fakeAccountId} platform="web" />);
 		if (signedIn) void renewDevicePush(client.api, signedIn.id).catch((error: unknown) => console.error("notifications on this device", error));
 	}
 }

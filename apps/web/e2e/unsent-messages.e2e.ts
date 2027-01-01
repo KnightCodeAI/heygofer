@@ -19,6 +19,24 @@ test("a message sent without a connection goes out from the next page when the t
 	await expect(said(other)).toHaveCount(0);
 });
 
+test("a message sent before the page ever connected goes out from the next page, before what is written there", async ({ context, page }) => {
+	const write = async (on: typeof page, text: string) => {
+		await on.getByRole("textbox", { name: "Message" }).fill(text);
+		await on.keyboard.press("Enter");
+		await expect(on.locator(".kb-entry--user").filter({ hasText: text })).toBeVisible();
+	};
+	await page.goto("/bots/reviewer?pane=closed&refuse=auth:4000");
+	await write(page, "Book the 9:00 train");
+	await page.close();
+
+	const next = await context.newPage();
+	await next.goto("/bots/reviewer?pane=closed&slow=issueTicket:3000");
+	await write(next, "No, book the 11:00");
+	const trains = next.locator(".kb-entry--user").filter({ hasText: /train|11:00/ });
+	await expect.poll(() => next.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("kb.unsent")))).toEqual([]);
+	await expect(trains).toHaveText([/Book the 9:00 train/, /No, book the 11:00/]);
+});
+
 test("a phone shows the whole notice that a message waits for the server", async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/bots/reviewer?pane=closed&refuse=auth:4000");

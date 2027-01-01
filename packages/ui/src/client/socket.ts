@@ -31,7 +31,11 @@ const isOnce = (type: string): type is Once => type === "stop" || type === "retr
 
 type Acked = Extract<ClientFrame, { type: "submit" | "answer" }>;
 const isAcked = (frame: ClientFrame): frame is Acked => frame.type === "submit" || frame.type === "answer";
-type Waiting = { frame: Acked; sentWith?: SentWith; accept: () => void; refuse: (error: ApiError) => void };
+type Waiting = { frame: Acked; at: number; sentWith?: SentWith; accept: () => void; refuse: (error: ApiError) => void };
+
+const isLate = (at: number) => Date.now() - at > SEND_WITHIN_MS;
+const LATE = "Your message waited for more than a day, so it was not sent.";
+const OTHER_ACCOUNT = "Another account is signed in now, so your message was not sent.";
 
 const REFUSED = { submit: "Your message was not accepted.", answer: "Your answer was not accepted." };
 const BECAUSE: Record<string, string> = {
@@ -69,9 +73,16 @@ export class ThreadSocket {
 	private readonly unsentMessages: UnsentMessages;
 	private readonly keptListeners = new Set<(message: UnsentMessage, delivered?: Promise<void>) => void>();
 	private accountId?: string;
+	private restored?: string;
 
-	constructor(connect: () => WebSocketLike, ticket: () => Promise<string>, unsentMessages = new UnsentMessages()) {
+	constructor(
+		connect: () => WebSocketLike,
+		ticket: () => Promise<string>,
+		unsentMessages = new UnsentMessages(),
+		accountId?: string,
+	) {
 		this.unsentMessages = unsentMessages;
+		this.accountId = accountId;
 		this.connect = connect;
 		this.ticket = ticket;
 	}
@@ -194,10 +205,10 @@ export class ThreadSocket {
 		if (this.ended) this.reopen();
 	}
 
-	private deliver(frame: Acked, sentWith?: SentWith): Promise<void> {
+	private deliver(frame: Acked, sentWith?: SentWith, at = Date.now()): Promise<void> {
 		return new Promise((accept, refuse) => {
-			this.unacked.set(frame.requestId, { frame, sentWith, accept, refuse });
-			if (this.accountId && frame.type === "submit") this.unsentMessages.add(this.accountId, frame, sentWith);
+			this.unacked.set(frame.requestId, { frame, at, sentWith, accept, refuse });
+			if (this.accountId && frame.type === "submit") this.unsentMessages.add(this.accountId, frame, at, sentWith);
 			this.send(frame);
 		});
 	}
@@ -209,8 +220,21 @@ export class ThreadSocket {
 		else if (!this.closed && this.retryTimer === undefined) void this.open();
 	}
 
+	private stillWanted(frame: ClientFrame): boolean {
+		return !isAcked(frame) || this.unacked.has(frame.requestId);
+	}
+
+	private giveBackLate(): void {
+		for (const { frame, at } of this.unacked.values())
+			if (frame.type === "submit" && isLate(at)) this.settled(frame.requestId)?.refuse(new ApiError(400, "late", LATE));
+	}
+
 	private requeue(): void {
-		const waiting = this.queue.splice(0).filter((frame) => frame.type !== "subscribe" && frame.type !== "unsubscribe");
+		this.giveBackLate();
+		const waiting = this.queue
+			.splice(0)
+			.filter((frame) => frame.type !== "subscribe" && frame.type !== "unsubscribe")
+			.filter((frame) => this.stillWanted(frame));
 		for (const watch of this.watches.values())
 			this.queue.push({ type: "subscribe", ...watch.target, since: watch.version });
 		for (const { frame } of this.unacked.values()) if (!waiting.includes(frame)) this.queue.push(frame);
@@ -306,19 +330,28 @@ export class ThreadSocket {
 	}
 
 	private signedIn(accountId: string): void {
-		if (this.accountId === accountId) return;
+		if (this.restored === accountId) return;
+		this.restored = accountId;
+		if (this.accountId !== undefined && this.accountId !== accountId)
+			for (const { frame } of this.unacked.values())
+				this.settled(frame.requestId)?.refuse(new ApiError(400, "other_account", OTHER_ACCOUNT));
 		this.accountId = accountId;
 		const kept = this.unsentMessages.list(accountId);
-		for (const { frame, sentWith } of this.unacked.values())
-			if (frame.type === "submit") this.unsentMessages.add(accountId, frame, sentWith);
+		const waiting = [...this.unacked];
+		const queued = this.queue.splice(0).filter((frame) => this.stillWanted(frame));
+		this.unacked.clear();
 		for (const message of kept) {
 			const { frame, at } = message;
-			if (this.unacked.has(frame.requestId)) continue;
-			const late = Date.now() - at > SEND_WITHIN_MS;
-			if (late) this.unsentMessages.remove(accountId, frame.requestId);
-			const delivered = late ? undefined : this.deliver(frame, message.sentWith);
+			if (waiting.some(([requestId]) => requestId === frame.requestId)) continue;
+			if (isLate(at)) this.unsentMessages.remove(accountId, frame.requestId);
+			const delivered = isLate(at) ? undefined : this.deliver(frame, message.sentWith, at);
 			for (const listener of this.keptListeners) listener(message, delivered);
 		}
+		for (const [requestId, one] of waiting) {
+			this.unacked.set(requestId, one);
+			if (one.frame.type === "submit") this.unsentMessages.add(accountId, one.frame, one.at, one.sentWith);
+		}
+		this.queue.push(...queued);
 	}
 
 	private receive(text: string): void {

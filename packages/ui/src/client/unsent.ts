@@ -23,10 +23,10 @@ export class UnsentMessages {
 		}
 	}
 
-	add(accountId: string, frame: SubmitFrame, sentWith?: SentWith): void {
+	add(accountId: string, frame: SubmitFrame, at: number, sentWith?: SentWith): void {
 		const kept = this.list(accountId);
 		if (kept.some((one) => one.frame.requestId === frame.requestId)) return;
-		this.write(accountId, [...kept, { frame, at: Date.now(), ...(sentWith ? { sentWith } : {}) }]);
+		this.write(accountId, [...kept, { frame, at, ...(sentWith ? { sentWith } : {}) }]);
 	}
 
 	remove(accountId: string, requestId: string): void {
