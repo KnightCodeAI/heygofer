@@ -145,7 +145,8 @@ async function readWatch(config: BotRoutinesConfig, watch: RoutineWatch): Promis
 	}
 }
 
-export type Fired = { ran: true; runId?: string } | { ran: false; why?: string; noted?: boolean; tooOften?: true };
+export type Fired =
+	{ ran: true; runId?: string } | { ran: false; why?: string; noted?: boolean; tooOften?: true; before?: true };
 
 const RATE_WAIT_MS = 60_000;
 const RATE_WAITS_MAX = 10;
@@ -232,7 +233,7 @@ async function fireIn(
 	const delivery = run.event?.fields.delivery;
 	if (delivery && attempt === 0) {
 		await store.lockDelivery(routine.id, delivery);
-		if (await store.ranDelivery(routine.id, delivery)) return { ran: false };
+		if (await store.ranDelivery(routine.id, delivery)) return { ran: false, before: true };
 	}
 	if (!(await store.underRate(routine.id, routineNow(), TRIGGERS_PER_MINUTE))) {
 		if (due) await store.skipRun(routine, routineNow() + RATE_WAIT_MS);
@@ -403,11 +404,12 @@ export async function dispatchEvent(
 	config: BotRoutinesConfig,
 	event: TriggerEvent,
 	perAccount?: (accountId: string) => Promise<Record<string, string | undefined>>,
-): Promise<{ fired: number; why?: string }> {
+): Promise<{ fired: number; before: number; why?: string }> {
 	const routes = await config.database.system(`routines: route ${event.kind}`, (sql) =>
 		routesFor(sql, event.kind, event.routeKey),
 	);
 	let fired = 0;
+	let before = 0;
 	let answered = 0;
 	let why: string | undefined;
 	const failures: unknown[] = [];
@@ -426,6 +428,7 @@ export async function dispatchEvent(
 			const result = await routineEvent(config, route.accountId, route.routineId, { ...event, fields });
 			answered++;
 			if (result.ran) fired++;
+			else if (result.before) before++;
 			else why ??= result.why;
 		} catch (error) {
 			console.error(`routine ${route.routineId}: ${event.kind} event`, error);
@@ -440,7 +443,7 @@ export async function dispatchEvent(
 				console.error(`routine ${routine.id}: lost event note`, error),
 			);
 	if (sentAgain) throw failures[0];
-	return { fired, ...(why ? { why } : {}) };
+	return { fired, before, ...(why ? { why } : {}) };
 }
 
 class EventLost extends Error {
@@ -496,7 +499,7 @@ export async function routineEvent(
 		const store = new RoutineStore(sql, accountId, rows[0].bot_id);
 		const routine = await store.get(routineId);
 		if (!routine?.active || !routineMatches(routine, event)) return undefined;
-		if (event.fields.delivery && (await store.ranDelivery(routineId, event.fields.delivery))) return undefined;
+		if (event.fields.delivery && (await store.ranDelivery(routineId, event.fields.delivery))) return "before";
 		const next = withoutBodyValues(event);
 		if (!holdsPost(routine, next))
 			return { routine, event: next.kind === "slack" ? { ...next, ...slackDescribe(next.fields) } : next };
@@ -506,6 +509,7 @@ export async function routineEvent(
 	});
 	if (!taken) return { ran: false };
 	if (taken === "held") return { ran: true };
+	if (taken === "before") return { ran: false, before: true };
 	return fireRoutine(config, accountId, taken.routine, {
 		firedAt: routineNow(),
 		title: taken.event.title,
