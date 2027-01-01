@@ -5,7 +5,7 @@ import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, Page, PageSummary, Routine, Run } from "@heygofer/protocol";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 import type { FakeScript } from "./support/fake-model-server.ts";
@@ -16,12 +16,18 @@ describe.skipIf(!testServerUrl)("pages", () => {
 	let harness: ApiHarness;
 	let composio: Awaited<ReturnType<typeof startComposio>>;
 	let front = "";
+	let before: ((path: string, stop: AbortSignal) => Promise<void>) | undefined;
 	let pool: pg.Pool;
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
 		composio = await startComposio();
-		front = (await harness.start({ idleMs: 30_000, connectors: { integration: new ComposioClient({ apiKey: COMPOSIO_TEST_KEY, baseUrl: composio.url }) } })).base;
+		const throughSwitch = async (input: string | URL | Request, init?: RequestInit) => {
+			if (init?.signal) await before?.(String(input).slice(composio.url.length), init.signal);
+			return fetch(input, init);
+		};
+		const integration = new ComposioClient({ apiKey: COMPOSIO_TEST_KEY, baseUrl: composio.url, fetch: throughSwitch as typeof fetch, wait: async () => undefined });
+		front = (await harness.start({ idleMs: 30_000, connectors: { integration } })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 	}, 180_000);
 
@@ -165,10 +171,69 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		await client.patch("/api/settings/approvals", { block: [] });
 		const nobody = await client.post(`/api/pages/${code.id}/buttons/page`, { action: { ...send, args: { account: "School" } }, label: "Send" });
 		expect([nobody.status, await nobody.text()]).toEqual([400, expect.stringContaining('No gmail account is named')]);
+		const refuses = async (words: string) => {
+			const pressed = await client.post(`/api/pages/${code.id}/buttons/page`, { action: send, label: "Send" });
+			expect([pressed.status, await pressed.text()]).toEqual([400, expect.stringContaining(words)]);
+		};
+		await client.patch("/api/connections/gmail", { permissions: { tools: { GMAIL_SEND_EMAIL: "blocked" }, reads: "auto", writes: "auto" } });
+		await refuses("GMAIL_SEND_EMAIL is blocked in this app's permissions.");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: [] });
+		await refuses("This bot has no access to gmail.");
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
+		await client.delete("/api/connections/gmail");
+		await refuses("gmail needs to be connected first.");
 		expect((await client.post(`/api/pages/${page.id}/buttons/w1`, {})).status).toBe(404);
 		const other = await json<{ id: string }>(await client.post("/api/bots", { name: "Other" }));
 		const theirs = await json<Routine>(await client.post("/api/routines", { botId: other.id, name: "Theirs", prompt: "x", triggers: [], grant, active: true }));
 		expect((await client.post(`/api/pages/${code.id}/buttons/page`, { action: { kind: "routine", routineId: theirs.id } })).status).toBe(404);
+	}, 60_000);
+
+	it("says that nothing was sent when Composio does not answer the check before the card, and waits ten seconds for all of it", async () => {
+		const { client, bot, accountId } = await owner("Waiter");
+		const started = await json<{ authorizeUrl: string }>(await client.post("/api/connections/gmail", { skills: false }));
+		await allowApp(client, started.authorizeUrl);
+		await client.post("/api/catalog", {});
+		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
+		const added = await json<{ authorizeUrl: string }>(await client.post("/api/connections/gmail/accounts", { label: "Work" }));
+		await allowApp(client, added.authorizeUrl);
+		await harness.database.query("UPDATE integration_accounts SET status = 'pending' WHERE account_id = $1 AND extra", [accountId]);
+		const page = await inPages(accountId, (pages) => pages.create(bot.id, "Report", [{ type: "html", id: "page", html: "<button>Send</button>" }], bot.id));
+		const press = async (args: Record<string, string>) => {
+			const pressed = await client.post(`/api/pages/${page.id}/buttons/page`, { action: { kind: "connector", appId: "gmail", tool: "GMAIL_SEND_EMAIL", args }, label: "Send" });
+			return [pressed.status, ((await pressed.json()) as { message?: string }).message];
+		};
+		const silent: AbortSignal[] = [];
+		const silence = (stop: AbortSignal) => {
+			silent.push(stop);
+			return new Promise<void>((_, reject) => stop.addEventListener("abort", () => reject(stop.reason as Error)));
+		};
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		const hurried = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms >= 10_000 ? ms / 20 : ms));
+		const account = (path: string) => path.startsWith("/connected_accounts/");
+		const cases: Record<string, [NonNullable<typeof before>, Record<string, string>]> = {
+			"a new account whose sign-in is not confirmed yet": [async (path, stop) => (account(path) ? silence(stop) : undefined), { account: "Work" }],
+			"no answer": [(_path, stop) => silence(stop), {}],
+			"no answer to the second question": [async (path, stop) => (account(path) ? silence(stop) : undefined), {}],
+			"two slow answers": [() => new Promise((resolve) => setTimeout(resolve, 350)), {}],
+			"a dropped connection": [async () => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) })), {}],
+			"nothing there": [async () => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) })), {}],
+		};
+		const told: Record<string, unknown> = {};
+		const leftWaiting: string[] = [];
+		try {
+			for (const [name, [trouble, args]] of Object.entries(cases)) {
+				before = trouble;
+				told[name] = await press(args);
+				if (silent.some((stop) => !stop.aborted)) leftWaiting.push(name);
+			}
+		} finally {
+			before = undefined;
+			hurried.mockRestore();
+		}
+		expect(told).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, [502, "Composio did not answer, so nothing was sent. Try again in a minute."]])));
+		expect(leftWaiting, "no question to Composio goes on after the button was answered").toEqual([]);
+		expect((await harness.database.query("SELECT 1 FROM approvals WHERE account_id = $1", [accountId])).rowCount).toBe(0);
+		expect((await press({}))[0]).toBe(200);
 	}, 60_000);
 });
 

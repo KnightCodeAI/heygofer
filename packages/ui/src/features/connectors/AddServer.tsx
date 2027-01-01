@@ -3,12 +3,13 @@ import { CircleAlert, CircleCheck, KeyRound } from "../../primitives/icons/index
 import { StatusBadge } from "../../primitives/Feedback.tsx";
 import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
+import { DiscardChanges } from "../../primitives/Confirm.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { ClientIdFields, type ServerClient } from "./ClientIdFields.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { navigate } from "../../framework/routes.ts";
-import { useStore } from "../../client/store.ts";
+import { answerInTime, useStore } from "../../client/store.ts";
 
 type Kind = ServerAuth["kind"];
 
@@ -52,6 +53,8 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 	const [client, setClient] = useState<ServerClient>({ id: "", secret: "" });
 	const [result, setResult] = useState<Result>({ state: "idle" });
 	const [saving, setSaving] = useState(false);
+	const [leaving, setLeaving] = useState(false);
+	const typed = [name, url, token, header, client.id, client.secret].some((text) => text.trim());
 	const [find, setFind] = useState("");
 	const [found, setFound] = useState<
 		| { state: "idle" }
@@ -112,12 +115,15 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 	const add = async () => {
 		setSaving(true);
 		try {
-			const entry = await store.api.addCustomServer({
-				name: name.trim() || new URL(address).host,
-				url: address,
-				auth,
-				kind: type,
-			});
+			const entry = await answerInTime(
+				store.api.addCustomServer({
+					name: name.trim() || new URL(address).host,
+					url: address,
+					auth,
+					kind: type,
+				}),
+				() => store.reload("catalog"),
+			);
 			store.reload("catalog");
 			navigate(`/connectors/${encodeURIComponent(entry.id)}${kind === "oauth" ? "?connect=1" : ""}`);
 			onClose();
@@ -131,7 +137,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && !saving && (typed ? setLeaving(true) : onClose())}
 			title="Add your own server"
 			width={480}
 			dataRef="add-server"
@@ -145,7 +151,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 					>
 						Test connection
 					</Button>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!complete || saving} onClick={() => void add()}>
@@ -301,6 +307,11 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 				</div>
 				<TestResult result={result} />
 			</div>
+			{leaving && (
+				<DiscardChanges onDiscard={onClose} onClose={() => setLeaving(false)}>
+					The server you typed in has not been added.
+				</DiscardChanges>
+			)}
 		</Dialog>
 	);
 }

@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { writeWhole } from "./whole-file.ts";
 
 export const HOSTED_ORIGIN = "https://bots.knightcode.dev";
 
@@ -32,5 +33,5 @@ export function serverOrigin(env: Readonly<Record<string, string | undefined>>, 
 export function saveServer(dir: string, origin: string): void {
 	mkdirSync(dir, { recursive: true });
 	if (origin === HOSTED_ORIGIN) rmSync(join(dir, FILE), { force: true });
-	else writeFileSync(join(dir, FILE), origin);
+	else writeWhole(join(dir, FILE), origin);
 }

@@ -13,7 +13,7 @@ const NETWORK = /^(E(CONN\w*|HOSTUNREACH|NETUNREACH|AI_AGAIN|NOTFOUND|PIPE|TIMED
 
 const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, DOMException];
 
-export function refusal(error: unknown, code: string, status = 400): unknown {
+export function refusal(error: unknown, code: string, status = 400, unanswered?: string): unknown {
 	if (error instanceof HttpError) return error;
 	const chain = chainOf(error);
 	if (chain.some((one) => one.severity !== undefined || one instanceof DatabaseUnavailable || one instanceof Unreadable)) return error;
@@ -23,9 +23,10 @@ export function refusal(error: unknown, code: string, status = 400): unknown {
 		return new HttpError(
 			502,
 			code,
-			neverConnected(error)
-				? "The other service could not be reached. Try again in a moment."
-				: "The other service stopped answering. Check whether it worked before you try again.",
+			unanswered ??
+				(neverConnected(error)
+					? "The other service could not be reached. Try again in a moment."
+					: "The other service stopped answering. Check whether it worked before you try again."),
 		);
 	}
 	if (PROGRAM_ERRORS.some((kind) => error instanceof kind)) return error;
@@ -33,9 +34,9 @@ export function refusal(error: unknown, code: string, status = 400): unknown {
 	return new HttpError(status, code, (error instanceof Error ? error.message : String(error)).slice(0, 300));
 }
 
-export const refusing = <T>(code: string, work: () => Promise<T>, status?: number): Promise<T> =>
+export const refusing = <T>(code: string, work: () => Promise<T>, status?: number, unanswered?: string): Promise<T> =>
 	Promise.resolve()
 		.then(work)
 		.catch((error: unknown) => {
-			throw refusal(error, code, status);
+			throw refusal(error, code, status, unanswered);
 		});

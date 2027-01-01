@@ -20,6 +20,7 @@ import { capped, panelKey, panelResource } from "./mcp-apps.ts";
 import { outcomeUnknown } from "./app-tools.ts";
 import { SignInNeeded } from "./mcp-failures.ts";
 import { ENDED_MEANWHILE, McpServers, type ServerKind, type ServerTool } from "./mcp-servers.ts";
+import { type Connection, connectionNow } from "./connection.ts";
 import { DEFAULT_PERMISSIONS, permissionFor } from "./permissions.ts";
 import { type AppAccount, extraStatus, mainAccount } from "./app-accounts.ts";
 import { latestIntegrationAccounts, syncAccountAppTriggers } from "./app-triggers.ts";
@@ -29,13 +30,6 @@ import { pluginEntries, pluginParts } from "./plugin-index.ts";
 import { SkillLibrary } from "../skills/library.ts";
 import { giveAppToBots } from "../bots/bots.ts";
 import { type AppSignIn, newAppSignIn } from "./app-sign-in.ts";
-
-export interface Connection {
-	status: "connected" | "reconnect";
-	connectedAt: number;
-	usageNote?: string;
-	permissions?: CatalogEntry["permissions"];
-}
 
 export interface ConnectorsConfig {
 	database: Database;
@@ -152,7 +146,7 @@ export class AccountConnectors {
 						CONNECTIONS,
 						() => ({}) as Record<string, Connection>,
 						(current) => {
-							if (current[row.app_id]) current[row.app_id] = { ...current[row.app_id]!, status: "connected" };
+							if (current[row.app_id]) current[row.app_id] = connectionNow(current[row.app_id], "connected");
 						},
 					);
 					await markOnboarding(sql, this.#accountId, "app");
@@ -234,14 +228,14 @@ export class AccountConnectors {
 					: {};
 				const connection = connections[entry.id];
 				if (!connection) return { ...entry, ...direct };
-				const { connectedAt, usageNote, permissions } = connection;
+				const { connectedAt, pending, usageNote, permissions } = connection;
 				const status =
 					connection.status === "connected" && server?.health?.status === "signin" ? "reconnect" : connection.status;
 				const accounts = accountsOf(entry.id, status === "connected");
 				return {
 					...entry,
 					...direct,
-					connection: { status, connectedAt },
+					connection: { status, connectedAt, ...(pending ? { pending } : {}) },
 					...(accounts ? { accounts } : {}),
 					...(usageNote ? { usageNote } : {}),
 					...(permissions ? { permissions } : {}),
@@ -311,11 +305,8 @@ export class AccountConnectors {
 				CONNECTIONS,
 				() => ({}) as Record<string, Connection>,
 				(connections) => {
-					connections[appId] = {
-						...connections[appId],
-						status: authorizeUrl ? "reconnect" : "connected",
-						connectedAt: Date.now(),
-					};
+					const status = authorizeUrl ? "reconnect" : "connected";
+					connections[appId] = connectionNow(connections[appId], status, Date.now());
 				},
 			);
 			if (!authorizeUrl) await markOnboarding(sql, this.#accountId, "app");
@@ -337,11 +328,7 @@ export class AccountConnectors {
 				(connections) => {
 					gone = onlyKnown && !connections[appId];
 					if (gone) return;
-					connections[appId] = {
-						...connections[appId],
-						status,
-						connectedAt: connections[appId]?.connectedAt ?? Date.now(),
-					};
+					connections[appId] = connectionNow(connections[appId], status);
 				},
 			);
 			if (gone) return false;
@@ -770,11 +757,11 @@ export class AccountConnectors {
 		});
 	}
 
-	async appAccounts(appId: string): Promise<AppAccount[]> {
-		return (await this.refreshAppAccounts(appId)).accounts;
+	async appAccounts(appId: string, signal?: AbortSignal): Promise<AppAccount[]> {
+		return (await this.refreshAppAccounts(appId, signal)).accounts;
 	}
 
-	async refreshAppAccounts(appId: string): Promise<{ accounts: AppAccount[]; changed: boolean }> {
+	async refreshAppAccounts(appId: string, signal?: AbortSignal): Promise<{ accounts: AppAccount[]; changed: boolean }> {
 		let changed = false;
 		const rows = await this.#scope(
 			async (sql) =>
@@ -807,7 +794,10 @@ export class AccountConnectors {
 		for (const row of rows.filter((one) => one.extra)) {
 			let state = extraStatus(row);
 			if (state === "pending" && row.approved && provider) {
-				const now = await provider.connectionStatus(row.id).catch(() => "");
+				const now = await provider.connectionStatus(row.id, signal).catch((error: unknown) => {
+					if (signal?.aborted) throw error;
+					return "";
+				});
 				if (now === "ACTIVE" || ENDED_STATES.has(now)) {
 					state = now === "ACTIVE" ? "connected" : "reconnect";
 					changed = true;
@@ -898,15 +888,16 @@ export class AccountConnectors {
 	async connectionFor(
 		appId: string,
 		account?: string,
+		signal?: AbortSignal,
 	): Promise<{ id: string; label: string; main: boolean } | undefined> {
 		const wanted = account?.trim().toLowerCase();
 		if (!wanted) {
 			const id = await this.latestConnection(appId);
 			if (!id) return undefined;
-			const label = (await this.appAccounts(appId))[0]?.label ?? MAIN_LABEL;
+			const label = (await this.appAccounts(appId, signal))[0]?.label ?? MAIN_LABEL;
 			return { id, label, main: true };
 		}
-		const accounts = await this.appAccounts(appId);
+		const accounts = await this.appAccounts(appId, signal);
 		const found = accounts.find((one) => one.label.toLowerCase() === wanted);
 		if (!found)
 			throw new Error(

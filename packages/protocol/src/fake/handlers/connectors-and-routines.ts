@@ -308,11 +308,14 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 				.sort((x, y) => x.at - y.at),
 		}),
 		getRoutine: ({ id }) => find(state.routines, id, "routine"),
-		createRoutine: ({ endsAt, until, chain, watch, ...fields }) => {
+		createRoutine: ({ requestId, model, endsAt, until, chain, watch, ...fields }) => {
 			bot(fields.botId);
+			const id = requestId ? `rt_${requestId}` : newId("rt");
+			state.routines = state.routines.filter((r) => r.id !== id);
 			const routine = {
-				id: newId("rt"),
+				id,
 				...fields,
+				...(model ? { model } : {}),
 				...(chain ? { chain } : {}),
 				...(watch ? { watch } : {}),
 				color: fields.color ?? freeRoutineColor(state.routines.map((entry) => entry.color)),
@@ -323,11 +326,13 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 			hub.emit({ kind: "routines", botId: routine.botId });
 			return routine;
 		},
-		updateRoutine: ({ id, ifUpdatedAt, endsAt, until, chain, watch, ...patch }) => {
+		updateRoutine: ({ id, ifUpdatedAt, model, endsAt, until, chain, watch, ...patch }) => {
 			const stored = find(state.routines, id, "routine");
 			if (ifUpdatedAt !== undefined && stored.updatedAt !== undefined && stored.updatedAt !== ifUpdatedAt)
 				throw new FakeHttpError(409, "conflict", "This routine changed since you opened it.");
 			const routine = Object.assign(stored, defined(patch), { updatedAt: Date.now() });
+			if (model === null) delete routine.model;
+			else if (model !== undefined) routine.model = model;
 			if (endsAt === null) delete routine.endsAt;
 			else if (endsAt !== undefined) routine.endsAt = endsAt;
 			if (until === null) delete routine.until;

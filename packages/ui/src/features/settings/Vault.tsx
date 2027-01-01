@@ -1,6 +1,6 @@
 import type { VaultItem } from "@heygofer/protocol";
 import { ChevronDown, KeyRound, LogIn, Plus, Search, Terminal, Trash2, X } from "../../primitives/icons/index.ts";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { formatDay } from "../../framework/time.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
@@ -8,9 +8,9 @@ import { Input } from "../../primitives/Input.tsx";
 import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { Select } from "../../primitives/Select.tsx";
 import { navigate, useViewParam } from "../../framework/routes.ts";
-import { useResource, useStore } from "../../client/store.ts";
+import { answerInTime, useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
-import { Confirm } from "../../primitives/Confirm.tsx";
+import { Confirm, DiscardChanges } from "../../primitives/Confirm.tsx";
 
 const KINDS: { value: VaultItem["kind"] | "all"; label: string }[] = [
 	{ value: "all", label: "All" },
@@ -180,6 +180,10 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 	const [saving, setSaving] = useState(false);
 	const needsOrigin = kind !== "env";
 	const login = kind === "login";
+	const [leaving, setLeaving] = useState(false);
+	const typed = Boolean(
+		name.trim() || value || header.trim() || (needsOrigin && origin.trim()) || fields.some((field) => field.value),
+	);
 	const names = fields.map((field) => field.name.trim().toLowerCase());
 	const fieldsValid = fields.every((field) => field.name.trim() && field.value) && new Set(names).size === names.length;
 	const valid =
@@ -187,23 +191,30 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 		(login ? fieldsValid : value) &&
 		(!needsOrigin || origin.trim().startsWith("https://")) &&
 		(kind !== "api" || injection !== "header" || header.trim());
+	const pending = useRef(false);
 	const save = async () => {
+		if (pending.current) return;
+		pending.current = true;
 		setProblem(undefined);
 		setSaving(true);
 		try {
-			await store.api.putVault({
-				kind,
-				name: name.trim(),
-				origin: needsOrigin ? origin.trim() : undefined,
-				injection: kind === "api" ? injection : undefined,
-				header: kind === "api" && injection === "header" ? header.trim() : undefined,
-				value: login
-					? JSON.stringify(Object.fromEntries(fields.map((field) => [field.name.trim(), field.value])))
-					: value,
-			});
+			await answerInTime(
+				store.api.putVault({
+					kind,
+					name: name.trim(),
+					origin: needsOrigin ? origin.trim() : undefined,
+					injection: kind === "api" ? injection : undefined,
+					header: kind === "api" && injection === "header" ? header.trim() : undefined,
+					value: login
+						? JSON.stringify(Object.fromEntries(fields.map((field) => [field.name.trim(), field.value])))
+						: value,
+				}),
+				() => store.reload("vault"),
+			);
 		} catch (cause) {
 			setProblem(cause instanceof Error ? cause.message : "Could not save.");
 			setSaving(false);
+			pending.current = false;
 			return;
 		}
 		setValue("");
@@ -216,12 +227,12 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && !saving && (typed ? setLeaving(true) : onClose())}
 			title="New vault item"
 			width={480}
 			footer={
 				<>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!valid || saving} onClick={() => void save()}>
@@ -339,6 +350,11 @@ function VaultEditor({ initialKind, onClose }: { initialKind: VaultItem["kind"];
 					</p>
 				)}
 			</div>
+			{leaving && (
+				<DiscardChanges onDiscard={onClose} onClose={() => setLeaving(false)}>
+					What you typed has not been saved to your vault.
+				</DiscardChanges>
+			)}
 		</Dialog>
 	);
 }

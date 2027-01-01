@@ -51,7 +51,7 @@ test("in control, the mouse and the keys reach every part of the screen", async 
 	await page.goto("/bots/reviewer/computer?control=1");
 	await expect(page.getByText("You're in control")).toBeVisible();
 	const screen = page.locator("[data-ref=screen-layer] iframe");
-	await expect(screen).toBeVisible();
+	await expect(screen.contentFrame().getByText("reviewer · you have control")).toBeVisible();
 	expect(await coveredPoints(screen)).toEqual([]);
 	const box = (await screen.boundingBox())!;
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -70,7 +70,7 @@ test.describe("on a phone", () => {
 		await page.goto("/bots/reviewer/computer?control=1");
 		await expect(page.getByText("You're in control")).toBeVisible();
 		const screen = page.locator("[data-ref=screen-layer] iframe");
-		await expect(screen).toBeVisible();
+		await expect(screen.contentFrame().getByText("reviewer · you have control")).toBeVisible();
 		expect(await coveredPoints(screen)).toEqual([]);
 		const box = (await screen.boundingBox())!;
 		await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);

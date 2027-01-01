@@ -1,4 +1,12 @@
-export { markOnboarding, ONBOARDING, onboarding, readAccount, touch, updateAccount } from "./account.ts";
+export {
+	caughtUpAt,
+	markCaughtUp,
+	markOnboarding,
+	ONBOARDING,
+	onboarding,
+	readAccount,
+	updateAccount,
+} from "./account.ts";
 export { readDoc, updateDoc, writeDoc } from "./docs.ts";
 export { AccountState, type BotFlags, type GroupFlags, type Profile, type Sidebar } from "./state.ts";
 export {
@@ -12,3 +20,5 @@ export {
 	staysOpen,
 } from "./deletion.ts";
 export { listSecurityEvents, recordSecurityEvent } from "./audit.ts";
+export { OnceRequest } from "./once.ts";
+export { takeDeviceTimeZone } from "./time-zone.ts";
