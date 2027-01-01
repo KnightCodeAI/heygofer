@@ -95,25 +95,24 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 					execute: async (given, _api, context) => {
 						try {
 							const args = asStored(given) as Record<string, unknown>;
-							const named = withAccount !== parameters ? accountOf(args) : undefined;
 							const current = await resolveTool(
 								app.id,
 								definition.slug,
 								{ ...deps, signal: context.abortSignal },
-								named,
+								accountOf(args),
 							);
 							const schema = current.tool.input_parameters;
 							let input = args;
 							if (hasFileSlots(schema) && deps.readFile && provider.upload)
 								input = await pinFiles(schema, input, deps.readFile);
 							else if (hasFileSlots(schema) && (await givesFiles(schema, input)))
-								return ownWords(`${definition.slug} takes a file, which this bot cannot send to apps yet.`);
-							const other = current.account && !current.account.main ? current.account.label : undefined;
+								return ownWords(`This tool takes a file, which this bot cannot send to apps yet.`);
+							const other = current.account.main ? undefined : current.account.label;
 							const result = await deps.gate(
 								{
 									tool: `${app.id}.${definition.slug}`,
 									title: withFiles(`${app.name}${other ? ` (${other})` : ""}: ${definition.name}`, input),
-									target: other ? `${app.id}:${other.toLowerCase()}` : app.id,
+									target: accountTarget(app.id, current.account),
 									args: input,
 								},
 								{
@@ -140,14 +139,41 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 	return tools;
 }
 
+export const STOPPED_UNSENT = "The run was stopped or interrupted, so this was not sent to the app.";
+
+function refuseAfterStop(signal: AbortSignal | undefined): void {
+	if (signal?.aborted) throw new Error(STOPPED_UNSENT);
+}
+
+const accountTarget = (appId: string, account: { label: string; main: boolean }): string =>
+	account.main ? appId : `${appId}:${account.label.toLowerCase()}`;
+
+export async function appToolTarget(
+	appId: string,
+	tool: string,
+	args: Record<string, unknown>,
+	context: AppToolContext,
+): Promise<string> {
+	return accountTarget(appId, (await resolveTool(appId, tool, context, accountOf(asStored(args)))).account);
+}
+
 export async function executeAppTool(
 	appId: string,
 	tool: string,
 	args: Record<string, unknown>,
+	target: string | undefined,
 	approval: "approved" | "automatic",
 	context: AppToolContext,
 ): Promise<unknown> {
-	const resolved = await resolveTool(appId, tool, context, accountOf(args));
+	const resolved = await resolveTool(appId, tool, context, accountOf(args)).catch((error: unknown) => {
+		refuseAfterStop(context.signal);
+		throw error;
+	});
+	const now = accountTarget(appId, resolved.account);
+	if (now !== target)
+		throw new Error(
+			`This was checked for ${target ?? "another account"} and would now run on ${now}, so nothing was sent. Call the tool again.`,
+		);
 	if (resolved.permission === "approval" && approval !== "approved")
 		throw new Error("This app tool needs the owner's approval.");
 	const schema = resolved.tool.input_parameters;
@@ -155,13 +181,14 @@ export async function executeAppTool(
 	if (hasFileSlots(schema)) {
 		const { provider } = resolved;
 		if (!context.readFile || !provider.upload) {
-			if (await givesFiles(schema, args)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
+			if (await givesFiles(schema, input)) throw new Error(`${tool} takes a file, which cannot be sent to apps here.`);
 		} else
-			input = await uploadFiles(schema, args, context.readFile, (file) =>
-				provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes }),
-			);
+			input = await uploadFiles(schema, input, context.readFile, async (file) => {
+				refuseAfterStop(context.signal);
+				return provider.upload!({ toolkit: appId, tool, name: file.name, mimeType: file.mime, bytes: file.bytes });
+			});
 	}
-	if (context.signal?.aborted) throw new Error("The run was stopped, so this was not sent to the app.");
+	refuseAfterStop(context.signal);
 	return resolved.provider
 		.execute(tool, {
 			connectionId: resolved.connectionId,
@@ -210,7 +237,11 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
 	);
-	const chosen = await context.connectors.connectionFor(appId, ownAccountParameter ? undefined : account);
+	const chosen = await context.connectors.connectionFor(
+		appId,
+		ownAccountParameter ? undefined : account,
+		context.signal,
+	);
 	if (!chosen) throw new OwnRefusal(`${appId} has no Composio connection.`);
 	const connectionId = chosen.id;
 	if (tool.toolkit.slug !== appId) throw new Error(`${slug} is not a tool for ${appId}.`);

@@ -3,9 +3,10 @@ import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
 import { toldFailure } from "./mcp-failures.ts";
 import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
+import { cleanSchema } from "./clean-schema.ts";
+import type { ServerTool } from "./mcp-servers.ts";
 import { resultOutput, type ShownResult } from "./long-results.ts";
 import { ownWords } from "../web/own-words.ts";
-import { cleanSchema, type ServerTool } from "./mcp-servers.ts";
 
 export interface McpToolDeps {
 	servers(): Promise<{ appId: string; name: string; usageNote?: string; tools: ServerTool[] }[]>;
@@ -59,7 +60,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 								await readDone("it needs to be connected again.");
 								return ownWords(`${server.name} needs to be connected again.`);
 							}
-							if (permission === "blocked") return ownWords(`${name} is blocked in ${server.name}'s permissions.`);
+							if (permission === "blocked") return ownWords(`This tool is blocked in ${server.name}'s permissions.`);
 							const result = await deps.gate(
 								{
 									tool: `${server.appId}.${tool.name}`,

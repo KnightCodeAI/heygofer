@@ -26,6 +26,7 @@ import {
 	ownerPresence,
 	createBotRunner,
 	accountConnectors,
+	appActionTarget,
 	gateContext,
 	inputHooks,
 	openChannels,
@@ -41,7 +42,7 @@ import {
 } from "@heygofer/adapters";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
-import { answerClientApproval, botApprovals } from "@heygofer/core/approvals";
+import { answerClientApproval, botApprovals, type OutsideSource } from "@heygofer/core/approvals";
 import { COMPUTER_DENIED_NOTE, viewOfFrames } from "@heygofer/core/threads";
 import { groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
@@ -55,7 +56,7 @@ import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "
 import { jobKeys } from "@heygofer/ports";
 import { framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createApp } from "./app.ts";
-import { answerOpenQuestions, holdDiscordGateway } from "@heygofer/adapters";
+import { holdDiscordGateway, questionsAnswered } from "@heygofer/adapters";
 import { type ChatAppRouting, type RouteJudge, setChannelTitle, spendSlackCode } from "@heygofer/core/channels";
 import { modelHelper } from "@heygofer/core/memory";
 import { botFrame, botModelChanged, type BotWork, channelFiles } from "./bot-frames.ts";
@@ -89,8 +90,8 @@ export interface ApiServerOptions {
 export async function startApi(composition: ApiComposition, options: ApiServerOptions = {}): Promise<ApiServer> {
 	const pool = composition.database.pool;
 	const database = scopedDatabase(pool);
-	const tellBot = (accountId: string, botId: string, note: string, requestId: string) =>
-		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId));
+	const tellBot = (accountId: string, botId: string, note: string, requestId: string, carries?: OutsideSource) =>
+		wakeRun(pool, runner, accountId, botId, noteInput(note, requestId, { carries }));
 	const wake = (accountId: string, botId: string) => wakeBot(pool, runner, accountId, botId);
 	const channels = openChannels(composition.channels, { database, kek: composition.kek, sessionSecret: composition.sessionSecret, appOrigin: composition.appOrigin });
 	const judge: RouteJudge = (accountId, model, system, user, botId) =>
@@ -104,7 +105,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 				senders: channels.senders,
 				appOrigin: composition.appOrigin,
 				approvals: (link, decision) => answerFromChat(link.accountId, link.botId, decision),
-				questions: (link, text) => answerOpenQuestions(work.cards, link.accountId, link.botId, text),
+				questions: (link, answered) => questionsAnswered(work.cards, link.accountId, link.botId, answered),
 				files: channelFiles(work, composition.transcribeUrl),
 			}),
 		notice: (channel, externalChat, text) => channels.chatNotice(channel, externalChat, text),
@@ -287,7 +288,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			credentials,
 			kek: composition.kek,
 			devVaultOrigins: composition.devVaultOrigins,
-			gateContext: ({ accountId }, botId) => gateContext(actions, accountId, botId),
+			gateContext: ({ accountId }, botId) => gateContext({ ...actions, pressedByOwner: true }, accountId, botId),
 			cardsChanged: async (accountId, botId) => {
 				await cardsChanged(pool, botId);
 				if (!runner.held(botId))
@@ -298,6 +299,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			connectorRoutes: {
 				connectors: (accountId) => accountConnectors(connectors, composition.kek, accountId),
 				toolsChanged: (botId) => toolsChanged(pool, botId),
+				actionTarget: (accountId, botId, action) => appActionTarget(connectors, composition.kek, accountId, botId, action),
 				sandboxOrigin,
 			},
 			signIns: {
@@ -374,7 +376,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 							senders: channels.senders,
 							appOrigin: composition.appOrigin,
 							approvals: (link, decision) => answerFromChat(link.accountId, link.botId, decision),
-				questions: (link, text) => answerOpenQuestions(work.cards, link.accountId, link.botId, text),
+				questions: (link, answered) => questionsAnswered(work.cards, link.accountId, link.botId, answered),
 							files: channelFiles(work, composition.transcribeUrl),
 						}),
 					telegramNotice: async (chatId, text) => {

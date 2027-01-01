@@ -6,9 +6,11 @@ import {
 	createDesktopRelay,
 	DesktopGone,
 	type DesktopRequest,
+	desktopExec,
 	desktopFetch,
 	desktopLink,
 	desktopOnline,
+	desktopScreen,
 } from "../src/desktop/index.ts";
 
 const ACCOUNT = "acct-desktop";
@@ -118,7 +120,7 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		await open[open.length - 2]!.fanout.close();
 		await holder.pool.end();
 		await expect(asking).rejects.toBeInstanceOf(DesktopGone);
-		await expect(asking).rejects.toThrow("not sent again");
+		await expect(asking).rejects.toThrow("not sent again. It may have happened: look before doing it again.");
 
 		const replacement = await process();
 		let replayed = 0;
@@ -253,6 +255,55 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		expect(Date.now() - started).toBeLessThan(5_000);
 		expect(sent.filter((text) => text.includes("proxy-open"))).toEqual([]);
 	}, 30_000);
+
+	it("says that a command or a click may have happened when no answer came, and not that a look did", async () => {
+		const holder = await process();
+		const runner = await process();
+		const command = { botId: "b1", session: "s1", command: "send-invoice" };
+		const look = { botId: "b1", session: "s1", keptOut: [], actions: [{ kind: "wait" as const, ms: 1 }] };
+		const click = { ...look, actions: [{ kind: "click" as const, x: 1, y: 1 }] };
+		const doubt = " It may have happened: look before doing it again.";
+		const late = "The owner's computer did not answer in time.";
+		const cut = "The connection to the owner's computer ended before it answered.";
+		for (const [account, ended] of [
+			["acct-late", late],
+			["acct-cut", cut],
+		] as const) {
+			const connect = async () => {
+				const link = desktopLink(
+					{
+						pool: holder.pool,
+						relay: holder.relay,
+						verifyTicket: async () => ({ accountId: account, sessionId: "s1" }),
+						sessionLive: async () => true,
+						answerWithinMs: ended === late ? 50 : 60_000,
+					},
+					account,
+					{
+						send: (text) => {
+							if (ended === cut && /"kind":"(exec|screen)"/.test(text)) setTimeout(() => link.closed(), 0);
+						},
+						close: () => undefined,
+					},
+				);
+				await link.message(JSON.stringify({ kind: "auth", ticket: "t" }));
+				await expect.poll(() => desktopOnline(runner.pool, account), { timeout: 10_000 }).toBe(true);
+				return link;
+			};
+			const answers = [];
+			for (const ask of [
+				() => desktopExec(runner.relay, account, command),
+				() => desktopScreen(runner.relay, account, click),
+				() => desktopScreen(runner.relay, account, look),
+			]) {
+				const link = await connect();
+				answers.push(await ask());
+				link.closed();
+				await expect.poll(() => desktopOnline(runner.pool, account), { timeout: 10_000 }).toBe(false);
+			}
+			expect(answers).toEqual([ended + doubt, ended + doubt, ended].map((error) => ({ ok: false, own: true, error })));
+		}
+	}, 60_000);
 
 	it("opens an https page as a TLS tunnel to port 443 through the linked desktop", async () => {
 		const holder = await process();

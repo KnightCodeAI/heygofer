@@ -10,7 +10,7 @@ export {
 	type Signups,
 	SignupsClosed,
 } from "./accounts.ts";
-export { type SendMail, sendEmailCode, TooManyCodes, verifyEmailCode } from "./email-code.ts";
+export { type SendMail, sendEmailCode, TooManyCodes, TooManyTries, verifyEmailCode } from "./email-code.ts";
 export { claimHandle } from "./handle.ts";
 export {
 	completeOAuth,

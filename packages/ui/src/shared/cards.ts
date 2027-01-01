@@ -19,7 +19,6 @@ export interface CardActions {
 	answer: (entryId: string, value: string) => void;
 	connectApp: (appId: string) => void;
 	answerApproval: (approval: Approval, decision: ApprovalDecision) => Promise<void>;
-	botName: (botId: string) => string;
 	openApprovalSettings: () => void;
 	takeControl: (entryId: string) => void;
 	openComputer: () => void;
@@ -29,7 +28,7 @@ export interface CardActions {
 	discardSkillDraft: (entryId: string) => void;
 	testSkillDraft: (draft: SkillDraft) => void;
 	addDraftToRoutine: (draft: SkillDraft) => void;
-	answerSecret: (entryId: string, answer: SecretAnswer | undefined) => void;
+	answerSecret: (entryId: string, answer: SecretAnswer | undefined) => Promise<void>;
 	runSetup: (skill: string) => void;
 	appAction: (entryId: string, action: { name: string; arguments: Record<string, unknown> }) => Promise<void>;
 	panelUrl: (entryId: string) => Promise<{ url: string }>;

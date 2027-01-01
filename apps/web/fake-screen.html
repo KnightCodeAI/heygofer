@@ -93,6 +93,16 @@
 			} else {
 				document.getElementById("title").textContent = "Browser";
 				content.textContent = "A page the bot is working on.";
+				let on = control;
+				addEventListener("message", (event) => {
+					if (event.source === parent && event.data?.kind === "computer-screen-input") on = event.data.on === true;
+				});
+				addEventListener("pointerdown", (event) => {
+					if (on) content.textContent += ` Pressed by ${event.pointerType}.`;
+				});
+				addEventListener("keydown", (event) => {
+					if (on && event.key.length === 1) content.textContent += event.key;
+				});
 			}
 		</script>
 	</body>

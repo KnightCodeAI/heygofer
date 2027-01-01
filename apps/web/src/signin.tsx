@@ -1,6 +1,6 @@
-import { type ApiClient, ApiError, safeNext } from "@heygofer/protocol";
+import { type ApiClient, ApiError, checkName, safeNext } from "@heygofer/protocol";
 import { Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import "./signin.css";
 
 const next = () => safeNext(viewParam("next") ?? (location.pathname === "/signin" ? "/" : currentHref()));
@@ -21,21 +21,31 @@ const UNAVAILABLE = "Sign-in is unavailable right now. Your details are kept; tr
 
 const refusalText = (status: number, otherwise: string) => (status >= 500 ? UNAVAILABLE : status === 409 ? ERRORS.get("closing")! : otherwise);
 
+const triesText = async (response: Response) => {
+	const { retryAt } = (await response.json().catch(() => ({}))) as { retryAt?: number };
+	if (!retryAt) return undefined;
+	const time = new Date(Math.ceil(retryAt / 60_000) * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	return `Too many wrong codes. Ask for a new code after ${time}, or sign in another way.`;
+};
+
 export type SignInOptions = { github: boolean; google: boolean; mail: boolean; mailDomain?: string };
 
 export function SignIn({ options = { github: true, google: true, mail: true } }: { options?: SignInOptions | undefined }) {
 	const [email, setEmail] = useState("");
 	const [code, setCode] = useState("");
 	const [sentTo, setSentTo] = useState<string>();
+	const [again, setAgain] = useState<"email" | "code">();
 	const sent = sentTo !== undefined;
 	const reason = useTakenParam("error", true);
 	const [error, setError] = useState(() => ERRORS.get(reason ?? "") ?? "");
 	const [busy, setBusy] = useState<"passkey" | "send" | "verify">();
 	const pending = busy !== undefined;
+	const codeField = useRef<HTMLInputElement>(null);
 	const post = (path: string, body: unknown) =>
 		fetch(path, { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify(body) });
 	const submit = async (which: "passkey" | "send" | "verify", work: () => Promise<void>) => {
 		setError("");
+		setAgain(undefined);
 		setBusy(which);
 		try {
 			await work();
@@ -43,6 +53,8 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 			setError("Could not reach HeyGofer. Check your connection and try again.");
 		} finally {
 			setBusy(undefined);
+			const focused = document.activeElement;
+			if (which !== "passkey" && (!focused || focused === document.body || focused.matches(":disabled"))) codeField.current?.focus();
 		}
 	};
 	const sendCode = (event: { preventDefault: () => void }) => {
@@ -50,8 +62,12 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 		void submit("send", async () => {
 			const to = sentTo ?? email;
 			const response = await post("/auth/email", { email: to });
-			if (response.ok) setSentTo(to);
-			else if (response.status === 429) setError("Too many codes; wait a little.");
+			if (response.ok) {
+				if (sent) setAgain("code");
+				setCode("");
+				setSentTo(to);
+			}
+			else if (response.status === 429) setError((await triesText(response)) ?? "Too many codes; wait a little.");
 			else if (response.status === 403) setError(ERRORS.get("signups_closed")!);
 			else if (response.status >= 500) setError(UNAVAILABLE);
 			else setError("We could not send a code to that address.");
@@ -60,9 +76,9 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 	const verify = (event: FormEvent) => {
 		event.preventDefault();
 		void submit("verify", async () => {
-			const response = await post("/auth/email/verify", { email: sentTo, code, next: next() });
+			const response = await post("/auth/email/verify", { email: sentTo, code: code.replace(/\D/g, ""), next: next() });
 			if (!response.ok)
-				return setError(refusalText(response.status, "That code is not right, or it expired."));
+				return setError((response.status === 429 && (await triesText(response))) || refusalText(response.status, "That code is not right, or it expired."));
 			const body = (await response.json().catch(() => ({}))) as { next?: string };
 			location.assign(body.next ?? next());
 		});
@@ -117,12 +133,15 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 								This server has no mail service set up, so the code is in the API's log, on a line starting “No mail service is set up”.
 							</p>
 						)}
-						<Input id="kb-signin-code" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" required value={code} onChange={(event) => setCode(event.target.value)} />
+						<Input ref={codeField} id="kb-signin-code" inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="6-digit code" required value={code} onChange={(event) => setCode(event.target.value)} />
 						<Button type="submit" disabled={pending}>
 							{busy === "verify" ? "Signing in…" : "Sign in"}
 						</Button>
+						<p className="kb-signin__hint" role="status">
+							{again === "code" && `${options.mail ? "We sent a new code." : "There is a new code in the API's log."} The one before it no longer works.`}
+						</p>
 						<div className="kb-signin__links">
-							<button type="button" className="kb-signin__link" disabled={pending} onClick={() => { setSentTo(undefined); setCode(""); setError(""); }}>
+							<button type="button" className="kb-signin__link" disabled={pending} onClick={() => { setSentTo(undefined); setCode(""); setError(""); setAgain("email"); }}>
 								Use a different email
 							</button>
 							<button type="button" className="kb-signin__link" disabled={pending} onClick={(event) => sendCode(event)}>
@@ -133,12 +152,25 @@ export function SignIn({ options = { github: true, google: true, mail: true } }:
 				) : (
 					<form className="kb-signin__form" onSubmit={sendCode}>
 						<label htmlFor="kb-signin-email">Email</label>
-						<Input id="kb-signin-email" type="email" autoComplete="email" placeholder="you@example.com" required readOnly={busy === "send"} value={email} onChange={(event) => setEmail(event.target.value)} />
+						<Input id="kb-signin-email" type="email" autoComplete="email" autoFocus={again === "email"} placeholder="you@example.com" required readOnly={busy === "send"} value={email} onChange={(event) => setEmail(event.target.value)} />
 						<Button type="submit" disabled={pending}>
 							{busy === "send" ? "Sending a code…" : options.mail ? "Email me a code" : "Get a code"}
 						</Button>
 					</form>
 				)}
+			</div>
+		</main>
+	);
+}
+
+export function Starting({ late }: { late?: boolean }) {
+	return (
+		<main className="kb-signin">
+			<div className="kb-signin__card">
+				<p className="kb-signin__hint" role="status">
+					{late ? "HeyGofer is slow to answer. Check your connection, or try again." : "Loading…"}
+				</p>
+				{late && <Button onClick={() => location.reload()}>Try again</Button>}
 			</div>
 		</main>
 	);
@@ -153,14 +185,21 @@ const HANDLE_RESULTS: Record<string, string> = {
 export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; suggestion: string; mailDomain?: string | undefined }) {
 	const [handle, setHandle] = useState(suggestion);
 	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+	const name = handle.trim();
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
+		if (busy) return;
+		setError("");
+		setBusy(true);
 		try {
-			const { result } = await api.claimHandle({ handle });
+			const { result } = await api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 			if (result === "ok") return location.assign(next() === "/handle" ? "/" : next());
 			setError(HANDLE_RESULTS[result] ?? "That handle cannot be used.");
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : "Something went wrong.");
+		} finally {
+			setBusy(false);
 		}
 	};
 	return (
@@ -168,17 +207,17 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 			<form className="kb-signin__card" onSubmit={submit}>
 				<h1 className="kb-signin__title">Choose your handle</h1>
 				<p className="kb-signin__hint">
-					{mailDomain ? `It is part of your bots' email addresses, such as ${handle || "you"}+scout@${mailDomain}.` : "It names your account, and it is yours alone on this server."}
+					{mailDomain ? `It is part of your bots' email addresses, such as ${checkName(name) === "invalid" ? "you" : name}+scout@${mailDomain}.` : "It names your account, and it is yours alone on this server."}
 				</p>
 				<label htmlFor="kb-handle">Handle</label>
-				<Input id="kb-handle" value={handle} onChange={(event) => setHandle(event.target.value.toLowerCase())} />
+				<Input id="kb-handle" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={handle} onChange={(event) => { setHandle(event.target.value.toLowerCase()); setError(""); }} />
 				{error && (
 					<p className="kb-signin__error" role="alert">
 						{error}
 					</p>
 				)}
-				<Button variant="primary" type="submit">
-					Continue
+				<Button variant="primary" type="submit" disabled={busy}>
+					{busy ? "Saving…" : "Continue"}
 				</Button>
 			</form>
 		</main>

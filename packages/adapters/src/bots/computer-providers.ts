@@ -121,7 +121,8 @@ export function computerProviders(
 		if (settings.provider === "docker") {
 			if (!settings.supervisor)
 				throw new Error(
-					"The computer is not configured (COMPUTER_SUPERVISOR_URL and COMPUTER_SUPERVISOR_TOKEN are not set).",
+					"The computer is not configured: COMPUTER_PROVIDER is docker, and COMPUTER_SUPERVISOR_URL and " +
+						'COMPUTER_SUPERVISOR_TOKEN are not set (infra/README.md, "Computers").',
 				);
 			return new DockerComputerProvider({
 				supervisorUrl: settings.supervisor.url,

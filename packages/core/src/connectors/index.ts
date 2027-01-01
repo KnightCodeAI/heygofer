@@ -1,8 +1,9 @@
-export { AccountConnectors, type Connection, type ConnectorsConfig, REVOKE_RETRY_MS } from "./account.ts";
+export { AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "./account.ts";
+export type { Connection } from "./connection.ts";
 export { type AppSignIn, appSignIn } from "./app-sign-in.ts";
 export { syncAccountAppTriggers } from "./app-triggers.ts";
 export type { HelperPreset } from "./plugin-parts.ts";
-export { type AppToolContext, appTools, executeAppTool } from "./app-tools.ts";
+export { type AppToolContext, appToolTarget, appTools, executeAppTool, STOPPED_UNSENT } from "./app-tools.ts";
 export {
 	dropOldResults,
 	readKeptResult,
@@ -36,7 +37,8 @@ export {
 	sandboxOrigin,
 } from "./mcp-apps.ts";
 export { describeFailure, failedOnOurSide, logOurFailure, toldFailure } from "./mcp-failures.ts";
-export { cleanSchema, McpServers, type ServerTool } from "./mcp-servers.ts";
+export { cleanSchema } from "./clean-schema.ts";
+export { McpServers, type ServerTool } from "./mcp-servers.ts";
 export { mcpServerTools, toolName } from "./mcp-tools.ts";
 export {
 	connectorGate,

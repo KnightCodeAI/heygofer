@@ -201,8 +201,10 @@ describe("a Slack lookup that fails", () => {
 		pages = 0;
 		last = 1;
 		expect(await app.isMember("b", "T1:C2", "U1")).toBe(false);
+		clock.mockReturnValue(now + 19_000);
+		expect(await app.isMember("b", "T1:C2", "U1")).toBe(false);
 		expect(pages).toBe(0);
-		clock.mockReturnValue(now + SLACK_BRIEF_TTL_MS);
+		clock.mockReturnValue(now + 20_000);
 		expect(await app.isMember("b", "T1:C2", "U1")).toBe(true);
 	});
 
@@ -234,35 +236,42 @@ describe("a Slack lookup that fails", () => {
 		return { asked, app };
 	};
 
-	it("is not asked again for the same event when Slack did not answer in time, whichever account asks", async () => {
+	it("is asked three times for the same event when Slack does not answer in time, however many accounts ask", async () => {
 		let dead = true;
 		const { app, asked } = slackThatHangs(() => dead);
 		const event = new Map();
-		for (const account of ["a", "b", "c"]) {
+		for (const account of ["a", "b", "c", "d", "e"]) {
 			expect(await app.isPublic(account, "T1:C1", event)).toBe(false);
 			expect(await app.isMember(account, "T1:C1", "U1", event)).toBe(false);
 		}
-		expect(asked).toEqual(["a conversations.info?channel=C1", "a conversations.members?channel=C1&limit=1000"]);
+		expect(asked).toEqual(
+			["a", "b", "c"].flatMap((account) => [
+				`${account} conversations.info?channel=C1`,
+				`${account} conversations.members?channel=C1&limit=1000`,
+			]),
+		);
 		dead = false;
 		const next = new Map();
 		expect(await app.isPublic("b", "T1:C1", next)).toBe(true);
 		expect(await app.isMember("b", "T1:C1", "U1", next)).toBe(true);
 	});
 
-	it("costs several events of one channel at the same time two waits at most, not one for each account", async () => {
+	it("costs several events of one channel at the same time a few shared waits, not one for each account", async () => {
 		const { app, asked } = slackThatHangs(() => true);
 		const post = async (after: number) => {
 			const event = new Map();
-			for (let account = 0; account < 6; account++) {
+			for (let account = 0; account < 12; account++) {
 				await new Promise((resolve) => setTimeout(resolve, after));
 				expect(await app.isMember(String(account), "T1:G1", `U${account}`, event)).toBe(false);
 			}
 		};
 		await Promise.all([post(1), post(20), post(35)]);
-		expect(asked.length).toBeLessThanOrEqual(2);
+		const members = "conversations.members?channel=G1&limit=1000";
+		expect(asked.slice(0, 3)).toEqual([`0 ${members}`, `1 ${members}`, `2 ${members}`]);
+		expect(asked.length).toBeLessThanOrEqual(4);
 	});
 
-	it("hides from an event that came during a slow answer only the account that waited, and only once", async () => {
+	it("hides an event only from the accounts that waited while Slack was silent, up to three", async () => {
 		let hangs = 1;
 		const { app, asked } = slackThatHangs(() => hangs-- > 0);
 		const post = async (chat: string) => {
@@ -277,13 +286,105 @@ describe("a Slack lookup that fails", () => {
 			await vi.waitFor(() => expect(asked).toHaveLength(before + 1), { interval: 1 });
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			const [, ...later] = await Promise.all([first, post(chat), post(chat)]);
-			return { later, requests: asked.length - before };
+			return { heard: [await first, ...later], requests: asked.length - before };
 		};
 		const oneSlow = [false, true, true, true];
-		expect(await during("T1:G1")).toEqual({ later: [oneSlow, oneSlow], requests: 2 });
+		expect(await during("T1:G1")).toEqual({ heard: Array(3).fill(oneSlow), requests: 2 });
+		hangs = 2;
+		const twoSlow = [false, false, true, true];
+		expect(await during("T1:G2")).toEqual({ heard: Array(3).fill(twoSlow), requests: 3 });
 		hangs = 1e9;
 		const none = [false, false, false, false];
-		expect(await during("T1:G2")).toEqual({ later: [none, none], requests: 2 });
+		expect(await during("T1:G3")).toEqual({ heard: Array(3).fill(none), requests: 3 });
+	});
+
+	it("costs an event three waits for a channel's members, however many of their pages do not come in time", async () => {
+		const times = new Map<string, number>();
+		const { app, asked } = slackThatHangs((path) => {
+			times.set(path, (times.get(path) ?? 0) + 1);
+			return times.get(path)! <= 2;
+		});
+		const event = new Map();
+		const heard: boolean[] = [];
+		for (const account of ["a", "b", "c", "d", "e", "f"])
+			heard.push(await app.isMember(account, "T1:C-ALL", account === "f" ? "U1" : "U9", event));
+		expect(heard).toEqual([false, false, false, false, false, true]);
+		const members = "conversations.members?channel=C-ALL&limit=1000";
+		expect(asked).toEqual([`a ${members}`, `b ${members}`, `c ${members}`, `c ${members}&cursor=page2`]);
+	});
+
+	const members = (pages: Record<string, string[]>, last: Promise<unknown>, slow = 1) => {
+		shortWaits({ 5_000: 5_000, 15_000: 100 });
+		let asked = 0;
+		vi.stubGlobal("fetch", async (input: string, init: { signal: AbortSignal }) => {
+			asked++;
+			const page = new URL(input).searchParams.get("cursor") ?? "1";
+			if (page === "2" && slow-- > 0) await slowly(init.signal);
+			if (page === "2") await last;
+			return Response.json({
+				ok: true,
+				members: pages[page],
+				response_metadata: { next_cursor: page === "1" ? "2" : "" },
+			});
+		});
+		onTestFinished(() => void vi.unstubAllGlobals());
+		const app = slack({ sessionSecret: "s", appOrigin: "https://bots.example", token: async () => "xoxb" });
+		const event = new Map();
+		return {
+			asked: () => asked,
+			event,
+			isMember: (account: number, learned = event) => app.isMember(String(account), "T1:G1", `U${account}`, learned),
+		};
+	};
+
+	it("hears a post in the accounts whose people it has just read, though an earlier post ran out of time", async () => {
+		const answer = Promise.withResolvers<void>();
+		const { isMember, asked } = members({ 1: ["U0"], 2: ["U1", "U2", "U3"] }, answer.promise);
+		const later = new Map();
+		const first = isMember(1);
+		await vi.waitFor(() => expect(asked()).toBe(2), { interval: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const joins = isMember(1, later);
+		expect(await Promise.all([first, joins])).toEqual([false, false]);
+		expect([await isMember(2), await isMember(3)]).toEqual([false, false]);
+		answer.resolve();
+		expect([await isMember(2, later), await isMember(3, later)]).toEqual([true, true]);
+		expect(asked()).toBe(3);
+		expect(await isMember(3, new Map())).toBe(true);
+	});
+
+	it("hears a post that has read everybody, though one that came after it ran out of time meanwhile", async () => {
+		const answer = Promise.withResolvers<void>();
+		const { isMember, asked } = members({ 1: ["U0"], 2: ["U1", "U2", "U3", "U4"] }, answer.promise, 2);
+		const [post, late] = [new Map(), new Map()];
+		const first = isMember(1);
+		await vi.waitFor(() => expect(asked()).toBe(2), { interval: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const joins = isMember(1, post);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const after = isMember(2, late);
+		expect(await Promise.all([first, joins])).toEqual([false, false]);
+		const reads = isMember(3, post);
+		expect([await after, await isMember(3, late), await isMember(4, late)]).toEqual([false, false, false]);
+		answer.resolve();
+		expect([await reads, await isMember(4, post)]).toEqual([true, true]);
+	});
+
+	it("keeps a full answer when another account of the same person began to ask meanwhile and ran out of time", async () => {
+		shortWaits({ 5_000: 5_000, 15_000: 100 });
+		const app = answering(async (_path, token, signal) => {
+			await slowly(signal, token === "xoxb-a" ? 20 : undefined);
+			return Response.json({ ok: true, members: ["U1"] });
+		});
+		const heard = (account: string) => app.isMember(account, "T1:G1", "U1", new Map());
+		expect(await Promise.all([heard("a"), heard("b")])).toEqual([true, true]);
+		expect(await heard("c")).toBe(true);
+	});
+
+	it("does not take a person it knows for gone because a page ran out of time", async () => {
+		const { isMember } = members({ 1: ["U2"], 2: ["U1"] }, Promise.resolve());
+		expect(await isMember(2, new Map())).toBe(true);
+		expect([await isMember(1), await isMember(2), await isMember(3)]).toEqual([false, true, false]);
 	});
 
 	it("is asked by an event that has not asked yet, beside one that got no answer", async () => {
@@ -293,7 +394,7 @@ describe("a Slack lookup that fails", () => {
 			() => 20,
 		);
 		const event = new Map();
-		expect(await app.isPublic("a", "T1:C1", event)).toBe(false);
+		for (const account of ["a", "b", "c"]) expect(await app.isPublic(account, "T1:C1", event)).toBe(false);
 		dead = false;
 		expect(await Promise.all([app.isPublic("b", "T1:C1", event), app.isPublic("b", "T1:C1", new Map())])).toEqual([
 			false,

@@ -20,7 +20,8 @@ the template takes the newest release (`CHANGELOG.md`).
 | `api` | image `ghcr.io/knightcodeai/bots:latest` | Variables below; start `node apps/api/dist/main.js`; pre-deploy `node infra/dist/migrate.js`; healthcheck `/readyz`; public domain; serverless off; 1 replica |
 | `worker` | image `ghcr.io/knightcodeai/bots:latest` | every variable `${{api.NAME}}`, except `PORT` and `BOTS_WEB_ROOT`; start `node apps/worker/dist/main.js`; no public domain; serverless off; 1 replica |
 
-Migrate runs before each `api` deploy, and only there: it creates the runtime login, which two at once could race on.
+Migrate runs before each `api` deploy, and only there: it creates the runtime login, which two at once could race on. The
+`worker` waits until the migrations of its own release are done, so both can be deployed at once.
 
 ## Variables
 

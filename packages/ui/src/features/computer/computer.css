@@ -518,6 +518,7 @@
 
 .kb-computer__cursor-box {
 	position: absolute;
+	pointer-events: none;
 }
 .kb-bot-cursor {
 	position: absolute;
@@ -625,6 +626,9 @@
 	flex-direction: column;
 	background-color: rgb(20, 20, 20);
 	color: var(--kb-color-text);
+}
+.kb-computer-full:focus {
+	outline: none;
 }
 .kb-computer-full__bar {
 	display: flex;

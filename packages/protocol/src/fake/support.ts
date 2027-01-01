@@ -63,6 +63,8 @@ export const TOUR_STEP_MS = 1_600;
 export const WANTS_COMPUTER = /\b(browse|browser|computer|screen|website|sign in|log in)\b/i;
 
 export const WANTS_SIGN_IN = /\b(sign in|log in)\b/i;
+export const WANTS_LOGIN = /\bask me for (a|the) login\b/i;
+export const WANTS_PAGE = /\bshow me the roadmap\b/i;
 
 export const GITHUB_FILES: Record<string, string> = {
 	"references/style.md": "# Release notes style\n\nOne line per change, past tense, no ticket numbers.\n",

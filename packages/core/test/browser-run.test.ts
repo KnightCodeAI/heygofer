@@ -5,11 +5,17 @@ import { obj, opt, str } from "@knightcode/schema";
 import { describe, expect, it } from "vitest";
 import { END_TURN } from "../src/actions/action-tools.ts";
 import { BROWSER_RUN_STEPS, browserRunTool, findRef } from "../src/computers/browser-run.ts";
+import { ownWords } from "../src/web/own-words.ts";
 
 const PAGE =
 	'URL: https://shop.example/\nTitle: Shop\nElements:\n[11] searchbox "Search products"\n[12] button "Search"';
 
-type ToolAnswer = { text: string; isError?: boolean; control?: typeof END_TURN };
+type ToolAnswer = {
+	text: string;
+	isError?: boolean;
+	control?: typeof END_TURN;
+	details?: Record<string, { first: number; last: number }>;
+};
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -35,11 +41,12 @@ function tools(
 			parameters: obj({ url: opt(str()), ref: opt(str()), do: opt(str()), text: opt(str()), action: opt(str()) }),
 			execute: async (args) => {
 				calls.push(`${name} ${JSON.stringify(args)}`);
-				const { text, isError, control } = await answer(name, args as Record<string, unknown>);
+				const { text, isError, control, details } = await answer(name, args as Record<string, unknown>);
 				return {
 					output: [{ type: "text" as const, text }],
 					...(isError ? { isError } : {}),
 					...(control ? { control } : {}),
+					...(details ? { details } : {}),
 				};
 			},
 		}) as ToolRegistration;
@@ -142,6 +149,35 @@ describe("browser_run", () => {
 		expect(calls.some((call) => call.includes("/never"))).toBe(false);
 	});
 
+	it("still says that an earlier step may have happened when a later one waits for the owner", async () => {
+		const doubt = "The step may have happened: look at the page before doing it again.";
+		const { execute } = tools((name) => {
+			if (name === "browser_act") return { ...ownWords(doubt), text: doubt };
+			return name === "browser_navigate"
+				? { text: "The owner was asked to let you keep using the computer.", control: END_TURN }
+				: { text: PAGE };
+		});
+		const result = await execute(`
+			try { await page.click("12"); } catch {}
+			await page.open("https://shop.example/cart");
+		`);
+		expect(result.control).toBe(END_TURN);
+		expect(result.output[0]!.text).toContain(doubt);
+	});
+
+	it("says which page calls may have happened, by number and kind, without what the bot typed", async () => {
+		const doubt = "The step may have happened: look at the page before doing it again.";
+		const { execute } = tools((name) =>
+			name === "browser_act" ? { ...ownWords(doubt), text: doubt, isError: true } : { text: PAGE },
+		);
+		const result = await execute(`
+			await page.open("https://shop.example/cart");
+			try { await page.click("12"); } catch {}
+			try { await page.type("13", "my secret words"); } catch {}
+		`);
+		expect(result.output[0]!.text).toBe(`Page call 2 (click), call 3 (type): ${doubt}`);
+	});
+
 	it("holds the step limit", async () => {
 		const { calls, execute } = tools();
 		const result = await execute(`for (;;) await page.view();`);
@@ -200,10 +236,10 @@ describe("browser_run", () => {
 			timeOut();
 			const result = await running;
 			expect(result.isError).toBe(true);
-			expect(result.output[0]!.text).toContain("page.click(12)");
-			expect(result.output[0]!.text).toContain("still running");
-			expect(result.output[0]!.text).toContain("outcome is unknown");
-			expect(result.output[0]!.text).toContain("Last seen page:");
+			expect(result.output.at(-1)!.text).toContain("page.click(12)");
+			expect(result.output.at(-1)!.text).toContain("still running");
+			expect(result.output.at(-1)!.text).toContain("outcome is unknown");
+			expect(result.output.at(-1)!.text).toContain("Last seen page:");
 		} finally {
 			click.resolve({ text: PAGE });
 		}
@@ -322,10 +358,10 @@ describe("browser_run", () => {
 		const { execute } = tools(() => typing.promise, { settleMs: 30 });
 		const result = await execute(`page.type("11", "secret-password"); return "left early";`);
 		try {
-			expect(result.output[0]!.text).toContain("page.type(11)");
-			expect(result.output[0]!.text).not.toContain("secret-password");
-			expect(result.output[0]!.text).toContain("still running");
-			expect(result.output[0]!.text).toContain("left early");
+			expect(result.output.at(-1)!.text).toContain("page.type(11)");
+			expect(result.output.at(-1)!.text).not.toContain("secret-password");
+			expect(result.output.at(-1)!.text).toContain("still running");
+			expect(result.output.at(-1)!.text).toContain("left early");
 		} finally {
 			typing.resolve({ text: PAGE });
 		}
