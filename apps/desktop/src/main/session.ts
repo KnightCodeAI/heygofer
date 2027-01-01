@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
+import { writeWhole } from "./whole-file.ts";
 
 const SIGN_OUT_WAIT_MS = 5_000;
 
@@ -46,7 +47,7 @@ export class BotsSession {
 	}
 
 	#write(session: StoredSession): void {
-		writeFileSync(this.#path, this.#keychain.encryptString(JSON.stringify(session)), { mode: 0o600 });
+		writeWhole(this.#path, this.#keychain.encryptString(JSON.stringify(session)));
 		this.#unnamed = false;
 	}
 
@@ -85,11 +86,12 @@ export class BotsSession {
 
 	#remove(token: string | undefined): void {
 		this.#left = token;
-		try {
-			rmSync(this.#path, { force: true });
-		} catch (error) {
-			console.error("session: the stored session was not removed", error);
-		}
+		for (const path of [this.#path, `${this.#path}.new`])
+			try {
+				rmSync(path, { force: true });
+			} catch (error) {
+				console.error("session: the stored session was not removed", error);
+			}
 	}
 
 	get signedIn(): boolean {

@@ -108,7 +108,8 @@ export {
 	otherWordsCame,
 	ownersChat,
 	typedAnswer,
-	yesIsFor,
+	askInChat,
+	wordsOfRun,
 } from "./owners-chat.ts";
 export { readTap, tapData, tappedCard, YES_OR_NO } from "./taps.ts";
 export {
@@ -121,6 +122,7 @@ export {
 	waitOnRunInstead,
 	pendingReplies,
 	voiceNotesAnswering,
+	waitingRuns,
 	progressLine,
 	recordChannelReply,
 	replyAdmitted,

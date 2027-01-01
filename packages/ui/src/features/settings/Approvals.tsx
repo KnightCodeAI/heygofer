@@ -48,7 +48,7 @@ export function Approvals() {
 	const bots = useBots().data?.bots ?? [];
 	const botName = (id: string) => bots.find((bot) => bot.id === id)?.name ?? "one bot";
 	const [preview, setPreview] = useState("");
-	const [rules, setRules, settleRules] = useTyped(
+	const [rules, setRules, keepRules] = useTyped(
 		"approval-rules",
 		data?.rules ?? "",
 		store.confirmed<ApprovalSettings>(SETTINGS)?.rules ?? "",
@@ -93,7 +93,12 @@ export function Approvals() {
 					value={rules}
 					saved={data.rules ?? ""}
 					onChange={setRules}
-					onSave={() => void save(() => ({ rules: rules.trim() })).then(() => settleRules(rules))}
+					onSave={() =>
+						void keepRules(
+							rules,
+							save(() => ({ rules: rules.trim() })),
+						)
+					}
 					saveLabel="Save rules"
 				/>
 			</SettingsSection>

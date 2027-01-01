@@ -1,7 +1,7 @@
 import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import { map, num, obj, opt, str } from "@knightcode/schema";
 import { END_TURN } from "../actions/action-tools.ts";
-import { ownWords, splitOwnWords, withOwnWords } from "../web/own-words.ts";
+import { brief, ownWords, splitOwnWords, withOwnWords } from "../web/own-words.ts";
 import type { Sql } from "@heygofer/ports";
 import type { SavedSteps as SavedStepsView } from "@heygofer/protocol";
 import { meta, setMeta } from "../bots/bots.ts";
@@ -309,11 +309,10 @@ export async function replaySteps(
 		const text = textOf(result);
 		if (result.isError) {
 			see(text);
-			const { before } = splitOwnWords(result);
-			return stopped(
-				`${stepLine(step)}: ${text.split("\n")[0]?.slice(0, 300) || "it failed."}`,
-				before ? { refused: before } : {},
-			);
+			const { before, outside, after } = splitOwnWords(result);
+			const refused = [before, after].filter(Boolean).join("\n");
+			const why = [before, textOf({ output: outside })].map((said) => said.split("\n")[0]!.slice(0, 300));
+			return stopped(`${stepLine(step)}: ${why.filter(Boolean).join(" ") || "it failed."}`, refused ? { refused } : {});
 		}
 		see(text);
 	}
@@ -379,7 +378,7 @@ export function savedStepsTool(
 			const saved = findSaved(list, label);
 			if (!saved)
 				return ownWords(
-					`No saved steps called "${label}". ${list.length ? `There are: ${list.map((item) => item.label).join(", ")}.` : "There are none yet."}`,
+					`No saved steps with that label. ${list.length ? `There are: ${list.map((item) => brief(item.label)).join(", ")}.` : "There are none yet."}`,
 				);
 			if (action === "forget") {
 				await store.forget(saved.id);
@@ -387,7 +386,7 @@ export function savedStepsTool(
 			}
 			if (action !== "replay") return ownWords("action is save, replay, list or forget.");
 			const missing = saved.placeholders.filter((name) => !values?.[name]);
-			if (missing.length) return ownWords(`"${saved.label}" needs values for: ${missing.join(", ")}.`);
+			if (missing.length) return ownWords(`These saved steps need values for: ${missing.map(brief).join(", ")}.`);
 			const outcome = await replaySteps(saved, values ?? {}, tools(), from ?? 1);
 			if (!outcome.ok && "paused" in outcome)
 				return say(
@@ -405,7 +404,7 @@ export function savedStepsTool(
 			if (outcome.waits)
 				return {
 					...withOwnWords(say(textOf({ output: splitOwnWords(outcome.waits).outside })), {
-						before: `Replaying "${saved.label}", ${outcome.ran} steps ran; the next waits for the owner.\n${splitOwnWords(outcome.waits).before}`,
+						before: `Replaying "${brief(saved.label)}", ${outcome.ran} steps ran; the next waits for the owner.\n${splitOwnWords(outcome.waits).before}`,
 					}),
 					control: END_TURN,
 				};

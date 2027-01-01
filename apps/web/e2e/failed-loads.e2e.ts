@@ -161,6 +161,7 @@ test.describe("a screen whose list does not load", () => {
 		await expect(page.getByText("Could not search your messages, pages and skills")).toBeVisible();
 		await expect(page.getByText("Nothing matches")).toHaveCount(0);
 		await page.getByRole("dialog", { name: "Search" }).getByRole("button", { name: "Try again" }).click();
+		await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
 		await expect(page.getByText("Searching…")).toBeVisible();
 		await expect(page.getByText("Could not search your messages, pages and skills")).toBeVisible();
 	});
@@ -195,7 +196,11 @@ test.describe("a place with nothing in it", () => {
 		}
 		await page.getByRole("button", { name: "Skip for now" }).click();
 		await expect(page.getByRole("heading", { name: "You have no bots" })).toBeVisible();
-		await expect(page.getByText("The bots you archived are in the sidebar")).toBeVisible();
+		await expect(page.getByText("Create one to start, or restore one you archived.")).toBeVisible();
+		await page.keyboard.press("Control+\\");
+		await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+		await page.locator("main").getByRole("button", { name: "Archived bots" }).click();
+		await expect(page.locator(".kb-sidebar .kb-rail-item, .kb-sidebar [data-rail-item]").first()).toBeVisible();
 		await page.locator("main").getByRole("button", { name: "New bot" }).click();
 		await expect(page.getByRole("dialog", { name: "Create new bot" })).toBeVisible();
 	});

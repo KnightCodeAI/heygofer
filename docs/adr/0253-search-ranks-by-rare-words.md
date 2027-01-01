@@ -62,6 +62,11 @@ matched any word of two letters or more, whole words only.
 As before (ADR 0155): every read checks that the reference is this bot's own message, because an id from the model is
 not authorization, and secrets are redacted before indexing and in every excerpt.
 
+`read_history` gives 2,000 characters of a message. A longer one comes with its length and with the place where the next
+part starts, and the bot can read on from there. Each part of a stranger's message is put in the outside fence. The
+engine cuts a result at 50 KB, so when many long messages stand around the asked one, less is shown of each of them; the
+asked one keeps its 2,000 characters.
+
 Notes are ranked in the process: a bot has at most a few thousand.
 
 ## Consequences

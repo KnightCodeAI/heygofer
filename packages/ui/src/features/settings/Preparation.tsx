@@ -17,7 +17,7 @@ const RESOURCE = "preparation-settings";
 export function Preparation() {
 	const store = useStore();
 	const { data, error, reload } = useResource(RESOURCE, (api) => api.getPreparationSettings({}));
-	const [rule, setRule, settleRule] = useTyped(
+	const [rule, setRule, keepRule] = useTyped(
 		"preparation-rule",
 		data?.settings.rule ?? "",
 		store.confirmed<NonNullable<typeof data>>(RESOURCE)?.settings.rule ?? "",
@@ -65,7 +65,12 @@ export function Preparation() {
 					value={rule}
 					saved={settings.rule}
 					onChange={setRule}
-					onSave={() => void change(() => ({ rule: rule.trim() })).then(() => settleRule(rule))}
+					onSave={() =>
+						void keepRule(
+							rule,
+							change(() => ({ rule: rule.trim() })),
+						)
+					}
 				/>
 			</SettingsSection>
 			<SettingsSection
