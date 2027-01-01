@@ -33,7 +33,7 @@ export interface RoutineInput {
 	grant: Grant;
 	active?: boolean;
 	color?: RoutineColor;
-	model?: ModelRef;
+	model?: ModelRef | null;
 	endsAt?: number | null;
 	until?: string | null;
 	tellOnly?: boolean;
@@ -248,7 +248,7 @@ export class RoutineStore {
 		if (!rows[0]) throw new Error("no such routine");
 		const current = toRoutine(rows[0]);
 		if (ifUpdatedAt !== undefined && current.updatedAt !== ifUpdatedAt) throw new RoutineConflict(current);
-		const next = { ...current, ...patch };
+		const next = { ...current, ...patch, model: patch.model === undefined ? current.model : patch.model };
 		const endsAt = "endsAt" in patch ? (patch.endsAt ?? null) : (current.endsAt ?? null);
 		const until = "until" in patch ? cleanUntil(patch.until) : (current.until ?? null);
 		const times = (triggers: Trigger[]) => triggers.filter((trigger) => trigger.kind === "schedule");

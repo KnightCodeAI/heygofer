@@ -11,6 +11,7 @@ import {
 import { Button } from "../primitives/Button.tsx";
 import { Input } from "../primitives/Input.tsx";
 import { Select } from "../primitives/Select.tsx";
+import { NotLoaded } from "../primitives/settings-parts.tsx";
 import { useToast } from "../primitives/Toast.tsx";
 import { useResource, useStore } from "../client/store.ts";
 import { useEventListener } from "../framework/hooks.ts";
@@ -60,6 +61,11 @@ export function VoiceChoice({ botId }: { botId: string }) {
 	);
 }
 
+export function VoicesNotLoaded() {
+	const { data, error, reload } = useResource("voice-status", (api) => api.voiceStatus({}));
+	return data ? null : <NotLoaded error={error} onRetry={reload} what="your speech services" />;
+}
+
 export function VoiceServices() {
 	const store = useStore();
 	const toast = useToast();
@@ -87,6 +93,12 @@ export function VoiceServices() {
 			setBusy(false);
 		}
 	};
+	if (!status)
+		return (
+			<li className="kb-voice-service">
+				<VoicesNotLoaded />
+			</li>
+		);
 	return (
 		<>
 			{services.map((service) => (

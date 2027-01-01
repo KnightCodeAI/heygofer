@@ -826,7 +826,7 @@ function CalendarFeed() {
 			await store.api.stopRoutineFeed({});
 			setUrl(undefined);
 			reload();
-			toast({ text: "The calendar link no longer works", tone: "error" });
+			toast({ text: "The calendar link is off", detail: "Calendars that used it stop updating.", tone: "success" });
 		} finally {
 			setBusy(false);
 		}

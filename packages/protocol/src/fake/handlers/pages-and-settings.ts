@@ -22,6 +22,7 @@ export function pageHandlers(ctx: FakeContext) {
 		pageVersion,
 		testRoutineId,
 	} = ctx;
+	const madeBy = new Map<string, string>();
 	return {
 		listPages: ({ q }) => ({
 			pages: state.pages
@@ -116,9 +117,14 @@ export function pageHandlers(ctx: FakeContext) {
 		},
 		updateTask: ({ id, ...patch }) => Object.assign(find(state.tasks, id, "task"), defined(patch)),
 
-		createGroup: ({ name, memberIds, leadId }) => {
+		createGroup: ({ name, memberIds, leadId, requestId }) => {
 			for (const id of memberIds) bot(id);
 			if (!memberIds.includes(leadId)) throw new FakeHttpError(400, "invalid", "the lead must be a member");
+			const made = state.groups.find((g) => g.id === madeBy.get(requestId ?? ""));
+			if (made) {
+				hub.emit({ kind: "group", group: Object.assign(made, { name, memberIds, leadId }) });
+				return made;
+			}
 			const group = {
 				id: slug(name, (c) => state.groups.some((g) => g.id === c)),
 				name,
@@ -131,6 +137,7 @@ export function pageHandlers(ctx: FakeContext) {
 				createdAt: now(),
 			};
 			state.groups.push(group);
+			if (requestId) madeBy.set(requestId, group.id);
 			hub.emit({ kind: "group", group });
 			return group;
 		},
@@ -265,7 +272,11 @@ export function pageHandlers(ctx: FakeContext) {
 
 		getBilling: () => state.billing,
 		subscribe: () => ({ url: "/__fake/checkout?plan=monthly" }),
-		cancelSubscription: () => Object.assign(state.billing, { renewsAt: undefined }),
+		cancelSubscription: () =>
+			Object.assign(state.billing, {
+				endsAt: state.billing.plan === "trial" ? state.billing.trialEndsAt : state.billing.renewsAt,
+				renewsAt: undefined,
+			}),
 		topUp: ({ amount }) => {
 			const fee = Math.round((amount * FEE_RATE + FEE_FIXED) * 100) / 100;
 			const credited = Math.round(((amount - fee) / CREDIT_MARKUP) * 100) / 100;

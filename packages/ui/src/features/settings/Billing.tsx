@@ -1,9 +1,16 @@
+import type { Billing as BillingState } from "@heygofer/protocol";
 import { useState } from "react";
+import { useLeave } from "../../framework/hooks.ts";
+import { lateWindow } from "../../framework/late-window.ts";
+import { usePlatform } from "../../framework/platform.ts";
 import { formatDay } from "../../framework/time.ts";
 import { Button } from "../../primitives/Button.tsx";
+import { Confirm } from "../../primitives/Confirm.tsx";
 import { Input } from "../../primitives/Input.tsx";
+import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useResource, useStore } from "../../client/store.ts";
+import { typedAmount } from "../../shared/typed-amount.ts";
 import { SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 export const MIN_TOP_UP = 5;
@@ -13,31 +20,82 @@ const money = (n: number) => new Intl.NumberFormat("en-US", { style: "currency",
 
 export const validTopUp = (amount: number) => Number.isFinite(amount) && amount >= MIN_TOP_UP;
 
+export function cancelWords(billing: Pick<BillingState, "plan" | "renewsAt" | "trialEndsAt">): string {
+	const end = billing.plan === "trial" ? billing.trialEndsAt : billing.renewsAt;
+	const until = end ? `You keep it until ${formatDay(end)}` : "You keep it until the time you paid for ends";
+	return `${until}, and nothing more is charged. Then your routines and your bots' computer stop. Your bots and their chats stay, and you can subscribe again at any time.`;
+}
+
+export function autoTopUpProblem(threshold: string, amount: string): string | undefined {
+	const balance = typedAmount(threshold);
+	if (!Number.isFinite(balance) || balance < 1) return "Type a balance of at least $1.00.";
+	if (!validTopUp(typedAmount(amount))) return `The smallest top-up is ${money(MIN_TOP_UP)}.`;
+	return undefined;
+}
+
 export function Billing() {
 	const store = useStore();
+	const toast = useToast();
 	const { data: billing } = useResource("billing", (api) => api.getBilling({}));
 	const [amount, setAmount] = useState("15");
 	const [threshold, setThreshold] = useState<string>();
 	const [refill, setRefill] = useState<string>();
+	const [paying, setPaying] = useState<"plan" | "credits">();
+	const [cancelling, setCancelling] = useState(false);
+	const platform = usePlatform();
 	const value = Number(amount);
-	const pay = async (dollars: number) => {
-		const { url } = await store.api.topUp({ amount: dollars });
-		window.open(url, "_blank", "noopener");
+	const pay = async (what: "plan" | "credits", checkout: () => Promise<{ url: string }>) => {
+		if (paying) return;
+		setPaying(what);
+		const page = lateWindow();
+		try {
+			const { url } = await checkout();
+			if (!page.go(url) && platform === "web") window.location.assign(url);
+		} catch (cause) {
+			page.close();
+			throw cause;
+		} finally {
+			setPaying(undefined);
+		}
 	};
+	const auto = billing?.autoTopUp ?? { enabled: false };
+	const shown = {
+		threshold: threshold ?? String(auto.threshold ?? 5),
+		refill: refill ?? String(auto.amount ?? 15),
+	};
+	const problem = autoTopUpProblem(shown.threshold, shown.refill);
+	const saveAuto = (enabled: boolean) => {
+		if (problem && enabled) return toast({ text: "Automatic top-up is not on", detail: problem, tone: "warning" });
+		const next = problem
+			? { ...auto, enabled }
+			: { enabled, threshold: typedAmount(shown.threshold), amount: typedAmount(shown.refill) };
+		void store
+			.save<BillingState>(
+				"billing",
+				(now) => ({ ...now, autoTopUp: next }),
+				() => store.api.setAutoTopUp(next),
+			)
+			.then(() => {
+				if (problem) return;
+				setThreshold((typed) => (typed === threshold ? undefined : typed));
+				setRefill((typed) => (typed === refill ? undefined : typed));
+			})
+			.catch((error: unknown) =>
+				toast({
+					text: "Automatic top-up did not change",
+					detail: error instanceof Error && error.message ? error.message : "Try again.",
+					tone: "error",
+				}),
+			);
+	};
+	const leaveAuto = useLeave<HTMLInputElement>(() => {
+		if (threshold === undefined && refill === undefined) return;
+		if (problem) return toast({ text: "Automatic top-up did not change", detail: problem, tone: "warning" });
+		if (typedAmount(shown.threshold) !== auto.threshold || typedAmount(shown.refill) !== auto.amount)
+			saveAuto(auto.enabled);
+	});
 	if (!billing?.metered) return null;
 	const plan = billing.plan;
-	const shown = {
-		threshold: threshold ?? String(billing.autoTopUp.threshold ?? 5),
-		refill: refill ?? String(billing.autoTopUp.amount ?? 15),
-	};
-	const saveAuto = (enabled: boolean) =>
-		void store.api
-			.setAutoTopUp({
-				enabled,
-				threshold: enabled ? Math.max(1, Number(shown.threshold) || 5) : undefined,
-				amount: enabled ? Math.max(MIN_TOP_UP, Number(shown.refill) || 15) : undefined,
-			})
-			.then((next) => store.set("billing", () => next));
 	return (
 		<div className="kb-billing" id="kb-billing">
 			<SettingsSection title="Plan">
@@ -65,26 +123,36 @@ export function Billing() {
 						}
 						control={
 							billing.endsAt ? null : plan === "active" || plan === "trial" ? (
-								<Button
-									variant="subtle"
-									size="sm"
-									onClick={() => void store.api.cancelSubscription({}).then((next) => store.set("billing", () => next))}
-								>
+								<Button variant="subtle" size="sm" onClick={() => setCancelling(true)}>
 									Cancel plan
 								</Button>
 							) : (
 								<Button
 									variant="primary"
 									size="sm"
-									onClick={() => void store.api.subscribe({}).then((r) => window.open(r.url, "_blank", "noopener"))}
+									disabled={paying !== undefined}
+									onClick={() => void pay("plan", () => store.api.subscribe({}))}
 								>
-									Subscribe
+									{paying === "plan" ? "Opening…" : "Subscribe"}
 								</Button>
 							)
 						}
 					/>
 				</SettingsCard>
 			</SettingsSection>
+			{cancelling && (
+				<Confirm
+					title={plan === "trial" ? "Cancel your trial?" : "Cancel your plan?"}
+					action={plan === "trial" ? "Cancel trial" : "Cancel plan"}
+					pending="Cancelling…"
+					keep={plan === "trial" ? "Keep trial" : "Keep plan"}
+					danger
+					onConfirm={() => store.api.cancelSubscription({}).then((next) => store.set("billing", () => next))}
+					onClose={() => setCancelling(false)}
+				>
+					{cancelWords(billing)}
+				</Confirm>
+			)}
 			<SettingsSection
 				title="Credits"
 				hint={`Balance ${money(billing?.credits ?? 0)}. Credits pay for computer time past your plan and pass-through services.`}
@@ -94,7 +162,7 @@ export function Billing() {
 						className="kb-topup"
 						onSubmit={(event) => {
 							event.preventDefault();
-							if (validTopUp(value)) void pay(value);
+							if (validTopUp(value)) void pay("credits", () => store.api.topUp({ amount: value }));
 						}}
 					>
 						<div className="kb-topup__row">
@@ -125,8 +193,8 @@ export function Billing() {
 									aria-invalid={!validTopUp(value) || undefined}
 								/>
 							</span>
-							<Button variant="primary" size="sm" type="submit" disabled={!validTopUp(value)}>
-								Add credits
+							<Button variant="primary" size="sm" type="submit" disabled={!validTopUp(value) || paying !== undefined}>
+								{paying === "credits" ? "Opening…" : "Add credits"}
 							</Button>
 						</div>
 						<p className="kb-set-row__hint" id="kb-topup-hint">
@@ -159,7 +227,7 @@ export function Billing() {
 								inputMode="decimal"
 								value={shown.threshold}
 								onChange={(e) => setThreshold(e.target.value)}
-								onBlur={() => billing?.autoTopUp.enabled && saveAuto(true)}
+								{...leaveAuto}
 							/>
 						</span>
 						<span>add</span>
@@ -170,7 +238,7 @@ export function Billing() {
 								inputMode="decimal"
 								value={shown.refill}
 								onChange={(e) => setRefill(e.target.value)}
-								onBlur={() => billing?.autoTopUp.enabled && saveAuto(true)}
+								{...leaveAuto}
 							/>
 						</span>
 					</div>

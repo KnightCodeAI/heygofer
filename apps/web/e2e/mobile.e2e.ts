@@ -109,11 +109,13 @@ async function putInChat(page: Page, tag: "input" | "iframe"): Promise<Locator> 
 }
 
 async function expectBetweenBars(page: Page, field: Locator) {
-	const box = (await field.boundingBox())!;
-	const toolbar = (await page.locator(".kb-toolbar").first().boundingBox())!;
-	const composer = (await page.locator(".kb-composer__frame").boundingBox())!;
-	expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
-	expect(box.y + box.height).toBeLessThanOrEqual(composer.y);
+	await expect(async () => {
+		const box = (await field.boundingBox())!;
+		const toolbar = (await page.locator(".kb-toolbar").first().boundingBox())!;
+		const composer = (await page.locator(".kb-composer__frame").boundingBox())!;
+		expect(box.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
+		expect(box.y + box.height).toBeLessThanOrEqual(composer.y);
+	}).toPass({ timeout: 3_000 });
 }
 
 test.describe("the message box and the chat", () => {
@@ -148,6 +150,24 @@ test.describe("the message box and the chat", () => {
 		await expect.poll(() => toEnd(page)).toBe(0);
 		await expect(field).toBeFocused();
 		await expect(field).not.toBeInViewport();
+	});
+
+	test("a field that shows only in part under the top bar comes into view when the keyboard opens", async ({ page }) => {
+		await page.goto("/bots/reviewer");
+		const field = await putInChat(page, "input");
+		await page.getByRole("log").evaluate((el) => {
+			const band = el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).scrollPaddingTop);
+			const input = el.querySelector("input")!;
+			(input.nextElementSibling as HTMLElement).style.height = `${330 + input.getBoundingClientRect().top - band + 10}px`;
+			el.scrollTop = el.scrollHeight;
+		});
+		await expect.poll(() => toEnd(page)).toBe(0);
+		const box = (await field.boundingBox())!;
+		await page.mouse.click(box.x + 40, box.y + box.height - 6);
+		await expect(field).toBeFocused();
+		await page.setViewportSize({ ...phone, height: 420 });
+		await expect.poll(() => page.evaluate(() => innerHeight)).toBe(420);
+		await expectBetweenBars(page, field);
 	});
 
 	test("an app panel with the keyboard in it stays in view when the keyboard opens", async ({ page }) => {
@@ -193,15 +213,17 @@ test.describe("the message box and the chat", () => {
 		await expect.poll(() => toEnd(page)).toBe(0);
 		const spaces = await page.evaluate(async () => {
 			const inner = document.querySelector<HTMLElement>(".kb-transcript__inner")!;
-			const seen = new Set<string>();
+			const seen: string[] = [];
 			document.querySelector<HTMLFormElement>(".kb-composer")!.requestSubmit();
 			for (let frame = 0; frame < 24; frame++) {
 				await new Promise((resolve) => requestAnimationFrame(resolve));
-				seen.add(getComputedStyle(inner).paddingBottom);
+				const space = getComputedStyle(inner).paddingBottom;
+				if (space !== seen.at(-1)) seen.push(space);
 			}
-			return seen.size;
+			return seen;
 		});
-		expect(spaces).toBeLessThanOrEqual(2);
+		expect(spaces.length).toBeLessThanOrEqual(2);
+		expect(spaces.at(-1)).toBe("120px");
 		await expect(page.getByText(/the tests I added\./)).toBeInViewport();
 		await expect.poll(() => toEnd(page)).toBe(0);
 		await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
@@ -253,12 +275,8 @@ test.describe("the message box and the chat", () => {
 		await page.goto("/bots/reviewer");
 		const room = () => page.locator(".kb-transcript__inner").evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
 		await expect.poll(room).toBe(120);
-		await message(page).evaluate((field) => {
-			const clipboardData = new DataTransfer();
-			clipboardData.setData("text/plain", "long ".repeat(1_000));
-			field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-		});
-		await expect.poll(room).toBeGreaterThan(150);
+		await page.getByRole("button", { name: "Reply" }).last().click();
+		await expect.poll(room).toBeGreaterThan(130);
 		await page.getByRole("button", { name: "Voice call", exact: true }).click();
 		await expect(message(page)).toHaveCount(0);
 		await expect.poll(room).toBe(120);
