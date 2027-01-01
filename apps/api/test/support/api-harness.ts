@@ -12,8 +12,7 @@ import type { WriteAdapter } from "@heygofer/core/actions";
 import type { Signups } from "@heygofer/core/auth";
 import { createEmulator, type Emulator } from "emulate";
 import pg from "pg";
-import { expect, onTestFinished } from "vitest";
-import { getCurrentTest } from "vitest/suite";
+import { expect, onTestFinished, TestRunner } from "vitest";
 import { WebSocket } from "ws";
 import { type ChannelSettings, type ConnectorSettings, connectorSettingsFrom, type EventSettings, publicOnlyFetch, type PushKeys } from "@heygofer/adapters";
 import type { ApiComposition } from "../../src/composition.ts";
@@ -150,7 +149,7 @@ export async function openApiHarness(): Promise<ApiHarness> {
 			});
 			const started = { api, composition };
 			processes.push(started);
-			if (getCurrentTest())
+			if (TestRunner.getCurrentTest())
 				onTestFinished(async () => {
 					if (!processes.includes(started)) return;
 					processes.splice(processes.indexOf(started), 1);
@@ -171,7 +170,9 @@ export async function openApiHarness(): Promise<ApiHarness> {
 
 async function checked(method: string, path: string, response: Response): Promise<Response> {
 	const { pathname } = new URL(path, "http://api.test");
-	if (!response.ok || !matchRoute(method, pathname) || !response.headers.get("content-type")?.includes("json")) return response;
+	if (!response.ok || !matchRoute(method, pathname)) return response;
+	if (!response.headers.get("content-type")?.includes("json"))
+		throw new Error(`The API's answer does not match its contract. ${method} ${pathname} answered ${response.status} without JSON.`);
 	const wrong = wrongAnswer(method, pathname, await response.clone().json());
 	if (wrong) throw new Error(`The API's answer does not match its contract. ${wrong}`);
 	return response;
