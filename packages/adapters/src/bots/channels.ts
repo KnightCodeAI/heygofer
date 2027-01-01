@@ -15,6 +15,7 @@ import {
 	OLD_BUTTON,
 	otherWordsCame,
 	afterWords,
+	cardShown,
 	isOwnersChat,
 	type CardChoices,
 	botTurn,
@@ -56,6 +57,7 @@ import {
 	withoutName,
 	mailThread,
 	moveToCardRun,
+	wordsOfRun,
 	type InboundAttachment,
 } from "@heygofer/core/channels";
 import { addHostEntry, endsQuiet, isQuiet } from "@heygofer/core/threads";
@@ -152,12 +154,14 @@ async function takeMessage(
 	const inbound = tapped?.words ? { ...heard, text: tapped.words } : heard;
 	const answers = !options.outside && !inbound.forwarded && !inbound.shared;
 	const inOwnChat = !options.outside && isOwnersChat(link);
-	const { name, typed } = await database.account(accountId, async (sql) => {
+	const { name, typed, oldButton } = await database.account(accountId, async (sql) => {
 		const { name } = await new SettingsStore(sql, accountId, botId).read();
 		const where = `${commands?.appOrigin ?? ""}/bots/${encodeURIComponent(botId)}`;
-		const typed = answers && inOwnChat && !tap ? await typedAnswer(sql, link, inbound.text, name, where) : undefined;
+		const oldButton = heard.tap === "bare" && inOwnChat && approvalReply(withoutName(inbound.text, name)) !== undefined;
+		const typed =
+			answers && inOwnChat && !tap && !oldButton ? await typedAnswer(sql, link, inbound.text, name, where) : undefined;
 		if (inOwnChat) await noteHeard(sql, link);
-		return { name, typed };
+		return { name, typed, oldButton };
 	});
 	const command = commands && answers && inbound.channel !== "email" ? channelCommand(inbound.text) : undefined;
 	if (command) {
@@ -172,7 +176,7 @@ async function takeMessage(
 			.send({ ...link, routed: false }, { text })
 			.catch((error: unknown) => console.error(`bot ${botId}: answer to a card`, error));
 	};
-	if (heard.tap === "bare" && inOwnChat && approvalReply(withoutName(inbound.text, name))) return say(OLD_BUTTON);
+	if (oldButton) return say(OLD_BUTTON);
 	if (tap && !tapped?.words) return say(CARD_ENDED);
 	if (typed?.said) return say(typed.said);
 	const decision = tapped?.kind === "approval" && answers && inOwnChat ? approvalReply(inbound.text) : typed?.decision;
@@ -527,7 +531,7 @@ export async function deliverReplies(
 			...(row.references ? { references: row.references } : {}),
 			...(row.subject ? { subject: row.subject } : {}),
 			...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}),
-			cards: row.cards,
+			own: [wordsOfRun(row.submissionId)],
 			attempt: 1,
 		};
 		if (await sendReply(database, config, jobs, bot, reply, audio)) undelivered = true;
@@ -548,7 +552,7 @@ export interface OutgoingReply {
 	subject?: string;
 	createdAt?: number;
 	byItself?: boolean;
-	cards?: string[];
+	own?: string[];
 	attempt: number;
 }
 
@@ -583,7 +587,7 @@ export async function sendReply(
 	if (made === "gone") return false;
 	if (isOwnersChat(link))
 		await database
-			.account(accountId, (sql) => otherWordsCame(sql, link, reply.cards))
+			.account(accountId, (sql) => otherWordsCame(sql, link, reply.own))
 			.catch((error: unknown) => console.error(`bot ${botId}: noting words in ${link.channel}`, error));
 	const sent: ChannelDelivery = !made
 		? { ok: false, error: "it could not be made ready", retryable: true, waitMs: REPLY_READ_AGAIN_MS }
@@ -683,6 +687,7 @@ export async function voiceNotesFor(
 }
 
 export async function tellWaitingChats(
+	database: Database,
 	config: BotChannelsConfig,
 	botId: string,
 	chats: readonly AskedChat[],
@@ -691,8 +696,8 @@ export async function tellWaitingChats(
 	choices?: CardChoices,
 ): Promise<void> {
 	const where = `${config.appOrigin}/bots/${encodeURIComponent(botId)}`;
-	for (const link of chats)
-		await config.senders[link.channel]
+	for (const { marks, ...link } of chats) {
+		const sent = await config.senders[link.channel]
 			.send(link, {
 				text: waitingNotice(link, title, where, typed),
 				purpose: "waiting",
@@ -706,6 +711,11 @@ export async function tellWaitingChats(
 					: {}),
 			})
 			.catch((error: unknown) => console.error(`bot ${botId}: waiting notice`, error));
+		if (sent?.ok && marks)
+			await database
+				.account(link.accountId, (sql) => cardShown(sql, link, marks))
+				.catch((error: unknown) => console.error(`bot ${botId}: noting a card in ${link.channel}`, error));
+	}
 }
 
 const toldKey = (link: ChannelLink, saidAt: number) => `${link.channel}:${link.externalChat}:${saidAt}`;

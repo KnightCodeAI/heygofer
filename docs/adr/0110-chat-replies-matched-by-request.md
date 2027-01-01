@@ -46,7 +46,8 @@ at once.
 
 ## Consequences
 
-Picking voice notes by time would send one chat's note to another chat; a random request id would answer a
-redelivered message twice; dropping `card_run` strands a chat when the owner answers quickly. When one run shows two
-cards, the first answer settles its chat, or the last one when both came before that run ended. What follows the other
-card is said in the bot's own chat only.
+Picking voice notes by time would send one chat's note to another chat; a random request id would answer a redelivered
+message twice; dropping `card_run` strands a chat when the owner answers quickly. In the owner's own chat each of two
+cards gets its answer (ADR 0257). Elsewhere the first answer settles the chat, and what follows the other card is said
+in the bot's own chat only. Another bot's request gets the last answer when both cards were answered before that run
+ended.

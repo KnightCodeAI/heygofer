@@ -7,8 +7,10 @@ import {
 	recordChannelReply,
 	replyAdmitted,
 	replyAfterCard,
+	runsWaitedOn,
 	voiceNotesAnswering,
 	waitingOnCard,
+	waitOnRunInstead,
 } from "@heygofer/core/channels";
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
@@ -103,6 +105,31 @@ describe.skipIf(!testServerUrl)("the chat that waits for an answer after a card"
 		expect(second.requestId).not.toBe(first.requestId);
 		const notes = (row: typeof first) => inBot((sql) => voiceNotesAnswering(sql, BOT, row.requestId, row.createdAt!));
 		expect([(await notes(first)).length, (await notes(second)).length]).toEqual([1, 0]);
+	});
+
+	it("waits for the answer of every card that was answered before the bot came to rest", async () => {
+		await asked("bob", "dana", "eve");
+		await answered("bob", "2");
+		await answered("dana", "3");
+		await answered("eve", "4");
+		expect((await inBot((sql) => runsWaitedOn(sql, BOT))).toSorted()).toEqual(["1", "2", "3", "4"]);
+		await inBot((sql) => waitOnRunInstead(sql, BOT, ["4"], "5"));
+		const runs: string[] = [];
+		do runs.push((await only()).submissionId);
+		while ((await wordsSent()) === "moved");
+		expect(runs).toEqual(["1", "2", "3", "5"]);
+		expect(await inBot((sql) => pendingReplies(sql, BOT))).toEqual([]);
+	});
+
+	it("shows one answer for the cards whose turns failed and went on in one run", async () => {
+		await asked("bob", "dana", "eve");
+		await answered("bob", "2");
+		await answered("dana", "3");
+		await answered("eve", "4");
+		await inBot((sql) => waitOnRunInstead(sql, BOT, ["1", "2", "3", "4"], "5"));
+		expect((await only()).submissionId).toBe("5");
+		expect(await wordsSent()).toBe("over");
+		expect(await inBot((sql) => pendingReplies(sql, BOT))).toEqual([]);
 	});
 
 	it("does not take the run that answers for another run to wait on", async () => {

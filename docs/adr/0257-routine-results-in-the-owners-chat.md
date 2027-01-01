@@ -28,27 +28,39 @@ that it waited for a yes, or that it was paused.
    before this does nothing.
 5. A typed yes or no approves something only when nothing else can be meant, because it can send a mail or spend money.
    The card must have been shown in this chat: a card that stands only in the app is not what the owner answers here.
-   When two bots wait, the owner is asked which one. When one bot has two cards here, questions count too, the owner is
-   asked to use the buttons. When anybody said something after the card, a bare "yes" may be for that ("Shall I also
-   check the wind?", or a routine's "Shall I book it?"). So `channel_links.yes_for` names the card that a bare "yes"
-   answers. Showing a card sets it. Words of the owner or of any bot there clear it, except the words of the turn that
-   asked, which bots often write beside a card. With it cleared, the owner is asked "Is that for …?", which sets it
-   again, so the next "yes" counts. A command such as /status changes nothing. The answer to one of two cards clears it:
-   the bot goes on in a new turn, and its words there may ask something else. Comparing times instead took the bot's
-   words of the same turn for something else, or missed those of other turns.
-   A "no" may start a longer reply ("No, send it to Eve instead"): the card is declined, and the bot gets the words.
+   When two bots wait, the owner is asked which one, with what each waits for. When one bot has two cards here,
+   questions count too, the owner is asked to use the buttons. When anybody said something after the card, a bare "yes"
+   may be for that ("Shall I also check the wind?", or a routine's "Shall I book it?"). So `channel_links.yes_for` names
+   the card that a bare "yes" answers. Showing a card sets it, once the chat app took the message: a card that did not
+   arrive is not one the owner says yes to. Words of the owner or of any bot there clear it, except the words of the
+   turn that asked (`run:<submission>`), which bots often write beside a card. With it cleared, the owner is told 'To
+   approve "…", reply "yes" once more', which sets it again, so the next "yes" counts. A command such as /status changes
+   nothing. The answer to one of two cards clears it: the bot goes on in a new turn, and its words there may ask
+   something else. Comparing times instead took the bot's words of the same turn for something else, or missed those of
+   other turns.
+
+   The bot's name says which bot, not which question: "Ada, yes" after Ada asked something else is asked about too. What
+   another bot says or shows does not matter for it (`named:<card>`), so "Mia, yes" and then "Noor, yes" answer two
+   cards.
+
+   A "no" is remembered as a no (`no:<card>`). The owner is told how to decline, and a "yes" after that starts at the
+   question how to approve. Kept as one mark for both, "no" and then "yes, that one" sent the mail the owner had
+   refused. A "no" may start a longer reply ("No, send it to Eve instead"): the card is declined, and the bot gets the
+   words. When it is not certain that the card is meant, the bot only gets the words, and the card stays.
 6. A result waits for the end of quiet hours and is then sent by a `chat-reply` job. The job chooses the chat again:
    overnight the owner may have given that chat to another bot, linked another app, or turned the switch off. A card or
    a notice that something stopped is sent at once, as its push notification is.
 7. Nothing is sent for a quiet run or a Test. When the owner's own message joined the run and its chat already got the
    same answer, it is not sent there twice.
 8. What a bot says after the yes goes to the chat that was asked. The row that remembers the chat outlives the run that
-   asked. For a routine it is stored under its report and the card (`card:<report>:<card>`), which also tells which cards
-   the report's words stand beside. When a bot answers the owner's message with words and a card, the same row is changed
-   in place: it loses its message and its run, keeps its cards, and gets a new name and time. In place, because a yes that
-   is admitted at that moment waits for the row's lock and must find it again. A new name, because the job of a held-back
-   answer and the search for voice notes go by it: with the old one, the second answer replaced the first, and a voice
-   note came twice.
+   asked. For a routine it is stored under its report and the card (`card:<report>:<card>`), which also tells which
+   cards the report's words stand beside. When a bot answers the owner's message with words and a card, the same row is
+   changed in place: it loses its message and its run, keeps its cards, and gets a new name and time. In place, because
+   a yes that is admitted at that moment waits for the row's lock and must find it again. A new name, because the job of
+   a held-back answer and the search for voice notes go by it: with the old one, the second answer replaced the first,
+   and a voice note came twice. The owner may answer several cards before the bot comes to rest. Each answer starts a
+   turn of its own, and the row goes through them in order: `submission_id`, `card_run`, then `later_runs`. With room
+   for one, the turn in the middle never reached the chat.
 
 The switch is one for the account, on unless turned off, next to the linked chats it is about.
 

@@ -153,6 +153,7 @@ export async function ownerWaits(
 	await notifyOwner(actions, accountId, botId, "input", title);
 	if (actions.channels)
 		await tellWaitingChats(
+			actions.database,
 			actions.channels,
 			botId,
 			asking,

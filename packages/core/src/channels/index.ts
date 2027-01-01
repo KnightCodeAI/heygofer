@@ -108,7 +108,8 @@ export {
 	otherWordsCame,
 	ownersChat,
 	typedAnswer,
-	yesIsFor,
+	cardShown,
+	wordsOfRun,
 } from "./owners-chat.ts";
 export { readTap, tapData, tappedCard, YES_OR_NO } from "./taps.ts";
 export {

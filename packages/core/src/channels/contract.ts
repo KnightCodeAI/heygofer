@@ -47,6 +47,7 @@ export interface ChannelLink {
 
 export interface AskedChat extends ChannelLink {
 	called?: string;
+	marks?: string[];
 }
 
 export interface StoredLink extends Omit<ChannelLink, "botId" | "routed"> {

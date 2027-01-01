@@ -391,7 +391,7 @@ async function askForComputer(
 	if (asked) {
 		const chats = await noteCard(actions, accountId, botId, [asked.id, asked.actionId]);
 		if (actions.channels)
-			await tellWaitingChats(actions.channels, botId, chats, asked.action.title, "approval", {
+			await tellWaitingChats(actions.database, actions.channels, botId, chats, asked.action.title, "approval", {
 				card: asked.id,
 				words: YES_OR_NO,
 			});
