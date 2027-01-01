@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Input } from "../primitives/Input.tsx";
 import { useToast } from "../primitives/Toast.tsx";
 import { useDerivedState, useLeave } from "../framework/hooks.ts";
+import { typedCap } from "./typed-amount.ts";
 
 const FIELDS = [
 	{ field: "dailyUsd", label: "Per day", unit: "usd" },
@@ -18,10 +19,8 @@ const draftOf = (limits: CapLimits | undefined): Draft =>
 export function limitsOf(draft: Draft): CapLimits | undefined {
 	const limits: CapLimits = {};
 	for (const { field, unit } of FIELDS) {
-		const raw = draft[field].trim().replace(/[$,\s]/g, "");
-		if (raw === "") continue;
-		const value = Number(raw);
-		if (!Number.isFinite(value) || value < 0 || (unit === "tokens" && !Number.isInteger(value))) return undefined;
+		const value = typedCap(draft[field], unit);
+		if (Number.isNaN(value)) return undefined;
 		if (value > 0) limits[field] = value;
 	}
 	return limits;
