@@ -6,9 +6,18 @@ const YES =
 	/^(yes|y|yep|yeah|allow|approve|approved|ok|okay|go ahead|do it|sí|si|sim|claro|adelante|vai|oui|vas-y|allez-y|ja|jawohl|klar|sì|vai pure|да|نعم|はい|ええ|네|예|是|好|可以)$/u;
 const NO = /^(no|n|nope|deny|decline|don't|dont|not now|stop|não|nao|non|nein|нет|لا|いいえ|아니요|아니|不|不要)$/u;
 
+const answerWord = (text: string) =>
+	text
+		.normalize("NFC")
+		.trim()
+		.toLowerCase()
+		.replace(/[.!。！\s]+$/u, "");
+
+export const isOnlyNo = (text: string) => NO.test(answerWord(text));
+
 export function approvalReply(text: string): "allow" | "deny" | undefined {
 	const message = text.normalize("NFC").trim().toLowerCase();
-	const word = message.replace(/[.!。！\s]+$/u, "");
+	const word = answerWord(text);
 	if (YES.test(word)) return "allow";
 	if (NO.test(word)) return "deny";
 	const first = /^([^\s,،、，]+)\s*[,،、，]/u.exec(message)?.[1];

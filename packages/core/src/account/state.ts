@@ -26,6 +26,7 @@ export type Profile = Pick<Account, "timeZone" | "helperModels"> & {
 	usageCaps?: Account["usageCaps"];
 	talkingStyle?: Account["talkingStyle"];
 	quickUpdates?: boolean;
+	routinesInChat?: boolean;
 };
 
 const SIDEBAR = (): Sidebar => ({ sections: [], bots: {}, groups: {} });
