@@ -185,6 +185,7 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 	const [signingIn, setSigningIn] = useState(false);
 	const [adding, setAdding] = useState(false);
 	const [saving, setSaving] = useState(false);
+	const sending = useRef(false);
 	const [confirming, setConfirming] = useState(false);
 	const [step, setStep] = useState<SignInState>();
 	const [code, setCode] = useState("");
@@ -289,7 +290,8 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 					className="kb-prov__panel"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!ready || saving) return;
+						if (!ready || sending.current) return;
+						sending.current = true;
 						setSaving(true);
 						void store.api
 							.connectProvider({ provider: provider.provider, apiKey: key, env: settings })
@@ -297,7 +299,10 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 								closeKey();
 								onChange();
 							}, failed)
-							.finally(() => setSaving(false));
+							.finally(() => {
+								sending.current = false;
+								setSaving(false);
+							});
 					}}
 				>
 					{fields.map((field) => (

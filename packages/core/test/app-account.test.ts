@@ -102,3 +102,27 @@ it("reads a page button's account from the text that is sent", async () => {
 	const { context } = sender();
 	expect(await appToolTarget("gmail", TOOL.slug, { "account\0": "Work" }, context)).toBe("gmail:work");
 });
+
+it("does not name the tool outside the fence when the app's permissions block it", async () => {
+	const { sent, context } = sender();
+	const [send] = await appTools({
+		...context,
+		connectors: {
+			...(context.connectors as object),
+			catalog: async () => [
+				{
+					id: "gmail",
+					name: "Gmail",
+					connection: { status: "connected" },
+					accounts: ACCOUNTS,
+					permissions: { tools: { [TOOL.slug]: "blocked" }, reads: "auto", writes: "auto" },
+				},
+			],
+		} as never,
+		gate: async () => ({ decision: "run", actionId: "act_1", state: "sent" }) as never,
+		takeResult: () => undefined,
+	});
+	const answer = await (send!.execute as (...all: unknown[]) => Promise<unknown>)({}, {}, {});
+	expect(answer).toMatchObject({ output: [{ type: "text", text: "This tool is blocked in this app's permissions." }] });
+	expect(sent).toEqual([]);
+});

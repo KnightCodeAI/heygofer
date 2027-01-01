@@ -373,6 +373,42 @@ test.describe("pressing twice", () => {
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 	});
 
+	const submitTwice = (form: Locator) =>
+		form.evaluate((element: HTMLFormElement) => {
+			element.requestSubmit();
+			element.requestSubmit();
+		});
+	const sentOnce = async (page: Page, route: string, act: () => Promise<void>) => {
+		const sent: string[] = [];
+		page.on("console", (message) => message.text() === `refused ${route}` && sent.push(route));
+		await act();
+		await expect.poll(() => sent.length).toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		expect(sent).toHaveLength(1);
+	};
+
+	test("sends one provider key", async ({ page }) => {
+		const seed = defaultSeed();
+		seed.providers.push({ provider: "example", name: "Example", kind: "api_key", status: "available" });
+		await page.route("**/__seed/key.json", (route) => route.fulfill({ json: seed }));
+		await page.goto("/settings/providers?seed=key&refuse=connectProvider:403");
+		await page.getByRole("button", { name: "Add key" }).click();
+		const panel = page.locator("form.kb-prov__panel");
+		await panel.getByLabel(/API key$/).fill("sk-test");
+		await sentOnce(page, "connectProvider", () => submitTwice(panel));
+	});
+
+	test("answers a request for a login once", async ({ page }) => {
+		await page.goto("/bots/reviewer?refuse=answerSecretRequest:403");
+		const message = page.getByRole("textbox", { name: "Message" });
+		await message.fill("Ask me for the login");
+		await message.press("Enter");
+		const form = page.locator("form.kb-secret-form");
+		await form.getByLabel("Username or email").fill("ada");
+		await form.locator("input[type=password]").fill("hunter2");
+		await sentOnce(page, "answerSecretRequest", () => submitTwice(form));
+	});
+
 	test("saves one vault item", async ({ page }) => {
 		await page.goto("/settings/vault?slow=putVault:800");
 		await page.getByRole("button", { name: "New item" }).click();
