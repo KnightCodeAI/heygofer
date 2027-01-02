@@ -2397,7 +2397,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
 		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
 		expect(said()).not.toContain("Nothing urgent today, same as yesterday.");
-		expect(runs().at(-1)).toMatchObject({ status: "quiet", name: "Inbox sweep" });
+		await expect.poll(() => runs().at(-1), { timeout: 10_000 }).toMatchObject({ status: "quiet", name: "Inbox sweep" });
 		expect((await runsOf(client, routine.id))[0]).toMatchObject({ status: "succeeded" });
 		expect(JSON.stringify(await (await client.get(`/api/bots/${bot.id}`)).json())).not.toContain("same as yesterday");
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'routine_verdict:%'", [bot.id])).rowCount).toBe(0);

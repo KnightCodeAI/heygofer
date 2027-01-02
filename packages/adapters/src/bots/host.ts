@@ -315,7 +315,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			};
 			watch.start(async (call) => {
 				if (call.kind !== "value") return;
-				if (live.endsRun(call.value)) await readExtras();
+				if (live.endsRun(call.value)) await lastInputNoted(harness).then(() => readExtras());
 				const delivery = live.update(call.value);
 				if (delivery) await writeChange(delivery);
 			});
