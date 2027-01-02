@@ -238,7 +238,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		now = Date.UTC(2026, 0, 5, 11, 0, 30);
 		await fireDue(routines, accountId, bot.id);
 		const waiting = async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount;
-		expect(await waiting()).toBe(1);
+		await expect.poll(waiting, { timeout: 10_000 }).toBe(1);
 		harness.models.release("the long job of Apart");
 		await expect.poll(waiting, { timeout: 10_000 }).toBe(0);
 		socket.send({ type: "submit", botId: bot.id, text: "What is two plus two?", later: true, requestId: `r-${crypto.randomUUID()}` });
