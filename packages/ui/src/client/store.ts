@@ -284,8 +284,10 @@ export class BotsStore {
 			this.reloadAll("routine:");
 			this.reloadAll("routine-calendar:");
 			this.reloadAll("runs:");
-		} else if (event.kind === "inbox") this.reload(INBOX);
-		else if (event.kind === "approval") this.reload(INBOX);
+		} else if (event.kind === "inbox") {
+			this.reload(INBOX);
+			this.reload(ENDED_APPS);
+		} else if (event.kind === "approval") this.reload(INBOX);
 		else if (event.kind === "page") {
 			this.reload(`page:${event.pageId}`);
 			this.reload("pages");
@@ -302,6 +304,7 @@ export interface BotList {
 
 export const BOTS = "bots";
 export const INBOX = "inbox";
+export const ENDED_APPS = "ended-apps";
 export const COMPUTER = "computer";
 export const computerKey = (bot: { id: string; privateComputer?: boolean } | undefined) =>
 	bot?.privateComputer ? `${COMPUTER}:${bot.id}` : COMPUTER;

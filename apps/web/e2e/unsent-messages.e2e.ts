@@ -92,6 +92,35 @@ test("a message put back into the box names the file that must be added again", 
 	await expect(box).toHaveValue("Read this one");
 });
 
+test("a message from days ago stays in the box when a new one is sent before the page connects", async ({ context, page }) => {
+	await page.goto("/bots/reviewer?pane=closed&refuse=submit:20000");
+	await page.getByRole("textbox", { name: "Message" }).fill("Book the 9:00 train");
+	await page.keyboard.press("Enter");
+	const age = () =>
+		page.evaluate(() => {
+			const key = Object.keys(localStorage).find((one) => one.startsWith("kb.unsent:"));
+			if (!key) return 0;
+			const kept = JSON.parse(localStorage.getItem(key)!) as { at: number }[];
+			localStorage.setItem(key, JSON.stringify(kept.map((one) => ({ ...one, at: one.at - 25 * 3_600_000 }))));
+			return kept.length;
+		});
+	await expect.poll(age).toBe(1);
+	await page.close();
+
+	const next = await context.newPage();
+	await next.goto("/bots/reviewer?pane=closed&slow=issueTicket:3000");
+	const box = next.getByRole("textbox", { name: "Message" });
+	await box.fill("hello");
+	await next.keyboard.press("Enter");
+	const said = next.locator(".kb-entry--user").filter({ hasText: /hello|9:00/ });
+	await expect(said).toHaveText([/hello/]);
+	await expect(box).toHaveValue("Book the 9:00 train");
+	await expect(next.getByRole("status").filter({ hasText: "A message was not sent" })).toContainText("back in the message box of its chat");
+	await expect.poll(() => next.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("kb.unsent")))).toEqual([]);
+	await expect(said).toHaveText([/hello/]);
+	await expect(box).toHaveValue("Book the 9:00 train");
+});
+
 test("the sign-in page and a deleted account forget the messages kept on the device", async ({ page }) => {
 	test.skip(REAL, "it deletes the account");
 	const keep = () => page.evaluate(() => localStorage.setItem("kb.unsent:someone", "[]"));

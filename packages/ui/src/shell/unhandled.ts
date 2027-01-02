@@ -1,6 +1,7 @@
 import { ApiError } from "@heygofer/protocol";
 import { useRef } from "react";
 import { useSignedOut, useSocketErrors, useStore } from "../client/store.ts";
+import { LATE } from "../client/unsent.ts";
 import { pageWindow, useEventListener } from "../framework/hooks.ts";
 import { type ToastMessage, useToast } from "../primitives/Toast.tsx";
 
@@ -44,6 +45,12 @@ export function useUnhandledRefusals(): void {
 	useSignedOut(() => saySignedOut());
 	useSocketErrors((code) => {
 		if (code === "failed") say({ text: "That did not work", detail: "Try again.", tone: "error" });
+		if (code === LATE)
+			say({
+				text: "A message was not sent",
+				detail: "It waited for more than a day, so it is back in the message box of its chat.",
+				tone: "warning",
+			});
 		if (code === "dropped") {
 			const { unsent } = store.socket;
 			say({

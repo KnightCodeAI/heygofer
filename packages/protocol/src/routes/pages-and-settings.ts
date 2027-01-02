@@ -115,6 +115,14 @@ export const PAGE_ROUTES = [
 		Obj({ items: Type.Array(InboxItemSchema), tasks: Type.Array(TaskSchema) }),
 	),
 	route(
+		"countEndedApps",
+		"GET",
+		"/api/inbox/ended-apps",
+		None,
+		Obj({ apps: Type.Number() }),
+		"How many apps have an open inbox item that says their sign-in ended.",
+	),
+	route(
 		"markInboxRead",
 		"POST",
 		"/api/inbox/read-all",

@@ -200,8 +200,8 @@ export function Composer({
 	const send = () => {
 		const trimmed = text.trim();
 		if (!filled || blocked || listening) return;
-		onSend(trimmed, { files: withPaste(files, bigPaste), replyTo, quote });
 		change(() => ({ text: "", files: [], missing: undefined, replyTo: undefined, quote: undefined, paste: undefined }));
+		onSend(trimmed, { files: withPaste(files, bigPaste), replyTo, quote });
 	};
 	const addFiles = (list: FileList | null) => {
 		if (!list) return;

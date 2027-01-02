@@ -12,6 +12,8 @@ type App = { id: string; name: string };
 const noticeOf = (appId: string, connectionId?: string) =>
 	connectionId ? `app:${appId}:${connectionId}` : `app:${appId}`;
 
+const eventNotice = (key: string) => `app-events:${key}`;
+
 export class NoticeWork {
 	readonly changed: InboxItem[] = [];
 	readonly #sql: Sql;
@@ -45,6 +47,24 @@ export class NoticeWork {
 			entryId: noticeOf(app.id, connectionId),
 		});
 		if (item) this.changed.push(item);
+	}
+
+	async eventOff(appId: string, slug: string | undefined, title: string): Promise<void> {
+		const item = await this.#inbox.addOnce({
+			kind: "review",
+			botId: "account",
+			title: `${title} was turned off`,
+			detail:
+				"Composio stopped sending this event, so routines that start on it will not run. Save one of those routines again to turn it back on.",
+			entryId: eventNotice(slug ? `${appId.toLowerCase()}:${slug}` : appId.toLowerCase()),
+		});
+		if (item) this.changed.push(item);
+	}
+
+	async eventsOn(keys: readonly string[]): Promise<void> {
+		if (keys.length === 0) return;
+		const apps = keys.map((key) => key.split(":")[0]!);
+		this.changed.push(...(await this.#inbox.closeEntries([...new Set([...keys, ...apps])].map(eventNotice))));
 	}
 
 	#connections(): Promise<Record<string, Connection>> {
@@ -95,6 +115,17 @@ export class NoticeWork {
 			label,
 		);
 	}
+}
+
+export function tellInbox(
+	onInbox: ((accountId: string, item: InboxItem) => Promise<void>) | undefined,
+	accountId: string,
+	{ changed }: NoticeWork,
+): void {
+	for (const item of changed)
+		void onInbox?.(accountId, item).catch((error: unknown) =>
+			console.error("app notices: an open Inbox was not refreshed", error),
+		);
 }
 
 const UNTIL =

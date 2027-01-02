@@ -167,6 +167,13 @@ export class Inbox {
 		return new Set(rows.map((row) => row.bot_id));
 	}
 
+	async endedApps(): Promise<number> {
+		const { rows } = await this.#sql.query<{ apps: number }>(
+			"SELECT count(DISTINCT split_part(entry_id, ':', 2))::int AS apps FROM inbox_items WHERE NOT done AND starts_with(entry_id, 'app:')",
+		);
+		return rows[0]!.apps;
+	}
+
 	async mark(id: string, patch: { pinned?: boolean; done?: boolean; read?: boolean }): Promise<InboxItem | undefined> {
 		const { rows } = await this.#sql.query<ItemRow>(
 			"UPDATE inbox_items SET pinned = COALESCE($2, pinned), done = COALESCE($3, done), read = COALESCE($4, read) WHERE id = $1 RETURNING *",

@@ -10,7 +10,14 @@ import {
 } from "@heygofer/protocol";
 import { applyImmutable } from "@knightcode/chord/delta";
 import { getPrefs } from "../framework/prefs.ts";
-import { LATE, SEND_WITHIN_MS, type SentWith, type UnsentMessage, UnsentMessages } from "./unsent.ts";
+import {
+	LATE,
+	REFUSED_ELSEWHERE,
+	SEND_WITHIN_MS,
+	type SentWith,
+	type UnsentMessage,
+	UnsentMessages,
+} from "./unsent.ts";
 
 export type ThreadTarget = { botId: string } | { groupId: string };
 
@@ -70,6 +77,7 @@ export class ThreadSocket {
 	private wasReady = false;
 	private readonly errorListeners = new Set<(code: string) => void>();
 	private readonly queue: ClientFrame[] = [];
+	private readonly pressedAt = new WeakMap<ClientFrame, number>();
 	private readonly unacked = new Map<string, Waiting>();
 	private readonly unsentMessages: UnsentMessages;
 	private readonly keptListeners = new Set<(message: UnsentMessage, delivered?: Promise<void>) => void>();
@@ -227,10 +235,12 @@ export class ThreadSocket {
 	private takeOverKept(): void {
 		if (!this.accountId) return;
 		const taken: Acked[] = [];
+		let late = false;
 		for (const message of this.unsentMessages.list(this.accountId)) {
 			const { frame, at, sentWith } = message;
 			if (this.unacked.has(frame.requestId)) continue;
 			if (isLate(at)) {
+				late = true;
 				this.unsentMessages.remove(this.accountId, frame.requestId);
 				this.tellKept(message);
 			} else {
@@ -239,6 +249,7 @@ export class ThreadSocket {
 			}
 		}
 		this.queueByTime(taken);
+		if (late) for (const listener of this.errorListeners) listener(LATE);
 	}
 
 	private tellKept(message: UnsentMessage, delivered?: Promise<void>): void {
@@ -247,7 +258,7 @@ export class ThreadSocket {
 
 	private queueByTime(frames: readonly Acked[]): void {
 		const writtenAt = (frame: ClientFrame) =>
-			isAcked(frame) ? (this.unacked.get(frame.requestId)?.at ?? Infinity) : Infinity;
+			(isAcked(frame) ? this.unacked.get(frame.requestId)?.at : this.pressedAt.get(frame)) ?? Infinity;
 		for (const frame of frames.toSorted((a, b) => writtenAt(a) - writtenAt(b)).toReversed()) {
 			const earlier = this.queue.findLastIndex((other) => writtenAt(other) < writtenAt(frame));
 			const firstToSend = this.queue.findIndex((other) => !isWatch(other.type));
@@ -256,6 +267,7 @@ export class ThreadSocket {
 	}
 
 	private send(frame: ClientFrame): void {
+		if (isOnce(frame.type)) this.pressedAt.set(frame, Date.now());
 		this.queue.push(frame);
 		if (!isWatch(frame.type)) this.resume();
 		if (this.socket) this.flush();
@@ -376,9 +388,11 @@ export class ThreadSocket {
 		if (this.accountId !== undefined && this.accountId !== accountId) {
 			for (const { frame } of this.unacked.values())
 				this.settled(frame.requestId)?.refuse(new ApiError(400, "other_account", OTHER_ACCOUNT));
-			this.queue.push(...this.queue.splice(0).filter((frame) => this.stillWanted(frame)));
 		}
 		this.accountId = accountId;
+		for (const id of this.unsentMessages.refused(accountId))
+			if (this.unacked.has(id)) this.settled(id)?.refuse(refusal("submit", REFUSED_ELSEWHERE));
+		this.queue.push(...this.queue.splice(0).filter((frame) => this.stillWanted(frame)));
 		for (const waiting of this.unacked.values()) this.keep(waiting);
 		this.takeOverKept();
 	}
@@ -406,7 +420,10 @@ export class ThreadSocket {
 			this.settled(frame.requestId)?.accept();
 		} else if (frame.type === "error" && frame.requestId) {
 			const waiting = this.settled(frame.requestId);
-			waiting?.refuse(refusal(waiting.frame.type, frame.code));
+			if (!waiting) return;
+			if (this.accountId && waiting.frame.type === "submit")
+				this.unsentMessages.refuse(this.accountId, frame.requestId);
+			waiting.refuse(refusal(waiting.frame.type, frame.code));
 		} else if (frame.type === "error" && (frame.code === "dropped_stop" || frame.code === "dropped_retry")) {
 			this.lose(frame.code === "dropped_stop" ? "stop" : "retry", "surely");
 		} else if (frame.type === "error") {

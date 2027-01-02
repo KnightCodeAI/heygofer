@@ -23,24 +23,27 @@ function memory(): Storage {
 	return values as unknown as Storage;
 }
 
-function page(storage: Storage, deaf = false, ticket = async () => "ticket", accountId?: string) {
+function page(storage: Storage, deaf: boolean | "refuses" = false, ticket = async () => "ticket", accountId?: string) {
 	const fake = createFakeBackend();
 	const sent: ClientFrame[] = [];
+	const types: string[] = [];
 	const connect = (): WebSocketLike => {
 		const socket = fake.connect();
 		const send = socket.send.bind(socket);
 		socket.send = (data) => {
 			const frame = JSON.parse(data) as ClientFrame;
+			types.push(frame.type);
 			if (frame.type === "submit") sent.push(frame);
-			if (!deaf || frame.type !== "submit") send(encodeFrame(frame));
+			if (frame.type !== "submit" || !deaf) send(encodeFrame(frame));
+			else if (deaf === "refuses") send(JSON.stringify({ ...frame, text: undefined }));
 		};
 		return socket;
 	};
 	const socket = new ThreadSocket(connect, ticket, new UnsentMessages(storage), accountId);
 	const desks = new ChatDesks();
-	socket.onKept((message, delivered) => void desks.restore(message, delivered));
+	socket.onKept((message, delivered) => void desks.restore(message, delivered).catch(() => undefined));
 	socket.watch({ botId: "inbox" }, () => undefined);
-	return { fake, socket, desks, sent };
+	return { fake, socket, desks, sent, types };
 }
 
 const settle = async ({ fake }: ReturnType<typeof page>) => {
@@ -288,6 +291,98 @@ describe("messages that were not delivered", () => {
 			replyTo,
 			quote: "that one",
 		});
+	});
+
+	it("come back from the setup card as a setup answer, and not when it had arrived", async () => {
+		const storage = memory();
+		const killed = page(storage, true);
+		await settle(killed);
+		const { id } = killed.socket.submit({ botId: "inbox" }, "Sort my mail", { setup: true });
+		const [key] = Object.keys(storage);
+		const kept = JSON.parse(storage.getItem(key!)!) as { at: number }[];
+		kept[0]!.at -= SEND_WITHIN_MS + 1;
+		storage.setItem(key!, JSON.stringify(kept));
+		const next = page(storage);
+		await settle(next);
+		expect(next.desks.read("bot:inbox").draft).toMatchObject({ text: "Sort my mail", setup: true });
+		next.desks.hear([{ kind: "message", role: "user", id: "m9", sentAs: id, text: "Sort my mail" }] as Entry[]);
+		expect(next.desks.read("bot:inbox").draft).toMatchObject({ text: "", setup: false });
+	});
+
+	it("are told of once when several come back into the box, and not when none does", async () => {
+		const storage = memory();
+		const open = page(storage);
+		const told: string[] = [];
+		open.socket.onError((code) => told.push(code));
+		await settle(open);
+		const killed = page(storage, true);
+		await settle(killed);
+		killed.socket.submit({ botId: "inbox" }, "one");
+		killed.socket.submit({ botId: "inbox" }, "two");
+		const [key] = Object.keys(storage);
+		const kept = JSON.parse(storage.getItem(key!)!) as { at: number }[];
+		storage.setItem(key!, JSON.stringify(kept.map((one) => ({ ...one, at: one.at - SEND_WITHIN_MS - 1 }))));
+		open.socket.submit({ botId: "inbox" }, "three");
+		expect(told).toEqual(["late"]);
+		open.socket.submit({ botId: "inbox" }, "four");
+		await settle(open);
+		expect(told).toEqual(["late"]);
+	});
+
+	it("are not sent by another page once the bot took no message, and wait in one box", async () => {
+		const storage = memory();
+		const writer = page(storage, true);
+		await settle(writer);
+		const own = writer.socket.submit({ botId: "inbox" }, "Pay the invoice").delivered.catch((error: unknown) => error);
+		const other = page(storage, true);
+		await settle(other);
+		expect(other.sent).toMatchObject([{ text: "Pay the invoice" }]);
+
+		const refused = page(storage, "refuses");
+		await settle(refused);
+		const box = ({ desks }: typeof writer) => desks.read("bot:inbox").draft.text;
+		expect(box(refused)).toBe("Pay the invoice");
+		for (const one of [other, writer]) {
+			one.sent.length = 0;
+			one.socket.close();
+			one.socket.reopen();
+			await settle(one);
+			expect(one.sent).toEqual([]);
+			expect(one.desks.read("bot:inbox").pending ?? []).toEqual([]);
+			expect(box(one)).toBe("");
+		}
+		expect(await own).toMatchObject({ message: expect.stringMatching(/^Your message was not accepted/) });
+		const later = page(storage);
+		await settle(later);
+		expect([later.sent, box(later)]).toEqual([[], ""]);
+		expect(new UnsentMessages(storage).list(defaultSeed().account.id)).toEqual([]);
+	});
+
+	it.each(["stop", "retry"] as const)("go out after a %s pressed before they were written", async (press) => {
+		const storage = memory();
+		const clock = vi.spyOn(Date, "now");
+		try {
+			const start = Date.now();
+			const at = (minute: number) => clock.mockReturnValue(start + minute * 60_000);
+			const offline = page(storage, true);
+			await settle(offline);
+			offline.socket.close();
+			at(0);
+			if (press === "stop") offline.socket.stop({ botId: "inbox" });
+			else offline.socket.retry({ botId: "inbox" }, "e1");
+			const closed = page(storage, true);
+			await settle(closed);
+			closed.socket.close();
+			at(1);
+			closed.socket.submit({ botId: "inbox" }, "Start the new report");
+			at(2);
+			offline.types.length = 0;
+			offline.socket.reopen();
+			await settle(offline);
+			expect(offline.types.filter((type) => type === press || type === "submit")).toEqual([press, "submit"]);
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it("are forgotten when the session ended elsewhere", async () => {

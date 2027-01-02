@@ -30,7 +30,7 @@ import { pluginEntries, pluginParts } from "./plugin-index.ts";
 import { SkillLibrary } from "../skills/library.ts";
 import { giveAppToBots } from "../bots/bots.ts";
 import { type AppSignIn, newAppSignIn } from "./app-sign-in.ts";
-import { CONNECTIONS, MAIN_LABEL, NoticeWork } from "./sign-in-notices.ts";
+import { CONNECTIONS, MAIN_LABEL, NoticeWork, tellInbox } from "./sign-in-notices.ts";
 
 export interface ConnectorsConfig {
 	database: Database;
@@ -93,17 +93,10 @@ export class AccountConnectors {
 			signInSeen: async (sql, id, works) => {
 				const notices = new NoticeWork(sql, this.#accountId);
 				await (works ? notices.close(id) : notices.serverRefused(id, () => this.#appName(id, sql)));
-				return () => this.#tell(notices);
+				return () => tellInbox(this.#config.onInbox, this.#accountId, notices);
 			},
 		});
 		return this.#servers;
-	}
-
-	#tell({ changed }: NoticeWork): void {
-		for (const item of changed)
-			void this.#config
-				.onInbox?.(this.#accountId, item)
-				.catch((error: unknown) => console.error("app sign-in: an open Inbox was not refreshed", error));
 	}
 
 	async #noticing<T>(work: (sql: Sql, notices: NoticeWork) => Promise<T>): Promise<T> {
@@ -111,7 +104,7 @@ export class AccountConnectors {
 			const notices = new NoticeWork(sql, this.#accountId);
 			return { done: await work(sql, notices), notices };
 		});
-		this.#tell(notices);
+		tellInbox(this.#config.onInbox, this.#accountId, notices);
 		return done;
 	}
 
@@ -974,6 +967,11 @@ export class AccountConnectors {
 	async appSignInEnded(appId: string, connectionId?: string): Promise<void> {
 		const name = await this.appEventTitle(appId);
 		await this.#noticing((_sql, notices) => notices.appEnded({ id: appId, name }, connectionId));
+	}
+
+	async appEventTurnedOff(appId: string, slug?: string): Promise<void> {
+		const title = await this.appEventTitle(appId, slug);
+		await this.#noticing((_sql, notices) => notices.eventOff(appId, slug, title));
 	}
 }
 

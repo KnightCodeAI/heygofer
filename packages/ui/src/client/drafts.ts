@@ -1,6 +1,6 @@
 import type { Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
-import { type UnsentMessage, wasTooLate } from "./unsent.ts";
+import { type UnsentMessage, wasRefusedElsewhere, wasTooLate } from "./unsent.ts";
 
 export interface ChatDraft {
 	text: string;
@@ -110,6 +110,7 @@ export class ChatDesks {
 			...(missing?.length ? { missing } : {}),
 			...(sentWith?.replyTo ? { replyTo: sentWith.replyTo } : {}),
 			...(frame.quote ? { quote: frame.quote } : {}),
+			...(frame.setup ? { setup: true } : {}),
 		};
 		if (!delivered) {
 			if (this.heard.has(id)) return;
@@ -123,7 +124,7 @@ export class ChatDesks {
 			this.pending(key, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
 			this.pending(key, (rows) => rows.filter((row) => row.id !== id));
-			if (this.refused(id, error) === "arrived") return;
+			if (this.refused(id, error) === "arrived" || wasRefusedElsewhere(error)) return;
 			if (!wasTooLate(error)) this.putBack(key, draft);
 			throw error;
 		}
@@ -136,10 +137,11 @@ export class ChatDesks {
 			...(unsent.missing ? { missing: [...unsent.missing, ...(now.missing ?? [])] } : {}),
 			replyTo: now.replyTo ?? unsent.replyTo,
 			quote: now.quote ?? unsent.quote,
+			...(unsent.setup ? { setup: true } : {}),
 		}));
 	}
 
-	private takeBack(key: string, { text, files, missing, replyTo, quote }: ChatDraft, heard: Entry): void {
+	private takeBack(key: string, { text, files, missing, replyTo, quote, setup }: ChatDraft, heard: Entry): void {
 		if (heard.kind !== "message" || this.read(key).draft.text !== text) return;
 		this.draft(key, (now) => ({
 			text: "",
@@ -147,6 +149,7 @@ export class ChatDesks {
 			missing: now.missing?.filter((name) => !missing?.includes(name)),
 			...(now.replyTo?.id === replyTo?.id ? { replyTo: undefined } : {}),
 			...(now.quote === quote ? { quote: undefined } : {}),
+			...(setup ? { setup: false } : {}),
 		}));
 	}
 

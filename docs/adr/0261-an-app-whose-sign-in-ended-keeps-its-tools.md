@@ -28,6 +28,9 @@ was never shown.
   nothing. While only the main account is ended, a call that names a second account still goes through.
 - The red dot at Connect apps counts the apps with an open item, and not every app whose status says "reconnect": a
   sign-in the owner began and left has that status too, and nothing is wrong there.
+- The sidebar asks the server for the number of those apps and not for the Inbox, which holds every item ever filed.
+- An event that the service turned off has one open item for that app and event. The sync that subscribes the event
+  again closes it.
 - Items of the account have their own group in the Inbox, and one press opens the app. Account items from before this
   decision named no app, were never shown and could never close, so a migration closes them.
 - A missed run is not repeated by itself: it is named in the chat, and the owner can press Test run.
