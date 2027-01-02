@@ -2587,6 +2587,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		for (const [index, order] of ["one", "two"].entries()) {
 			await post(`order-${order}`);
 			await ended(index + 1);
+			now += 1_000;
 		}
 		const waiting = async (status: string) => (await runsOf(client, routine.id)).find((run) => run.status === status);
 		await post("order-three");
