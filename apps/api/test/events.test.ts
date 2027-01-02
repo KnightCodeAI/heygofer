@@ -6,7 +6,7 @@ import { accountCredentials } from "@heygofer/core/vault";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Routine, Run } from "@heygofer/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness } from "./support/api-harness.ts";
 import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 
@@ -373,6 +373,27 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await registered(accountId)).toEqual([]);
 		expect(await harness.processes[0]!.api.connectors(accountId).syncAppTriggers()).toBe(true);
 		expect(await registered(accountId)).toEqual([`${NEW_MAIL}@${account}`]);
+	}, 60_000);
+
+	it("keeps serving when neither Composio nor the job queue takes an app's events", async () => {
+		const { client, bot, accountId, account } = await setup("Both out");
+		const key = `app-triggers:${accountId}`;
+		const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const refused = () => logged.mock.calls.filter(([what, error]) => what === "app triggers" && String(error).includes("the queue is out")).length;
+		await harness.database.query(`CREATE FUNCTION queue_out() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the queue is out'; END $$`);
+		await harness.database.query(`CREATE TRIGGER queue_out BEFORE INSERT ON graphile_worker._private_jobs FOR EACH ROW WHEN (NEW.key = '${key}') EXECUTE FUNCTION queue_out()`);
+		try {
+			await composioApi("/__fail_triggers", { method: "POST", body: JSON.stringify({ count: 2, user_id: accountId }) });
+			await create(client, bot.id, { name: "Mail", prompt: "Read it.", triggers: [onEvent(NEW_MAIL)] });
+			await expect.poll(refused, { timeout: 10_000 }).toBe(1);
+			const again = await connectGmail(client, accountId);
+			await expect.poll(refused, { timeout: 10_000 }).toBe(2);
+			expect(await harness.processes[0]!.api.connectors(accountId).syncAppTriggers()).toBe(true);
+			expect([await registered(accountId), again === account]).toEqual([[`${NEW_MAIL}@${again}`], false]);
+		} finally {
+			logged.mockRestore();
+			await harness.database.query("DROP FUNCTION queue_out() CASCADE");
+		}
 	}, 60_000);
 
 	it("fires on a signed V3 event for that account and event, and on nothing else", async () => {

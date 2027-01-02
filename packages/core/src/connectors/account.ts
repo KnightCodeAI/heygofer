@@ -154,7 +154,7 @@ export class AccountConnectors {
 					return true;
 				});
 				if (!promoted) continue;
-				void this.syncAppTriggers();
+				void this.syncAppTriggers().catch((error: unknown) => console.error("app triggers", error));
 				void this.#revokeSuperseded(row.app_id, row.connected_account_id).catch(notRevoked);
 				this.#config.onConnected?.(this.#accountId, row.app_id);
 			}

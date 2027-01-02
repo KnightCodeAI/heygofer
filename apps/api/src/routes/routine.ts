@@ -68,7 +68,11 @@ async function botRuns(sql: Sql, accountId: string, botId: string, routineId?: s
 async function changed(deps: RouteDependencies, principal: Principal, botId: string, appEvents: boolean): Promise<void> {
 	await rearmBot(deps.routineRoutes.config, principal.accountId, botId);
 	await routinesChanged(deps.routineRoutes.config.pool, principal.accountId, botId);
-	if (appEvents) void deps.connectorRoutes.connectors(principal.accountId).syncAppTriggers();
+	if (appEvents)
+		void deps.connectorRoutes
+			.connectors(principal.accountId)
+			.syncAppTriggers()
+			.catch((error: unknown) => console.error("app triggers", error));
 }
 
 const computerHoursPerDay = (everyMinutes: number) =>
