@@ -1,16 +1,6 @@
 import { getPrefs } from "../framework/prefs.ts";
 import { playReplySound, watching } from "../framework/reply-sound.ts";
-import type {
-	ApiClient,
-	Avatar,
-	Bot,
-	ConversationView,
-	Group,
-	Section,
-	ServerEvent,
-	Template,
-	WebSocketLike,
-} from "@heygofer/protocol";
+import type { ApiClient, Avatar, Bot, Group, Section, ServerEvent, Template, WebSocketLike } from "@heygofer/protocol";
 import { ApiError } from "@heygofer/protocol";
 import {
 	createContext,
@@ -86,6 +76,7 @@ export class BotsStore {
 				else if (hiddenAt !== undefined && Date.now() - hiddenAt >= HIDDEN_REFRESH_MS) {
 					hiddenAt = undefined;
 					this.socket.resume();
+					this.socket.confirmViews();
 					this.refreshAll();
 				} else hiddenAt = undefined;
 			});
@@ -248,7 +239,8 @@ export class BotsStore {
 			this.reload("api-tasks");
 			this.set<BotList>(
 				BOTS,
-				(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
+				(list) =>
+					list && { ...list, bots: list.bots.map((b) => (b.id === botId ? withNewerMark(b, { ...b, ...change }) : b)) },
 			);
 			if (this.botsMayComeOld()) this.reload(BOTS);
 		} else if (event.kind === "bot-activity") {
@@ -311,9 +303,14 @@ export const COMPUTER = "computer";
 export const computerKey = (bot: { id: string; privateComputer?: boolean } | undefined) =>
 	bot?.privateComputer ? `${COMPUTER}:${bot.id}` : COMPUTER;
 
-function upsert<T extends { id: string }>(list: T[], item: T): T[] {
-	return list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
+function upsert<T extends Bot | Group>(list: T[], item: T): T[] {
+	return list.some((x) => x.id === item.id)
+		? list.map((x) => (x.id === item.id ? withNewerMark(x, item) : x))
+		: [...list, item];
 }
+
+const withNewerMark = <T extends Bot | Group>(known: T, next: T): T =>
+	(known.unreadRev ?? 0) > (next.unreadRev ?? 0) ? { ...next, unread: known.unread, unreadRev: known.unreadRev } : next;
 
 export const StoreContext = createContext<BotsStore | null>(null);
 
@@ -381,14 +378,17 @@ export function useBot(id: string | undefined): Bot | undefined {
 	return useBots().data?.bots.find((bot) => bot.id === id);
 }
 
-export const useConversation = (target: ThreadTarget | undefined) => useThread(target, whole);
+export const useConversation = (target: ThreadTarget | undefined) => useThread(target, viewOf);
 
-export const useChatLoaded = (target: ThreadTarget | undefined) => useThread(target, isThere);
+export const useChatCurrent = (target: ThreadTarget | undefined) => useThread(target, isCurrent) === true;
 
-const whole = (view: ConversationView | undefined) => view;
-const isThere = (view: ConversationView | undefined) => view !== undefined;
+const viewOf = (socket: ThreadSocket, thread: ThreadTarget) => socket.view(thread);
+const isCurrent = (socket: ThreadSocket, thread: ThreadTarget) => socket.current(thread);
 
-function useThread<T>(target: ThreadTarget | undefined, part: (view: ConversationView | undefined) => T): T {
+function useThread<T>(
+	target: ThreadTarget | undefined,
+	part: (socket: ThreadSocket, thread: ThreadTarget) => T,
+): T | undefined {
 	const store = useStore();
 	const botId = target && "botId" in target ? target.botId : undefined;
 	const groupId = target && "groupId" in target ? target.groupId : undefined;
@@ -400,7 +400,7 @@ function useThread<T>(target: ThreadTarget | undefined, part: (view: Conversatio
 		(onChange: () => void) => (thread ? store.socket.watch(thread, onChange) : () => undefined),
 		[store, thread],
 	);
-	const read = useCallback(() => part(thread ? store.socket.view(thread) : undefined), [store, thread, part]);
+	const read = useCallback(() => (thread ? part(store.socket, thread) : undefined), [store, thread, part]);
 	return useSyncExternalStore(subscribe, read, read);
 }
 

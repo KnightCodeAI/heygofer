@@ -161,7 +161,9 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 		route.name === "bot" &&
 		(route.pane === "routine-new" || (route.pane === "routines" && route.routineId !== undefined));
 	const dialog = under !== route || clearing || inMemory || inRoutine;
-	const covered = dialog || sheet || (phone && (shownPane !== "closed" || groupPane !== "closed"));
+	const path = formatRoute(route);
+	const [navOpen, setNavOpen] = useDerivedState(false, [path]);
+	const covered = dialog || sheet || (phone && (navOpen || shownPane !== "closed" || groupPane !== "closed"));
 	const seen = useReadMarks(covered ? undefined : (group ?? (route.name === "bot" ? bot : undefined)));
 	const present = (data?.bots ?? []).filter((b) => !b.archived);
 	const waiting = present.filter((b) => b.needsYou).length;
@@ -170,8 +172,6 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 		0,
 	);
 	useAppBadge(waiting || unread);
-	const path = formatRoute(route);
-	const [navOpen, setNavOpen] = useDerivedState(false, [path]);
 	const backToChat = () => navigate(under !== route ? under : botId ? { name: "bot", botId, pane: "closed" } : "/");
 
 	return (

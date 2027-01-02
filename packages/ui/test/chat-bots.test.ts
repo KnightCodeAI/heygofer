@@ -6,7 +6,9 @@ it("a chat's bots stay the same objects when only what the bot list shows of the
 	const { bots } = defaultSeed();
 	const [first, second] = [bots[0]!, bots[1]!];
 	const before = chatBots(new Map(), bots);
-	const listed = bots.map((bot) => (bot === first ? { ...bot, unread: 7, preview: "New", lastActivityAt: 1 } : bot));
+	const listed = bots.map((bot) =>
+		bot === first ? { ...bot, unread: 7, unreadRev: 7, preview: "New", lastActivityAt: 1 } : bot,
+	);
 	expect(chatBots(before, listed)).toBe(before);
 	expect(before.get(first.id)!.unread).toBe(0);
 	const renamed = chatBots(

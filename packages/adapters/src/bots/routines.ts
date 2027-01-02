@@ -73,6 +73,7 @@ import {
 	runningBeside,
 	tellUnread,
 } from "./lane.ts";
+import { ownerRequest } from "./finish-check.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -722,7 +723,7 @@ const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-): Promise<{ routineId: string; report: string; inChat?: RoutineSaid } | undefined> {
+): Promise<{ routineId: string; report: string; answered?: string; inChat?: RoutineSaid } | undefined> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -737,6 +738,10 @@ export async function routineOutcome(
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
 	const report = record ? await answerText(harness, record) : "";
+	const done = record?.status === "done" ? record : undefined;
+	const since = done?.type === "input" ? done.entry : undefined;
+	const toOwner = done && (await ownerRequest(bot, since))?.replies.at(-1);
+	let answered: string | undefined;
 	let said: string | undefined;
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
@@ -751,6 +756,7 @@ export async function routineOutcome(
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;
+		if (toOwner && (quiet || toOwner.id !== done?.answer)) answered = storedText(toOwner.text);
 		await settleRunItems(
 			sql,
 			accountId,
@@ -831,6 +837,7 @@ export async function routineOutcome(
 	const outcome = {
 		routineId: pending.routineId,
 		report: said ?? "",
+		...(answered ? { answered } : {}),
 		...(said !== undefined && !failed && !stopped && !pending.run.test
 			? {
 					inChat: {

@@ -105,7 +105,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 			.catch((error: unknown) => console.error("ui socket: account events failed", error));
 	};
 	const accountMember: HubSocket = { signal: sendEvents, resync: sendEvents };
-	const catchUp = (botId: string) => {
+	const catchUp = (botId: string, asked = false) => {
 		const watch = watched.get(botId);
 		if (!watch || !principal) return;
 		const accountId = principal.accountId;
@@ -119,6 +119,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 					socket.send(frame.frame);
 					watch.sent = frame.version;
 				}
+				if (asked && frames.length === 0 && watch.sent !== undefined) send({ type: "ops", botId, version: watch.sent, ops: [] });
 			})
 			.catch((error: unknown) => console.error(`ui socket: catch-up of ${botId} failed`, error));
 	};
@@ -175,7 +176,7 @@ export function uiSocket(socket: ServerSocket, dependencies: UiSocketDependencie
 					dependencies.hub.join(member, topics.bot(botId));
 				}
 				watch.sent = frame.since;
-				catchUp(botId);
+				catchUp(botId, true);
 				return;
 			}
 			try {

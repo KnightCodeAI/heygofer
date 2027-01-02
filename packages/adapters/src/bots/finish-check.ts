@@ -16,7 +16,7 @@ import {
 	worthChecking,
 } from "@heygofer/core/threads";
 import { stepLines } from "@heygofer/core/skills";
-import { AssistantEntry, UserEntry } from "@knightcode/durable";
+import { AssistantEntry, type EntryId, UserEntry } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { wakeRun } from "../runs/wake.ts";
@@ -48,13 +48,19 @@ const textOf = (content: unknown) =>
 					.join("\n")
 			: "";
 
-async function ownerRequest(
+export async function ownerRequest(
 	bot: RunningBot,
-): Promise<{ id: string; text: string; steps: string[]; replies: string } | undefined> {
+	since?: EntryId,
+): Promise<{ id: string; text: string; steps: string[]; replies: { id: EntryId; text: string }[] } | undefined> {
 	const root = await bot.harness.root(context);
-	const page = await root.entries({ order: "descending" }, 60, undefined, context);
+	const page = await root.entries(
+		{ order: "descending", ...(since === undefined ? {} : { minEntryId: since }) },
+		since === undefined ? 60 : 1_000,
+		undefined,
+		context,
+	);
 	const steps: string[][] = [];
-	const replies: string[] = [];
+	const replies: { id: EntryId; text: string }[] = [];
 	for (const entry of page.items) {
 		if (entry.kind === ROUTINE_RUN_ENTRY) return undefined;
 		if (entry.kind === AssistantEntry.kind) {
@@ -64,7 +70,7 @@ async function ownerRequest(
 				.map((message) => textOf(message.content).trim())
 				.join("\n")
 				.trim();
-			if (said && !isQuiet(said) && !isKept(said)) replies.push(said);
+			if (said && !isQuiet(said) && !isKept(said)) replies.push({ id: entry.id, text: said });
 		}
 		if (entry.kind !== UserEntry.kind) continue;
 		const text = textOf((entry.model?.[0] as { content?: unknown } | undefined)?.content);
@@ -75,7 +81,7 @@ async function ownerRequest(
 					id: String(entry.id),
 					text: withoutOthersWords(text).trim(),
 					steps: steps.reverse().flat(),
-					replies: replies.reverse().join("\n\n"),
+					replies: replies.reverse(),
 				}
 			: undefined;
 	}
@@ -113,7 +119,11 @@ export async function checkFinished(config: FinishCheckConfig, bot: RunningBot, 
 	const verdict = parseFinishVerdict(
 		await helper(
 			FINISH_CHECK_SYSTEM,
-			finishCheckInput({ request: request.text, steps: request.steps, answer: request.replies || run.reply }),
+			finishCheckInput({
+				request: request.text,
+				steps: request.steps,
+				answer: request.replies.map(({ text }) => text).join("\n\n") || run.reply,
+			}),
 		),
 	);
 	if (verdict?.verdict !== "continue") return false;

@@ -1,5 +1,5 @@
 import type { Bot, Group } from "@heygofer/protocol";
-import { BOTS, KEPT_UNREAD, useChatLoaded, useStore } from "../client/store.ts";
+import { BOTS, KEPT_UNREAD, useChatCurrent, useStore } from "../client/store.ts";
 import { usePageVisible } from "../framework/document.ts";
 import { pageWindow, useEventListener, useInterval, usePromise, useStayed } from "../framework/hooks.ts";
 import { currentHref, isOverlay, parseRoute } from "../framework/routes.ts";
@@ -20,8 +20,8 @@ export function useReadMarks(open: Bot | Group | undefined): string | undefined 
 	};
 	useEventListener(pageWindow, "kb:navigate", letGo);
 	useEventListener(pageWindow, "popstate", letGo);
-	const loaded = useChatLoaded(open && ("memberIds" in open ? { groupId: open.id } : { botId: open.id }));
-	const seen = open && loaded && visible && store.peek<string>(KEPT_UNREAD) !== open.id ? open : undefined;
+	const current = useChatCurrent(open && ("memberIds" in open ? { groupId: open.id } : { botId: open.id }));
+	const seen = open && current && visible && store.peek<string>(KEPT_UNREAD) !== open.id ? open : undefined;
 	const lookedAt = useStayed(seen?.id, LOOKED_AT_MS);
 	const marked = seen !== undefined && lookedAt && seen.unread > 0;
 	const { retry } = usePromise(

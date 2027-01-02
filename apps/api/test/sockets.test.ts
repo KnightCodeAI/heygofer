@@ -227,6 +227,8 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		await expect.poll(() => received.slice(2).map((frame) => [frame.type, frame.version])).toEqual([["ops", 4]]);
 		ws.send(JSON.stringify({ type: "subscribe", botId: "nowbot", since: 2 }));
 		await expect.poll(() => received.slice(3).map((frame) => [frame.type, frame.version])).toEqual([["ops", 3], ["ops", 4]]);
+		ws.send(JSON.stringify({ type: "subscribe", botId: "nowbot", since: 4 }));
+		await expect.poll(() => received.slice(5)).toEqual([{ type: "ops", botId: "nowbot", version: 4, ops: [] }]);
 		ws.close();
 		await expect.poll(() => hub.topics()).toEqual([]);
 	});

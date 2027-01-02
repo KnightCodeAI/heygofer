@@ -1,4 +1,4 @@
-import { fireDue, ownerPresence, type BotRoutinesConfig } from "@heygofer/adapters";
+import { fireDue, notifyOwner, ownerPresence, type BotRoutinesConfig } from "@heygofer/adapters";
 import { AccountState } from "@heygofer/core/account";
 import { base64url } from "@heygofer/core/auth";
 import { setPreviewsAllowed, setPushTransport } from "@heygofer/core/inbox";
@@ -72,7 +72,7 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		expect(await unreadOf(client, bot.id)).toBe(0);
 		await expect.poll(() => unreadOf(client, bot.id), { timeout: 20_000 }).toBe(1);
 		expect(socket.messages(bot.id)).toContain("assistant: First answer.");
-		await expect.poll(() => elsewhere.events, { timeout: 10_000 }).toContainEqual({ kind: "bot-status", botId: bot.id, unread: 1 });
+		await expect.poll(() => elsewhere.events, { timeout: 10_000 }).toContainEqual({ kind: "bot-status", botId: bot.id, unread: 1, unreadRev: 1 });
 		socket.submit("And again");
 		await expect.poll(() => unreadOf(client, bot.id), { timeout: 20_000 }).toBe(2);
 		await client.post(`/api/bots/${bot.id}/unread`, { unread: false });
@@ -188,6 +188,74 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 			socket.ws.close();
 		}
 	}, 120_000);
+
+	it("marks and notifies of the answer to an owner who wrote while a routine ran in the chat, whatever the routine found", async () => {
+		const subscriber = await pushSubscriber();
+		const sent: string[] = [];
+		setPushTransport((async (_to: RequestInfo | URL, init?: RequestInit) => {
+			sent.push(JSON.stringify(await subscriber.decrypt(new Uint8Array(init!.body as Uint8Array))));
+			return new Response(null, { status: 201 });
+		}) as typeof fetch);
+		const answerOf = (name: string) => `${name}: the plan is ready.`;
+		const nothingNew = { tool: "my_routines", args: { action: "nothing_new" } };
+		const waits = { tool: "set_status", args: { status: "Looking" }, delayMs: 5_000 };
+		for (const [name, steps, marks] of [
+			["Passing", [{ text: "PASS", delayMs: 5_000 }, answerOf("Passing")], 1],
+			["Reporting", [{ text: "The price fell.", delayMs: 5_000 }, answerOf("Reporting")], 2],
+			["Silent", [nothingNew, waits, answerOf("Silent")], 1],
+			["Unasked", [nothingNew, waits, "PASS"], 0],
+		] as const) {
+			let now = Date.UTC(2026, 0, 5, 10, 58);
+			setRoutineClock(() => now);
+			const { client, bot, accountId } = await accountWithBot(front, name);
+			await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+			const subscription = { endpoint: `https://push.example/send/${accountId}`, keys: { p256dh: base64url(subscriber.publicRaw), auth: base64url(subscriber.auth) } };
+			expect((await client.post("/api/push", { subscription })).status).toBe(200);
+			await routines.database.account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+			const routine = await create(client, bot.id, `${name} check`, [{ kind: "schedule", cron: "0 11 * * *", timeZone: "UTC" }]);
+			await harness.models.script({ forBot: { [name]: [...steps] } });
+			const socket = await chat(client, { botId: bot.id });
+			now = Date.UTC(2026, 0, 5, 11, 0, 30);
+			await fireDue(routines, accountId, bot.id);
+			await expect.poll(() => socket.now()?.running, { timeout: 10_000 }).toBe(true);
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			if (marks > 0) socket.submit("Is the plan ready?");
+			await expect.poll(ended(client, routine.id), { timeout: 20_000 }).toBe(1);
+			if (marks > 0) await expect.poll(() => socket.messages(bot.id), { timeout: 20_000 }).toContain(`assistant: ${answerOf(name)}`);
+			await ownerPresence({ ...routines, push: VAPID }, accountId, false);
+			await expect.poll(() => unreadOf(client, bot.id), { timeout: 5_000 }).toBe(marks);
+			await expect.poll(() => sent.filter((push) => push.includes(answerOf(name))).length, { timeout: 10_000 }).toBe(marks > 0 ? 1 : 0);
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			expect(await unreadOf(client, bot.id)).toBe(marks);
+			socket.ws.close();
+		}
+	}, 120_000);
+
+	it("orders the events of a mark, so one that comes late is known to be older", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Order");
+		const socket = await chat(client, { botId: bot.id });
+		await notifyOwner(routines, accountId, bot.id, "finish", "One");
+		const query = pg.Client.prototype.query as (...all: unknown[]) => unknown;
+		let late = false;
+		vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+			const event = String((args[1] as unknown[] | undefined)?.[1]);
+			if (late || !String(args[0]).startsWith("INSERT INTO account_events") || !/"kind": ?"bot",/.test(event)) return query.apply(this, args) as never;
+			late = true;
+			return new Promise((resolve) => setTimeout(resolve, 800)).then(() => query.apply(this, args)) as never;
+		} as never);
+		const clearing = client.post(`/api/bots/${bot.id}/unread`, { unread: false, seen: 1 });
+		await expect.poll(() => late, { timeout: 5_000 }).toBe(true);
+		await notifyOwner(routines, accountId, bot.id, "finish", "Two");
+		await clearing;
+		const marks = () =>
+			(socket.events as { kind: string; unread?: number; unreadRev?: number; bot?: Bot }[]).flatMap((event) => {
+				const { unread, unreadRev } = event.bot ?? event;
+				return unread === undefined ? [] : [[event.kind, unread, unreadRev]];
+			});
+		await expect.poll(marks, { timeout: 5_000 }).toEqual([["bot-status", 1, 1], ["bot-status", 1, 3], ["bot", 0, 2]]);
+		expect((await listOf(client)).bots.find(({ id }) => id === bot.id)).toMatchObject({ unread: 1, unreadRev: 3 });
+		socket.ws.close();
+	}, 60_000);
 
 	it("goes on with a group's next member when the mark cannot be raised", async () => {
 		await harness.models.script({ byBot: { Orla: "ok", Pim: "ok" } });

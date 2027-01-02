@@ -14,6 +14,7 @@ import { getPrefs } from "../framework/prefs.ts";
 export type ThreadTarget = { botId: string } | { groupId: string };
 
 type Watch = {
+	current?: boolean;
 	target: ThreadTarget;
 	version?: number;
 	view?: ConversationView;
@@ -91,6 +92,27 @@ export class ThreadSocket {
 
 	view(target: ThreadTarget): ConversationView | undefined {
 		return this.watches.get(threadKey(target))?.view;
+	}
+
+	current(target: ThreadTarget): boolean {
+		return this.watches.get(threadKey(target))?.current === true;
+	}
+
+	confirmViews(): void {
+		if (!this.ready) return;
+		this.viewsMayBeOld();
+		for (const { target, version } of this.watches.values())
+			this.send({ type: "subscribe", ...target, since: version });
+	}
+
+	private viewsMayBeOld(): void {
+		for (const watch of this.watches.values()) this.markCurrent(watch, false);
+	}
+
+	private markCurrent(watch: Watch, current: boolean): void {
+		if ((watch.current ?? false) === current) return;
+		watch.current = current;
+		if (watch.view) for (const listener of watch.listeners) listener(watch.view);
 	}
 
 	onEvent(listener: (event: ServerEvent) => void): () => void {
@@ -173,6 +195,7 @@ export class ThreadSocket {
 		const socket = this.socket;
 		this.socket = undefined;
 		this.ready = false;
+		this.viewsMayBeOld();
 		socket?.close();
 	}
 
@@ -281,6 +304,7 @@ export class ThreadSocket {
 		if (this.closed || socket !== this.socket) return;
 		this.socket = undefined;
 		this.ready = false;
+		this.viewsMayBeOld();
 		const delay = RECONNECT_MS[Math.min(this.attempts++, RECONNECT_MS.length - 1)];
 		this.retryTimer = setTimeout(() => {
 			this.retryTimer = undefined;
@@ -329,14 +353,17 @@ export class ThreadSocket {
 			watch.view = frame.view;
 			watch.version = frame.version;
 		} else {
-			if (watch.version === undefined || frame.version <= watch.version) return;
+			if (watch.version === undefined || frame.version < watch.version) return;
+			if (frame.version === watch.version) return this.markCurrent(watch, true);
 			if (frame.version !== watch.version + 1 || !watch.view) {
+				this.markCurrent(watch, false);
 				this.send({ type: "subscribe", ...target, since: watch.version });
 				return;
 			}
 			watch.view = applyImmutable(watch.view, frame.ops);
 			watch.version = frame.version;
 		}
+		watch.current = true;
 		for (const listener of watch.listeners) listener(watch.view);
 	}
 }

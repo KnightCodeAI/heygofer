@@ -44,6 +44,10 @@ export function siteName(input: string): string | undefined {
 		: undefined;
 }
 
+const UnreadRev = Opt(
+	Type.Number({ description: "Goes up with each change of unread, so the newer of two numbers can be told." }),
+);
+
 export const BotSchema = Type.Object({
 	id: Id,
 	name: Type.String({ minLength: 1 }),
@@ -107,6 +111,7 @@ export const BotSchema = Type.Object({
 		description:
 			"Finished answers and waiting cards the owner has not seen, 0 once the chat was open on a screen. The owner can also set it by hand.",
 	}),
+	unreadRev: UnreadRev,
 	needsYou: Type.Boolean(),
 	managedBy: Opt(
 		Type.With(Id, { description: "The bot that manages this one, when a manager created it or was assigned it." }),
@@ -143,6 +148,7 @@ export const GroupSchema = Type.Object({
 	),
 	pinned: Type.Boolean(),
 	unread: Type.Number(),
+	unreadRev: UnreadRev,
 	needsYou: Type.Boolean(),
 	createdAt: Time,
 	preview: Opt(Type.String({ description: "The latest message's text, for the sidebar row." })),

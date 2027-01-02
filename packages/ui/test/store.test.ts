@@ -190,6 +190,36 @@ it("shows a change at once, sends quick changes in order, and reads the list aga
 	expect(store.peek("rules")).toEqual(["c"]);
 });
 
+it("keeps a newer mark when an event from before it comes late, and takes the rest of that event", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const marked = (id: string, unread: number, unreadRev: number, name = "Old") => ({ id, name, unread, unreadRev });
+	store.read(BOTS, async () => ({ bots: [marked("b1", 1, 3)], groups: [marked("g1", 1, 3)], sections: [], pins: [] }));
+	await new Promise((resolve) => setTimeout(resolve));
+	const shown = () => {
+		const { bots, groups } = store.peek<BotList>(BOTS)!;
+		return [...bots, ...groups].map(({ name, unread }) => [name, unread]);
+	};
+	const send = (event: unknown) => emit(event as ServerEvent);
+	send({ kind: "bot", bot: marked("b1", 0, 2, "New") });
+	send({ kind: "group", group: marked("g1", 0, 2, "New") });
+	send({ kind: "bot-status", botId: "b1", unread: 2, unreadRev: 1 });
+	expect(shown()).toEqual([
+		["New", 1],
+		["New", 1],
+	]);
+	send({ kind: "bot-status", botId: "b1", needsYou: true });
+	send({ kind: "bot-status", botId: "b1", unread: 2, unreadRev: 4 });
+	send({ kind: "group", group: marked("g1", 0, 4, "New") });
+	expect(shown()).toEqual([
+		["New", 2],
+		["New", 0],
+	]);
+});
+
 it("keeps a mark that changed while the list was being read", async () => {
 	let emit: (event: ServerEvent) => void = () => {};
 	const socket = {

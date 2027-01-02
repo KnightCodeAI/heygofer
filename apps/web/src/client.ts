@@ -46,8 +46,10 @@ export async function createClient(): Promise<Client> {
 	};
 	const connect = () => {
 		const socket = fake.connect();
+		window.addEventListener("offline", () => socket.close(1006));
 		const send = socket.send.bind(socket);
 		socket.send = (data) => {
+			if (!navigator.onLine) return socket.close(1006);
 			const frame = JSON.parse(data) as { type: string };
 			const code = refused.get(frame.type) ?? 0;
 			if (code >= 4000) return socket.close(code);

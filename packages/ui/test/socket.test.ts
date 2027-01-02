@@ -59,6 +59,34 @@ describe("ThreadSocket", () => {
 		expect(lastText(view)).toBe(fake.state.replies.inbox);
 	});
 
+	it("says whether a chat's view is the newest: not while the connection is away, nor before the server confirms it", async () => {
+		const fake = createFakeBackend();
+		const sockets: WebSocketLike[] = [];
+		const socket = new ThreadSocket(
+			() => {
+				sockets.push(fake.connect());
+				return sockets.at(-1)!;
+			},
+			async () => "ticket",
+		);
+		const chat = { botId: "inbox" };
+		const told: boolean[] = [];
+		socket.watch(chat, () => told.push(socket.current(chat)));
+		expect(socket.current(chat)).toBe(false);
+		await fake.clock.runAll();
+		expect(socket.current(chat)).toBe(true);
+		sockets[0]!.close();
+		await fake.clock.runAll();
+		expect([socket.view(chat) !== undefined, socket.current(chat), told.at(-1)]).toEqual([true, false, false]);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await fake.clock.runAll();
+		expect([sockets.length, socket.current(chat), told.at(-1)]).toEqual([2, true, true]);
+		socket.confirmViews();
+		expect([socket.current(chat), told.at(-1)]).toEqual([false, false]);
+		await fake.clock.runAll();
+		expect([socket.current(chat), told.at(-1)]).toEqual([true, true]);
+	});
+
 	it("tries again on a new connection when it gets no ticket, and then sends what waited", async () => {
 		const fake = createFakeBackend();
 		const sockets: WebSocketLike[] = [];

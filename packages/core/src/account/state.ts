@@ -8,10 +8,17 @@ export type BotFlags = {
 	paused?: boolean;
 	sectionId?: string;
 	unread?: number;
+	unreadRev?: number;
 	needsYou?: boolean;
 	main?: boolean;
 };
-export type GroupFlags = { pinned?: boolean; unread?: number; needsYou?: boolean; autoAnswer?: boolean };
+export type GroupFlags = {
+	pinned?: boolean;
+	unread?: number;
+	unreadRev?: number;
+	needsYou?: boolean;
+	autoAnswer?: boolean;
+};
 export type Sidebar = {
 	sections: Section[];
 	pins?: string[];
@@ -28,6 +35,11 @@ export type Profile = Pick<Account, "timeZone" | "helperModels"> & {
 	quickUpdates?: boolean;
 	routinesInChat?: boolean;
 };
+
+const marked = (flags: { unread?: number; unreadRev?: number } | undefined, unread: number) => ({
+	unread,
+	unreadRev: (flags?.unreadRev ?? 0) + 1,
+});
 
 const SIDEBAR = (): Sidebar => ({ sections: [], bots: {}, groups: {} });
 const PROFILE = (): Profile => ({ timeZone: "UTC", helperModels: {} });
@@ -53,7 +65,12 @@ export class AccountState {
 	}
 	async setBotFlags(botId: string, flags: BotFlags): Promise<void> {
 		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
-			sidebar.bots[botId] = { ...sidebar.bots[botId], ...flags };
+			const before = sidebar.bots[botId];
+			sidebar.bots[botId] = {
+				...before,
+				...flags,
+				...(flags.unread === undefined ? {} : marked(before, flags.unread)),
+			};
 			if (flags.sectionId !== undefined)
 				for (const section of sidebar.sections) {
 					section.itemIds = section.itemIds.filter((id) => id !== botId);
@@ -61,17 +78,18 @@ export class AccountState {
 				}
 		});
 	}
-	async raiseUnread(kind: "bots" | "groups", id: string): Promise<number> {
-		let unread = 1;
-		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
-			unread = (sidebar[kind][id]?.unread ?? 0) + 1;
-			sidebar[kind][id] = { ...sidebar[kind][id], unread };
+	async raiseUnread(kind: "bots" | "groups", id: string): Promise<{ unread: number; unreadRev: number }> {
+		const { [kind]: items } = await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
+			const before = sidebar[kind][id];
+			sidebar[kind][id] = { ...before, ...marked(before, (before?.unread ?? 0) + 1) };
 		});
-		return unread;
+		const { unread = 0, unreadRev = 0 } = items[id] ?? {};
+		return { unread, unreadRev };
 	}
 	async lowerUnread(kind: "bots" | "groups", id: string, seen?: number): Promise<void> {
 		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
-			sidebar[kind][id] = { ...sidebar[kind][id], unread: unreadAfter(sidebar[kind][id]?.unread ?? 0, seen) };
+			const before = sidebar[kind][id];
+			sidebar[kind][id] = { ...before, ...marked(before, unreadAfter(before?.unread ?? 0, seen)) };
 		});
 	}
 	async setGroupFlags(groupId: string, flags: GroupFlags): Promise<void> {

@@ -457,18 +457,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
 				.then(() => (routine?.inChat ? inOwnersChat?.(bot, routine.inChat, delivered) : undefined))
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error))
-				.then(() => {
-					const said = routine ? routine.report : reply;
-					return said && !bySomeBot && !goingOn
-						? (marked ? pushOwner : notifyOwner)(
-								actions,
-								accountId,
-								botId,
-								"finish",
-								said,
-								routine ? "routines" : "replies",
-							)
-						: undefined;
+				.then(async () => {
+					if (bySomeBot || goingOn) return;
+					if (routine?.report) await notifyOwner(actions, accountId, botId, "finish", routine.report, "routines");
+					const answer = routine ? routine.answered : reply;
+					if (answer) await (marked ? pushOwner : notifyOwner)(actions, accountId, botId, "finish", answer, "replies");
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))
 				.then(() => returnResults(messages, bot))

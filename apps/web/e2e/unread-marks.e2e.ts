@@ -23,6 +23,7 @@ const markedGroup = () => {
 const hide = (page: Page, hidden: boolean) =>
 	page.evaluate((value) => {
 		Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (value ? "hidden" : "visible") });
 		document.dispatchEvent(new Event("visibilitychange"));
 	}, hidden);
 
@@ -88,6 +89,44 @@ test("on a phone, a pane over the chat keeps its mark until the chat shows again
 	await expect(mark).toHaveAttribute("aria-description", "2 unread");
 	await page.getByRole("button", { name: /Close|Back/ }).first().click();
 	await expect(mark).not.toHaveAttribute("aria-description");
+});
+
+test("on a phone, the list drawn over the chat keeps its mark until the list closes", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
+	await page.goto("/bots/reviewer?pane=closed");
+	await page.getByRole("button", { name: "Menu" }).click();
+	await hide(page, false);
+	await look(page);
+	const mark = page.locator('a[href="/bots/reviewer"][aria-current]').first();
+	await expect(mark).toHaveAttribute("aria-description", "2 unread");
+	await page.getByRole("button", { name: "Close menu" }).click({ position: { x: 380, y: 400 } });
+	await expect(mark).not.toHaveAttribute("aria-description");
+});
+
+test("a chat keeps its mark while the live connection is away, as its new answer is not on the screen", async ({ page, context }) => {
+	test.skip(REAL, "only the fake backend answers the list without a network");
+	await page.goto("/bots/designer");
+	await say(page, "Plan the week");
+	await context.setOffline(true);
+	await hide(page, true);
+	await page.evaluate(() => {
+		const now = Date.now.bind(Date);
+		Date.now = () => now() + (document.hidden ? 0 : 60_000);
+	});
+	await page.waitForTimeout(8_000);
+	await hide(page, false);
+	await expect(row(page, "Designer")).toHaveAccessibleDescription("1 unread");
+	await look(page);
+	await expect(page.getByText("report back here with what I find.")).toHaveCount(0);
+	await row(page, "Reviewer").click();
+	await context.setOffline(false);
+	await expect(page.getByText("Couldn't reach the server")).toHaveCount(0, { timeout: 10_000 });
+	await look(page);
+	await expect(row(page, "Designer")).toHaveAccessibleDescription("1 unread");
+	await row(page, "Designer").click();
+	await expect(page.getByText("report back here with what I find.")).toBeVisible();
+	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
 });
 
 test("a chat whose messages have not loaded keeps its mark", async ({ page }) => {
