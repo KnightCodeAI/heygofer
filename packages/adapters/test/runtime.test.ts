@@ -131,6 +131,13 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 	const stored = async (pool: pg.Pool, id: string) =>
 		(await inAccount(pool, ACCOUNT, (db) => db.query("SELECT 1 FROM bot_inputs WHERE id = $1", [id]))).rowCount;
 
+	const endLease = async ({ pool }: Process, botId: string): Promise<void> => {
+		const toRecover = async () => (await botsToRecover(pool)).map((bot) => bot.botId);
+		expect(await toRecover()).not.toContain(botId);
+		await pool.query("UPDATE leases SET expires_at = clock_timestamp() WHERE key = 'bot:' || $1", [botId]);
+		expect(await toRecover()).toContain(botId);
+	};
+
 	const entriesOf = async (bot: RunningBot): Promise<EntryRecord[]> => {
 		const root = await bot.harness.root(context);
 		return [...(await root.entries({}, 1000, undefined, context)).items].reverse();
@@ -772,10 +779,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await doomed.kill();
 
 		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
-		const toRecover = async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId);
-		expect(await toRecover()).not.toContain("phoenix");
-		await survivor.pool.query("UPDATE leases SET expires_at = clock_timestamp() WHERE key = 'bot:phoenix'");
-		expect(await toRecover()).toContain("phoenix");
+		await endLease(survivor, "phoenix");
 		const outcome = await survivor.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
 			return (await entriesOf(bot)).map((entry) => entry.model?.[0]).filter(Boolean);
@@ -810,7 +814,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			fauxAssistantMessage([fauxToolCall("look", {}, { id: "c1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("looked")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
 		holds = () => doomed.runner.held("opening") !== undefined;
 		await doomed.runner.wake("opening", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
@@ -820,15 +824,13 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await doomed.kill();
 
 		const survivor = await startProcess(world, {
-			leaseTtlMs: 1_000,
+			leaseTtlMs: 30_000,
 			idleMs: 60_000,
 			withInputs: true,
 			opened: () => ran[1]!.promise,
 		});
 		holds = () => survivor.runner.held("opening") !== undefined;
-		await expect
-			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
-			.toContain("opening");
+		await endLease(survivor, "opening");
 		await survivor.runner.wake("opening", ACCOUNT, (bot) => bot.harness.waitForIdle(context));
 		expect(seen).toEqual([true, true]);
 	}, 30_000);
@@ -854,7 +856,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			fauxAssistantMessage([fauxToolCall("send_email", {}, { id: "c1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("I could not tell whether the email went out")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
 		await doomed.runner.wake("mailer", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
 			await root.submit({ type: "input", content: "email the report", requestId: "m1" }, context);
@@ -862,10 +864,8 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await midSend;
 		await doomed.kill();
 
-		const survivor = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
-		await expect
-			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
-			.toContain("mailer");
+		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		await endLease(survivor, "mailer");
 		const outcome = await survivor.runner.wake("mailer", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
 			return (await entriesOf(bot))

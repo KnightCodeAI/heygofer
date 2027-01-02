@@ -358,24 +358,24 @@ and API keys that people stored, at the services they belong to, and the other s
 ## Restore
 
 With the release that made the backup or a newer one. This replaces everything the server holds, so first make sure that
-you have all three parts of the backup. Then read its two files to their end, in the folder they are in. Nothing is
-deleted yet, and a copy that was cut off cannot be restored:
+you have all three parts of the backup.
+
+If HeyGofer already ran on this server, remove it with its database, its files and its bots' computers. Otherwise the
+database keeps its old password and refuses the one in the `.env` of the backup. Run this in the folder with the two
+files of the backup, with `$compose` as in Install. It first reads both files to their end, and removes nothing when
+one of them was cut off:
 
 ```sh
 docker run --rm -i postgres:17 pg_restore -f /dev/null < bots-<date>.dump &&
   docker run --rm -v "$PWD":/backup alpine tar tzf /backup/storage-<date>.tgz > /dev/null &&
-  echo "Both files are whole"
+  echo "Both files are whole" &&
+  $compose --profile docker-computers down -v &&
+  docker ps -aq --filter label=dev.knightcode.bots.computer | xargs -r docker rm -f &&
+  docker network ls -q --filter label=dev.knightcode.bots.computer | xargs -r docker network rm
 ```
 
-Go on only if it says so. If HeyGofer already ran on this server, remove it with its database, its files and its bots'
-computers. Otherwise the database keeps its old password and refuses the one in the `.env` of the backup. With
-`$compose` as in Install:
-
-```sh
-$compose --profile docker-computers down -v
-docker ps -aq --filter label=dev.knightcode.bots.computer | xargs -r docker rm -f
-docker network ls -q --filter label=dev.knightcode.bots.computer | xargs -r docker network rm
-```
+`postgres:17` here and below is the Postgres of `docker-compose.yml`. When that file names a newer one, write its number
+here too: an older `pg_restore` refuses the dump of a newer Postgres.
 
 Put the `.env` of the backup in place, then let the installer fetch the rest (from a clone, only copy the `.env`):
 
@@ -385,12 +385,14 @@ curl -fsSL https://raw.githubusercontent.com/KnightCodeAI/heygofer/main/infra/in
 ```
 
 For a dump from before a change of `ENCRYPTION_KEY`, also set `PREVIOUS_ENCRYPTION_KEY` to the key of that time, and
-remove it afterwards as in step 6 there. Then, with the two files of the backup in this folder. The first line keeps
-HeyGofer from working on a database that is half restored. The block stops at the first step that fails. Put that right
-and begin again at `down -v` above:
+remove it afterwards as in step 6 there. Then, with the two files of the backup in this folder. The block reads both
+files again, as they may be other copies, and `stop` keeps HeyGofer from working on a database that is half restored.
+It stops at the first step that fails. Put that right and begin again with the block that removes HeyGofer above:
 
 ```sh
-$compose stop api worker &&
+docker run --rm -i postgres:17 pg_restore -f /dev/null < bots-<date>.dump &&
+  docker run --rm -v "$PWD":/backup alpine tar tzf /backup/storage-<date>.tgz > /dev/null &&
+  $compose stop api worker &&
   $compose up -d postgres storage &&
   $compose run --rm migrate &&
   $compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force bots && createdb -U "$POSTGRES_USER" bots' &&

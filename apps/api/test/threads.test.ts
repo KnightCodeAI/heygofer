@@ -136,7 +136,7 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		socket.send({ type: "submit", botId: bot.id, text: "Use the new branch", requestId: "r-steer" });
 		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
 		socket.send({ type: "stop", botId: bot.id });
-		const events = () => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "event");
+		const events = () => socket.view(bot.id)?.entries.filter((entry) => entry.kind === "event" && !entry.text.includes("has sent nothing for"));
 		await expect.poll(events, { timeout: 10_000 }).toMatchObject([{ text: "Stopped before reading “Then read the tests” and “Use the new branch”.", unread: ["r-later", "r-steer"] }]);
 		socket.send({ type: "submit", botId: bot.id, text: "And now?", requestId: "r-now" });
 		await expect.poll(() => socket.messages(bot.id), { timeout: 20_000 }).toEqual(["user: Start the review", "user: And now?", "assistant: An answer nobody should get."]);

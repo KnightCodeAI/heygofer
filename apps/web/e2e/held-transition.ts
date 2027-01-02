@@ -18,7 +18,9 @@ export async function holdTransition(page: Page, surface: Locator, property: str
 		return found;
 	}, property);
 	await change();
-	await page.waitForFunction((found) => found.paused !== undefined, held);
+	await page.waitForFunction((found) => found.paused !== undefined, held, { timeout: 10_000 }).catch((cause: unknown) => {
+		throw new Error(`No transition of ${property} started`, { cause });
+	});
 }
 
 export const finishTransitions = (surface: Locator): Promise<void> =>

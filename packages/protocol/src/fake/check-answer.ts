@@ -11,13 +11,15 @@ export function wrongAnswer(method: string, pathname: string, answer: unknown): 
 	} catch (error) {
 		return `${name}: ${error instanceof Error ? error.message : String(error)}`;
 	}
-	const declared = new Set(fieldsOf(Clean(response, structuredClone(answer))));
-	const extra = [...new Set(fieldsOf(answer))].filter((field) => !declared.has(field));
-	return extra.length ? `${name}: not in its schema: ${extra.join(", ")}` : undefined;
+	const extra = new Set(undeclared(answer, Clean(response, structuredClone(answer))));
+	return extra.size ? `${name}: not in its schema: ${[...extra].join(", ")}` : undefined;
 }
 
-function fieldsOf(value: unknown, at = ""): string[] {
-	if (Array.isArray(value)) return value.flatMap((item) => fieldsOf(item, `${at}[]`));
+function undeclared(value: unknown, cleaned: unknown, at = ""): string[] {
 	if (typeof value !== "object" || value === null) return [];
-	return Object.entries(value).flatMap(([key, item]) => [`${at}.${key}`, ...fieldsOf(item, `${at}.${key}`)]);
+	const kept = Object(cleaned) as Record<string, unknown>;
+	return Object.entries(value).flatMap(([key, item]) => {
+		const path = Array.isArray(value) ? `${at}[]` : `${at}.${key}`;
+		return [...(Object.hasOwn(kept, key) ? [] : [path]), ...undeclared(item, kept[key], path)];
+	});
 }

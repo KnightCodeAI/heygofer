@@ -1,9 +1,9 @@
-import { defaultSeed } from "@heygofer/protocol";
+import { defaultSeed, TOUR_MS } from "@heygofer/protocol";
 import type { Locator } from "@playwright/test";
 import { expect, REAL, shownView, test } from "./fixtures.ts";
 import { compareToReference } from "./reference/compare.ts";
 
-const PAST_THE_TOUR_MS = 20_000;
+const PAST_THE_TOUR_MS = TOUR_MS + 1_000;
 
 test("take control, release, maintenance and teach", async ({ page }) => {
 	test.skip(REAL, "the real backend seeds no running computer and serves no fake screen viewer");

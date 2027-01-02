@@ -11,3 +11,13 @@ it("names a field that is missing from an answer, has the wrong type, or is not 
 	);
 	expect(wrongAnswer("GET", "/healthz", { ok: true })).toBeUndefined();
 });
+
+it("names an undeclared field on one list item although another item of the list declares it", () => {
+	const message = { kind: "message", id: "m1", role: "assistant", text: "Hi", createdAt: 1 };
+	const event = { kind: "event", id: "e1", text: "Renamed", createdAt: 2 };
+	const check = (entries: unknown[]) =>
+		wrongAnswer("POST", "/api/bots/b1/history", { entries, running: false, hasEarlier: false });
+	expect(check([message, event])).toBeUndefined();
+	expect(check([message, { ...event, role: "assistant" }])).toBe("getHistory: not in its schema: .entries[].role");
+	expect(check([{ ...event, role: "assistant" }, message])).toBe("getHistory: not in its schema: .entries[].role");
+});
