@@ -23,6 +23,8 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 	const [problem, setProblem] = useState<string>();
 	const [busy, setBusy] = useState<"reading" | "adding">();
 	const [over, setOver] = useState(false);
+	const [stopping, setStopping] = useState(false);
+	const stopped = useRef(false);
 	const read = async (files: () => Promise<Map<string, Uint8Array>>) => {
 		setProblem(undefined);
 		setBusy("reading");
@@ -47,10 +49,13 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 	const add = async () => {
 		setBusy("adding");
 		setProblem(undefined);
+		setStopping(false);
+		stopped.current = false;
 		const failed: string[] = [];
 		const left: number[] = [];
 		for (const [turn, index] of chosen.entries()) {
 			const skill = found![index]!;
+			const untried = chosen.slice(turn + 1);
 			try {
 				await answerInTime(
 					store.api.createSkill({
@@ -60,18 +65,22 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 						...(skill.ownerOnly ? { ownerOnly: true } : {}),
 						...(skill.files.length ? { files: skill.files } : {}),
 					}),
-					onAdded,
+					(late) => {
+						if (late) setChosen((list) => list.filter((other) => other !== index));
+						onAdded();
+					},
 					SEND_FILES_MS,
 				);
+				if (!stopped.current) continue;
 			} catch (error) {
 				failed.push(`${skill.name}: ${error instanceof ApiError && error.message ? error.message : "not added"}`);
 				left.push(index);
-				const untried = chosen.slice(turn + 1);
-				if (!(error instanceof ApiError && error.code === "timeout") || untried.length === 0) continue;
-				failed.push(`${untried.length === 1 ? "1 skill was" : `${untried.length} skills were`} not sent.`);
-				left.push(...untried);
-				break;
+				if (!stopped.current && !(error instanceof ApiError && error.code === "timeout")) continue;
 			}
+			if (untried.length)
+				failed.push(`${untried.length === 1 ? "1 skill was" : `${untried.length} skills were`} not sent.`);
+			left.push(...untried);
+			break;
 		}
 		onAdded();
 		if (failed.length) {
@@ -98,9 +107,19 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 						</Button>
 					)}
 					<span className="kb-create__spacer" />
-					<Button variant="secondary" disabled={busy === "adding"} onClick={onClose}>
-						Cancel
-					</Button>
+					{busy === "adding" && chosen.length > 1 ? (
+						<Button
+							variant="secondary"
+							disabled={stopping}
+							onClick={() => ((stopped.current = true), setStopping(true))}
+						>
+							{stopping ? "Stopping after this one…" : "Stop"}
+						</Button>
+					) : (
+						<Button variant="secondary" disabled={busy === "adding"} onClick={onClose}>
+							Cancel
+						</Button>
+					)}
 					{found && (
 						<Button variant="primary" disabled={chosen.length === 0 || busy !== undefined} onClick={() => void add()}>
 							{busy === "adding" ? "Adding…" : `Add ${chosen.length === 1 ? "1 skill" : `${chosen.length} skills`}`}

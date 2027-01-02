@@ -23,7 +23,7 @@ export function ApiKeys() {
 	const { data, error, reload } = useResource(KEYS, (api) => api.listApiKeys({}));
 	const { data: bots } = useBots();
 	const [making, setMaking] = useState(false);
-	const [made, setMade] = useState<{ key: string; apiKey: ApiKey }>();
+	const [made, setMade] = useState<{ key: string; apiKey: ApiKey }[]>([]);
 	const [revoking, setRevoking] = useState<ApiKey>();
 	const keys = data?.keys ?? [];
 	const botName = (id: string) => (bots ? (bots.bots.find((bot) => bot.id === id)?.name ?? "a removed bot") : "");
@@ -69,12 +69,14 @@ export function ApiKeys() {
 					onClose={() => setMaking(false)}
 					onMade={(result) => {
 						setMaking(false);
-						setMade(result);
+						setMade((all) => [...all, result]);
 						store.reload(KEYS);
 					}}
 				/>
 			)}
-			{made && <ShowKeyDialog made={made} onClose={() => setMade(undefined)} />}
+			{made[0] && (
+				<ShowKeyDialog key={made[0].apiKey.id} made={made[0]} onClose={() => setMade((all) => all.slice(1))} />
+			)}
 			{revoking && (
 				<Confirm
 					title={`Revoke ${revoking.name}?`}
@@ -131,7 +133,7 @@ function MakeKeyDialog({
 			onMade(
 				await answerInTime(
 					store.api.createApiKey({ name: name.trim(), scope, outside, ...(everyBot ? {} : { bots: chosen }) }),
-					() => store.reload(KEYS),
+					(late) => (late ? onMade(late) : store.reload(KEYS)),
 				),
 			);
 		} catch (cause) {

@@ -35,7 +35,9 @@ it("takes the latest user message, in either content form", () => {
 
 it("says where to do it instead: the same address in the browser, or a search there", () => {
 	expect(onComputerText("web_fetch")).toContain("open the same address with browser_navigate");
-	expect(onComputerText("web_search")).toContain("browser_navigate to https://duckduckgo.com/?q=");
+	expect(onComputerText("web_search")).toContain(
+		"browser_navigate to https://duckduckgo.com/?q= and the words, URL-encoded",
+	);
 });
 
 it("opens a page and shows its text and elements in the same call", async () => {

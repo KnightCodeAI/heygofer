@@ -1,5 +1,5 @@
 import { type ApiClient, ApiError, checkName, safeNext } from "@heygofer/protocol";
-import { Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
+import { answerInTime, Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
 import { type FormEvent, useRef, useState } from "react";
 import "./signin.css";
 
@@ -195,7 +195,7 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 		setError("");
 		setBusy(true);
 		try {
-			const { result } = await api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+			const { result } = await answerInTime(api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), () => undefined);
 			if (result === "ok") return location.assign(next() === "/handle" ? "/" : next());
 			setError(HANDLE_RESULTS[result] ?? "That handle cannot be used.");
 		} catch (failure) {

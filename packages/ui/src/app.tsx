@@ -114,7 +114,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 		const tab = event.ctrlKey && event.key === "Tab";
 		const arrow =
 			event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowDown" || event.key === "ArrowUp");
-		if (!tab && !arrow) return;
+		if ((!tab && !arrow) || document.querySelector('[role="dialog"][data-state="open"].kb-dialog')) return;
 		const bots = sidebarBotOrder(
 			(data?.bots ?? []).filter((b) => !b.archived),
 			data?.sections ?? [],

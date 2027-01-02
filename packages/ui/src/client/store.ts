@@ -52,9 +52,9 @@ export const SEND_FILES_MS = 120_000;
 
 const JUST_BEGUN_MS = 1_000;
 
-export const answerInTime = <T>(answer: Promise<T>, late: () => void, ms = SAVE_MS): Promise<T> =>
+export const answerInTime = <T>(answer: Promise<T>, late: (answer?: T) => void, ms = SAVE_MS): Promise<T> =>
 	withTimeout(answer, ms, () => {
-		answer.then(late, late);
+		answer.then(late, () => late());
 		return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
 	});
 
@@ -341,10 +341,15 @@ export function useBotsStore(api: ApiClient, connect: () => WebSocketLike): Bots
 
 export function useReloadOnOpen(prefixes: readonly string[], alsoWhen: readonly unknown[] = []): void {
 	const store = useStore();
-	const key = JSON.stringify([prefixes, alsoWhen]);
+	const wanted = JSON.stringify(prefixes);
+	const when = JSON.stringify(alsoWhen);
+	const opened = useRef<string | undefined>(when);
 	useEffect(() => {
-		for (const prefix of (JSON.parse(key) as [string[], unknown[]])[0]) store.reloadOpened(prefix);
-	}, [store, key]);
+		if (opened.current !== when) opened.current = undefined;
+		for (const prefix of JSON.parse(wanted) as string[])
+			if (opened.current === undefined) store.reloadAll(prefix);
+			else store.reloadOpened(prefix);
+	}, [store, wanted, when]);
 }
 
 export function useResource<T>(key: string | null, loader: (api: ApiClient) => Promise<T>): Resource<T> {

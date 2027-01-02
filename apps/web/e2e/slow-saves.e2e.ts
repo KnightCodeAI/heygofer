@@ -153,12 +153,84 @@ test.describe("a form the server is slow to answer", () => {
 		const form = page.getByRole("dialog", { name: "Upload skills" });
 		await form.getByLabel("Choose a folder").setInputFiles(folder);
 		await form.getByRole("button", { name: "Add 3 skills" }).click();
-		await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		await page.keyboard.press("Escape");
 		await page.clock.runFor(121_000);
 		await expect(form.getByRole("alert")).toHaveText(`first-skill: ${GAVE_UP} 2 skills were not sent.`);
 		await expect(form.getByRole("button", { name: "Add 3 skills" })).toBeEnabled();
+		await page.clock.runFor(10_000);
+		await expect(form.getByRole("button", { name: "Add 2 skills" })).toBeEnabled();
 		await form.getByRole("button", { name: "Cancel" }).click();
 		await expect(form).toHaveCount(0);
+	});
+
+	test("an upload of several skills can be stopped after the one being sent", async ({ page }, info) => {
+		const folder = info.outputPath("skills");
+		for (const name of ["first", "second"]) {
+			mkdirSync(`${folder}/${name}`, { recursive: true });
+			writeFileSync(`${folder}/${name}/SKILL.md`, `---\nname: ${name}-skill\ndescription: The ${name} one\n---\n\nDo it.\n`);
+		}
+		await page.clock.install();
+		await page.goto("/skills?slow=createSkill:20000");
+		await page.getByRole("button", { name: "Upload" }).click();
+		const form = page.getByRole("dialog", { name: "Upload skills" });
+		await form.getByLabel("Choose a folder").setInputFiles(folder);
+		await form.getByRole("button", { name: "Add 2 skills" }).click();
+		await form.getByRole("button", { name: "Stop" }).click();
+		await expect(form.getByRole("button", { name: "Stopping after this one…" })).toBeDisabled();
+		await page.clock.runFor(21_000);
+		await expect(form.getByRole("alert")).toHaveText("1 skill was not sent.");
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await expect(page.getByText("first-skill", { exact: true })).toHaveCount(1);
+		await expect(page.getByText("second-skill", { exact: true })).toHaveCount(0);
+	});
+
+	test("an API key that is made late is still shown, the one time it can be", async ({ page }) => {
+		await page.clock.install();
+		await page.goto("/settings/api?slow=createApiKey:40000");
+		await page.getByRole("button", { name: "Make a key" }).click();
+		const form = page.getByRole("dialog", { name: "Make an API key" });
+		await form.getByLabel("Key name").fill("Nightly report");
+		await form.getByRole("button", { name: "Make key" }).click();
+		await page.clock.runFor(31_000);
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await page.clock.runFor(10_000);
+		await expect(page.getByRole("dialog", { name: "Nightly report is ready" })).toContainText("Copy the key now");
+	});
+
+	test("a new section for a pinned bot, saved again after a late answer, stays one section", async ({ page }) => {
+		const sections = async () => {
+			await page.locator(".kb-sidebar").getByRole("button", { name: "Reviewer actions", exact: true }).click();
+			await page.getByRole("menuitem", { name: "Move to section" }).click();
+		};
+		await page.clock.install();
+		await page.goto("/bots/designer?slow=setSections:40000");
+		await sections();
+		await page.getByRole("menuitem", { name: "New section…" }).click();
+		const form = page.getByRole("dialog", { name: "New section" });
+		await form.getByLabel("Section name").fill("Night shift");
+		const send = form.getByRole("button", { name: "Move Reviewer there" });
+		await send.click();
+		await page.clock.runFor(31_000);
+		await expect(form.getByText(GAVE_UP)).toBeVisible();
+		await page.clock.runFor(12_000);
+		await send.click();
+		await page.clock.runFor(31_000);
+		await expect(form.getByText(GAVE_UP)).toBeVisible();
+		await page.clock.runFor(12_000);
+		await form.getByRole("button", { name: "Cancel" }).click();
+		await sections();
+		await expect(page.getByRole("menuitem", { name: "Night shift", exact: true })).toHaveCount(1);
+	});
+
+	test("nothing leads away from a new bot while it is made", async ({ page }) => {
+		await page.clock.install();
+		await page.goto("/new?slow=createBot:20000");
+		const form = page.getByRole("dialog", { name: "Create new bot" });
+		await form.getByLabel("Bot name").fill("Ledger");
+		await form.getByRole("button", { name: "Create bot" }).click();
+		await expect(form.getByRole("tab", { name: "Templates" })).toBeDisabled();
+		await page.keyboard.press("Alt+ArrowDown");
+		await expect(form).toBeVisible();
 	});
 
 	test("an upload tried again sends only the skills that were refused", async ({ page }, info) => {
