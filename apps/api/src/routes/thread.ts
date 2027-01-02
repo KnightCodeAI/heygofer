@@ -1,4 +1,4 @@
-import { publicOnlyFetch, queueInput, releaseTakeover, resolveInboxItem, undoOwnSettings } from "@heygofer/adapters";
+import { noteInput, publicOnlyFetch, queueInput, releaseTakeover, resolveInboxItem, undoOwnSettings, wakeBot } from "@heygofer/adapters";
 import { AccountState } from "@heygofer/core/account";
 import { expireApprovals } from "@heygofer/core/approvals";
 import type { Principal } from "@heygofer/core/auth";
@@ -15,7 +15,7 @@ import {
 	patchCard,
 	toggleReaction,
 } from "@heygofer/core/threads";
-import { vaultList, vaultPut } from "@heygofer/core/vault";
+import { keepForTask, vaultList, vaultPut } from "@heygofer/core/vault";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
 import { type Card, type PinnedMessage, PINS_MAX, previewLine } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
@@ -130,26 +130,29 @@ export const THREAD_HANDLERS: Handlers = {
 		return skill;
 	},
 	answerSecretRequest: async (deps, principal, { botId, entryId, value, username, once, savedId, myself }) => {
+		const tell = (sql: Sql, note: string) => queueInput(sql, principal.accountId, botId, noteInput(cardAnswerNote(note), `secret:${entryId}`));
 		const answered = await inBot(deps, principal, botId, async (sql) => {
 			const card = await cardOf(sql, botId, entryId);
 			if (card.type !== "secret-request") throw new HttpError(400, "invalid", "that card does not request a secret");
 			if (card.state !== "open") {
-				if (!value) return undefined;
+				if (!value) return false;
 				throw new HttpError(409, "conflict", `This was already answered.${card.state === "saved" ? " Your first answer counts. If it was wrong, change it in Settings, Vault." : ""}`);
 			}
 			if (myself) {
 				await patchCard(sql, botId, entryId, () => ({ ...card, state: "myself" }));
-				return { card, note: `The owner will sign in to ${card.origin} on your screen themselves. Ask them to take control with request_takeover now, saying the sign-in is theirs to do, and go on once they hand it back.` };
+				await tell(sql, `The owner will sign in to ${card.origin} on your screen themselves. Ask them to take control with request_takeover now, saying the sign-in is theirs to do, and go on once they hand it back.`);
+				return true;
 			}
 			if (savedId) {
 				const login = card.saved?.find((offered) => offered.id === savedId);
 				const item = login && (await vaultList(sql)).find((candidate) => candidate.id === savedId && candidate.kind === "login");
 				if (!login || !item) throw new HttpError(400, "invalid", "that login is not offered here");
 				await patchCard(sql, botId, entryId, () => ({ ...card, state: "chosen", chose: item.name }));
-				return {
-					card,
-					note: `The owner chose the saved login "${item.name}" for ${card.origin}: vault item ${item.id}${item.fields ? `, fields ${item.fields.join(", ")}` : ""}. Fill it with browser_act (vaultItem and field); you never see its values.`,
-				};
+				await tell(
+					sql,
+					`The owner chose the saved login "${item.name}" for ${card.origin}: vault item ${item.id}${item.fields ? `, fields ${item.fields.join(", ")}` : ""}. Fill it with browser_act (vaultItem and field); you never see its values.`,
+				);
+				return true;
 			}
 			const forTask = once || card.kind === "code";
 			let saved: { id: string } | undefined;
@@ -162,15 +165,8 @@ export const THREAD_HANDLERS: Handlers = {
 					name: card.name,
 					origin: card.origin,
 					value: sealed,
-				} as Parameters<typeof vaultPut>[3]);
-				if (forTask)
-					await setMeta(
-						sql,
-						principal.accountId,
-						botId,
-						"once_secrets",
-						JSON.stringify([...(JSON.parse((await meta(sql, botId, "once_secrets")) || "[]") as string[]), saved.id]),
-					);
+				} as Parameters<typeof vaultPut>[3], deps.devVaultOrigins);
+				if (forTask) await keepForTask(sql, principal.accountId, botId, saved.id);
 			}
 			await patchCard(sql, botId, entryId, () => ({ ...card, state: !value ? "dismissed" : forTask ? "once" : "saved" }));
 			const note = !value
@@ -180,7 +176,8 @@ export const THREAD_HANDLERS: Handlers = {
 					: card.kind === "login"
 						? `The owner added the login ${card.name} for ${card.origin}: vault item ${saved!.id}, fields username and password${forTask ? ", for this task only" : ""}. Fill both with browser_act (vaultItem and field); you never see them.`
 						: `The owner added ${card.name} (${card.kind}, ${card.origin}) to the vault${forTask ? "; it is for this task only and is deleted when the task ends" : ""}. Use it now.`;
-			return { card, note };
+			await tell(sql, note);
+			return true;
 		});
 		if (!answered) {
 			await deps.cardsChanged(principal.accountId, botId);
@@ -188,7 +185,7 @@ export const THREAD_HANDLERS: Handlers = {
 		}
 		await resolveInboxItem(deps.inbox, principal.accountId, { entryId });
 		await deps.cardsChanged(principal.accountId, botId);
-		await deps.tellBot(principal.accountId, botId, cardAnswerNote(answered.note), `secret:${entryId}`);
+		wakeBot(deps.pool, deps.routineRoutes.config.runner(), principal.accountId, botId);
 		return { ok: true };
 	},
 	undoSettingsChange: async (deps, principal, { botId, entryId }) => {

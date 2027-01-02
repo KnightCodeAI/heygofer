@@ -78,6 +78,59 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		socket.ws.close();
 	}, 90_000);
 
+	const handedOver = async (name: string, text: string, value: string, replies: Reply[], backup = false) => {
+		const { client, bot } = await accountWithBot(front, name);
+		if (backup) await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		await script(name, [
+			{ tool: "tool_search", args: { query: "request_secret ask the owner to add a credential, call_with_secret call an API with a vault credential" } },
+			{ tool: "request_secret", args: { name: "Billing API", origin: serviceOrigin, kind: "api" } },
+			...replies,
+		]);
+		const socket = await open(client, bot.id, text);
+		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "secret-request");
+		await expect.poll(card, { timeout: 30_000 }).toBeDefined();
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		const before = (await requests(name)).length;
+		expect((await client.post(`/api/bots/${bot.id}/entries/${card()!.id}/secret`, { value, once: true })).status).toBe(200);
+		const kept = async () => (await vault(client)).some((item) => item.name === "Billing API");
+		return { bot, socket, kept, asked: async () => (await requests(name)).length - before };
+	};
+	const look = { tool: "set_status", args: { status: "Looking" } };
+
+	it.each([
+		["the model was busy for a moment", "Waiter", [look, { error: "Overloaded", status: 529 }]],
+		["a backup model carries the turn on", "Relay", [look, { error: "401 Unauthorized: invalid api key" }]],
+		["the finish check sent the bot on", "Halfway", ["I have the key. Next I'll read the invoices."]],
+	] as [string, string, Reply[]][])("keeps a one-task value when %s, and forgets it when the task ends", async (_when, name, first) => {
+		const text = `check the three invoices of ${name} and tell me which are open`;
+		if (name !== "Relay") await harness.models.script({ finishFor: { [text]: '{"verdict": "continue", "missing": "The invoices are not read yet."}' } });
+		const { bot, socket, kept } = await handedOver(name, text, `sk_live_${name}_only`, [...first, { tool: "call_with_secret", args: { name: "Billing API", url: `${serviceOrigin}/${name}` } }, ...(name === "Waiter" ? ["One invoice may be open."] : []), "One invoice is open."], name === "Relay");
+		await expect.poll(() => socket.messages(bot.id), { timeout: 40_000 }).toContain("assistant: One invoice is open.");
+		expect(received.splice(0)).toEqual([{ method: "GET", path: `/${name}`, auth: `Bearer sk_live_${name}_only` }]);
+		await expect.poll(kept, { timeout: 15_000 }).toBe(false);
+		const { rows } = await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'once_secrets'", [bot.id]);
+		expect(rows).toEqual([{ value: "[]" }]);
+		if (name === "Waiter") {
+			const [stored] = (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'finish_check'", [bot.id])).rows as { value: string }[];
+			const { steps } = JSON.parse(stored!.value) as { steps: string[] };
+			expect(steps.map((step) => step.split(" ")[1])).toEqual(["set_status", "call_with_secret"]);
+			const used = await harness.database.query("SELECT SUM(input)::int AS input, SUM(output)::int AS output FROM usage WHERE bot_id = $1 AND NOT helper", [bot.id]);
+			expect(used.rows).toEqual([{ input: 60, output: 30 }]);
+		}
+		socket.ws.close();
+	}, 90_000);
+
+	it("forgets a one-task value when the owner stops the turn while it waits for a busy model", async () => {
+		const { bot, socket, kept, asked } = await handedOver("Halter", "read the invoices", "sk_live_halted", [look, ...Array.from({ length: 4 }, () => ({ error: "Overloaded", status: 529 }))]);
+		await expect.poll(asked, { timeout: 30_000 }).toBe(3);
+		await new Promise((resolve) => setTimeout(resolve, 2_000));
+		expect([await asked(), await kept()]).toEqual([3, true]);
+		socket.send({ type: "stop", botId: bot.id });
+		await expect.poll(kept, { timeout: 15_000 }).toBe(false);
+		expect(await asked()).toBe(3);
+		socket.ws.close();
+	}, 60_000);
+
 	it("asks for a sign-in as a form: the saved logins for the site are offered, and a username and password make one login", async () => {
 		const { client, bot } = await accountWithBot(front, "Signer");
 		expect((await client.post("/api/vault", { kind: "login", name: "Shop (work)", origin: "https://shop.example", value: JSON.stringify({ username: "w", password: "p" }) })).status).toBe(200);

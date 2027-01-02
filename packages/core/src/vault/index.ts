@@ -30,6 +30,7 @@ export {
 	signedInToProvider,
 } from "./providers.ts";
 export { hasWebSignIn, SignIns } from "../bots/provider-sign-in.ts";
+export { forgetTaskSecrets, keepForTask, taskSecrets } from "./task-secrets.ts";
 export {
 	callWithSecret,
 	devVaultOrigins,

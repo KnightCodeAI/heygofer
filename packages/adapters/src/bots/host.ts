@@ -48,7 +48,7 @@ import { type ConnectorsConfig, dropOldResults } from "@heygofer/core/connectors
 import { refreshRoutineWidgets } from "@heygofer/core/pages";
 import { stepLines } from "@heygofer/core/skills";
 import { type Delivery, LiveView, type ViewExtras, addHostEntry } from "@heygofer/core/threads";
-import { scrub, vaultDelete } from "@heygofer/core/vault";
+import { forgetTaskSecrets, scrub, taskSecrets } from "@heygofer/core/vault";
 import type { WebAccess } from "@heygofer/core/web";
 import { answeringChats } from "@heygofer/core/channels";
 import { type Fanout, appendAccountEvent, appendFrame, FRAME_WINDOW, latestFrameVersion, topics } from "@heygofer/db";
@@ -412,29 +412,28 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			if (wake.active) return;
 			const computer = computers.get(botId);
 			void (async () => {
-				await computer?.finishRecording().catch((error: unknown) => console.error(`bot ${botId}: tab video`, error));
+				if (turnEnded)
+					await computer?.finishRecording().catch((error: unknown) => console.error(`bot ${botId}: tab video`, error));
 				await computer?.release();
 			})();
 			aliveAt.delete(botId);
-			await database
+			const spent = await database
 				.account(accountId, async (sql) => {
 					await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key IN ('progress_at', 'stuck_reminded')", [
 						botId,
 					]);
-					const ids = JSON.parse((await meta(sql, botId, "once_secrets")) || "[]") as string[];
-					if (ids.length === 0) return;
-					await setMeta(sql, accountId, botId, "once_secrets", "");
-					for (const id of ids) await vaultDelete(sql, accountId, id);
+					if (!turnEnded) return [];
+					const ids = await taskSecrets(sql, botId);
+					return ids.length > 0 && (await turnRuns(bot)) ? [] : ids;
 				})
-				.catch((error: unknown) => console.error(`bot ${botId}: end of work`, error));
-			const responses = entry?.responses.splice(0) ?? [];
-			const steps = stepLines(responses);
-			await countUsage(
-				{ database, kek: config.kek },
-				accountId,
-				botId,
-				responses.filter((message) => !entry?.counted.has(message)),
-			);
+				.catch((error: unknown): string[] => {
+					console.error(`bot ${botId}: end of work`, error);
+					return [];
+				});
+			const uncounted = entry?.responses.filter((message) => !entry.counted.has(message)) ?? [];
+			for (const message of uncounted) entry?.counted.add(message);
+			const steps = stepLines((turnEnded && entry?.responses.splice(0)) || []);
+			await countUsage({ database, kek: config.kek }, accountId, botId, uncounted);
 			const channels = config.channels;
 			let goingOn = false;
 			let routine: Awaited<ReturnType<typeof routineOutcome>>;
@@ -489,6 +488,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						await appendAccountEvent(pool, accountId, { kind: "page", pageId: page.id, version: page.version });
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
+				.then(() =>
+					goingOn ? undefined : database.account(accountId, (sql) => forgetTaskSecrets(sql, accountId, botId, spent)),
+				)
+				.catch((error: unknown) => console.error(`bot ${botId}: one-time secrets were not forgotten`, error))
 				.then(() => (routine?.inChat ? inOwnersChat?.(bot, routine.inChat, delivered) : undefined))
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error))
 				.then(async () => {
@@ -520,7 +523,12 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			await next;
 			if (delivering.get(botId) === next) delivering.delete(botId);
 			const learned = (learning.get(botId) ?? Promise.resolve())
-				.then(() => ran && learnFromRun(memoryConfig, bot, ran, noteChecker(gateContext(actions, accountId, botId))))
+				.then(
+					() =>
+						turnEnded &&
+						ran &&
+						learnFromRun(memoryConfig, bot, ran, noteChecker(gateContext(actions, accountId, botId))),
+				)
 				.catch((error: unknown) => console.error(`bot ${botId}: after run`, error))
 				.then(() => database.account(accountId, (sql) => dropOldResults(sql, botId)))
 				.catch((error: unknown) => console.error(`bot ${botId}: old results were not dropped`, error))
