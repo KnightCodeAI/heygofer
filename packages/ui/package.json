@@ -13,6 +13,7 @@
 		"./icons": "./src/primitives/icons/index.ts",
 		"./avatar": "./src/primitives/avatar/BotAvatarView.tsx",
 		"./tokens": "./src/framework/tokens/tokens.ts",
+		"./unsent": "./src/client/unsent.ts",
 		"./package.json": "./package.json"
 	},
 	"scripts": {

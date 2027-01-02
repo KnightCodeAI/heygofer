@@ -119,6 +119,19 @@ it("asks about the account a call names, also when that account was added after 
 	expect(sent).toEqual(["ca_2"]);
 });
 
+it("counts a write that is still being sent as neither done nor failed", async () => {
+	const noted: (string | undefined)[] = [];
+	const states = ["pending", "failed", "sent"];
+	const [send] = await appTools({
+		...sender().context,
+		gate: async () => ({ decision: "run", actionId: "act_1", state: states.shift() }) as never,
+		takeResult: () => undefined,
+		writeDone: async (_write, failure) => void noted.push(failure),
+	});
+	while (states.length) await (send!.execute as (...all: unknown[]) => Promise<unknown>)({}, {}, {});
+	expect(noted).toEqual(["", undefined]);
+});
+
 it("reads a page button's account from the text that is sent", async () => {
 	const { context } = sender();
 	expect(await appToolTarget("gmail", TOOL.slug, { "account\0": "Work" }, context)).toBe("gmail:work");

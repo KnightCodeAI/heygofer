@@ -3,11 +3,11 @@ import { dispatchEvent, fireDue, fireRoutine, noteInput, notifyOwner, resumeAlon
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
-import { RoutineStore, myRoutinesTool, routineInput, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
+import { RoutineStore, myRoutinesTool, routineInput, routineNow, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
-import type { Approval, ConversationView, Routine, Run } from "@heygofer/protocol";
+import { type Approval, type ConversationView, hasReminded, type Routine, type Run } from "@heygofer/protocol";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,7 +30,23 @@ describe.skipIf(!testServerUrl)("routines", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => (action.intent.args as { to: string }).to.startsWith("nobody@") ? { ok: false, error: "No such address.", retryable: false } : (sent.push((action.intent.args as { to: string }).to), { ok: true }) };
+		const mail: WriteAdapter = { id: "email.send", kind: "neither", send: async (action: ActionRecord) => {
+			const { to } = action.intent.args as { to: string };
+			if (to.startsWith("nobody@")) return { ok: false, error: "No such address.", retryable: false };
+			if (to === "refused@example.com") return { ok: false, error: "that mailbox does not exist", retryable: false };
+			if (to === "slow@example.com") {
+				await new Promise((resolve) => setTimeout(resolve, 3_000));
+				return { ok: false, error: "that mailbox does not exist", retryable: false };
+			}
+			if (to === "hung@example.com") {
+				await new Promise((resolve) => setTimeout(resolve, 3_000));
+				throw new Error("the mail server hung up");
+			}
+			if (to === "later@example.com") return { ok: false, error: "the mail server is busy", retryable: true };
+			if (to === "cut@example.com") throw new Error("the mail server hung up");
+			sent.push(to);
+			return { ok: true };
+		} };
 		const channels = { inboundMailSecret: MAIL_SECRET };
 		const started = await harness.start({ idleMs: 30_000, channels, adapters: new Map([["email.send", mail]]) });
 		front = started.base;
@@ -485,7 +501,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine'", [bot.id])).rows[0]?.value ?? "", { timeout: 10_000 }).toContain("conversationId");
 		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) SELECT $1, request_id, $2, $3, 2, NULL, '{}' FROM routine_runs WHERE routine_id = $1", [routine.id, accountId, bot.id]);
 		socket.send({ type: "stop", botId: bot.id });
-		await expect.poll(() => row(), { timeout: 10_000 }).toMatchObject({ status: "failed", messages: [] });
+		await expect.poll(() => row(), { timeout: 10_000 }).toMatchObject({ status: "stopped", messages: [] });
 		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount).toBe(0);
 		const ran = await harness.database.query<{ stopped: boolean; failed: boolean; ended: boolean }>("SELECT stopped, failed, ended_at IS NOT NULL AS ended FROM routine_runs WHERE routine_id = $1", [routine.id]);
@@ -509,36 +525,119 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			await expect.poll(calls, { timeout: 15_000 }).toBeGreaterThan(before);
 		};
 		const latest = async () => (await runsOf(client, routine.id)).sort((a, b) => b.startedAt - a.startedAt)[0];
-		const summary = async () => ((await latest())?.status === "running" ? undefined : (await latest())?.summary);
+		const stopped = async () => {
+			await expect.poll(async () => (await latest())?.status, { timeout: 15_000 }).toBe("stopped");
+			return (await latest())?.summary;
+		};
 		const stop = (why?: string) => wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "stop", requestId: crypto.randomUUID(), ...(why ? { why } : {}) });
 
 		await started();
 		await client.post(`/api/bots/${bot.id}/pause`, {});
-		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the bot was paused.");
+		expect(await stopped()).toBe("Stopped because the bot was paused.");
 		await client.post(`/api/bots/${bot.id}/resume`, {});
 
 		await started();
 		await wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "clear", requestId: crypto.randomUUID() });
-		await expect.poll(summary, { timeout: 15_000 }).toBe("Stopped because the chat was cleared.");
+		expect(await stopped()).toBe("Stopped because the chat was cleared.");
 
 		await started();
 		const requestId = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id])).rows[0]!.request_id;
 		const noted = (why?: string) => scopedDatabase(pool).account(accountId, (sql) => new RoutineStore(sql, accountId, bot.id).noteStop(requestId, why));
 		await noted();
 		await stop("Stopped from Telegram.");
-		await expect.poll(async () => (await latest())?.status, { timeout: 15_000 }).toBe("stopped");
-		expect((await latest())?.summary).toBeUndefined();
+		expect(await stopped()).toBeUndefined();
 
 		await started();
 		await scopedDatabase(pool).account(accountId, async (sql) => {
 			const { rows } = await sql.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id]);
 			const store = new RoutineStore(sql, accountId, bot.id);
 			await store.noteStop(rows[0]!.request_id, "Stopped by hand.");
-			await store.markEnded(rows[0]!.request_id, false);
+		});
+		expect((await latest())?.summary).toBeUndefined();
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			const { rows } = await sql.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1 AND ended_at IS NULL", [routine.id]);
+			await new RoutineStore(sql, accountId, bot.id).markEnded(rows[0]!.request_id, false);
 		});
 		expect((await latest())?.summary).toBeUndefined();
 		await stop();
 	}, 90_000);
+
+	it("gives a stop's reason to no run that has its place beside the chat but has not started", async () => {
+		const { client, bot, accountId } = await owner("Claims");
+		const routine = await create(client, bot.id, { name: "Fares", prompt: "Look up the fares.", triggers: [], grant: noGrant });
+		await scopedDatabase(pool).account(accountId, async (sql) => {
+			await new RoutineStore(sql, accountId, bot.id).recordRun(routine, { firedAt: Date.now(), title: "Fares", startedBy: "routine", lateMs: 0 }, "fares-1", false);
+			await setMeta(sql, accountId, bot.id, "alongside_routine", JSON.stringify({ requestId: "fares-1", routineId: routine.id, name: "Fares" }));
+		});
+		const requestId = crypto.randomUUID();
+		await wakeRun(pool, routines.runner(), accountId, bot.id, { kind: "stop", requestId, why: "Stopped because the bot was paused." });
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_inputs WHERE id = $1", [requestId])).rowCount, { timeout: 15_000 }).toBe(0);
+		expect((await harness.database.query("SELECT fail_reason FROM routine_runs WHERE request_id = 'fares-1'")).rows).toEqual([{ fail_reason: null }]);
+	}, 60_000);
+
+	it("stops only the run it is asked for: one that waits never starts, one beside the chat ends, and the owner's work goes on", async () => {
+		let now = Date.now();
+		setRoutineClock(() => now);
+		const { client, bot } = await owner("Onerun");
+		const make = (name: string, whenBusy?: "wait") => create(client, bot.id, { name, prompt: `${name} now.`, triggers: [], grant: noGrant, ...(whenBusy ? { whenBusy } : {}) });
+		const waits = await make("Waits", "wait");
+		const beside = await make("Beside");
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const said = (text: string) => socket.view(bot.id)?.entries.some((entry) => entry.kind === "message" && entry.text === text) === true;
+		const work = async (done: string) => {
+			await answering("Onerun", [{ tool: "set_status", args: { status: "Working" } }, { tool: "set_status", args: { status: "Still working" }, delayMs: 6_000 }, done]);
+			await harness.models.script({ forText: { 'Routine "Beside" is running now': { text: "Beside done.", delayMs: 30_000 } } });
+			socket.send({ type: "submit", botId: bot.id, text: `Do it, then say ${done}`, requestId: `r-${crypto.randomUUID()}` });
+			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		};
+		const only = async (routineId: string) => {
+			const runs = await runsOf(client, routineId);
+			expect(runs).toHaveLength(1);
+			return runs[0]!;
+		};
+		const stop = (id: string) => client.post(`/api/runs/${id}/stop`, {});
+
+		await work("First done.");
+		await client.post(`/api/routines/${waits.id}/test`, {});
+		now += 1_000;
+		await client.post(`/api/routines/${beside.id}/test`, {});
+		await expect.poll(async () => (await only(beside.id)).status, { timeout: 10_000 }).toBe("running");
+		expect((await only(waits.id)).status).toBe("queued");
+		await stop((await only(waits.id)).id);
+		await expect.poll(async () => only(waits.id), { timeout: 5_000 }).toMatchObject({ status: "stopped", summary: "Stopped by hand." });
+		expect((await only(beside.id)).status).toBe("running");
+		await stop((await only(beside.id)).id);
+		await expect.poll(async () => only(beside.id), { timeout: 5_000 }).toMatchObject({ status: "stopped", summary: "Stopped by hand." });
+		expect(said("First done.")).toBe(false);
+		await expect.poll(() => said("First done."), { timeout: 20_000 }).toBe(true);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+		expect((await harness.database.query("SELECT 1 FROM bot_inputs WHERE bot_id = $1", [bot.id])).rowCount).toBe(0);
+		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key IN ('routine_input', 'alongside_routine') AND value <> ''", [bot.id])).rowCount).toBe(0);
+
+		const over = (await harness.database.query<{ request_id: string }>("SELECT request_id FROM routine_runs WHERE routine_id = $1", [waits.id])).rows[0]!.request_id;
+		await work("Second done.");
+		await wakeRun(pool, routines.runner(), (await harness.database.query<{ account_id: string }>("SELECT account_id FROM bots WHERE id = $1", [bot.id])).rows[0]!.account_id, bot.id, { kind: "stop", requestId: crypto.randomUUID(), run: over });
+		await expect.poll(() => said("Second done."), { timeout: 20_000 }).toBe(true);
+		expect(await only(waits.id)).toMatchObject({ status: "stopped" });
+
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
+		const ended = await make("Ended");
+		await harness.models.script({ forText: { 'Routine "Ended" is running now': { text: "Ended done.", delayMs: 1_500 } } });
+		await client.post(`/api/routines/${ended.id}/test`, {});
+		const inChat = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'routine_input'", [bot.id])).rows[0]?.value ?? "";
+		await expect.poll(inChat, { timeout: 10_000 }).toContain(ended.id);
+		const unsettled = await inChat();
+		await expect.poll(inChat, { timeout: 10_000 }).toBe("");
+		await harness.database.query("UPDATE bot_meta SET value = $2 WHERE bot_id = $1 AND key = 'routine_input'", [bot.id, unsettled]);
+		await harness.database.query("UPDATE routine_runs SET ended_at = NULL WHERE routine_id = $1", [ended.id]);
+		await work("Third done.");
+		await stop((await only(ended.id)).id);
+		await expect.poll(() => said("Third done."), { timeout: 20_000 }).toBe(true);
+		await expect.poll(async () => (await only(ended.id)).status, { timeout: 10_000 }).toBe("succeeded");
+		socket.ws.close();
+	}, 120_000);
 
 	it("posts nothing but its end line when a routine beside the chat finds nothing new", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 58);
@@ -639,7 +738,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 90_000);
 
-	it("holds a bot's routines at its usage cap, says so once, still runs the owner's Test, and fires again once raised", async () => {
+	it("holds a bot's routines at its usage cap, a retry too, says so once, still runs the owner's Test, and fires again once raised", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 30);
 		setRoutineClock(() => now);
 		const { client, bot, accountId } = await owner("Capped");
@@ -653,7 +752,9 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			expect.objectContaining({ id: `bot:${bot.id}:month:tokens`, used: 1500, reached: false }),
 		]);
 		now += 60 * 60_000;
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, 'before-the-cap', $2, $3, 1, $4, $5)", [routine.id, accountId, bot.id, now, JSON.stringify({ firedAt: now, title: "x", startedBy: "routine", lateMs: 0 })]);
 		await fireDue(routines, accountId, bot.id);
+		expect((await harness.database.query("SELECT 1 FROM routine_retries WHERE routine_id = $1", [routine.id])).rowCount).toBe(0);
 		await fireDue(routines, accountId, bot.id);
 		expect(await runsOf(client, routine.id)).toHaveLength(0);
 		const notes = async () =>
@@ -1057,8 +1158,14 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await fireDue(routines, accountId, bot.id);
 		const save = (id: string, body: object) => client.patch(`/api/routines/${id}`, body);
 		expect((await save(opened.id, { name: "Call Ada", active: true, ifUpdatedAt: opened.updatedAt })).status).toBe(409);
-		expect((await (await save(opened.id, { active: true })).json()) as Routine).toMatchObject({ active: false });
+		const again = (await (await save(opened.id, { active: true })).json()) as Routine;
+		expect([again.active, again.ended]).toEqual([false, undefined]);
+		const paused = await create(client, bot.id, { name: "Mail Bo", prompt: "Say hi.", triggers: [{ ...at, at: jan(6, 9) }], grant: noGrant });
+		await save(paused.id, { active: false });
 		now = jan(8, 10);
+		expect((await (await save(paused.id, { active: true })).json()) as Routine).toMatchObject({ active: false, ended: "Its time has passed" });
+		const never = await create(client, bot.id, { name: "Never", prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(8, 23) } as never);
+		expect(never).toMatchObject({ active: false, ended: "Its end date passed" });
 		const brief = await create(client, bot.id, { name: "Brief", prompt: "Say hi.", triggers: [daily], grant: noGrant });
 		const over = (await (await save(brief.id, { endsAt: jan(8, 23) })).json()) as Routine;
 		expect(over).toMatchObject({ active: false, ended: "Its end date passed" });
@@ -1101,7 +1208,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(await fireAt(5)).toEqual([true, true, true]);
 		expect(await fireAt(6)).toEqual([false, true, false]);
 		expect(await readRoutine(client, watched.id)).toMatchObject({ ended: "Its end date passed" });
-		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("Kettle"))).toEqual(['Routine "Kettle": nothing changed on the page it watches. That was its last check, so it is over.']);
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("Kettle"))).toEqual(['Routine "Kettle": the price it watches is still ₹999. That was its last check, so it is over.']);
 		expect(await runsOf(client, twice.id)).toHaveLength(2);
 	}, 60_000);
 
@@ -1125,6 +1232,108 @@ describe.skipIf(!testServerUrl)("routines", () => {
 			`Routine "Long down": Couldn't check shop.example: it answered 503. ${over}`,
 			`Routine "Once": it read the page it watches for the first time, with nothing to compare it to. ${over}`,
 		]);
+	}, 60_000);
+
+	it("says that a watched reminder is over after its only check, and that a watch with no later time does not go on checking", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Onlooker");
+		const watch = { kind: "price", url: "https://shop.example/kettle" };
+		const once = await create(client, bot.id, { name: "Once", prompt: "Say hi.", triggers: [{ kind: "schedule", at: jan(5, 9), timeZone: "UTC" }], grant: noGrant, watch } as never);
+		const digest = await create(client, bot.id, { name: "Digest", prompt: "Say hi.", triggers: [{ kind: "webhook" }], grant: noGrant });
+		await create(client, bot.id, { name: "After", prompt: "Say hi.", triggers: [daily], grant: noGrant, watch, endsAt: jan(7, 12), chain: { after: [digest.id] } } as never);
+		const runner = vi.fn(routines.runner);
+		for (const day of [5, 6, 7]) {
+			now = jan(day, 9, 1);
+			runner.mockClear();
+			await fireDue({ ...routines, runner, readPage: async () => Promise.reject(new Error("it answered 503")) }, accountId, bot.id);
+			expect(runner).toHaveBeenCalledTimes(day === 6 ? 0 : 1);
+		}
+		expect(await readRoutine(client, once.id)).toMatchObject({ active: false, ended: "Its time has passed" });
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.startsWith("Routine"))).toEqual([
+			'Routine "Once": Couldn\'t check shop.example: it answered 503. That was its last check, so it is over.',
+			'Routine "After": Couldn\'t check shop.example: it answered 503. It has no later time to check.',
+		]);
+	}, 60_000);
+
+	it("says what a run missed when its end date passed before the alarm came, wakes the bot and tells open lists", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Overslept");
+		const add = (body: object) => create(client, bot.id, { prompt: "Say hi.", triggers: [daily], grant: noGrant, endsAt: jan(6, 12), ...body } as never);
+		const kettle = await add({ name: "Kettle", watch: { kind: "price", url: "https://shop.example/kettle" } });
+		let price = "₹1,299";
+		const runner = vi.fn(routines.runner);
+		const reading: BotRoutinesConfig = { ...routines, runner, readPage: async () => `<html><body><span class="price">${price}</span></body></html>` };
+		now = jan(5, 9, 1);
+		await fireDue(reading, accountId, bot.id);
+		await add({ name: "Brief" });
+		price = "₹999";
+		now = jan(6, 13);
+		runner.mockClear();
+		const listed = async () => (await harness.database.query<{ n: number }>("SELECT count(*)::int AS n FROM account_events WHERE account_id = $1 AND event::text LIKE '%routines%'", [accountId])).rows[0]!.n;
+		const before = await listed();
+		await fireDue(reading, accountId, bot.id);
+		expect([runner.mock.calls.length, (await listed()) - before]).toEqual([1, 1]);
+		expect(await readRoutine(client, kettle.id)).toMatchObject({ active: false, ended: "Its end date passed" });
+		const notes = await chatNotes(accountId, bot.id);
+		expect(notes).toContain('Routine "Kettle": The price at https://shop.example/kettle changed from ₹1,299 to ₹999. Its end date has passed, so it did not run and is over.');
+		expect(notes).toContain('Routine "Brief" was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.');
+	}, 60_000);
+
+	it("says that a scheduled run was missed also when a retry or an event ends the routine before the alarm gets to it", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Overtaken");
+		const add = (name: string, triggers: object[]) => create(client, bot.id, { name, prompt: "Say hi.", triggers, grant: noGrant, endsAt: jan(6, 12) } as never);
+		const retried = await add("Retried", [daily]);
+		const mailed = await add("Mailed", [daily, { kind: "webhook" }]);
+		now = jan(5, 9, 1);
+		await fireDue(routines, accountId, bot.id);
+		await harness.database.query("INSERT INTO routine_retries (routine_id, request_id, account_id, bot_id, failures, due_at, run) VALUES ($1, 'failed-1', $2, $3, 1, $4, $5)", [retried.id, accountId, bot.id, jan(5, 9, 5), JSON.stringify({ firedAt: now, title: "x", startedBy: "routine", lateMs: 0 })]);
+		now = jan(6, 13);
+		const stale = await readRoutine(client, mailed.id);
+		const event = { firedAt: now, title: "Webhook", startedBy: "webhook" as const, lateMs: 0, event: { kind: "webhook" as const, title: "Webhook", text: "hi", routeKey: "", fields: {} } };
+		const twice = [await fireRoutine(routines, accountId, stale, event), await fireRoutine(routines, accountId, stale, event)];
+		expect(twice.map((fired) => fired.ran)).toEqual([false, false]);
+		await fireDue(routines, accountId, bot.id);
+		const missed = "was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.";
+		expect((await chatNotes(accountId, bot.id)).filter((text) => text.includes("was due")).sort()).toEqual([`Routine "Mailed" ${missed}`, `Routine "Retried" ${missed}`]);
+	}, 60_000);
+
+	it("says that a reminder with an end date is done once it ran, and not that its end date passed", async () => {
+		let now = jan(5, 8);
+		setRoutineClock(() => now);
+		const { client, bot, accountId } = await owner("Dated");
+		const add = (name: string) => create(client, bot.id, { name, prompt: "Say hi.", triggers: [{ kind: "schedule", at: jan(5, 9), timeZone: "UTC" }], grant: noGrant, endsAt: jan(5, 23) } as never);
+		const [ran, paused] = [await add("Ran"), await add("Paused")];
+		await client.patch(`/api/routines/${paused.id}`, { active: false });
+		now = jan(5, 9, 1);
+		await fireDue(routines, accountId, bot.id);
+		const state = ({ active, ended }: Routine) => [active, ended];
+		expect(state(await readRoutine(client, ran.id))).toEqual([false, undefined]);
+		const turnOn = async (id: string) => state((await (await client.patch(`/api/routines/${id}`, { active: true })).json()) as Routine);
+		expect([await turnOn(ran.id), await turnOn(paused.id)]).toEqual([[false, undefined], [false, "Its time has passed"]]);
+	}, 60_000);
+
+	it("tells open lists when a run starts and when it ends, in the chat and beside it", async () => {
+		const { client, bot, accountId } = await owner("Listed");
+		const make = (name: string) => create(client, bot.id, { name, prompt: `${name} now.`, triggers: [], grant: noGrant });
+		const [inChat, beside] = [await make("Inchat"), await make("Aside")];
+		await answering("Listed", [{ tool: "set_status", args: { status: "Working" }, delayMs: 8_000 }, "Slow."]);
+		await harness.models.script({ forText: { 'Routine "Aside" is running now': { text: "Aside done.", delayMs: 30_000 } } });
+		const listed = async () => (await harness.database.query<{ n: number }>("SELECT count(*)::int AS n FROM account_events WHERE account_id = $1 AND event::text LIKE '%routines%'", [accountId])).rows[0]!.n;
+		const status = async (id: string) => (await runsOf(client, id))[0]?.status;
+		const before = await listed();
+		await client.post(`/api/routines/${inChat.id}/test`, {});
+		await expect.poll(() => status(inChat.id), { timeout: 10_000 }).toBe("running");
+		await expect.poll(async () => (await listed()) - before, { timeout: 3_000 }).toBe(2);
+		await client.post(`/api/routines/${beside.id}/test`, {});
+		await expect.poll(() => status(beside.id), { timeout: 10_000 }).toBe("running");
+		await expect.poll(async () => (await listed()) - before, { timeout: 3_000 }).toBe(4);
+		await client.post(`/api/runs/${(await runsOf(client, beside.id))[0]!.id}/stop`, {});
+		await expect.poll(() => status(beside.id), { timeout: 10_000 }).toBe("stopped");
+		await expect.poll(async () => (await listed()) - before, { timeout: 3_000 }).toBe(5);
 	}, 60_000);
 
 	it("tells a late run that it is the last one when its end date comes before the next time from now", async () => {
@@ -1216,6 +1425,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const created = await run({ action: "create", name: "Stand-up", prompt: "Ask for updates.", cron: "0 9 * * 1-5", ends: "2099-01-01T00:00:00Z", until: "the launch ships" });
 		expect(created).toMatch(/ends 2099-01-01T00:00:00.000Z; until: the launch ships; yours/);
 		expect(await run({ action: "create", name: "x", prompt: "y", cron: "0 9 * * *", ends: "2001-01-01" })).toMatch(/^ERROR `ends` must be a future/);
+		const soon = new Date(Date.now() + 60 * 60_000).toISOString();
+		const never = await run({ action: "create", name: "Never", prompt: "y", cron: `0 0 1 ${((new Date().getUTCMonth() + 6) % 12) + 1} *`, ends: soon });
+		expect(never).toBe("ERROR Not scheduled: no time of this schedule comes before `ends`.");
+		expect(await run({ action: "list" })).not.toContain("Never");
 	}, 60_000);
 
 	it("saves what a run checked on the routine, and the next run compares with it", async () => {
@@ -1287,6 +1500,105 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(sent).toEqual([]);
 		socket.ws.close();
 	}, 90_000);
+
+	it("does not call a run quiet when the bot's own mail was refused or may be lost, and says it once", async () => {
+		const { client, bot, accountId } = await owner("Postie");
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		const routine = await create(client, bot.id, { name: "Morning mail", prompt: "Mail the team.", triggers: [], grant: { actions: ["email.send"], targets: [], limits: {} } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		const mail = (to: string) => ({ tool: "send_email", args: { to, subject: "Hi", body: "Report" } });
+		const run = async (...replies: Parameters<typeof answering>[1]) => {
+			const before = (await runsOf(client, routine.id)).length;
+			await harness.models.script({ reset: true, forBot: { Postie: replies } });
+			await fireRoutine(routines, accountId, routine, { firedAt: Date.now(), title: "Ran on its schedule", startedBy: "routine", lateMs: 0 });
+			await expect.poll(async () => (await runsOf(client, routine.id)).filter((one) => one.endedAt !== undefined).length, { timeout: 30_000 }).toBe(before + 1);
+			return (await runsOf(client, routine.id)).toSorted((a, b) => b.startedAt - a.startedAt)[0]!;
+		};
+		const refused = 'Could not do everything. Email refused@example.com: Hi: that mailbox does not exist';
+		expect(await run(mail("refused@example.com"), "PASS")).toMatchObject({ status: "failed", summary: refused });
+		const told = () => (socket.view(bot.id)?.entries ?? []).flatMap((entry) => (entry.kind === "event" ? [entry.text] : []));
+		await expect.poll(told, { timeout: 10_000 }).toEqual([`Routine "Morning mail" ${refused.replace("C", "c")}`]);
+		expect(await run(mail("cut@example.com"), "I could not mail it.")).toMatchObject({ status: "succeeded", summary: "Could not do everything. Email cut@example.com: Hi: it may have gone through. the mail server hung up" });
+		expect((await run(mail("refused@example.com"), mail("team@example.com"), "PASS")).summary).toBeUndefined();
+		expect(told()).toHaveLength(1);
+		expect(await run(mail("refused@example.com"), mail("later@example.com"), "PASS")).toMatchObject({ status: "failed", summary: refused });
+		socket.ws.close();
+	}, 120_000);
+
+	it.each([
+		["failed", "Halted", "slow@example.com", "failed", "could not be done"],
+		["may have gone out", "Hungup", "hung@example.com", "unknown", "whether it went through is unknown"],
+	])("tells of a mail that %s while the owner stopped the turn that sent it", async (_, name, to, ends, words) => {
+		const { client, bot } = await owner(name);
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		await answering(name, [{ tool: "send_email", args: { to, subject: "Hi", body: "Report" } }, "Never said."]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		socket.send({ type: "submit", botId: bot.id, text: "Mail the report", requestId: `r-${crypto.randomUUID()}` });
+		const action = async () => (await harness.database.query<{ state: string; sending: boolean }>("SELECT state, sending_until IS NOT NULL AS sending FROM actions WHERE bot_id = $1", [bot.id])).rows[0];
+		await expect.poll(async () => (await action())?.sending, { timeout: 15_000 }).toBe(true);
+		socket.send({ type: "stop", botId: bot.id });
+		await expect.poll(action, { timeout: 15_000 }).toEqual({ state: ends, sending: false });
+		const asked = async () => ((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { user: string }[] }).requests;
+		const notes = async () => (await asked()).filter((request) => request.user.includes(words) && request.user.includes(to)).length;
+		await expect.poll(notes, { timeout: 15_000 }).toBeGreaterThan(0);
+		socket.ws.close();
+	}, 60_000);
+
+	it("says that a reminder ended, not that it is done, when its waiting run was stopped before it began", async () => {
+		const at = Date.now() + 60_000;
+		const { client, bot, accountId } = await owner("Unreminded");
+		const routine = await create(client, bot.id, { name: "Call Ada", prompt: "Remind me to call Ada.", triggers: [{ kind: "schedule", at, timeZone: "UTC" }], grant: noGrant, whenBusy: "wait" });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await answering("Unreminded", [{ tool: "set_status", args: { status: "Working" } }, { tool: "set_status", args: { status: "Still working" }, delayMs: 6_000 }, "Work done."]);
+		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		setRoutineClock(() => at + 1_000);
+		await fireDue(routines, accountId, bot.id);
+		const runs = () => runsOf(client, routine.id);
+		await expect.poll(async () => (await runs())[0]?.status, { timeout: 10_000 }).toBe("queued");
+		await client.post(`/api/runs/${(await runs())[0]!.id}/stop`, {});
+		await expect.poll(async () => (await runs())[0]?.status, { timeout: 5_000 }).toBe("stopped");
+		const now = (await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine;
+		expect(now).toMatchObject({ active: false, ended: "Its time has passed" });
+		expect(now.lastRunAt).toBeUndefined();
+		socket.ws.close();
+	}, 60_000);
+
+	it("ends a reminder by the times before its end date, and counts no run that was withdrawn", async () => {
+		const { bot, accountId } = await owner("Pills");
+		const at = Date.now() + 60_000;
+		const [evening, endsAt] = [at + 12 * 3_600_000, at + 3 * 3_600_000];
+		const once = (time: number) => ({ id: `t${time}`, kind: "schedule" as const, at: time, timeZone: "UTC" });
+		const withStore = <T>(work: (store: RoutineStore) => Promise<T>) => scopedDatabase(pool).account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
+		const made = (name: string) => withStore((store) => store.create({ name, prompt: "Remind me.", triggers: [once(at), once(evening)], grant: noGrant, endsAt }));
+		const record = (routine: Routine, requestId: string, scheduled: boolean) =>
+			withStore((store) => store.recordRun(routine, { firedAt: routineNow(), title: "Ran", startedBy: "routine", lateMs: 0 }, requestId, scheduled));
+		const withdraw = (routine: Routine, requestId: string) =>
+			withStore(async (store) => {
+				await store.markEnded(requestId, true);
+				await store.withdrawRun(routine.id, requestId);
+			});
+		const now = async (routine: Routine) => (await withStore((store) => store.get(routine.id)))!;
+		const [ran, two] = [await made("Ran"), await made("Two")];
+		setRoutineClock(() => at + 1_000);
+		await record(ran, "pills-ran", true);
+		expect(hasReminded(await now(ran))).toBe(true);
+		expect((await now(ran)).ended).toBeUndefined();
+		await record(two, "pills-a", true);
+		setRoutineClock(() => at + 2_000);
+		await record(two, "pills-b", false);
+		await withdraw(two, "pills-a");
+		expect(await now(two)).toMatchObject({ active: false, lastRunAt: at + 2_000 });
+		await withdraw(two, "pills-b");
+		expect(await now(two)).toMatchObject({ active: false, ended: "Its end date passed" });
+		expect((await now(two)).lastRunAt).toBeUndefined();
+	});
 
 	const tellingRoutine = async (name: string) => {
 		sent.length = 0;

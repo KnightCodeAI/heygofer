@@ -84,6 +84,7 @@ export const CardSchema = Type.Union([
 		before: Type.String(),
 		after: Type.String(),
 		undone: Type.Boolean(),
+		change: Type.Optional(Type.Integer()),
 	}),
 	Type.Object({
 		type: Type.Literal("secret-request"),
@@ -331,6 +332,19 @@ export type SearchHit = Static<typeof SearchHitSchema>;
 /** A reminder: only one-off schedule triggers, so the routine ends after its run. */
 export const isReminder = (triggers: readonly Trigger[]): boolean =>
 	triggers.length > 0 && triggers.every((t) => t.kind === "schedule" && !t.cron && t.at !== undefined);
+
+export const hasReminded = ({
+	triggers,
+	lastRunAt = 0,
+	endsAt = Infinity,
+}: {
+	triggers: readonly Trigger[];
+	lastRunAt?: number;
+	endsAt?: number;
+}): boolean => {
+	const times = triggers.flatMap((t) => (t.kind === "schedule" && t.at! < endsAt ? [t.at!] : []));
+	return isReminder(triggers) && times.length > 0 && Math.max(...times) <= lastRunAt;
+};
 
 /** The GitHub events a routine can listen for: the API's event names, with the label the editor shows. */
 export const GITHUB_EVENTS: readonly (readonly [string, string])[] = [

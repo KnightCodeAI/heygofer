@@ -1,4 +1,13 @@
-export { createGroup, deleteGroup, groupEntries, groupOf, listGroups, pageOf, updateGroup } from "./groups.ts";
+export {
+	createGroup,
+	deleteGroup,
+	groupEntries,
+	groupMessage,
+	groupOf,
+	listGroups,
+	pageOf,
+	updateGroup,
+} from "./groups.ts";
 export {
 	type BotMessage,
 	type Directory,

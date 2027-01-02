@@ -1,5 +1,5 @@
 import { type BotMessagesConfig, otherBots, receiveBotMessage, sendBotMessage } from "@heygofer/adapters";
-import { type BotMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@heygofer/core/groups";
+import { type BotMessage, groupMessage, GroupTurns, messageBotTool, type TurnAnswer } from "@heygofer/core/groups";
 import { hostEntries } from "@heygofer/core/threads";
 import { assertLeaseHeld, scopedDatabase, withLease } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -391,6 +391,48 @@ describe.skipIf(!testServerUrl)("groups", () => {
 		await expect.poll(async () => ((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups[0]?.preview, { timeout: 30_000 }).toBe("thanks");
 		socket.ws.close();
 	}, 90_000);
+
+	it("tells the bots what the owner replies to and quotes in a group, and shows it on the message", async () => {
+		const { client, bots } = await team(["Wren", "Yara"]);
+		const [wren, yara] = bots;
+		const group = await groupOf(client, "Trip", [wren!.id, yara!.id]);
+		await script({ forBot: { Wren: ["Either the @Yara plan by train, or by car."] } });
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", groupId: group.id });
+		await expect.poll(() => socket.groupView(group.id), { timeout: 10_000 }).toBeDefined();
+		const messages = () => (socket.groupView(group.id)?.entries ?? []).filter((entry) => entry.kind === "message");
+		socket.send({ type: "submit", groupId: group.id, text: "@Wren how do we go?", requestId: "r-group-ask" });
+		await expect.poll(() => messages().length, { timeout: 30_000 }).toBe(2);
+		await script({ forBot: { Wren: ["By train then."] } });
+		const answer = messages()[1]!;
+		socket.send({ type: "submit", groupId: group.id, text: "this one", requestId: "r-group-reply", replyTo: answer.id, quote: "by train" });
+		await expect.poll(() => messages().length, { timeout: 30_000 }).toBe(4);
+		expect(messages()[2]).toMatchObject({ role: "user", text: "this one", replyTo: answer.id, quote: "by train" });
+		expect(messages()[3]).toMatchObject({ botId: wren!.id, text: "By train then." });
+		const requests = ((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; user: string; recent: string }[] }).requests;
+		const heard = requests.filter((request) => request.bot === "Wren").at(-1)!;
+		expect(`${heard.user}${heard.recent}`).toContain(
+			'(The owner replies to what Wren wrote: "Either the @Yara plan by train, or by car.")\n(The owner quotes what Wren wrote: "by train")\nOwner: this one',
+		);
+		expect(`${heard.user}${heard.recent}`).not.toMatch(/Owner: [^\n]*by train/);
+		expect(requests.some((request) => request.bot === "Yara")).toBe(false);
+		expect(((await (await client.post("/api/bots/query", {})).json()) as { groups: Group[] }).groups[0]?.preview).toBe("By train then.");
+		socket.ws.close();
+	}, 90_000);
+
+	it("names no author for a quote whose words two bots wrote, unless the owner replies to one of them", async () => {
+		const { accountId, client, bots } = await team(["Ana", "Ben"]);
+		const [ana, ben] = bots;
+		const group = await groupOf(client, "Deploys", [ana!.id, ben!.id]);
+		const turns = new GroupTurns(scopedDatabase(pool), accountId);
+		await turns.post(group.id, ana!.id, "The deploy failed at 9:00. The disk was full.");
+		await turns.post(group.id, ben!.id, "I saw it too: The deploy failed at 9:00.");
+		const heard = (written: { quote: string; replyTo?: string }) =>
+			scopedDatabase(pool).account(accountId, (sql) => groupMessage(sql, group.id, { text: "why?", ...written }));
+		expect(await heard({ quote: "The deploy failed at 9:00." })).not.toMatch(/Ana|Ben/);
+		expect(await heard({ quote: "The disk was full." })).toContain('<quote from="Ana ');
+		expect(await heard({ quote: "The deploy failed at 9:00.", replyTo: `${group.id}-1` })).toContain('<quote from="Ana ');
+	}, 60_000);
 
 	it("with Auto answer, a message naming no one goes to the member the router picks, and to the lead when it picks none", async () => {
 		const { client, bots } = await team(["Quill", "Rover"]);

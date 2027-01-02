@@ -19,7 +19,7 @@ export function ConnectFlow({
 	onCancel: () => void;
 }) {
 	const store = useStore();
-	const [skills, setSkills] = useState(true);
+	const [skills, setSkills] = useState(!entry.connection);
 	const [note, setNote] = useState(entry.usageNote ?? "");
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();

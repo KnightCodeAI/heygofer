@@ -44,6 +44,7 @@ export interface ServerTool {
 	description: string;
 	read: boolean;
 	destructive?: boolean;
+	unmarked?: boolean;
 	inputSchema: unknown;
 	app?: ToolApp;
 	op?: OpenApiOperation;
@@ -72,6 +73,7 @@ export interface McpServersDeps {
 	builtin(id: string): { url: string; auth: ServerAuth["kind"] } | undefined;
 	transport?: FetchPolicy["fetch"];
 	readYaml(text: string): unknown;
+	signInSeen?(sql: Sql, id: string, works: boolean): Promise<() => void>;
 }
 
 const DOC = "mcp-servers";
@@ -137,19 +139,21 @@ const toTools = (
 		name: string;
 		description?: string;
 		inputSchema?: unknown;
-		annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+		annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
 		_meta?: Record<string, unknown>;
 	}[],
 ): ServerTool[] =>
 	tools.slice(0, TOOLS_MAX).map((tool) => {
 		const app = mcpAppOf(tool);
+		const { readOnlyHint, destructiveHint, idempotentHint } = tool.annotations ?? {};
+		const destructive = readOnlyHint !== true && (destructiveHint === true || destroysByName(tool.name));
 		return {
 			name: tool.name,
 			description: (tool.description ?? "").slice(0, 1000),
-			read: tool.annotations?.readOnlyHint === true,
-			...(tool.annotations?.readOnlyHint !== true &&
-			(tool.annotations?.destructiveHint === true || destroysByName(tool.name))
-				? { destructive: true }
+			read: readOnlyHint === true,
+			...(destructive ? { destructive } : {}),
+			...([readOnlyHint, destructiveHint, idempotentHint].every((hint) => hint === undefined) && !destructive
+				? { unmarked: true }
 				: {}),
 			inputSchema: cleanSchema(tool.inputSchema ?? { type: "object", properties: {} }),
 			...(app ? { app } : {}),
@@ -187,8 +191,9 @@ export class McpServers {
 
 	async #patch(id: string, patch: Partial<ServerConfig>): Promise<void> {
 		const builtin = this.#deps.builtin(id);
-		await this.#doc((sql) =>
-			updateDoc(
+		const status = patch.health?.status;
+		const tell = await this.#doc(async (sql) => {
+			await updateDoc(
 				sql,
 				this.#deps.accountId,
 				DOC,
@@ -197,8 +202,12 @@ export class McpServers {
 					const current = servers[id] ?? (builtin ? { url: builtin.url, auth: builtin.auth } : undefined);
 					if (current) servers[id] = { ...current, ...patch };
 				},
-			),
-		);
+			);
+			return status === "ok" || status === "signin"
+				? await this.#deps.signInSeen?.(sql, id, status === "ok")
+				: undefined;
+		});
+		tell?.();
 	}
 
 	policy(): FetchPolicy {

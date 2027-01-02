@@ -97,6 +97,13 @@ export function pageHandlers(ctx: FakeContext) {
 		},
 
 		listInbox: () => ({ items: state.inbox, tasks: state.tasks }),
+		countEndedApps: () => ({
+			apps: new Set(
+				state.inbox.flatMap(({ done, entryId = "" }) =>
+					!done && entryId.startsWith("app:") ? [entryId.split(":")[1]] : [],
+				),
+			).size,
+		}),
 		markInboxRead: () => {
 			const unread = state.inbox.filter((item) => !item.read);
 			for (const item of unread) {

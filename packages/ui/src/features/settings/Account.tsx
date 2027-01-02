@@ -17,6 +17,7 @@ import { useDesktopHost, usePlatform } from "../../framework/platform.ts";
 import { type Prefs, setPref, usePref } from "../../framework/prefs.ts";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useTakenParam } from "../../framework/routes.ts";
+import { UnsentMessages } from "../../client/unsent.ts";
 import { useSignOut } from "../../shared/sign-out.ts";
 import { importAccount, readAccountExport } from "./account-import.ts";
 import { DevicePush } from "./DevicePush.tsx";
@@ -24,6 +25,7 @@ import { SignedInDevices } from "./Devices.tsx";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { playReplySound } from "../../framework/reply-sound.ts";
 import { useDerivedState, useLeave } from "../../framework/hooks.ts";
+import { saveFrom } from "../../framework/save-file.ts";
 
 const ZONES = [
 	"UTC",
@@ -94,7 +96,7 @@ export function Account() {
 			}
 			const { fileId } = await store.api.exportAccount(passkey === undefined ? {} : { passkey });
 			const { url } = await store.api.getFile({ id: fileId });
-			window.open(url, "_blank", "noopener");
+			saveFrom(url);
 		} catch (cause) {
 			toast({
 				text: "Your data could not be exported",
@@ -453,7 +455,10 @@ function DeleteAccount({ handle, onClose }: { handle: string; onClose: () => voi
 						onClick={() =>
 							void store.api
 								.deleteAccount({ confirm })
-								.then(() => location.assign("/"))
+								.then(() => {
+									new UnsentMessages().forget();
+									location.assign("/");
+								})
 								.catch((cause: unknown) =>
 									setProblem(cause instanceof Error ? cause.message : "Could not delete the account. Try again."),
 								)

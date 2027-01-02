@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect as connectTcp } from "node:net";
 import { appendAccountEvent, appendFrame, type Fanout, openFanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import { type ConversationView, encodeFrame } from "@heygofer/protocol";
@@ -26,6 +26,7 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 	const handled: string[] = [];
 	let lookup: (() => Promise<void>) | undefined;
 	let busy: Promise<void> | undefined;
+	let opening: (() => Promise<void>) | undefined;
 
 	beforeAll(async () => {
 		database = await createTestDatabase();
@@ -34,7 +35,7 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		hub = new SocketHub(fanout);
 		server = createServer((_request, response) => response.end("http"));
 		closeSockets = serveSockets(server, {
-			screens: { ...noScreens, open: async (token) => ({ sessionId: token, attach: () => ({ message: () => undefined, closed: () => void screensShut.add(token) }) }) },
+			screens: { ...noScreens, open: async (token) => (await opening?.(), { sessionId: token, attach: () => ({ message: () => undefined, closed: () => void screensShut.add(token) }) }) },
 			calls: () => (callsEnded.size ? [] : [{ sessionId: () => "good-old", end: () => void callsEnded.add("good-old") }]),
 			liveSessions: async (sessionIds) => {
 				looked.push(sessionIds);
@@ -249,6 +250,44 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		expect(await code).toBe(1006);
 		await expect.poll(() => hub.topics()).toEqual([]);
 		(await open()).close();
+	});
+
+	const upgrade = (path: string) => {
+		const { port } = server.address() as AddressInfo;
+		const client = connectTcp(port, "127.0.0.1");
+		client.on("error", () => undefined);
+		client.write(
+			`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`,
+		);
+		return client;
+	};
+
+	it("drops an upgrade whose address cannot be read, and goes on serving", async () => {
+		for (const path of ["/api/bots/%ZZ/socket", "/api/desktop/%E0%A4%A/link"]) {
+			const client = upgrade(path);
+			await new Promise((resolve) => client.once("close", resolve));
+			expect(client.bytesRead, path).toBe(0);
+		}
+		const ws = new WebSocket(`${base}/api/bots/ws%62ot/socket`);
+		await new Promise((resolve) => ws.once("open", resolve));
+		ws.close();
+	});
+
+	it("goes on serving when a client resets its connection while its screen is looked up", async () => {
+		const reached = Promise.withResolvers<void>();
+		const answer = Promise.withResolvers<void>();
+		opening = () => (reached.resolve(), answer.promise);
+		const broken: string[] = [];
+		server.once("upgrade", (_request, socket) => socket.once("close", () => broken.push("closed")));
+		const client = upgrade("/api/computer/screen/good-reset");
+		await reached.promise;
+		client.resetAndDestroy();
+		await expect.poll(() => broken).toEqual(["closed"]);
+		opening = undefined;
+		answer.resolve();
+		const ws = new WebSocket(`${base}/api/bots/wsbot/socket`);
+		await new Promise((resolve) => ws.once("open", resolve));
+		ws.close();
 	});
 
 	it("refuses an upgrade to any other path", async () => {
