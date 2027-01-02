@@ -2,6 +2,7 @@ import { storedText } from "@heygofer/protocol";
 import { desktopExec, desktopScreen } from "../desktop/desktop.ts";
 import { sideRoutine } from "./alongside.ts";
 import { countedModels, countUsage } from "./counted-models.ts";
+import { lastInputNoted } from "../runs/wake.ts";
 import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
@@ -350,6 +351,7 @@ export function hostExtensions(ctx: HostContext) {
 					},
 					routineRun: async (conversationId) => {
 						const held = config.runner().held(botId);
+						if (held) await lastInputNoted(held.harness);
 						const chat = held ? String((await held.harness.root(context)).id) : undefined;
 						return database.account(accountId, (sql) => routineRunIn(sql, botId, conversationId, chat));
 					},

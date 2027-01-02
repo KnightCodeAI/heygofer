@@ -1664,6 +1664,45 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => (await Promise.all([tested, hooked, chained, retried, last, reminder].map(({ id }) => runsOf(client, id)))).flat().filter((run) => run.endedAt === undefined).length, { timeout: 30_000 }).toBe(0);
 	}, 60_000);
 
+	it.each([
+		["ends a routine run that was over", "Swift", ["ok"], { status: "succeeded" }],
+		["keeps what a routine run said of itself", "Blunt", [{ tool: "tool_search", args: { query: "my_routines" } }, { tool: "my_routines", args: { action: "failed", reason: "The mail server refused the sign-in." } }, "Done."], { status: "failed" }],
+	])("%s before it was noted which routine it was, and then runs the one that waited", async (_what, name, replies, outcome) => {
+		setRoutineClock(() => Date.UTC(2026, 0, 5, 8, 0));
+		const { client, bot } = await owner(name);
+		const make = (called: string) => create(client, bot.id, { name: called, prompt: "Say ok.", triggers: [], grant: noGrant, whenBusy: "wait" });
+		const [opener, first, second] = [await make("Opener"), await make("First"), await make("Second")];
+		const ended = async (id: string) => {
+			await expect.poll(async () => (await runsOf(client, id)).map((run) => run.endedAt !== undefined), { timeout: 15_000 }).toEqual([true]);
+			return (await runsOf(client, id))[0];
+		};
+		await client.post(`/api/routines/${opener.id}/test`, {});
+		await ended(opener.id);
+		await answering(name, replies);
+		const holder = new pg.Client({ connectionString: harness.database.runtimeUrl });
+		await holder.connect();
+		const held = async () => (await harness.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = 435 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).rowCount;
+		await harness.database.query(`
+			CREATE FUNCTION hold_noting() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+				IF current_query() LIKE 'UPDATE channel_replies SET submission_id = $1 WHERE bot_id%' THEN PERFORM pg_advisory_xact_lock(435); END IF;
+				RETURN NULL;
+			END $$;
+			CREATE TRIGGER hold_noting BEFORE UPDATE ON channel_replies FOR EACH STATEMENT EXECUTE FUNCTION hold_noting();`);
+		try {
+			await holder.query("SELECT pg_advisory_lock(435)");
+			await client.post(`/api/routines/${first.id}/test`, {});
+			await expect.poll(held, { timeout: 20_000 }).toBe(1);
+			await client.post(`/api/routines/${second.id}/test`, {});
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			await holder.query("SELECT pg_advisory_unlock_all()");
+			expect(await ended(first.id)).toMatchObject(outcome);
+			expect(await ended(second.id)).toMatchObject({ status: "succeeded" });
+		} finally {
+			await holder.end();
+			await harness.database.query("DROP TRIGGER hold_noting ON channel_replies; DROP FUNCTION hold_noting()");
+		}
+	}, 60_000);
+
 	it("sends a test event through the saved routine's webhook, matching its type and filters", async () => {
 		const { client, bot } = await owner("Tested");
 		const routine = await create(client, bot.id, { name: "Orders", prompt: "Look at the order.", triggers: [{ kind: "webhook", eventType: "order.paid", filters: [{ path: "/order/region", equals: "eu" }] }], grant: noGrant });

@@ -14,6 +14,7 @@ import {
 	type ToolRegistration,
 } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
+import { lastInputNoted } from "../runs/wake.ts";
 
 export const ALONGSIDE = "alongside_routine";
 
@@ -37,7 +38,9 @@ export const callingRunStopped = (): AbortSignal | undefined => calling.getStore
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
 	const conversation = calling.getStore()?.conversation;
-	return conversation === undefined ? undefined : laneOf(harness, conversation);
+	if (conversation === undefined) return undefined;
+	await lastInputNoted(harness);
+	return laneOf(harness, conversation);
 }
 
 export const laneOf = (harness: Harness, conversationId: string): Promise<string> =>
