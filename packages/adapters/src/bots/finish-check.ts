@@ -64,11 +64,14 @@ async function* newestFirst(
 
 export async function ownerRequest(
 	bot: RunningBot,
-	since?: EntryId,
-	until = Number.POSITIVE_INFINITY,
+	{ since, through, until = Number.POSITIVE_INFINITY }: { since?: EntryId; through?: EntryId; until?: number } = {},
 ): Promise<{ id: string; text: string; steps: string[]; replies: { id: EntryId; text: string }[] } | undefined> {
 	const root = await bot.harness.root(context);
-	const query = { order: "descending" as const, ...(since === undefined ? {} : { minEntryId: since }) };
+	const query = {
+		order: "descending" as const,
+		...(since === undefined ? {} : { minEntryId: since }),
+		...(through === undefined ? {} : { maxEntryId: through }),
+	};
 	const steps: string[][] = [];
 	const replies: { id: EntryId; text: string }[] = [];
 	let later = until !== Number.POSITIVE_INFINITY;

@@ -460,7 +460,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						goingOn = true;
 						return;
 					}
-					routine = await routineOutcome(routines, bot, lastResponse?.timestamp);
+					routine = await routineOutcome(routines, bot, {
+						answered: turnEnded && !cutOff,
+						until: lastResponse?.timestamp,
+					});
 					if (bySomeBot) return;
 					const unmarked = routine ? [routine.report, routine.answered] : marked ? [] : [reply];
 					for (const text of unmarked) if (text) await raiseUnread({ pool, database }, accountId, botId);

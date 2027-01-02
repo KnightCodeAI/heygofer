@@ -340,7 +340,8 @@ it("shows a change of an archived bot's mark in the list of archived bots", asyn
 		pins: [],
 	}));
 	await new Promise((resolve) => setTimeout(resolve));
-	emit({ kind: "bot-status", botId: "b1", unread: 0, unreadRev: 2 });
+	emit({ kind: "bot-status", botId: "b1", unread: 0, unreadRev: 3 });
+	emit({ kind: "bot-status", botId: "b1", unread: 1, unreadRev: 2 });
 	expect(store.peek<BotList>("bots:archived")!.bots[0]!.unread).toBe(0);
 });
 

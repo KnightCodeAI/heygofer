@@ -751,7 +751,7 @@ const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-	until?: number,
+	turn: { answered: boolean; until?: number } = { answered: true },
 ): Promise<
 	{ routineId: string; report: string; joined: boolean; answered?: string; inChat?: RoutineSaid } | undefined
 > {
@@ -774,10 +774,12 @@ export async function routineOutcome(
 	const toOwner =
 		done &&
 		(
-			await ownerRequest(bot, since, until).catch((error: unknown) => {
-				console.error(`bot ${botId}: words of the owner during a routine`, error);
-				return undefined;
-			})
+			await ownerRequest(bot, { since, ...(turn.answered ? { until: turn.until } : { through: done.answer }) }).catch(
+				(error: unknown) => {
+					console.error(`bot ${botId}: words of the owner during a routine`, error);
+					return undefined;
+				},
+			)
 		)?.replies.at(-1);
 	let answered: string | undefined;
 	let joined = false;

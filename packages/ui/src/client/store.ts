@@ -167,7 +167,9 @@ export class BotsStore {
 		const next = update(before);
 		this.confirm(
 			entry,
-			key === BOTS ? withNewerMarks(before as BotList | undefined, next as BotList | undefined) : next,
+			key === BOTS || key === ARCHIVED_BOTS
+				? withNewerMarks(before as BotList | undefined, next as BotList | undefined)
+				: next,
 		);
 	}
 
@@ -263,16 +265,16 @@ export class BotsStore {
 		if (event.kind === "bot") {
 			if (this.botsMayComeOld()) this.reload(BOTS);
 			else this.set<BotList>(BOTS, (list) => list && { ...list, bots: upsert(list.bots, event.bot) });
-			this.reload("bots:archived");
+			this.reload(ARCHIVED_BOTS);
 			this.reloadAll("managed:");
 		} else if (event.kind === "bot-removed") {
 			this.set<BotList>(BOTS, (list) => list && { ...list, bots: list.bots.filter((b) => b.id !== event.botId) });
-			this.reload("bots:archived");
+			this.reload(ARCHIVED_BOTS);
 			this.reloadAll("managed:");
 		} else if (event.kind === "bot-status") {
 			const { kind: _, botId, ...change } = event;
 			this.reload("api-tasks");
-			for (const key of [BOTS, "bots:archived"])
+			for (const key of [BOTS, ARCHIVED_BOTS])
 				if (this.peek(key))
 					this.set<BotList>(
 						key,
@@ -335,6 +337,7 @@ export interface BotList {
 }
 
 export const BOTS = "bots";
+export const ARCHIVED_BOTS = "bots:archived";
 export const KEPT_UNREAD = "kept-unread";
 export const INBOX = "inbox";
 export const ENDED_APPS = "ended-apps";

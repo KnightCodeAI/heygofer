@@ -322,6 +322,38 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		socket.ws.close();
 	}, 60_000);
 
+	it("counts no step of the owner's turn that began as a routine ended, when that turn waits for the model or is stopped", async () => {
+		const { pushed, subscribe } = await listening();
+		const step = { tool: "set_status", args: { status: "Looking" }, say: "Let me look." };
+		for (const [name, steps, answers] of [
+			["Patient", [step, { error: "Overloaded", status: 529 }, "Patient: the plan is ready."], 1],
+			["Halter", [step, { text: "finally", delayMs: 60_000 }], 0],
+		] as const) {
+			const { client, bot, accountId } = await accountWithBot(front, name);
+			await subscribe(client, accountId, bot.id, false);
+			const routine = await create(client, bot.id, `${name} check`);
+			await harness.models.script({ forBot: { [name]: [{ text: `${name}: the price fell.`, delayMs: 4_000 }, ...steps] } });
+			const socket = await chat(client, { botId: bot.id });
+			await client.post(`/api/routines/${routine.id}/test`, {});
+			await expect.poll(() => socket.now()?.running, { timeout: 10_000 }).toBe(true);
+			await ownerPresence({ ...routines, push: VAPID }, accountId, false);
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			socket.submit("Is the plan ready?");
+			await expect.poll(() => JSON.stringify(socket.now()), { timeout: 20_000 }).toContain("Let me look.");
+			if (answers === 0) {
+				await new Promise((resolve) => setTimeout(resolve, 1_000));
+				socket.send({ type: "stop", botId: bot.id });
+			}
+			await expect.poll(() => unsettled(bot.id), { timeout: 20_000 }).toBe("");
+			await expect.poll(() => pushed(`${name}: the price fell.`), { timeout: 10_000 }).toBe(1);
+			await expect.poll(() => unreadOf(client, bot.id), { timeout: 15_000 }).toBe(1 + answers);
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			expect(await unreadOf(client, bot.id)).toBe(1 + answers);
+			expect([pushed("Let me look."), pushed(`${name}: the plan is ready.`)]).toEqual([0, answers]);
+			socket.ws.close();
+		}
+	}, 90_000);
+
 	it("marks an answer that is only a picture, and tells a report and an answer with the same words apart", async () => {
 		const { client, bot } = await accountWithBot(front, "Drawer");
 		await harness.models.script({ forBot: { Drawer: ["![](https://example.com/chart.png)"] } });

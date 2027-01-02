@@ -60,6 +60,7 @@ import { useSignOut } from "../shared/sign-out.ts";
 import { useToast } from "../primitives/Toast.tsx";
 import {
 	answerInTime,
+	ARCHIVED_BOTS,
 	BOTS,
 	type BotList,
 	ENDED_APPS,
@@ -73,8 +74,6 @@ import { chatMarkdown, exportFileName } from "../features/chat/export-markdown.t
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type DropArea, type PinDrag, type PinDragHandlers, usePinDrag } from "./usePinDrag.tsx";
 import { useEventListener, useLayoutMeasure, pageWindow } from "../framework/hooks.ts";
-
-const ARCHIVED_BOTS = "bots:archived";
 
 export interface SidebarProps {
 	route: Route;
