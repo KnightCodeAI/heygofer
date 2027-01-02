@@ -1,6 +1,6 @@
-import type { Entry } from "@heygofer/protocol";
+import { ApiError, type Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
-import { type UnsentMessage, wasRefusedElsewhere, wasTooLate } from "./unsent.ts";
+import { REFUSED_ELSEWHERE, type UnsentMessage, wasTooLate } from "./unsent.ts";
 
 export interface ChatDraft {
 	text: string;
@@ -124,7 +124,8 @@ export class ChatDesks {
 			this.pending(key, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
 			this.pending(key, (rows) => rows.filter((row) => row.id !== id));
-			if (this.refused(id, error) === "arrived" || wasRefusedElsewhere(error)) return;
+			if (this.refused(id, error) === "arrived") return;
+			if (error instanceof ApiError && error.code === REFUSED_ELSEWHERE) return;
 			if (!wasTooLate(error)) this.putBack(key, draft);
 			throw error;
 		}

@@ -11,7 +11,6 @@ export const SEND_WITHIN_MS = 24 * 60 * 60_000;
 export const LATE = "late";
 export const wasTooLate = (error: unknown) => error instanceof ApiError && error.code === LATE;
 export const REFUSED_ELSEWHERE = "refused_elsewhere";
-export const wasRefusedElsewhere = (error: unknown) => error instanceof ApiError && error.code === REFUSED_ELSEWHERE;
 
 function deviceStorage(): Storage | undefined {
 	try {
@@ -39,8 +38,11 @@ export class UnsentMessages {
 	}
 
 	claim(accountId: string): void {
-		for (const { frame, at, sentWith } of this.list(UNKNOWN_ACCOUNT)) this.add(accountId, frame, at, sentWith);
-		this.write(UNKNOWN_ACCOUNT, []);
+		for (const { frame, at, sentWith } of this.list(UNKNOWN_ACCOUNT)) {
+			this.add(accountId, frame, at, sentWith);
+			if (this.list(accountId).some((one) => one.frame.requestId === frame.requestId))
+				this.remove(UNKNOWN_ACCOUNT, frame.requestId);
+		}
 	}
 
 	remove(accountId: string, requestId: string): void {

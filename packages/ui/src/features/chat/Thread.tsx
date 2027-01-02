@@ -330,7 +330,7 @@ export function Thread({
 					...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
 				},
 			);
-			store.desks.sent(submitted.id, chatKey, typed);
+			store.desks.sent(submitted.id, chatKey, { ...typed, ...(setup ? { setup } : {}) });
 			await shownUntilSent(text, submitted);
 		} catch (error) {
 			if (setup) setSetupNext(true);

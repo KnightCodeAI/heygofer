@@ -40,7 +40,7 @@ test("a pick that waited for more than a day comes back into the message box", a
 	await expect(page.locator(".kb-bubble").filter({ hasText: "Research and digging into topics" })).toBeVisible();
 	await page.clock.setFixedTime(Date.now() + 25 * 3_600_000);
 	await expect(page.getByRole("textbox", { name: /message/i }).first()).toHaveValue("Research and digging into topics", { timeout: 15_000 });
-	await expect(page.getByText("It may not have been sent.").first()).toBeVisible();
+	await expect(page.locator("[data-sileo-toast]").filter({ hasText: "A message may not have been sent" })).toHaveCount(1);
 });
 
 test("Something else has the bot ask in the owner's words, and the next message answers", async ({ page }) => {

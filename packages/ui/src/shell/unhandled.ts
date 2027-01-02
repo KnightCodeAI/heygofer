@@ -1,7 +1,7 @@
 import { ApiError } from "@heygofer/protocol";
 import { useRef } from "react";
 import { useSignedOut, useSocketErrors, useStore } from "../client/store.ts";
-import { LATE } from "../client/unsent.ts";
+import { LATE, wasTooLate } from "../client/unsent.ts";
 import { pageWindow, useEventListener } from "../framework/hooks.ts";
 import { type ToastMessage, useToast } from "../primitives/Toast.tsx";
 
@@ -12,6 +12,11 @@ const MESSAGE_WAITS =
 	"What you sent may not have arrived. Copy it before you sign in, and send it again if the chat does not have it.";
 const IN_BOX =
 	"Signing in empties your message boxes, in every chat. Copy the text first, and attach files again after.";
+const NOT_SENT: ToastMessage = {
+	text: "A message may not have been sent",
+	detail: "It waited for more than a day, so it is back in the message box of its chat.",
+	tone: "warning",
+};
 const lostText = ({ lost, unsure }: { lost: readonly ("stop" | "retry")[]; unsure: boolean }) =>
 	`Your ${lost.map((type) => (type === "stop" ? "Stop" : "Retry")).join(" and ")} ${unsure ? "may not have gone" : "did not go"} through`;
 
@@ -45,12 +50,7 @@ export function useUnhandledRefusals(): void {
 	useSignedOut(() => saySignedOut());
 	useSocketErrors((code) => {
 		if (code === "failed") say({ text: "That did not work", detail: "Try again.", tone: "error" });
-		if (code === LATE)
-			say({
-				text: "A message was not sent",
-				detail: "It waited for more than a day, so it is back in the message box of its chat.",
-				tone: "warning",
-			});
+		if (code === LATE) say(NOT_SENT);
 		if (code === "dropped") {
 			const { unsent } = store.socket;
 			say({
@@ -70,6 +70,7 @@ export function useUnhandledRefusals(): void {
 			saySignedOut();
 		} else if (store.socket.signedOut || performance.now() - refusedAt.current < SIGNED_OUT_MS)
 			saySignedOut(reason.message);
+		else if (wasTooLate(reason)) say(NOT_SENT);
 		else say({ text: "That did not work", detail: reason.message, tone: "error" });
 	});
 }

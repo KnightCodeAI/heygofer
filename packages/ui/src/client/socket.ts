@@ -235,6 +235,7 @@ export class ThreadSocket {
 
 	private takeOverKept(): void {
 		if (!this.accountId) return;
+		this.unsentMessages.claim(this.accountId);
 		const taken: Acked[] = [];
 		let late = false;
 		for (const message of this.unsentMessages.list(this.accountId)) {
@@ -391,7 +392,6 @@ export class ThreadSocket {
 				this.settled(frame.requestId)?.refuse(new ApiError(400, "other_account", OTHER_ACCOUNT));
 		}
 		this.accountId = accountId;
-		this.unsentMessages.claim(accountId);
 		for (const id of this.unsentMessages.refused(accountId))
 			if (this.unacked.has(id)) this.settled(id)?.refuse(refusal("submit", REFUSED_ELSEWHERE));
 		this.queue.push(...this.queue.splice(0).filter((frame) => this.stillWanted(frame)));

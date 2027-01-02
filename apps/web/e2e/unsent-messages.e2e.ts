@@ -82,10 +82,14 @@ test("a message put back into the box names the file that must be added again", 
 	await page.close();
 
 	const next = await context.newPage();
-	await next.goto("/bots/reviewer?pane=closed");
+	await next.goto("/bots/reviewer?pane=closed&refuse=submit");
 	const box = next.getByRole("textbox", { name: "Message" });
 	await expect(box).toHaveValue("Read this one");
 	const missing = next.getByTestId("missing-attachment");
+	await expect(missing).toContainText("Add again: report.pdf");
+	await box.press("Enter");
+	await expect(next.locator("[data-sileo-toast]").filter({ hasText: "Your message was not accepted" })).toBeVisible();
+	await expect(box).toHaveValue("Read this one");
 	await expect(missing).toContainText("Add again: report.pdf");
 	await next.locator('input[type="file"]').first().setInputFiles(file);
 	await expect(missing).toHaveCount(0);
@@ -115,7 +119,7 @@ test("a message from days ago stays in the box when a new one is sent before the
 	const said = next.locator(".kb-entry--user").filter({ hasText: /hello|9:00/ });
 	await expect(said).toHaveText([/hello/]);
 	await expect(box).toHaveValue("Book the 9:00 train");
-	await expect(next.getByRole("status").filter({ hasText: "A message was not sent" })).toContainText("back in the message box of its chat");
+	await expect(next.getByRole("status").filter({ hasText: "A message may not have been sent" })).toContainText("back in the message box of its chat");
 	await expect.poll(() => next.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("kb.unsent")))).toEqual([]);
 	await expect(said).toHaveText([/hello/]);
 	await expect(box).toHaveValue("Book the 9:00 train");

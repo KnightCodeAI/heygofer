@@ -158,6 +158,37 @@ describe("messages that were not delivered", () => {
 		expect(Object.keys(storage)).toEqual([]);
 	});
 
+	it("go out before what a page that is already connected sends next, also without an account", async () => {
+		const storage = memory();
+		const open = page(storage, false, undefined, defaultSeed().account.id);
+		await settle(open);
+		const unknown = page(storage, true, () => new Promise(() => undefined));
+		unknown.socket.submit({ botId: "inbox" }, "Book the 9:00 train");
+		await settle(unknown);
+		open.socket.submit({ botId: "inbox" }, "No, book the 11:00");
+		await settle(open);
+		expect(open.sent).toMatchObject([{ text: "Book the 9:00 train" }, { text: "No, book the 11:00" }]);
+		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("stay kept when the device has no room to move them to the account", () => {
+		let full = false;
+		const refuse = () => {
+			throw new Error("the quota is used up");
+		};
+		const storage = new Proxy(memory(), {
+			get: (kept, name) => (full && name === "setItem" ? refuse : Reflect.get(kept, name)),
+		});
+		const messages = new UnsentMessages(storage);
+		messages.add("", { type: "submit", botId: "inbox", text: "Pay", requestId: "r1" }, 1);
+		full = true;
+		messages.claim("me");
+		full = false;
+		expect(messages.list("")).toHaveLength(1);
+		messages.claim("me");
+		expect([messages.list("").length, messages.list("me").length]).toEqual([0, 1]);
+	});
+
 	it("come back into the box of a page that stayed open for more than a day", async () => {
 		const storage = memory();
 		const open = page(storage, true);

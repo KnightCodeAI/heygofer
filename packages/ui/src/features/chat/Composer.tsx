@@ -30,6 +30,7 @@ export interface Suggestion {
 
 export interface Draft {
 	files: File[];
+	missing?: readonly string[];
 	replyTo?: { id: string; text: string };
 	quote?: string;
 }
@@ -201,7 +202,7 @@ export function Composer({
 		const trimmed = text.trim();
 		if (!filled || blocked || listening) return;
 		change(() => ({ text: "", files: [], missing: undefined, replyTo: undefined, quote: undefined, paste: undefined }));
-		onSend(trimmed, { files: withPaste(files, bigPaste), replyTo, quote });
+		onSend(trimmed, { files: withPaste(files, bigPaste), missing, replyTo, quote });
 	};
 	const addFiles = (list: FileList | null) => {
 		if (!list) return;
