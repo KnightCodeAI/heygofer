@@ -353,6 +353,37 @@ describe("redactSecrets", () => {
 			expect(redactSecrets(once), JSON.stringify(text)).toBe(once);
 		}
 	});
+
+	it("keeps JSON whole at any depth, on random texts that end in a name with or without its own quotes", () => {
+		const r = random(7);
+		const names = ["DB_PASSWORD", "stripe_key", "user_token"];
+		const text = () => {
+			const quote = r.pick(["", "", "'", '"']);
+			const name = `${quote}${r.pick(names)}${quote}${r.pick([":", "=", ": "])}`;
+			return `${r.pick(["", "  ", "Enter ", "x\n", "it's "])}${name}${r.pick(["", "", "", "abc", '"a b"', "'a b'", "\\"])}`;
+		};
+		const build = (depth: number): unknown => {
+			if (depth === 0 || r.next() < 0.4) return text();
+			if (r.next() < 0.3) return JSON.stringify(build(depth - 1));
+			if (r.next() < 0.5) return Array.from({ length: r.int(1, 3) }, () => build(depth - 1));
+			return Object.fromEntries(
+				[r.pick([...names, "n", text()]), "m"].map((key) => [key, r.next() < 0.2 ? 1 : build(depth - 1)]),
+			);
+		};
+		const whole = (given: unknown, kept: unknown): boolean => {
+			if (typeof given === "string") {
+				if (!/^[[{]/.test(given) || kept === "[redacted]") return true;
+				return whole(JSON.parse(given), JSON.parse(String(kept)));
+			}
+			const parts = typeof given === "object" ? Object.values(given!) : [];
+			return parts.every((part, index) => whole(part, Object.values(kept as object)[index]));
+		};
+		for (let i = 0; i < 3000; i++) {
+			const given = { a: build(3), b: text() };
+			const json = JSON.stringify(given, null, r.pick([0, 2]));
+			expect(() => whole(given, JSON.parse(redactSecrets(json))), json).not.toThrow();
+		}
+	});
 });
 
 describe("webhook bodies", () => {

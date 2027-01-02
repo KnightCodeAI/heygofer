@@ -55,7 +55,7 @@ function* quotesOf(text: string, from: number): Generator<Quote> {
 	}
 }
 
-class OpenStrings {
+export class OpenStrings {
 	readonly #text: string;
 	readonly #open: OpenString[] = [];
 	#read = 0;

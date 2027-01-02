@@ -179,17 +179,18 @@ and stays. Kept are:
 
 - a `key` or `token` after a harmless word, such as `primary_key`, `public_key`, `next_page_token` or a plain
   `hash_key` or `page_token`, but not `FACEBOOK_PAGE_TOKEN`;
-- `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `{{ name }}`, a field with
-  such a name (`s.storage_key`), `your-key` and `<your-token>`;
+- `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `os.environ['NAME']`,
+  `{{ name }}`, a field with such a name (`s.storage_key`), `your-key` and `<your-token>`;
 - lists and objects after a name in quotes, and comparisons with `==`.
 
 A value in quotes never goes past the end of the string that it stands in, so JSON in JSON stays valid. One in
-apostrophes therefore ends at the first double quote, and one whose quote is never closed runs to the end of its JSON
-string, over the line breaks written in it. A quote after a name and its `=` can also be the end of the string that they
-stand in, as in `["DB_PASSWORD=","PORT=1"]`: when JSON goes on after it and the same kind of quote stands before the
-name on its line, the value is empty. So `DB_PASSWORD="], x"` at the start of a line is a password and is removed. The
-line is read back for 4,096 characters; on a longer one the name is taken to stand in a string. Code after such a string
-(`"DB_PASSWORD=" + value`) is taken for the value and lost.
+apostrophes therefore ends at the first double quote. One whose quote is never closed runs over the line breaks written
+in its JSON string, up to the next quote of its kind or the end of that string. When that is the quote before the value
+of a next name, that value stays. A quote after a name and its `=` can also be the end of the string that they stand in,
+as in `["DB_PASSWORD=","PORT=1"]` and `{"prompt":"Enter 'STRIPE_KEY':","n":1}`. The value is then empty. This holds when
+the reading above says that the quote closes an open string, and JSON goes on after it. So `DB_PASSWORD="],x"` in a file
+of settings is a password and is removed. Code after such a string (`"DB_PASSWORD=" + value`) is taken for the value and
+lost.
 
 A `#` before a name starts a link's fragment only right after a character of a link. In `#DB_PASSWORD=a&b`, a setting
 that is commented out, the value runs to the next space.
@@ -318,7 +319,9 @@ The order is fixed patterns, query values, URL passwords, card numbers (Luhn), l
 names joined with `_`. Each replaces a match with `[redacted]`, which none of the patterns matches again, except the
 labelled, query, URL-password and longer-name forms, which match their own output and rewrite it unchanged. In a text
 that cuts off inside quotes, a second pass can still add the missing quote after `[redacted]`. Check: 3,000 random
-mixes of the shapes with text between them, every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`.
+mixes of the shapes with text between them, every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`;
+and 3,000 random JSON documents, up to three deep in one another, whose strings end in a longer name with or without
+quotes of its own, all still JSON at every depth.
 A token, a label or a link with a login must
 start on a word boundary or right after an escape, and a card after an escape or anything but a letter or digit; text
 may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with a secret in it, such as
