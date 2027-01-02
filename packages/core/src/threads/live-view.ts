@@ -33,6 +33,7 @@ export interface ViewExtras {
 	entries: Entry[];
 	reactions: Record<string, { emoji: string; count: number; mine: boolean }[]>;
 	clearedAt?: number;
+	runEnds?: Record<string, "stopped" | "failed">;
 	mask?: (text: string) => string;
 }
 
@@ -237,7 +238,7 @@ export function project(
 				id: String(entry.id),
 				createdAt: message.timestamp ?? 0,
 				...routineRunShown(data as RoutineRunData),
-				status: "done",
+				status: (data.requestId && extras.runEnds?.[data.requestId]) || "done",
 				messages: [],
 			};
 			entries.push(row);
@@ -269,10 +270,13 @@ export function project(
 			run = undefined;
 			scoped = intent === undefined ? shown.routineId : undefined;
 			if (intent !== undefined) continue;
-		} else if (entry.kind === UserEntry.kind) answeringBot = false;
+		} else if (entry.kind === UserEntry.kind) {
+			answeringBot = false;
+			if (run?.status === "stopped") run = undefined;
+		}
 		if (answeringBot) continue;
 		if (run && entry.kind === AssistantEntry.kind) {
-			if (failed) run.status = "failed";
+			if (failed && run.status !== "stopped") run.status = "failed";
 			else if ((quietTurn || isQuiet(text)) && run.status === "done") run.status = silentStatus;
 			if (text.trim() && !isQuiet(text) && !isKept(text))
 				run.messages.push({ id: String(entry.id), text, createdAt: message.timestamp ?? 0 });
@@ -340,7 +344,7 @@ export function project(
 	const shown = withoutRepeatedLines(entries);
 	if (shown.length !== entries.length) entries.splice(0, entries.length, ...shown);
 	const live = view.docs["knightcode.live"] as LiveState | undefined;
-	if (run && live?.run !== undefined) run.status = "running";
+	if (run && run.status !== "stopped" && live?.run !== undefined) run.status = "running";
 	for (const [index, entry] of entries.entries())
 		if (entry.kind === "event" && entry.retry && (index !== entries.length - 1 || live?.run !== undefined)) {
 			const { retry: _offered, ...plain } = entry;

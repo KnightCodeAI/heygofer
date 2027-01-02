@@ -269,7 +269,7 @@ export const EntrySchema = Type.Union(
 						description: "The event as it arrived (outside text): the email, the webhook's body, the post.",
 					}),
 				),
-				status: Lit(["running", "done", "quiet", "failed"] as const),
+				status: Lit(["running", "done", "quiet", "failed", "stopped"] as const),
 				joined: Opt(
 					Type.Boolean({
 						description: "Handed to the work under way: that turn's answer, in the chat, is its answer too.",

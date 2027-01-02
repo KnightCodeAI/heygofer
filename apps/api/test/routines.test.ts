@@ -1,5 +1,5 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
-import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, routineOutcome, wakeRun, type BotRoutinesConfig } from "@heygofer/adapters";
+import { dispatchEvent, fireDue, fireRoutine, noteInput, notifyOwner, resumeAlongside, routineOutcome, wakeRun, type BotRoutinesConfig } from "@heygofer/adapters";
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
@@ -56,7 +56,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await made.client.post("/api/account/handle", { handle });
 		return { ...made, handle, address: `${handle}+${name.toLowerCase()}@bots.knightcode.dev` };
 	};
-	const answering = (bot: string, replies: (string | { tool: string; args: Record<string, unknown>; delayMs?: number; hold?: string })[]) =>
+	const answering = (bot: string, replies: (string | { text: string; delayMs: number } | { tool: string; args: Record<string, unknown>; say?: string; delayMs?: number; hold?: string })[]) =>
 		harness.models.script({ forBot: { [bot]: replies } });
 	const create = async (client: Browser, botId: string, fields: Omit<Routine, "id" | "botId" | "active" | "updatedAt" | "color"> & { active?: boolean; color?: Routine["color"]; requestId?: string }) =>
 		(await (await client.post("/api/routines", { botId, active: true, ...fields })).json()) as Routine;
@@ -1975,6 +1975,41 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(async () => (await runsOf(client, routine.id))[0]?.endedAt, { timeout: 30_000 }).toBeDefined();
 		const seen = ((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__seen?text=${encodeURIComponent("Dr Okafor, every second Tuesday")}`)).json()) as { count: number }).count;
 		expect(seen).toBeGreaterThan(0);
+	}, 90_000);
+
+	it("shows a run in the chat that was stopped or that failed as that, also on a fresh page, and a note's answer after the Stop on its own", async () => {
+		const { client, bot, accountId } = await owner("Halfway");
+		const made = (name: string) => create(client, bot.id, { name, prompt: `${name} now.`, triggers: [], grant: noGrant });
+		const [sweep, broken] = [await made("Sweep"), await made("Broken")];
+		const open = async () => {
+			const socket = await uiSocket(front, await socketTicket(client));
+			socket.send({ type: "subscribe", botId: bot.id });
+			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+			return socket;
+		};
+		const shown = (entries: ConversationView["entries"]) =>
+			entries.flatMap((entry) => (entry.kind === "routine-run" ? [[entry.name, entry.status, ...entry.messages.map(({ text }) => text)]] : entry.kind === "message" ? [[entry.text]] : []));
+		const socket = await open();
+		const now = () => shown(socket.view(bot.id)?.entries ?? []);
+		const ended = (id: string) => expect.poll(async () => (await runsOf(client, id))[0]?.endedAt, { timeout: 20_000 }).toBeDefined();
+		await answering("Halfway", [{ tool: "set_status", args: { status: "Sweeping" }, say: "Looking now." }, { text: "Never said.", delayMs: 20_000 }]);
+		await client.post(`/api/routines/${sweep.id}/test`, {});
+		await expect.poll(now, { timeout: 15_000 }).toEqual([["Sweep", "running", "Looking now."]]);
+		socket.send({ type: "stop", botId: bot.id });
+		await ended(sweep.id);
+		await expect.poll(now, { timeout: 5_000 }).toEqual([["Sweep", "stopped", "Looking now."]]);
+		await harness.models.script({ reset: true, forBot: { Halfway: ["The mail may have gone out."] } });
+		await wakeRun(pool, routines.runner(), accountId, bot.id, noteInput("<card-answer>The mail was cut off.</card-answer>", "action-unknown:1"));
+		await expect.poll(now, { timeout: 15_000 }).toEqual([["Sweep", "stopped", "Looking now."], ["The mail may have gone out."]]);
+		await harness.models.script({ forBot: { Halfway: [{ error: "401 invalid api key" }] } });
+		await client.post(`/api/routines/${broken.id}/test`, {});
+		await ended(broken.id);
+		const all = [["Sweep", "stopped", "Looking now."], ["The mail may have gone out."], ["Broken", "failed"]];
+		await expect.poll(now, { timeout: 5_000 }).toEqual(all);
+		const again = await open();
+		expect(shown(again.view(bot.id)!.entries)).toEqual(all);
+		expect(shown(((await (await client.post(`/api/bots/${bot.id}/history`, {})).json()) as ConversationView).entries)).toEqual(all);
+		for (const one of [socket, again]) one.ws.close();
 	}, 90_000);
 
 	it("ends a run that says it found nothing new without showing its words; a failed one shows why and is not tried again", async () => {

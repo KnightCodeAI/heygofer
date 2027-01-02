@@ -356,9 +356,14 @@ export async function viewExtras(database: Database, accountId: string, botId: s
 			card: { type: "approval" as const, approval: clientApproval(approval) as Approval },
 		}));
 		const cleared = await meta(sql, botId, "cleared_at");
+		const { rows: ends } = await sql.query<{ id: string; stopped: boolean }>(
+			"SELECT request_id AS id, stopped FROM routine_runs WHERE routine_id IN (SELECT id FROM routines WHERE bot_id = $1) AND request_id IS NOT NULL AND (stopped OR failed)",
+			[botId],
+		);
 		return {
 			entries: [...(await hostEntries(sql, botId)), ...cards],
 			reactions: JSON.parse((await meta(sql, botId, "reactions")) || "{}"),
+			runEnds: Object.fromEntries(ends.map(({ id, stopped }) => [id, stopped ? "stopped" : "failed"])),
 			...(cleared ? { clearedAt: Number(cleared) } : {}),
 		};
 	});

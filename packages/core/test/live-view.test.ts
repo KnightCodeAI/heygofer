@@ -257,6 +257,30 @@ describe("a routine's run in the chat", () => {
 		expect(shown[2]).toMatchObject({ role: "assistant", text: "Sent." });
 	});
 
+	it("shows a run that was stopped or that failed as that, and what follows a Stop outside its row", async () => {
+		const { routineInput } = await import("../src/routines/fire.ts");
+		const { cardAnswerNote, project } = await import("../src/threads/live-view.ts");
+		const input = await routineInput(routine as never, { firedAt: 1, title: "t", startedBy: "routine", lateMs: 0 });
+		const run = [user(1, input.entry.kind, input.content, input.entry.data), answer(2, "Looking now.")];
+		const note = [user(3, "knightcode.user", cardAnswerNote("The mail was cut off.")), answer(4, "It may be out.")];
+		const shown = (entries: unknown[], how?: "stopped" | "failed", docs = {}) =>
+			project(view(entries as object[], docs), entries as never, false, {
+				entries: [],
+				reactions: {},
+				...(how ? { runEnds: { [input.requestId]: how } } : {}),
+			}).entries.map((entry) =>
+				entry.kind === "routine-run"
+					? [entry.status, ...entry.messages.map(({ text }) => text)]
+					: entry.kind === "message" && entry.text,
+			);
+		const live = { "knightcode.live": { run: {} } };
+		expect(shown([...run, ...note])).toEqual([["done", "Looking now.", "It may be out."]]);
+		expect(shown([...run, ...note], "stopped")).toEqual([["stopped", "Looking now."], "It may be out."]);
+		expect(shown(run, "stopped", live)).toEqual([["stopped", "Looking now."]]);
+		expect(shown([...run, ...note], "failed")).toEqual([["failed", "Looking now.", "It may be out."]]);
+		expect(shown(run, "failed", live)).toEqual([["running", "Looking now."]]);
+	});
+
 	it("records prompt and event on run data for page-watch, chain-read, and email runs", async () => {
 		const { routineInput } = await import("../src/routines/fire.ts");
 		const { chainReadBlock } = await import("../src/routines/chain.ts");

@@ -823,10 +823,8 @@ export async function routineOutcome(
 				.inOwnersChat?.(bot, { requestId: `${what}:${pending.requestId}`, text })
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error));
 	};
-	if (unread) {
-		await cardsChanged(config.pool, botId);
-		await tell("unread", unread);
-	}
+	if (unread || stopped) await cardsChanged(config.pool, botId);
+	if (unread) await tell("unread", unread);
 	const answer = record?.status === "done" && "answer" in record ? String(record.answer) : undefined;
 	const outcome = {
 		routineId: pending.routineId,
