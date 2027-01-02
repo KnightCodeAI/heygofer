@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 import { finishTransitions, holdTransition } from "./held-transition.ts";
 
@@ -24,9 +24,13 @@ test.describe("composer height", () => {
 		const during = await frameAndBody(page);
 		expect(during.body).toBeGreaterThan(oneLine);
 		expect(during.frame).toBeLessThan(during.body);
-		const frameBox = (await frame.boundingBox())!;
-		const fieldBox = (await field.boundingBox())!;
-		expect(fieldBox.y + fieldBox.height).toBeLessThanOrEqual(frameBox.y + frameBox.height + 0.5);
+		const bottom = async (part: Locator) => {
+			const { y, height } = (await part.boundingBox())!;
+			return y + height;
+		};
+		await expect.poll(async () => (await bottom(field)) - (await bottom(frame))).toBeLessThanOrEqual(0.5);
+		expect((await bottom(page.locator(".kb-composer__body"))) - (await bottom(frame))).toBeLessThanOrEqual(0.5);
+		expect(await frameAndBody(page)).toEqual(during);
 		await finishTransitions(frame);
 		await expect.poll(async () => (await frameAndBody(page)).frame).toBe(during.body);
 

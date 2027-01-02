@@ -50,20 +50,17 @@ test("discarding a recording mid-way stops it and hands control back", async ({ 
 	await expect(page.getByText("export-weekly-list")).toHaveCount(0);
 });
 
-test.describe("with the reference world", () => {
-	test.use({ seedName: "reference" });
-	test("a link to an entry opens the chat at that entry", async ({ page }) => {
+test("a link to an entry opens the chat at that entry", async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 420 });
-	await page.goto("/bots/finley?seed=reference&pane=closed");
+	await page.goto("/bots/reviewer?pane=closed");
 	const first = page.locator("[data-entry]").first();
 	await expect(first).toBeAttached();
 	const id = await first.getAttribute("data-entry");
 	await expect(first).not.toBeInViewport();
-	await page.goto(`/bots/finley?seed=reference&pane=closed&entry=${id}`);
+	await page.goto(`/bots/reviewer?pane=closed&entry=${id}`);
 	const target = page.locator(`[data-entry="${id}"]`).first();
 	await expect(target).toBeInViewport();
 	await expect(target).toHaveAttribute("data-highlighted", "");
-	});
 });
 
 test("Log out ends the session on the server and leaves the app", async ({ page }) => {
