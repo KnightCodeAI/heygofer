@@ -217,7 +217,7 @@ it("shows a change at once, sends quick changes in order, and reads the list aga
 	expect(store.peek("rules")).toEqual(["c"]);
 });
 
-it("keeps a newer mark when an event from before it comes late, and takes the rest of that event", async () => {
+it("keeps a newer mark when an event or an answer from before it comes late, and takes the rest of it", async () => {
 	let emit: (event: ServerEvent) => void = () => {};
 	const socket = {
 		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
@@ -244,6 +244,15 @@ it("keeps a newer mark when an event from before it comes late, and takes the re
 	expect(shown()).toEqual([
 		["New", 2],
 		["New", 0],
+	]);
+	store.set<BotList>(
+		BOTS,
+		(list) =>
+			list && ({ ...list, bots: [marked("b1", 1, 3, "Renamed")], groups: [marked("g1", 3, 3, "Renamed")] } as BotList),
+	);
+	expect(shown()).toEqual([
+		["Renamed", 2],
+		["Renamed", 0],
 	]);
 });
 

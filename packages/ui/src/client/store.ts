@@ -145,7 +145,12 @@ export class BotsStore {
 	set<T>(key: string, update: (current: T | undefined) => T | undefined): void {
 		const entry = this.entries.get(key) ?? {};
 		this.entries.set(key, entry);
-		this.confirm(entry, update(entry.confirmed as T | undefined));
+		const before = entry.confirmed as T | undefined;
+		const next = update(before);
+		this.confirm(
+			entry,
+			key === BOTS ? withNewerMarks(before as BotList | undefined, next as BotList | undefined) : next,
+		);
 	}
 
 	private confirm(entry: Entry, confirmed: unknown): void {
@@ -251,8 +256,7 @@ export class BotsStore {
 			this.reload("api-tasks");
 			this.set<BotList>(
 				BOTS,
-				(list) =>
-					list && { ...list, bots: list.bots.map((b) => (b.id === botId ? withNewerMark(b, { ...b, ...change }) : b)) },
+				(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
 			);
 			if (this.botsMayComeOld()) this.reload(BOTS);
 		} else if (event.kind === "bot-activity") {
@@ -315,14 +319,22 @@ export const COMPUTER = "computer";
 export const computerKey = (bot: { id: string; privateComputer?: boolean } | undefined) =>
 	bot?.privateComputer ? `${COMPUTER}:${bot.id}` : COMPUTER;
 
-function upsert<T extends Bot | Group>(list: T[], item: T): T[] {
-	return list.some((x) => x.id === item.id)
-		? list.map((x) => (x.id === item.id ? withNewerMark(x, item) : x))
-		: [...list, item];
+function upsert<T extends { id: string }>(list: T[], item: T): T[] {
+	return list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
 }
 
-const withNewerMark = <T extends Bot | Group>(known: T, next: T): T =>
-	(known.unreadRev ?? 0) > (next.unreadRev ?? 0) ? { ...next, unread: known.unread, unreadRev: known.unreadRev } : next;
+const withNewerMarks = (before: BotList | undefined, next: BotList | undefined): BotList | undefined =>
+	before && next
+		? { ...next, bots: newerMarks(before.bots, next.bots), groups: newerMarks(before.groups, next.groups) }
+		: next;
+
+function newerMarks<T extends Bot | Group>(before: readonly T[], next: readonly T[]): T[] {
+	const known = new Map(before.map((item) => [item.id, item]));
+	return next.map((item) => {
+		const { unread = 0, unreadRev = 0 } = known.get(item.id) ?? {};
+		return unreadRev > (item.unreadRev ?? 0) ? { ...item, unread, unreadRev } : item;
+	});
+}
 
 export const StoreContext = createContext<BotsStore | null>(null);
 

@@ -37,7 +37,7 @@ who looked away could not see which of them had answered.
   clears all, as before.
 - Each change of the number also raises a counter next to it, in the same locked row. Events are written after the
   change, so two can arrive in the wrong order. The browser keeps the number with the higher counter and takes the rest
-  of the event.
+  of the event. The answer to a slow save, such as a rename, holds a whole bot and follows the same rule.
 - While the list is being read, its answer can be older than an event about a mark. The browser then applies the event
   and reads the list again.
 - The screen that shows the chat never draws that chat's mark, so no mark flashes up at each answer.
