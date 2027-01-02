@@ -75,8 +75,10 @@ export async function undoOwnSettings(
 	config: SelfSettingsConfig,
 	accountId: string,
 	botId: string,
+	wanted: (sql: Sql) => Promise<boolean>,
 ): Promise<BotSettings | undefined> {
 	const changed = await config.database.account(accountId, async (sql) => {
+		if (!(await wanted(sql))) return undefined;
 		const store = new SettingsStore(sql, accountId, botId);
 		const before = await store.read();
 		const restored = await store.undo();

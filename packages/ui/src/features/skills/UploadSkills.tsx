@@ -16,7 +16,8 @@ import { Checkbox } from "../../primitives/Checkbox.tsx";
 
 type Missing = { skill: SkillFolderImport; why?: string };
 
-const sameSkill = (a: SkillFolderImport, b: SkillFolderImport) => a.name === b.name && a.content === b.content;
+const sameSkill = (a: SkillFolderImport, b: SkillFolderImport) =>
+	a.name === b.name && a.content === b.content && JSON.stringify(a.files) === JSON.stringify(b.files);
 
 export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
 	const store = useStore();

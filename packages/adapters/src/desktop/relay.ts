@@ -35,8 +35,9 @@ export class DesktopGone extends Error {
 
 export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay {
 	const forget = (accountId: string, id: string) =>
-		inAccount(pool, accountId, (db) => db.query("DELETE FROM desktop_requests WHERE id = $1", [id])).catch(
-			(error: unknown) => console.error(`desktop relay ${accountId}: a request was not removed`, error),
+		inAccount(pool, accountId, (db) => db.query("DELETE FROM desktop_requests WHERE id = $1", [id])).then(
+			() => true,
+			(error: unknown) => (console.error(`desktop relay ${accountId}: a request was not removed`, error), false),
 		);
 	return {
 		async *ask(accountId, request, options = {}) {
@@ -180,7 +181,8 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						() => undefined,
 					);
 				}
-				await forget(accountId, id);
+				while (!(await forget(accountId, id)) && !stopped && !lease.signal.aborted)
+					await new Promise((resolve) => setTimeout(resolve, LEASE_CHECK_MS));
 			};
 			const unsubscribe = fanout.subscribe(topics.desktop(accountId), take);
 			const unresync = fanout.onReconnect(take);

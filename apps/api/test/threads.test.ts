@@ -199,6 +199,9 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		await json(await client.post(`/api/bots/${bot.id}/entries/${dropped}/discard-skill`, {}));
 		const states = Object.fromEntries((await cardsOf(accountId, bot.id)).map((entry) => [entry.id, (entry.card as { state?: string }).state]));
 		expect(states).toMatchObject({ [kept]: "saved", [dropped]: "discarded" });
+		for (const answered of [kept, dropped]) expect((await client.post(`/api/bots/${bot.id}/entries/${answered}/save-skill`, draft)).status).toBe(409);
+		expect((await client.post(`/api/bots/${bot.id}/entries/${kept}/discard-skill`, {})).status).toBe(400);
+		expect((await cardsOf(accountId, bot.id)).find((entry) => entry.id === kept)!.card).toMatchObject({ state: "saved" });
 		const other = await card(accountId, bot.id, { type: "run-setup", skill: "x" });
 		expect((await client.post(`/api/bots/${bot.id}/entries/${other}/discard-skill`, {})).status).toBe(400);
 	}, 60_000);
@@ -223,13 +226,15 @@ describe.skipIf(!testServerUrl)("threads", () => {
 
 	it("the bot's own settings change shows as a card, and Undo on it restores the settings", async () => {
 		const { client, accountId, bot } = await accountWithBot(front, "Shifter");
+		await json(await client.patch(`/api/bots/${bot.id}`, { purpose: "Books tables" }));
 		await harness.models.script({ forBot: { Shifter: [{ tool: "update_bot", args: { purpose: "Plans trips" } }, "Updated."] } });
 		(await run(client, bot.id, "You plan trips now.", "r-shift")).ws.close();
 		const change = (await cardsOf(accountId, bot.id)).find((entry) => entry.card.type === "settings-change")!;
-		expect(change.card).toMatchObject({ field: "purpose", before: "none", after: "Plans trips", undone: false });
+		expect(change.card).toMatchObject({ field: "purpose", before: "Books tables", after: "Plans trips", undone: false });
 		expect((await json<Bot>(await client.get(`/api/bots/${bot.id}`))).purpose).toBe("Plans trips");
 		const undone = await json<Bot>(await client.post(`/api/bots/${bot.id}/entries/${change.id}/undo`, {}));
-		expect(undone.purpose).toBe("");
+		expect(undone.purpose).toBe("Books tables");
+		expect((await json<Bot>(await client.post(`/api/bots/${bot.id}/entries/${change.id}/undo`, {}))).purpose).toBe("Books tables");
 		expect((await cardsOf(accountId, bot.id)).find((entry) => entry.id === change.id)!.card).toMatchObject({ undone: true });
 	}, 60_000);
 

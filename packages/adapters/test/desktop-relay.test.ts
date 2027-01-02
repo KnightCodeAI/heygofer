@@ -244,6 +244,34 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		});
 	}, 30_000);
 
+	it("does not wait for an answer that was lost while the database was away", async () => {
+		const account = "acct-lost-answer";
+		const holder = await process();
+		const runner = await process();
+		const pools = [holder.pool, runner.pool];
+		const connects = pools.map((pool) => pool.connect);
+		const away = (done?: (error: Error) => void) => {
+			const error = new Error("the database is away");
+			return done ? done(error) : Promise.reject(error);
+		};
+		await withLease(holder.pool, `desktop:${account}`, { ttlMs: 30_000 }, async (lease) => {
+			const stop = holder.relay.hold(account, lease, async function* () {
+				for (const pool of pools) pool.connect = away as typeof pool.connect;
+				setTimeout(() => pools.forEach((pool, at) => (pool.connect = connects[at]!)), 2_500);
+				yield "sent";
+			});
+			const asking = collect(
+				runner.relay.ask(
+					account,
+					{ kind: "exec", botId: "b1", session: "s1", command: "send-invoice" },
+					{ timeoutMs: 20_000 },
+				),
+			);
+			await expect(asking).rejects.toThrow("The request was not sent again. It may have happened");
+			stop();
+		});
+	}, 30_000);
+
 	it("sends nothing and says so at once when the socket closes while the sign-in is checked", async () => {
 		const holder = await process();
 		const runner = await process();

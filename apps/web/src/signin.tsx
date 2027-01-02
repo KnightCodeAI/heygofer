@@ -198,7 +198,7 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 		try {
 			const { result } = await answerInTime(api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), (late) => late?.result === "ok" && goOn());
 			if (result === "ok") return goOn();
-			const own = result === "taken" && (await answerInTime(api.getAccount({}), () => undefined)).handle;
+			const own = result === "taken" && (await answerInTime(api.getAccount({}), () => undefined).catch(() => undefined))?.handle;
 			if (own) setHandle(own);
 			setError(own ? `Your handle is already ${own}. Press Continue to use it.` : HANDLE_RESULTS[result] ?? "That handle cannot be used.");
 		} catch (failure) {

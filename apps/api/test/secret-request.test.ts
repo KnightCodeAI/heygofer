@@ -142,7 +142,7 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 				)
 				.toBe(2);
 			await owner.query("COMMIT");
-			expect((await Promise.all(answers)).map((answer) => answer.status)).toEqual([200, 200]);
+			expect((await Promise.all(answers)).map((answer) => answer.status).sort()).toEqual([200, 409]);
 		} finally {
 			await owner.end();
 		}

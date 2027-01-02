@@ -102,7 +102,7 @@ export const THREAD_HANDLERS: Handlers = {
 	},
 	discardSkillDraft: async (deps, principal, { botId, entryId }) => {
 		await answerCard(deps, principal, botId, entryId, (card) =>
-			card.type === "skill-draft" ? { ...card, state: "discarded" } : undefined,
+			card.type === "skill-draft" && card.state !== "saved" ? { ...card, state: "discarded" } : undefined,
 		);
 		await inBot(deps, principal, botId, (sql) => new Teaching(sql, principal.accountId, botId).forgetDrafted());
 		return { ok: true };
@@ -111,6 +111,7 @@ export const THREAD_HANDLERS: Handlers = {
 		const skill = await inBot(deps, principal, botId, async (sql) => {
 			const card = await cardOf(sql, botId, entryId);
 			if (card.type !== "skill-draft") throw new HttpError(400, "invalid", "that card is not a skill draft");
+			if (card.state !== "draft") throw new HttpError(409, "conflict", `This draft was already ${card.state}.`);
 			const library = new SkillLibrary(sql, principal.accountId);
 			const target = card.proposed?.updates ? await library.get(card.proposed.updates) : undefined;
 			const saved =
@@ -128,7 +129,10 @@ export const THREAD_HANDLERS: Handlers = {
 		const answered = await inBot(deps, principal, botId, async (sql) => {
 			const card = await cardOf(sql, botId, entryId);
 			if (card.type !== "secret-request") throw new HttpError(400, "invalid", "that card does not request a secret");
-			if (card.state !== "open") return undefined;
+			if (card.state !== "open") {
+				if (!value) return undefined;
+				throw new HttpError(409, "conflict", "This was already answered, and your first answer counts. If it was wrong, change it in Settings, Vault.");
+			}
 			if (myself) {
 				await patchCard(sql, botId, entryId, () => ({ ...card, state: "myself" }));
 				return { card, note: `The owner will sign in to ${card.origin} on your screen themselves. Ask them to take control with request_takeover now, saying the sign-in is theirs to do, and go on once they hand it back.` };
@@ -181,18 +185,19 @@ export const THREAD_HANDLERS: Handlers = {
 		return { ok: true };
 	},
 	undoSettingsChange: async (deps, principal, { botId, entryId }) => {
-		await inBot(deps, principal, botId, async (sql) => {
-			if ((await cardOf(sql, botId, entryId)).type !== "settings-change")
-				throw new HttpError(400, "invalid", "that card is not a settings change");
-		});
 		await undoOwnSettings(
 			{ pool: deps.pool, database: deps.database, models: deps.models, kek: deps.kek },
 			principal.accountId,
 			botId,
+			async (sql) => {
+				await ownedBot(sql, botId);
+				const card = await cardOf(sql, botId, entryId);
+				if (card.type !== "settings-change") throw new HttpError(400, "invalid", "that card is not a settings change");
+				if (!card.undone) await patchCard(sql, botId, entryId, () => ({ ...card, undone: true }));
+				return !card.undone;
+			},
 		);
-		await answerCard(deps, principal, botId, entryId, (card) =>
-			card.type === "settings-change" ? { ...card, undone: true } : undefined,
-		);
+		await deps.cardsChanged(principal.accountId, botId);
 		return deps.database.account(principal.accountId, (sql) => botEntity(sql, principal.accountId, botId));
 	},
 	linkPreview: async (_deps, _principal, { url }) => {
