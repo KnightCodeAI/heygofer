@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { meta, setMeta } from "@heygofer/core/bots";
-import type { RoutineRunHere, RoutineRunSpec } from "@heygofer/core/routines";
+import { type RoutineRunHere, type RoutineRunSpec, RoutineStore } from "@heygofer/core/routines";
 import { addHostEntry, isQuiet, UNREAD_EVENT } from "@heygofer/core/threads";
 import { publish, topics } from "@heygofer/db";
 import { type Grant, jsonbText, storedText } from "@heygofer/protocol";
@@ -14,7 +14,7 @@ import {
 	type ToolRegistration,
 } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
-import { lastInputNoted } from "../runs/wake.ts";
+import { type BotInput, lastInputNoted } from "../runs/wake.ts";
 
 export const ALONGSIDE = "alongside_routine";
 
@@ -136,6 +136,20 @@ export async function answerText(harness: Harness, ended: SubmissionRecord): Pro
 	return isQuiet(text) ? "" : text;
 }
 
+export async function answersOwner(
+	harness: Harness,
+	record: SubmissionRecord,
+	{ typed = [], carriedOn }: Pick<PendingRoutine, "typed" | "carriedOn">,
+): Promise<boolean> {
+	if (record.status !== "done" || !("answer" in record)) return false;
+	for (const id of typed) {
+		const joined = await (await harness.submission(id as never, BACKGROUND_CONTEXT))?.status(BACKGROUND_CONTEXT);
+		if (joined?.status === "done" && "answer" in joined && joined.answer === record.answer) return true;
+		if (carriedOn && joined?.status === "unanswered" && MODEL_FAILURES.has(joined.reason)) return true;
+	}
+	return false;
+}
+
 export const lockSettling = (sql: Sql, requestId: string) =>
 	sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`settle:${requestId}`]);
 
@@ -187,6 +201,15 @@ export async function claimBeside(
 }
 
 export const MODEL_FAILURES: ReadonlySet<string> = new Set(["model_error", "no_model"]);
+
+export const STOPPED_FAILURE = "failure_stopped";
+
+export async function keepStopped(database: Database, { accountId, botId, harness }: RunningBot): Promise<void> {
+	const { id } = await harness.root(BACKGROUND_CONTEXT);
+	const failure = (await harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.runFailure;
+	if (failure && MODEL_FAILURES.has(failure.reason))
+		await database.account(accountId, (sql) => setMeta(sql, accountId, botId, STOPPED_FAILURE, String(failure.taskId)));
+}
 
 type RoutineLimits = Grant & { tellOnly?: boolean; unsure?: boolean };
 
@@ -308,10 +331,58 @@ export type PendingRoutine = {
 	carriedOn?: string;
 	routineId: string;
 	run: RoutineRunSpec;
+	typed?: string[];
 };
 
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
 	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
+
+export async function withdrawRun(
+	database: Database,
+	{ accountId, botId, harness }: RunningBot,
+	requestId: string,
+	why: string | undefined,
+	wanted: (store: RoutineStore) => Promise<boolean> = async () => true,
+): Promise<"over" | "started" | "withdrawn" | "left"> {
+	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
+	const found = await database.account(accountId, async (sql) => {
+		await lockLane(sql, botId);
+		const store = new RoutineStore(sql, accountId, botId);
+		if (!(await wanted(store))) return "left";
+		if ((await pendingRoutine(sql, botId))?.requestId === requestId) return "started";
+		const beside = await runningBeside(sql, botId);
+		const here = beside?.requestId === requestId ? beside : undefined;
+		if (here?.submissionId !== undefined) return "started";
+		const { rows } = await sql.query<{ input: string }>(
+			"SELECT input FROM bot_inputs WHERE id = $1 AND bot_id = $2 FOR UPDATE",
+			[requestId, botId],
+		);
+		if (!rows[0]) return "over";
+		if (placed) return "started";
+		const input = JSON.parse(rows[0].input) as BotInput;
+		const routineId =
+			input.kind === "alongside" ? input.routineId : "routine" in input ? input.routine?.routineId : undefined;
+		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
+		await store.noteStop(requestId, why);
+		await store.markEnded(requestId, true);
+		if (routineId) {
+			await store.endRetry(routineId, requestId);
+			const test =
+				"routine" in input ? input.routine?.run?.test : input.kind === "alongside" && input.shown.source === "test";
+			await store.withdrawRun(routineId, requestId, test === true);
+		}
+		if (here) await keepBeside(sql, accountId, botId, here, "");
+		return { conversation: here?.conversationId };
+	});
+	if (typeof found === "string") return found;
+	await endBeside(harness, found.conversation);
+	return "withdrawn";
+}
+
+export async function endBeside(harness: Harness, conversation: string | undefined): Promise<void> {
+	if (conversation !== undefined)
+		await (await harness.conversation(Number(conversation) as never, BACKGROUND_CONTEXT))?.abort(BACKGROUND_CONTEXT);
+}
 
 export async function openRuns(sql: Sql, botId: string): Promise<ReadonlyMap<string, "queued" | "running">> {
 	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE bot_id = $1", [botId]);

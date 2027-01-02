@@ -77,9 +77,6 @@
 	"packages/adapters/src/bots/computer-screens.ts": {
 		"bots(no-comments)": 1
 	},
-	"packages/adapters/src/bots/routines.ts": {
-		"bots(no-comments)": 1
-	},
 	"packages/adapters/src/computers/bridged.ts": {
 		"bots(no-comments)": 1
 	},

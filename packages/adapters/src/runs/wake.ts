@@ -186,6 +186,10 @@ export function wakeForCards(runner: BotRunner, accountId: string, botId: string
 }
 
 export interface InputHooks {
+	withdrawIfOff?(
+		bot: RunningBot,
+		input: Extract<BotInput, { content: unknown } | { kind: "alongside" }>,
+	): Promise<boolean>;
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>, behind: boolean): Promise<boolean>;
 	limitsRefused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
 	beforeSubmit?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>): Promise<void>;
@@ -194,6 +198,7 @@ export interface InputHooks {
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
 	callingOff?(sql: Sql, bot: RunningBot, input: Extract<BotInput, { kind: "stop" | "clear" }>): Promise<void>;
 	stopRun?(bot: RunningBot, run: string, why?: string): Promise<boolean>;
+	calledOff?(bot: RunningBot): Promise<void>;
 	stopped?(bot: RunningBot): Promise<void>;
 	taken?(bot: RunningBot): Promise<void>;
 }
@@ -240,12 +245,14 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 			}
 			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0), hooks);
 			await root.abort(context);
+			await hooks?.calledOff?.(bot);
 			if (run === undefined) await hooks?.stopped?.(bot);
 			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") {
 			await inAccount(pool, bot.accountId, async (db) => hooks?.callingOff?.(db as Sql, bot, input));
 			await root.reset(undefined, context);
+			await hooks?.calledOff?.(bot);
 		} else if (input.kind === "retry") await retryRun(pool, bot, input, hooks);
 		else if (input.kind === "note")
 			await root.submit(
@@ -257,6 +264,8 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 				context,
 			);
 		else if (input.kind === "observe") await hooks?.observe?.(bot, input);
+		else if (await hooks?.withdrawIfOff?.(bot, input))
+			console.info(`bot ${bot.botId}: ${input.requestId} did not start, because its routine is off`);
 		else if (input.kind === "alongside") await hooks?.alongside?.(bot, input);
 		else {
 			const outcome: Awaited<ReturnType<typeof submitInput>> =

@@ -1,10 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
-import { RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/routines";
+import { mayRetry, routineNow, RoutineStore, settleRunItems, takeRunVerdict } from "@heygofer/core/routines";
 import { addHostEntry, hostEntry, statusOf, viewOfFrames } from "@heygofer/core/threads";
 import { framesSince } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
 import { jsonbText, type RoutineRunEntry } from "@heygofer/protocol";
-import type { Extension, Harness, SubmissionId } from "@knightcode/durable";
+import { type Extension, type Harness, LiveDoc, type SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
@@ -13,21 +13,22 @@ import type { RoutineSaid } from "../channels/routine-chat.ts";
 import { cardsChanged } from "./actions.ts";
 import {
 	answerText,
+	endBeside,
 	keepBeside,
 	keepLimits,
+	keepStopped,
 	laneOf,
 	LimitsNotKept,
-	lockLane,
 	lockSettling,
 	notFound,
 	pendingRoutine,
 	routineRecord,
 	type RunningBeside,
 	runningBeside,
-	submissionsOf,
 	tellUnread,
+	withdrawRun,
 } from "./lane.ts";
-import { routinesChanged } from "./routines.ts";
+import { type GaveUp, giveUpFailing, routinesChanged } from "./routines.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -54,6 +55,11 @@ export interface AlongsideConfig {
 	runner(): BotRunner;
 	told?(botId: string, text: string): Promise<void>;
 	inOwnersChat?(bot: { accountId: string; botId: string }, said: RoutineSaid): Promise<void>;
+	gaveUp?(
+		bot: { accountId: string; botId: string },
+		run: Pick<RunningBeside, "requestId" | "test">,
+		gaveUp: GaveUp,
+	): Promise<void>;
 	reported?(
 		sql: Sql,
 		store: RoutineStore,
@@ -251,59 +257,38 @@ const runRowId = (requestId: string) => `alongside-${requestId}`;
 
 export async function stopAlongside(database: Database, bot: RunningBot): Promise<void> {
 	const running = await database.account(bot.accountId, (sql) => runningBeside(sql, bot.botId));
-	if (running?.conversationId === undefined) return;
-	const conversation = await bot.harness.conversation(Number(running.conversationId) as never, context);
-	await conversation?.abort(context);
+	await endBeside(bot.harness, running?.conversationId);
 }
 
 export async function stopOneRun(
 	config: Pick<AlongsideConfig, "pool" | "database">,
-	{ accountId, botId, harness }: RunningBot,
+	bot: RunningBot,
 	requestId: string,
 	why?: string,
 ): Promise<boolean> {
-	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
-	const found = await config.database.account(accountId, async (sql) => {
-		await lockLane(sql, botId);
-		const inChat = await pendingRoutine(sql, botId);
-		if (inChat?.requestId === requestId) return { inChat };
-		const store = new RoutineStore(sql, accountId, botId);
+	const { accountId, botId, harness } = bot;
+	const { inChat, running } = await config.database.account(accountId, async (sql) => {
+		const pending = await pendingRoutine(sql, botId);
+		if (pending?.requestId === requestId) return { inChat: pending };
 		const beside = await runningBeside(sql, botId);
-		const conversation = beside?.requestId === requestId ? beside.conversationId : undefined;
-		if (conversation !== undefined && beside?.submissionId !== undefined) {
-			await store.noteStop(requestId, why);
-			return { conversation };
-		}
-		const { rows } = await sql.query<{ input: string }>(
-			"SELECT input FROM bot_inputs WHERE id = $1 AND bot_id = $2 FOR UPDATE",
-			[requestId, botId],
-		);
-		if (!rows[0]) return {};
-		if (placed) return { placed };
-		const input = JSON.parse(rows[0].input) as BotInput;
-		const routineId =
-			input.kind === "alongside" ? input.routineId : "routine" in input ? input.routine?.routineId : undefined;
-		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
-		await store.noteStop(requestId, why);
-		await store.markEnded(requestId, true);
-		if (routineId) {
-			await store.endRetry(routineId, requestId);
-			const test =
-				"routine" in input ? input.routine?.run?.test : input.kind === "alongside" && input.shown.source === "test";
-			await store.withdrawRun(routineId, requestId, test === true);
-		}
-		if (beside?.requestId === requestId) await keepBeside(sql, accountId, botId, beside, "");
-		return { conversation, withdrawn: true };
+		if (beside?.requestId !== requestId || beside.submissionId === undefined) return {};
+		await new RoutineStore(sql, accountId, botId).noteStop(requestId, why);
+		return { running: beside.conversationId };
 	});
-	if (found.placed) return false;
-	if (found.inChat) {
-		const status = (await routineRecord(harness, found.inChat))?.status;
-		return status === "done" || status === "unanswered";
+	if (inChat) {
+		const status = (await routineRecord(harness, inChat))?.status;
+		if (status !== "unanswered") return status === "done";
+		await config.database.account(accountId, (sql) => new RoutineStore(sql, accountId, botId).noteStop(requestId, why));
+		await keepStopped(config.database, bot);
+		return true;
 	}
-	if (found.conversation !== undefined)
-		await (await harness.conversation(Number(found.conversation) as never, context))?.abort(context);
-	if (found.withdrawn) await routinesChanged(config.pool, accountId, botId);
-	return true;
+	if (running !== undefined) {
+		await endBeside(harness, running);
+		return true;
+	}
+	const found = await withdrawRun(config.database, bot, requestId, why);
+	if (found === "withdrawn") await routinesChanged(config.pool, accountId, botId);
+	return found !== "started";
 }
 
 export async function resumeAlongside(config: AlongsideConfig, bot: RunningBot, tries = 0): Promise<void> {
@@ -367,7 +352,12 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	if (settled?.type === "input") label ??= await firstStatus(harness, settled.conversationId);
 	if (settled) text = await answerText(harness, settled);
 	const ok = settled?.status === "done";
-	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
+	let stopped = settled?.status === "unanswered" && settled.reason === "aborted";
+	const detail =
+		settled?.type === "input" && !ok && !stopped
+			? (await harness.snapshot(LiveDoc, settled.conversationId, context))?.runFailure?.detail
+			: undefined;
+	let gaveUp: GaveUp | undefined;
 	let followUp: (() => Promise<void>) | undefined;
 	let unread: string | undefined;
 	let quiet = false;
@@ -375,6 +365,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		await lockSettling(sql, running.requestId);
 		if ((await runningBeside(sql, botId))?.requestId !== running.requestId) return false;
 		const store = new RoutineStore(sql, accountId, botId);
+		stopped ||= !ok && (await store.stopNoted(running.requestId));
 		const verdict = await takeRunVerdict(sql, botId, running.requestId, ok && !text, stopped);
 		await settleRunItems(
 			sql,
@@ -398,7 +389,10 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			await store.markEnded(running.requestId, stopped);
 			if (!stopped) await store.markFailed(running.requestId);
 		}
-		await store.endRetry(running.routineId, running.requestId);
+		const failures = (await store.endRetry(running.routineId, running.requestId)) + 1;
+		const routine = ok || stopped ? undefined : await store.get(running.routineId);
+		if (routine && mayRetry(routine, routineNow()))
+			gaveUp = await giveUpFailing(sql, accountId, routine, failures, detail, settled?.reason ?? "it was lost");
 		await sql.query("DELETE FROM run_inputs WHERE request_id = $1 AND bot_id = $2", [running.requestId, botId]);
 		await keepBeside(sql, accountId, botId, running, "");
 		const row = await hostEntry(sql, botId, runRowId(running.requestId));
@@ -428,6 +422,10 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		await config
 			.told?.(botId, unread)
 			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, notification`, error));
+	if (gaveUp)
+		await config
+			.gaveUp?.(bot, running, gaveUp)
+			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, pause`, error));
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	const { requestId, startedAt = Date.now() } = running;
 	const answer = settled?.status === "done" && "answer" in settled ? String(settled.answer) : undefined;
