@@ -29,8 +29,9 @@ import {
 	routineStarting,
 	routineWaits,
 	storeWake,
+	withdrawIfOff,
 } from "./routines.ts";
-import { placedRunInputs, turnInputs } from "./lane.ts";
+import { keepStopped, placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { noteChecker } from "@heygofer/core/approvals";
 import {
@@ -127,6 +128,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			return (choices.get(botId) ?? []).map((tool) => ({ ...tool, enabled: !off.has(tool.name) }));
 		},
 		inputHooks: {
+			withdrawIfOff: (bot, input) => withdrawIfOff(routines, bot, input),
 			waits: async (bot, input, behind) =>
 				(await routineWaits(database, bot, input)) || (await waitsForOtherChat(database, bot, input, behind)),
 			limitsRefused: (bot, input) => refusedInput({ database, pool }, bot, input),
@@ -162,6 +164,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
 			callingOff: routinesCalledOff,
+			calledOff: (bot) => keepStopped(database, bot),
 			stopRun: (bot, run, why) => stopOneRun(alongsideFor(bot.accountId), bot, run, why),
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
@@ -460,9 +463,16 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.then(() => (routine?.inChat ? inOwnersChat?.(bot, routine.inChat, delivered) : undefined))
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error))
 				.then(() => {
-					const said = routine ? routine.report : reply;
+					const said = routine ? (routine.toOwner ?? routine.report) : reply;
 					return said && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
+						? notifyOwner(
+								actions,
+								accountId,
+								botId,
+								"finish",
+								said,
+								routine && !routine.toOwner ? "routines" : "replies",
+							)
 						: undefined;
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))

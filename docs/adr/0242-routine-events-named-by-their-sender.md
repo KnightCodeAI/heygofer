@@ -3,7 +3,7 @@
 - Status: accepted
 - Code: `packages/core/src/routines/fire.ts` (`routineInput`), `packages/core/src/routines/store.ts` (`ranDelivery`,
   `lockDelivery`), `packages/core/src/routines/github.ts` (`githubDelivery`), `packages/adapters/src/bots/routines.ts`
-  (`fireDue`), `packages/adapters/src/runs/alarm.ts` (`armBotAlarm`)
+  (`fireDue`), `packages/adapters/src/bots/lane.ts` (`lockLane`), `packages/adapters/src/runs/alarm.ts` (`armBotAlarm`)
 
 ## Context
 
@@ -26,10 +26,9 @@ always posts `{}`, or the same words in Slack a day later.
   routine, so a captured body can still run once on a routine that never stored it, and two events whose bodies match
   byte for byte are one run. A mail's `Message-ID` and a webhook's delivery header are not signed by anyone.
 - An event without an id is new each time, and so is a Test run.
-- The check that a delivery has run locks that delivery, not the routine. A busy bot's event, Test and retry runs, and
-  its runs after another routine, write rows they share before they reach the routine, so a lock on the routine first
-  makes two of them wait on each other. The alarm's scheduled pass still locks its due routines first, so an event for a
-  routine that is due at that moment can cross it; one of the two then fails and is tried again or told to the owner.
+- Every pass that starts runs of a bot takes the bot's lane lock first (`lockLane`): the alarm's pass, and the runs an
+  event, a Test or another routine starts. So an event for a routine that is due at that moment waits for the alarm's
+  pass, and neither fails. The check that a delivery has run then locks that delivery, not the routine.
 
 ## Consequences
 
