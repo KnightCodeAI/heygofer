@@ -1,5 +1,5 @@
 import { storedText } from "@heygofer/protocol";
-import { redactedStart, redactSecrets } from "../memory/redact.ts";
+import { holdsSecret, redactedStart } from "../memory/redact.ts";
 import { sameSkillName } from "./library.ts";
 
 export const REVIEW_STEPS = 10;
@@ -107,7 +107,7 @@ export function parseReview(text: string, skills: readonly ReviewSkill[]): Propo
 	const content = str("content");
 	const why = str("why").replace(/\s+/g, " ").slice(0, 300);
 	if (!name || !description || !content || content.length > PROPOSAL_CONTENT_MAX || !why) return undefined;
-	if ([name, description, content].some((part) => redactSecrets(part) !== part)) return undefined;
+	if ([name, description, content].some(holdsSecret)) return undefined;
 	if (raw.action === "update") {
 		const target = skills.find((skill) => skill.own && sameSkillName(skill.name, str("skill")));
 		if (!target || target.content.trim() === content) return undefined;

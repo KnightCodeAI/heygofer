@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type Grant, previewLine } from "@heygofer/protocol";
 import {
 	type AgentChange,
+	type Conversation,
 	ConversationBusy,
 	InboxDoc,
 	type ConversationId,
@@ -360,6 +361,33 @@ async function sayUnread(
 	if (said) await publish(pool, { topic: topics.botCards(botId) });
 }
 
+const noting = new WeakMap<RunningBot["harness"], Promise<unknown>>();
+
+export const lastInputNoted = (harness: RunningBot["harness"]): Promise<unknown> =>
+	noting.get(harness) ?? Promise.resolve();
+
+function submitNoted(
+	bot: RunningBot,
+	input: Extract<BotInput, { content: unknown } | { kind: "retry" }>,
+	what: Parameters<Conversation["submit"]>[0],
+	hooks?: InputHooks,
+): Promise<boolean> {
+	const noted = (async () => {
+		const root = await bot.harness.root(context);
+		const submission = await root.submit(what, context).catch((error: unknown) => {
+			if (error instanceof ConversationBusy) return undefined;
+			throw error;
+		});
+		if (submission) await hooks?.onAdmitted?.(bot, input, String(submission.id));
+		return submission !== undefined;
+	})();
+	noting.set(
+		bot.harness,
+		noted.catch(() => undefined),
+	);
+	return noted;
+}
+
 async function retryRun(
 	pool: pg.Pool,
 	bot: RunningBot,
@@ -367,15 +395,8 @@ async function retryRun(
 	hooks?: InputHooks,
 ): Promise<void> {
 	if (await hooks?.limitsRefused?.(bot, input)) return;
-	const root = await bot.harness.root(context);
-	const submission = await root
-		.submit({ type: "continue", requestId: input.requestId }, context)
-		.catch((error: unknown) => {
-			if (error instanceof ConversationBusy) return undefined;
-			throw error;
-		});
-	if (submission) await hooks?.onAdmitted?.(bot, input, String(submission.id));
-	else await sayRetryDropped(pool, bot, input.requestId);
+	if (!(await submitNoted(bot, input, { type: "continue", requestId: input.requestId }, hooks)))
+		await sayRetryDropped(pool, bot, input.requestId);
 }
 
 async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {
@@ -403,29 +424,24 @@ async function submitInput(
 	behind: boolean,
 	hooks?: InputHooks,
 ): Promise<"taken" | "held" | "heldByTurn"> {
-	const root = await bot.harness.root(context);
 	const busy = await turnRuns(bot);
 	if (await hooks?.waits?.(bot, input, behind)) return busy || (await turnRuns(bot)) ? "heldByTurn" : "held";
 	if (busy && input.whenBusy === "idle") return "heldByTurn";
 	if (await hooks?.limitsRefused?.(bot, input)) return "taken";
 	await hooks?.beforeSubmit?.(bot, input);
-	const submission = await root
-		.submit(
-			{
-				type: "input",
-				content: input.content,
-				requestId: input.requestId,
-				whenBusy: !busy || input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
-				entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
-			},
-			context,
-		)
-		.catch((error: unknown) => {
-			if (error instanceof ConversationBusy) return undefined;
-			throw error;
-		});
-	if (!submission) return input.whenBusy === "idle" ? "heldByTurn" : submitInput(pool, bot, input, behind, hooks);
-	await hooks?.onAdmitted?.(bot, input, String(submission.id));
+	const submitted = await submitNoted(
+		bot,
+		input,
+		{
+			type: "input",
+			content: input.content,
+			requestId: input.requestId,
+			whenBusy: !busy || input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
+			entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
+		},
+		hooks,
+	);
+	if (!submitted) return input.whenBusy === "idle" ? "heldByTurn" : submitInput(pool, bot, input, behind, hooks);
 	const handover = input.handover;
 	if (busy && handover) {
 		await inAccount(pool, bot.accountId, (db) =>

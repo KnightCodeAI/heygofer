@@ -14,7 +14,7 @@ import {
 	type ToolRegistration,
 } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
-import type { BotInput } from "../runs/wake.ts";
+import { type BotInput, lastInputNoted } from "../runs/wake.ts";
 
 export const ALONGSIDE = "alongside_routine";
 
@@ -38,7 +38,9 @@ export const callingRunStopped = (): AbortSignal | undefined => calling.getStore
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
 	const conversation = calling.getStore()?.conversation;
-	return conversation === undefined ? undefined : laneOf(harness, conversation);
+	if (conversation === undefined) return undefined;
+	await lastInputNoted(harness);
+	return laneOf(harness, conversation);
 }
 
 export const laneOf = (harness: Harness, conversationId: string): Promise<string> =>
@@ -69,6 +71,7 @@ export async function routineRunIn(
 	botId: string,
 	conversationId: string,
 ): Promise<RoutineRunHere | undefined> {
+	if (harness) await lastInputNoted(harness);
 	const { beside, pending } = await database.account(accountId, async (sql) => ({
 		beside: await runningBeside(sql, botId),
 		pending: await pendingRoutine(sql, botId),

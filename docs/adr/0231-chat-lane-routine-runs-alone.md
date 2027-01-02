@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Code: `packages/adapters/src/bots/routines.ts` (`fireIn`, `routineWaits`, `routineStarting`, `routineInputAdmitted`,
-  `fireDue` handover), `packages/adapters/src/runs/wake.ts` (`submitInput`, `whenBusy: "idle"`),
+  `fireDue` handover), `packages/adapters/src/runs/wake.ts` (`submitInput`, `whenBusy: "idle"`, `lastInputNoted`),
   `packages/adapters/src/bots/host.ts` (`onWake`), `packages/adapters/src/bots/lane.ts` (`answersOwner`)
 
 ## Context
@@ -31,6 +31,9 @@ sweep" fires and waits, the owner sends "What is two plus two?" as a follow-up. 
    notification is one of a reply. A failed read of that run is still told. Example: the routine reads the inbox, the
    owner asks "What is on at 3?", and the turn ends with "A dentist appointment at 3." In the handover of point 4 the
    owner's message came first, and the answer stays the routine's report.
+6. The engine starts a run before `routine_input` is stored, and a run can end first: a model that refuses at once, on a
+   slow database. So the end of a wake, and a tool that asks which run it is in, wait until the last submitted input is
+   noted. Without that wait the routine is never ended, and every later routine of the bot waits behind it.
 
 ## Consequences
 
