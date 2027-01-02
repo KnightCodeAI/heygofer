@@ -1,9 +1,8 @@
-import { beginPasskey, finishPasskey } from "@heygofer/adapters";
+import { beginPasskey, finishPasskey, searchChats } from "@heygofer/adapters";
 import { SettingsStore } from "@heygofer/core/bots";
+import { listGroups } from "@heygofer/core/groups";
 import { PageStore } from "@heygofer/core/pages";
 import { SkillLibrary } from "@heygofer/core/skills";
-import { viewOfFrames } from "@heygofer/core/threads";
-import { framesSince } from "@heygofer/db";
 import type { SearchHit } from "@heygofer/protocol";
 import { type Handlers, HttpError } from "./index.ts";
 
@@ -28,7 +27,7 @@ export const ACCOUNT_HANDLERS: Handlers = {
 		await deps.database.account(principal.accountId, (sql) => sql.query("DELETE FROM passkeys WHERE id = $1", [id]));
 		return { ok: true };
 	},
-	search: async (deps, principal, { q }) => {
+	search: async (deps, principal, { q }, signal) => {
 		const accountId = principal.accountId;
 		const needle = q.toLowerCase();
 		const hits: SearchHit[] = [];
@@ -36,18 +35,29 @@ export const ACCOUNT_HANDLERS: Handlers = {
 			const ids = (await sql.query<{ id: string }>("SELECT id FROM bots ORDER BY created_at")).rows.map((row) => row.id);
 			return Promise.all(ids.map(async (id) => ({ id, settings: await new SettingsStore(sql, accountId, id).read() })));
 		});
-		for (const { id, settings } of bots) {
+		for (const { id, settings } of bots)
 			if (settings.name.toLowerCase().includes(needle))
 				hits.push({ kind: "bot", id, botId: id, title: settings.name, snippet: settings.purpose });
-			for (const entry of viewOfFrames(await framesSince(deps.pool, accountId, id, undefined)).entries)
-				if (entry.kind === "message" && entry.text.toLowerCase().includes(needle))
-					hits.push({ kind: "message", id: entry.id, botId: id, title: settings.name, snippet: entry.text.slice(0, 140) });
-		}
+		const groups = await deps.database.account(accountId, (sql) => listGroups(sql, accountId));
+		for (const group of groups)
+			if (group.name.toLowerCase().includes(needle)) hits.push({ kind: "group", id: group.id, groupId: group.id, title: group.name });
 		await deps.database.account(accountId, async (sql) => {
 			for (const page of await new PageStore(sql, accountId).list(needle)) hits.push({ kind: "page", id: page.id, title: page.title });
 			for (const skill of await new SkillLibrary(sql, accountId).list({ q: needle }))
 				hits.push({ kind: "skill", id: skill.id, title: skill.name, snippet: skill.description });
 		});
-		return { hits };
+		const said = await searchChats(deps.database, accountId, q, {
+			bots: new Map(bots.map(({ id, settings }) => [id, settings.name])),
+			groups: new Map(groups.map((group) => [group.id, group.name])),
+		}, signal).catch((error: unknown) => {
+			if (!signal?.aborted) console.error("search: messages", error);
+			return undefined;
+		});
+		if (!said) return { hits, messagesSearched: "none" };
+		return {
+			hits: [...hits, ...said.hits],
+			...(said.more ? { moreMessages: true } : {}),
+			...(said.noWord ? { messagesSearched: "no-word" } : said.late ? { messagesSearched: "part" } : {}),
+		};
 	},
 };

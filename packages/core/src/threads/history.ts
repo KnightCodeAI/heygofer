@@ -1,5 +1,5 @@
 import { applyImmutable, type Op } from "@knightcode/chord/delta";
-import type { ConversationView } from "@heygofer/protocol";
+import type { ConversationView, Entry } from "@heygofer/protocol";
 
 export interface FrameText {
 	kind: "view" | "ops";
@@ -20,23 +20,14 @@ export function viewOfFrames(frames: readonly FrameText[]): ConversationView {
 export function sinceCleared(view: ConversationView, clearedAt: number | undefined): ConversationView {
 	if (clearedAt === undefined) return view;
 	const entries = view.entries.filter((entry) => entry.createdAt >= clearedAt);
-	return entries.length === view.entries.length ? view : { ...view, entries, hasEarlier: false };
+	if (entries.length === view.entries.length) return view;
+	const { from: _earlier, ...kept } = view;
+	return { ...kept, entries, hasEarlier: false };
 }
 
-export function historyPage(view: ConversationView, before?: string, limit = 50): ConversationView {
-	const end = before ? view.entries.findIndex((entry) => entry.id === before) : view.entries.length;
-	const stop = end < 0 ? view.entries.length : end;
-	const start = Math.max(0, stop - limit);
-	return { entries: view.entries.slice(start, stop), running: view.running, hasEarlier: view.hasEarlier || start > 0 };
-}
-
-export function routineConversation(view: ConversationView, routine: { id: string }): ConversationView {
-	return {
-		...view,
-		entries: view.entries.filter(
-			(entry) =>
-				(entry.kind === "routine-run" && entry.routineId === routine.id) ||
-				(entry.kind === "message" && entry.routineId === routine.id),
-		),
-	};
-}
+export const routineEntries = (entries: readonly Entry[], routine: { id: string }): Entry[] =>
+	entries.filter(
+		(entry) =>
+			(entry.kind === "routine-run" && entry.routineId === routine.id) ||
+			(entry.kind === "message" && entry.routineId === routine.id),
+	);

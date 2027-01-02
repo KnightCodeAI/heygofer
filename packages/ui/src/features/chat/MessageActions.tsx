@@ -15,6 +15,7 @@ import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { Tooltip } from "../../primitives/Tooltip.tsx";
 import { useCopy } from "../../primitives/use-copy.ts";
 import { ReactionPicker } from "./ReactionPicker.tsx";
+import { bubbleOf } from "./SelectionQuote.tsx";
 import { stopSpeaking, useSpeaking } from "./voice/speaker.ts";
 
 type MessageEntry = Extract<Entry, { kind: "message" }>;
@@ -22,7 +23,7 @@ type MessageEntry = Extract<Entry, { kind: "message" }>;
 export interface MessageActionHandlers {
 	react: (entryId: string, emoji: string) => void;
 	reply: (entry: MessageEntry) => void;
-	quote: (text: string) => void;
+	quote: (text: string, entryId: string) => void;
 	pin?: (entry: MessageEntry, pinned: boolean) => void;
 	readAloud?: (entry: MessageEntry) => void;
 }
@@ -41,13 +42,7 @@ export function MessageActions({
 	const selectionIn = () => {
 		const selection = window.getSelection();
 		const text = selection?.toString().trim();
-		const node = selection?.anchorNode;
-		const bubble = node
-			? (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)?.closest(
-					`[data-entry="${entry.id}"]`,
-				)
-			: null;
-		return text && bubble ? text : undefined;
+		return text && selection && bubbleOf(selection)?.id === entry.id ? text : undefined;
 	};
 	const [selected, setSelected] = useState<string>();
 	const copyText = useCopy();
@@ -95,7 +90,7 @@ export function MessageActions({
 						Copy request ID
 					</MenuItem>
 				)}
-				<MenuItem icon={<Quote size={14} />} onSelect={() => handlers.quote(selected ?? entry.text)}>
+				<MenuItem icon={<Quote size={14} />} onSelect={() => handlers.quote(selected ?? entry.text, entry.id)}>
 					Quote
 				</MenuItem>
 				{handlers.readAloud &&

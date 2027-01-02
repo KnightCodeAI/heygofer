@@ -8,6 +8,8 @@ A user writes to a bot in its conversation and the bot's reply streams in below,
 - `chat-stream` shows the reply as it streams, and Stop while it does.
 - `chat-done` leaves the finished reply with its message actions.
 - `chat-sender` names who wrote a message that came in by mail or from someone else in a chat app.
+- `chat-older` brings earlier messages in above the chat with "Show earlier messages", or opens the chat at an old
+  message chosen in Search.
 
 ## How to get to it (user POV)
 
@@ -34,4 +36,6 @@ Preconditions:
 
 ## Gotchas
 
+- The baseline's chats are short, so none shows "Show earlier messages". It appears in a chat of over 100 messages
+  once the bot has been idle and is written to again.
 - The fake's reply is fixed per bot; check that it arrived, not its wording, unless the change is to the wording.

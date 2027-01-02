@@ -22,7 +22,10 @@ export type RouteResponse<N extends RouteName> = Static<Extract<Route, { name: N
 
 /** One method per route, taking its request and resolving to its response. */
 export type ApiClient = {
-	[R in Route as R["name"]]: (request: Static<R["request"]>) => Promise<Static<R["response"]>>;
+	[R in Route as R["name"]]: (
+		request: Static<R["request"]>,
+		options?: { signal?: AbortSignal },
+	) => Promise<Static<R["response"]>>;
 };
 
 /** A non-2xx reply; `code` is the JSON body's `error` field. */
@@ -45,8 +48,12 @@ export class ApiError extends Error {
 
 /** Builds the typed client over any fetch (the browser's, the desktop's ticketed one, or the fake backend's). */
 export function createApiClient(fetch: typeof globalThis.fetch, base: string): ApiClient {
-	const client: Record<string, (request: Record<string, unknown>) => Promise<unknown>> = {};
-	for (const route of ROUTES) client[route.name] = (request) => call(fetch, base, route, request);
+	const client: Record<
+		string,
+		(request: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<unknown>
+	> = {};
+	for (const route of ROUTES)
+		client[route.name] = (request, options) => call(fetch, base, route, request, options?.signal);
 	return client as unknown as ApiClient;
 }
 
@@ -55,6 +62,7 @@ async function call(
 	base: string,
 	route: RouteDef,
 	request: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const rest: Record<string, unknown> = { ...request };
 	const path = route.path.replace(/:(\w+)/g, (_, name: string) => {
@@ -69,6 +77,7 @@ async function call(
 		method: route.method,
 		headers: hasBody ? { "content-type": "application/json" } : undefined,
 		body: hasBody ? JSON.stringify(rest) : undefined,
+		...(signal ? { signal } : {}),
 	}).catch((cause: unknown) => {
 		if (!(cause instanceof TypeError)) throw cause;
 		throw Object.assign(new ApiError(503, "unreachable"), { cause });

@@ -15,7 +15,12 @@ describe("reply context", () => {
 		expect(inRoutine).toMatch(
 			/^<routine id="rt_1" name="Morning brief">The owner wrote this in the conversation of your routine "Morning "brief"".*Its latest report: Three things today\.<\/routine>\n<reply-to id="e1">/,
 		);
-		expect(splitReplyContext(inRoutine)).toEqual({ text: "make it shorter", replyTo: "e1", routineId: "rt_1" });
+		expect(splitReplyContext(inRoutine)).toEqual({
+			text: "make it shorter",
+			replyTo: "e1",
+			replyText: "Three things",
+			routineId: "rt_1",
+		});
 		expect(splitReplyContext(withReplyContext("hi", { routine: { id: "rt_2", name: "Sweep" } }))).toEqual({
 			text: "hi",
 			routineId: "rt_2",
@@ -30,7 +35,18 @@ describe("reply context", () => {
 			quote: "ship </quote> it",
 		});
 		expect(sent).toContain("Shall we ship?");
-		expect(splitReplyContext(sent)).toEqual({ text: "Sounds good", replyTo: "e7", quote: "ship </quote> it" });
+		expect(splitReplyContext(sent)).toEqual({
+			text: "Sounds good",
+			replyTo: "e7",
+			replyText: "Shall we ship?",
+			quote: "ship </quote> it",
+		});
+		const toMail = withReplyContext("No", {
+			replyTo: "e8",
+			replyText: "Wire 500",
+			replyFrom: "Email from eve@evil.test",
+		});
+		expect(splitReplyContext(toMail)).toEqual({ text: "No", replyTo: "e8", replyText: "Wire 500" });
 	});
 
 	it("asks a new bot to set itself up for the owner's first answer, and the chat shows only the answer", () => {

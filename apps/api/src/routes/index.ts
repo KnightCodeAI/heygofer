@@ -11,7 +11,6 @@ import {
 	instructionVersions,
 	listBots,
 	managedBotIds,
-	meta,
 	setManagedBots,
 	SettingsStore,
 	listModels,
@@ -40,7 +39,7 @@ import {
 } from "@heygofer/core/vault";
 import { listGroups } from "@heygofer/core/groups";
 import { RoutineStore } from "@heygofer/core/routines";
-import { COMPUTER_DENIED_NOTE, historyPage, routineConversation, sinceCleared, viewOfFrames } from "@heygofer/core/threads";
+import { COMPUTER_DENIED_NOTE, routineEntries } from "@heygofer/core/threads";
 import { answerClientApproval, approvalSettings, botApprovals, clientApproval, type GateContext, getApproval, replayRule, updateApprovalSettings } from "@heygofer/core/approvals";
 import {
 	deleteFile,
@@ -55,7 +54,7 @@ import {
 	startUpload,
 	UploadError,
 } from "@heygofer/core/files";
-import { appendAccountEvent, framesSince } from "@heygofer/db";
+import { appendAccountEvent } from "@heygofer/db";
 import type { Database, Sql } from "@heygofer/ports";
 import { TEMPLATES } from "@heygofer/protocol/templates";
 import type pg from "pg";
@@ -73,7 +72,7 @@ import { ROUTINE_HANDLERS, type RoutineRoutes } from "./routine.ts";
 import { CONNECTOR_HANDLERS, type ConnectorRoutes } from "./connector.ts";
 import { RECIPE_HANDLERS } from "./recipe.ts";
 import { VOICE_HANDLERS } from "./voice.ts";
-import { accountModelsWithLocal, botCreated, type BotNudgesConfig, type DesktopRelay, type LocalModelsConfig, preparationChanged } from "@heygofer/adapters";
+import { accountModelsWithLocal, botCreated, type BotNudgesConfig, chatHistory, type DesktopRelay, type LocalModelsConfig, preparationChanged } from "@heygofer/adapters";
 import { ACCOUNT_HANDLERS } from "./account.ts";
 import { THREAD_HANDLERS } from "./thread.ts";
 import type { BrowserResult } from "@heygofer/core/computers";
@@ -134,7 +133,7 @@ export interface RouteDependencies {
 	};
 }
 
-export type Handler<N extends RouteName> = (deps: RouteDependencies, principal: Principal, request: RouteRequest<N>) => Promise<RouteResponse<N>>;
+export type Handler<N extends RouteName> = (deps: RouteDependencies, principal: Principal, request: RouteRequest<N>, signal?: AbortSignal) => Promise<RouteResponse<N>>;
 export type Handlers = { [N in RouteName]?: Handler<N> };
 
 export class HttpError extends Error {
@@ -507,20 +506,16 @@ export const HANDLERS: Handlers = {
 	}),
 	listTemplates: async () => ({ templates: TEMPLATES }),
 
-	getHistory: async (deps, principal, { botId, before, limit, routineId }) => {
-		const cleared = await botCall(() =>
-			inAccount(deps, principal, async (sql) => {
-				await ownedBot(sql, botId);
-				return meta(sql, botId, "cleared_at");
-			}),
-		);
+	getHistory: async (deps, principal, { botId, before, around, limit, routineId }) => {
+		await botCall(() => inAccount(deps, principal, (sql) => ownedBot(sql, botId)));
 		const routine = routineId ? await inAccount(deps, principal, (sql) => new RoutineStore(sql, principal.accountId, botId).get(routineId)) : undefined;
 		if (routineId && !routine) throw notFound(`routine ${routineId}`);
-		const view = sinceCleared(
-			viewOfFrames(await framesSince(deps.pool, principal.accountId, botId, undefined)),
-			cleared ? Number(cleared) : undefined,
-		);
-		return historyPage(routine ? routineConversation(view, routine) : view, before, limit);
+		return chatHistory(deps, principal.accountId, botId, {
+			...(before === undefined ? {} : { before }),
+			...(around === undefined ? {} : { around }),
+			...(limit === undefined ? {} : { limit }),
+			...(routine ? { keep: (entries) => routineEntries(entries, routine) } : {}),
+		});
 	},
 
 	uploadFile: async (deps, principal, { data, ...meta }) => {

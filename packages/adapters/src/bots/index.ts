@@ -146,4 +146,6 @@ export {
 	failureDetail,
 	setBackupModels,
 } from "./backup-models.ts";
+export { chatHistory, type ChatHistoryConfig, chatMessage, quotedFrom } from "../chats/history.ts";
+export { searchChats } from "../chats/search.ts";
 export { countedModels } from "./counted-models.ts";

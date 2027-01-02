@@ -2,6 +2,7 @@ import {
 	ApprovalSchema,
 	BotSchema,
 	ComputerStateSchema,
+	ReactionSchema,
 	SignInSchema,
 	ConversationViewSchema,
 	FileKindSchema,
@@ -20,7 +21,13 @@ export const CONVERSATION_ROUTES = [
 		"getHistory",
 		"POST",
 		"/api/bots/:botId/history",
-		Obj({ botId: Id, before: Opt(Id), limit: Opt(Type.Number()), routineId: Opt(Id) }),
+		Obj({
+			botId: Id,
+			before: Opt(Id),
+			around: Opt(Type.With(Id, { description: "The page that ends soon after this message, instead of `before`." })),
+			limit: Opt(Type.Number()),
+			routineId: Opt(Id),
+		}),
 		ConversationViewSchema,
 	),
 	route(
@@ -81,7 +88,8 @@ export const CONVERSATION_ROUTES = [
 		"POST",
 		"/api/bots/:botId/entries/:entryId/reactions",
 		Obj({ botId: Id, entryId: Id, emoji: Type.String() }),
-		Ok,
+		Obj({ ok: Type.Literal(true), reactions: Type.Array(ReactionSchema) }),
+		"Puts the reaction on the message, or takes it back. Answers with all reactions of that message.",
 	),
 	route(
 		"undoSettingsChange",

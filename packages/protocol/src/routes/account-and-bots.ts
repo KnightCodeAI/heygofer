@@ -169,7 +169,22 @@ export const ACCOUNT_ROUTES = [
 		}),
 	),
 	route("markCatchUpSeen", "POST", "/api/catch-up/seen", Obj({ until: Type.Number() }), Ok),
-	route("search", "POST", "/api/search", Obj({ q: Type.String() }), Obj({ hits: Type.Array(SearchHitSchema) })),
+	route(
+		"search",
+		"POST",
+		"/api/search",
+		Obj({ q: Type.String() }),
+		Obj({
+			hits: Type.Array(SearchHitSchema),
+			moreMessages: Opt(Type.Boolean({ description: "More messages match than the newest ones given here." })),
+			messagesSearched: Opt(
+				Type.With(Type.Union([Type.Literal("part"), Type.Literal("none"), Type.Literal("no-word")]), {
+					description:
+						'"part": some old messages are still being prepared for search. "none": the search of messages failed. "no-word": `q` has no word of two letters or digits, so messages were not searched. The other hits are whole.',
+				}),
+			),
+		}),
+	),
 	route("getPushKey", "GET", "/api/push/key", None, Obj({ publicKey: Type.String() })),
 	route("subscribePush", "POST", "/api/push", Obj({ subscription: Type.Unknown() }), Ok),
 	route("unsubscribePush", "DELETE", "/api/push", Obj({ endpoint: Type.String() }), Ok),

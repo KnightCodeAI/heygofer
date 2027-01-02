@@ -1,7 +1,7 @@
 export { oldMessageShortener } from "./context-rules.ts";
 export { countRun, dream } from "./dream.ts";
 export { extractAfterRun, NOTE_FORMAT, parseNotes } from "./extract.ts";
-export { HistoryIndex, historyTools, NotFound } from "./history.ts";
+export { HistoryIndex, historyTools, NotFound, type StoredChat } from "./history.ts";
 export { IMPORT_PROMPT, importNotes } from "./import.ts";
 export { INDEX_MAX_LINES, memoryText, SHARED_MAX_NOTES, sharedText } from "./index-file.ts";
 export { recallNotes } from "./memory.ts";
@@ -29,8 +29,10 @@ export {
 	selectRecall,
 } from "./recall.ts";
 export { holdsSecret, REDACTED, redactedStart, redactSecrets } from "./redact.ts";
+export { searchInTurn } from "./search-turns.ts";
 export { type Embedder, type NoteHit, openAiCompatibleEmbedder, searchNotes } from "./search.ts";
 export { looksPrivate, type SharedNotes, shareNotes } from "./shared.ts";
+export { askedTerms, lowered, SEARCH_TEXT_MAX, type SearchTerm, spellings, UNSPACED } from "./words.ts";
 export { type MemoryToolContext, memoryTools, type NoteCheck } from "./tools.ts";
 export {
 	learnWritingStyle,

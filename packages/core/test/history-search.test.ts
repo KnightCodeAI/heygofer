@@ -87,3 +87,25 @@ it("keeps a place for the searches of other accounts when one account has many",
 	expect(answered.join("")).toBe("aabcadcaca");
 	expect(state).toEqual({ started: 10, running: 0, most: 3 });
 });
+
+it("lets a stopped search leave the queue at once, without a turn of its account", async () => {
+	const { database, open, state } = slowDatabase();
+	const running = ["a", "b", "c"].map((account) => searchIn(database, account, account));
+	await settled();
+	const stopped = new AbortController();
+	const ended: string[] = [];
+	const waiting = searchIn(database, "d", "d-1", stopped.signal).catch((error: Error) => ended.push(error.message));
+	const next = [searchIn(database, "d", "d-2"), searchIn(database, "e", "e")];
+	await settled();
+	stopped.abort(new Error("stopped by the owner"));
+	await settled();
+	expect(ended).toEqual(["stopped by the owner"]);
+	expect(state).toEqual({ started: 3, running: 3, most: 3 });
+	await expect(searchIn(database, "f", "f", stopped.signal)).rejects.toThrow("stopped by the owner");
+	while (open.length > 0) {
+		open.shift()!.finish();
+		await settled();
+	}
+	await Promise.all([...running, waiting, ...next]);
+	expect(state).toEqual({ started: 5, running: 0, most: 3 });
+});

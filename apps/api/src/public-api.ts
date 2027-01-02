@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { chatHistory } from "@heygofer/adapters";
 import type { ApiTask, Bot } from "@heygofer/protocol";
 import {
 	API_REQUESTS_PER_MINUTE,
@@ -16,8 +17,6 @@ import {
 } from "@heygofer/core/api";
 import { listBots } from "@heygofer/core/bots";
 import type { ChannelRouting } from "@heygofer/core/channels";
-import { viewOfFrames } from "@heygofer/core/threads";
-import { framesSince } from "@heygofer/db";
 import type { Database } from "@heygofer/ports";
 import type pg from "pg";
 
@@ -153,8 +152,11 @@ function publicOperations(deps: PublicApiDependencies) {
 		messages: async (principal: KeyPrincipal, ref: string, limit: number) => {
 			const bot = await findBot(principal, ref);
 			const count = Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 100) : 20;
-			const view = viewOfFrames(await framesSince(deps.pool, principal.accountId, bot.id, undefined));
-			return view.entries
+			const { entries } = await chatHistory(deps, principal.accountId, bot.id, {
+				limit: count,
+				keep: (entries) => entries.filter((entry) => entry.kind === "message"),
+			});
+			return entries
 				.flatMap((entry) => (entry.kind === "message" ? [{ id: entry.id, from: entry.from ? "other" : entry.role === "user" ? "owner" : "bot", text: entry.text, at: entry.createdAt }] : []))
 				.slice(-count);
 		},

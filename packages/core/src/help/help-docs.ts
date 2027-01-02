@@ -264,6 +264,14 @@ name and instructions.
   them.
 - Choose how bots ask before acting in Settings > Approvals.
 
+## Older messages
+
+A chat opens with its newest messages. Choose Show earlier messages at the top
+to go further back. To find one message, open Search (Ctrl+K, or ⌘K on a Mac)
+and type words from it. Search looks through every bot chat and group, newest
+first, and opens the chat at the message. Messages from before you cleared a
+chat are not shown or found.
+
 ## Group chats
 
 Choose New group chat in Search, or New group with a bot from its sidebar menu.

@@ -325,7 +325,7 @@ describe("messages that were not delivered", () => {
 		killed.socket.submit(
 			{ botId: "inbox" },
 			"",
-			{ attachments: ["file_1"], replyTo: "m1", quote: "that one" },
+			{ attachments: ["file_1"], replyTo: "m1", quote: "that one", quoteOf: "m1" },
 			{ files: ["report.pdf"], replyTo },
 		);
 		const [key] = Object.keys(storage);
@@ -338,7 +338,7 @@ describe("messages that were not delivered", () => {
 			files: [],
 			missing: ["report.pdf"],
 			replyTo,
-			quote: "that one",
+			quote: { id: "m1", text: "that one" },
 		});
 	});
 

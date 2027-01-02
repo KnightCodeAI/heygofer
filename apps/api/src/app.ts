@@ -741,7 +741,7 @@ async function api(c: Context, routes: Routes, route: Route, handler: Handler<Ro
 		return c.json({ error: "bad_request", path: error instanceof ProtocolError ? error.path : "" }, 400);
 	}
 	try {
-		return c.json(await handler(routes, principal, input));
+		return c.json(await handler(routes, principal, input, c.req.raw.signal));
 	} catch (error) {
 		if (error instanceof HttpError) {
 			if (error.status >= 500) console.error("api", route.name, error.code, error.message);

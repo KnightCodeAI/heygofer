@@ -36,6 +36,17 @@ describe("createApiClient", () => {
 		]);
 	});
 
+	it("stops a request that is no longer wanted", async () => {
+		const stop = new AbortController();
+		const fetch = ((_url: string, init?: RequestInit) =>
+			new Promise((_, reject) =>
+				init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+			)) as unknown as typeof globalThis.fetch;
+		const asked = createApiClient(fetch, "https://bots.test").search({ q: "rome" }, { signal: stop.signal });
+		stop.abort(new Error("typed on"));
+		await expect(asked).rejects.toThrow("typed on");
+	}, 2_000);
+
 	it("throws ApiError carrying the status and the server's error code", async () => {
 		const { fetch } = recordingFetch(() => Response.json({ error: "not_found" }, { status: 404 }));
 		const failure = createApiClient(fetch, "https://bots.test").getBot({ botId: "x" });

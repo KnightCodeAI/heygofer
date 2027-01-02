@@ -189,6 +189,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0129. Workspace saves are sealed per computer and the manifest is written last](0129-workspace-archives-per-computer-manifest-last.md)
 - [0246. A computer whose save fails stays awake for up to a day before its work is given up](0246-unsaved-computer-stays-awake-for-a-day.md)
 - [0256. A computer whose files were not put back is never saved, woken or called running](0256-no-save-from-an-unfilled-computer.md)
+- [0260. Older chat pages come from the stored messages, start where a turn starts, and go through the chat's own view](0260-old-chat-pages-from-the-stored-messages.md)
 
 ### core/connectors
 

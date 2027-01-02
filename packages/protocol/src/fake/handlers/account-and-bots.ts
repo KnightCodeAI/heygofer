@@ -20,6 +20,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		withFiles,
 		hub,
 		threadView,
+		wholeThread,
 		find,
 		bot,
 		slug,
@@ -134,25 +135,45 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 			return { ok: true };
 		},
 		search: ({ q }) => {
-			const needle = q.toLowerCase();
+			const lowered = (text: string) => text.replaceAll("İ", "I").toLowerCase();
+			const needle = lowered(q);
 			const hits: RouteResponse<"search">["hits"] = [];
 			for (const b of state.bots)
 				if (b.name.toLowerCase().includes(needle))
 					hits.push({ kind: "bot", id: b.id, botId: b.id, title: b.name, snippet: b.purpose });
 			for (const g of state.groups)
 				if (g.name.toLowerCase().includes(needle)) hits.push({ kind: "group", id: g.id, groupId: g.id, title: g.name });
-			for (const b of state.bots)
-				for (const entry of threadView(`bot:${b.id}`).entries) {
-					const m = message(entry);
-					if (m?.text.toLowerCase().includes(needle))
-						hits.push({ kind: "message", id: m.id, botId: b.id, title: b.name, snippet: m.text.slice(0, 140) });
-				}
 			for (const p of state.pages)
 				if (p.title.toLowerCase().includes(needle)) hits.push({ kind: "page", id: p.id, title: p.title });
 			for (const s of state.skills)
 				if (s.name.toLowerCase().includes(needle))
 					hits.push({ kind: "skill", id: s.id, title: s.name, snippet: s.description });
-			return { hits };
+			const said = [
+				...state.bots.map((b) => ({ key: `bot:${b.id}` as const, title: b.name, chat: { botId: b.id } })),
+				...state.groups.map((g) => ({ key: `group:${g.id}` as const, title: g.name, chat: { groupId: g.id } })),
+			].flatMap(({ key, title, chat }) =>
+				wholeThread(key).flatMap((entry) => {
+					const m = message(entry);
+					if (!m || !lowered(m.text).includes(needle)) return [];
+					return [
+						{
+							kind: "message" as const,
+							id: m.id,
+							...chat,
+							title,
+							snippet: m.text.slice(0, 140),
+							at: m.createdAt,
+							...(m.routineId ? { routineId: m.routineId } : {}),
+						},
+					];
+				}),
+			);
+			said.sort((a, b) => b.at - a.at);
+			if (!/[\p{L}\p{N}]{2}/u.test(q)) return { hits, messagesSearched: "no-word" };
+			const messagesSearched = state.messagesSearched?.shift() ?? "all";
+			if (messagesSearched === "none") return { hits, messagesSearched };
+			if (messagesSearched === "cut") return { hits, moreMessages: true };
+			return { hits: [...hits, ...said], ...(messagesSearched === "part" ? { messagesSearched } : {}) };
 		},
 		getPushKey: () => ({
 			publicKey: "BCcCyt1dE9dYZ5vxCiAFE9CZtZHUCyyee0do-9pNsoPa4ZmdpJCiNvHP3ktP323tej7-mj4K-UPGysK7LgP6-zM",

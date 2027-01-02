@@ -7,13 +7,14 @@ import { RoutineMark } from "../shared/routines/RoutineRun.tsx";
 import { Button } from "../primitives/Button.tsx";
 import { useToast } from "../primitives/Toast.tsx";
 import { navigate, setViewParam, useRedirect, withoutViewParam } from "../framework/routes.ts";
+import { type Gap, holds, pageBefore, type ShownChat } from "../client/older-messages.ts";
 import { useResource, useStore } from "../client/store.ts";
 import { busyInRoutine, routineEntries } from "../features/routines/conversation.ts";
 import { routineColor } from "../shared/routines/routine-color.ts";
 import { routineState } from "../features/routines/RoutineList.tsx";
 import { triggerWords } from "../framework/schedule-words.ts";
 import { useEscapeLayer } from "../framework/escape.ts";
-import { usePromise } from "../framework/hooks.ts";
+import { useDerivedState, usePromise } from "../framework/hooks.ts";
 
 function useConversationRoutine(botId: string, routineId: string) {
 	const { data } = useResource(`routines:${botId}`, (api) => api.listRoutines({ botId }));
@@ -24,7 +25,7 @@ function useConversationRoutine(botId: string, routineId: string) {
 
 const paint = (color: string) => ({ "--kb-routine": `var(--kb-routine-${color})` }) as CSSProperties;
 
-export const closeRoutineConversation = () => setViewParam("routine", null);
+export const closeRoutineConversation = () => navigate(withoutViewParam("routine", "entry"));
 
 export const openRoutineConversation = (routineId: string) => setViewParam("routine", routineId);
 
@@ -188,13 +189,26 @@ export function RoutineSheet({
 	const { routine, color, loaded } = useConversationRoutine(bot.id, routineId);
 	const history = usePromise(
 		() =>
-			store.api.getHistory({ botId: bot.id, routineId, limit: 200 }).then(
-				(page) => page.entries,
-				(): Entry[] => [],
-			),
+			store.api
+				.getHistory({ botId: bot.id, routineId, limit: 200 })
+				.catch((): ConversationView => ({ entries: [], running: false, hasEarlier: false })),
 		[store, bot.id, routineId],
 	);
-	const earlier = history.loading ? undefined : history.data;
+	const [older, setOlder] = useDerivedState<ConversationView | undefined>(undefined, [history.data]);
+	const past = history.loading ? undefined : (older ?? history.data);
+	const pageFrom = (before: string, shows?: (entries: readonly Entry[]) => Entry[]) =>
+		pageBefore((from) => store.api.getHistory({ botId: bot.id, routineId, before: from, limit: 200 }), before, shows);
+	const keep = (page: ConversationView) => setOlder({ ...page, entries: [...page.entries, ...(past?.entries ?? [])] });
+	const showOlder = async ({ page: before }: Gap) => {
+		const page = await pageFrom(before);
+		return () => keep(page);
+	};
+	const seek = async (entryId: string) => {
+		const page = await pageFrom(past!.from!, (entries) => (holds(entries, entryId) ? [...entries] : []));
+		const found = holds(page.entries, entryId);
+		if (found) keep(page);
+		return found;
+	};
 	const [closing, setClosing] = useState(false);
 	const [first] = useState(routineId);
 	const switched = routineId !== first;
@@ -204,20 +218,22 @@ export function RoutineSheet({
 		if (event.target instanceof HTMLTextAreaElement && event.target.value !== "") return false;
 		close();
 	});
-	useRedirect(loaded && !routine ? withoutViewParam("routine") : undefined);
+	useRedirect(loaded && !routine ? withoutViewParam("routine", "entry") : undefined);
 	const refId = routine?.id ?? routineId;
 	const refName = routine?.name ?? "";
-	const shown = useMemo<ConversationView | undefined>(() => {
+	const shown = useMemo<ShownChat | undefined>(() => {
 		const ref = { id: refId, name: refName };
+		const from = past?.hasEarlier ? past.from : undefined;
 		return (
 			view && {
 				...view,
-				entries: routineEntries(view.entries, earlier ?? [], ref),
+				entries: routineEntries(view.entries, past?.entries ?? [], ref),
 				running: busyInRoutine(view, ref),
-				hasEarlier: false,
+				hasEarlier: from !== undefined,
+				gaps: from === undefined ? undefined : [{ before: past?.entries[0]?.id ?? "", page: from, between: false }],
 			}
 		);
-	}, [view, earlier, refId, refName]);
+	}, [view, past, refId, refName]);
 	const reload = () => {
 		store.reload(`routines:${bot.id}`);
 		store.reload("routines:all");
@@ -241,12 +257,14 @@ export function RoutineSheet({
 						name={bot.name}
 						botId={bot.id}
 						routineId={routine.id}
+						onOlder={showOlder}
+						onSeek={seek}
 						placeholder={`Message ${bot.name} about ${routine.name}`}
 						intro={
 							<RoutineIntro
 								bot={bot}
 								routine={routine}
-								empty={earlier === undefined || !shown ? undefined : shown.entries.length === 0}
+								empty={past === undefined || !shown ? undefined : shown.entries.length === 0}
 								onChanged={reload}
 							/>
 						}

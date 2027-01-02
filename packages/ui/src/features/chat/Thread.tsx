@@ -1,6 +1,7 @@
 import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
 import { type ChatDraft, deskKey, type WaitingRow } from "../../client/drafts.ts";
+import { type Gap, holds, pageBefore, type ShownChat } from "../../client/older-messages.ts";
 import {
 	answerInTime,
 	BOTS,
@@ -46,7 +47,14 @@ import { Transcript } from "./Transcript.tsx";
 import { LiveCallBar } from "./voice/LiveCallBar.tsx";
 import { sayAloud } from "./voice/say.ts";
 import { VoiceCallBar } from "./voice/VoiceCallBar.tsx";
-import { ApiError, type Bot, type ConversationView, MAX_MESSAGE_CHARS, previewLine } from "@heygofer/protocol";
+import {
+	ApiError,
+	type Bot,
+	type ConversationView,
+	type Entry,
+	MAX_MESSAGE_CHARS,
+	previewLine,
+} from "@heygofer/protocol";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useLatest, usePromise, useSteady } from "../../framework/hooks.ts";
 import { delay } from "../../framework/time.ts";
@@ -66,10 +74,13 @@ export function Thread({
 	intro,
 	placeholder,
 	extraActions,
+	onOlder,
+	onSeek,
+	shows,
 	facts,
 }: {
 	target: ThreadTarget;
-	view: ConversationView | undefined;
+	view: ShownChat | undefined;
 	name: string;
 	botId?: string;
 	below?: ReactNode;
@@ -82,6 +93,9 @@ export function Thread({
 	intro?: ReactNode;
 	placeholder?: string;
 	extraActions?: Partial<ChatActions>;
+	onOlder?: (gap: Gap) => Promise<() => void>;
+	onSeek?: (entryId: string) => Promise<boolean>;
+	shows?: (entries: readonly Entry[]) => Entry[];
 	facts?: MessageFacts;
 }) {
 	const store = useStore();
@@ -145,6 +159,35 @@ export function Thread({
 	const setupNext = useSetupStep(chatKey);
 	const setSetupNext = (setup: boolean) => store.desks.draft(chatKey, () => ({ setup }));
 	const entry = useViewParam("entry");
+	const loaded = onSeek ? view : cover ? undefined : store.socket.view(target);
+	const sought = entry && botId && loaded?.hasEarlier && !holds(loaded.entries, entry) ? entry : undefined;
+	const seek =
+		onSeek ??
+		(async (entryId: string) => {
+			const page = await store.api.getHistory({ botId: botId!, around: entryId, limit: 50 });
+			const found = holds(page.entries, entryId);
+			if (found) store.socket.keepFound(target, page);
+			return found;
+		});
+	const finding = usePromise(
+		async (signal) => {
+			const found = await seek(sought!).catch(() => undefined);
+			if (found || signal.aborted) return;
+			setViewParam("entry", null, { replace: true });
+			notify({
+				text: found === false ? "That message is no longer in this chat" : "That message did not load",
+				...(found === false ? {} : { detail: "Open it again." }),
+				tone: "error",
+			});
+		},
+		sought ? [sought] : null,
+	);
+	const showOlder =
+		onOlder ??
+		(async ({ page: before }: Gap) => {
+			const page = await pageBefore((from) => store.api.getHistory({ botId: botId!, before: from }), before, shows);
+			return () => store.socket.keepPage(target, before, page);
+		});
 	const pinIds = new Set(usePins(botId && "botId" in target ? botId : undefined).map((pin) => pin.entryId));
 	const pin = usePinAction(botId && "botId" in target ? botId : undefined);
 	const openPage = useViewParam("page");
@@ -242,11 +285,14 @@ export function Thread({
 		react: (entryId, emoji) => {
 			const felt = EMOJI_REACTIONS[emoji];
 			if (felt) onReact?.(felt);
-			if ("botId" in target) void store.api.react({ botId: target.botId, entryId, emoji });
+			if ("botId" in target)
+				void store.api
+					.react({ botId: target.botId, entryId, emoji })
+					.then(({ reactions }) => store.socket.keepReactions(target, entryId, reactions));
 			else void store.api.reactInGroup({ groupId: target.groupId, entryId, emoji });
 		},
 		reply: (entry) => write({ replyTo: { id: entry.id, text: previewLine(entry.text, 300) } }),
-		quote: (text) => write({ quote: text.slice(0, 500) }),
+		quote: (text, id) => write({ quote: { id, text: text.slice(0, 500) } }),
 		draft: (text) => write({ text }),
 		...("botId" in target && !routineId
 			? {
@@ -268,6 +314,11 @@ export function Thread({
 						tone: "warning",
 					}),
 			),
+		showReplied: (entryId) => {
+			const row = transcript.current?.querySelector(`[data-entry="${CSS.escape(entryId)}"]`);
+			if (row) row.scrollIntoView({ block: "center" });
+			else setViewParam("entry", entryId, { replace: true });
+		},
 		...("botId" in target ? { retry: (entryId: string) => store.socket.retry(target, entryId) } : {}),
 		...(pin
 			? {
@@ -321,7 +372,8 @@ export function Thread({
 				{
 					attachments,
 					replyTo: draft.replyTo?.id,
-					quote: draft.quote,
+					quote: draft.quote?.text,
+					...(draft.quote?.id ? { quoteOf: draft.quote.id } : {}),
 					...(routineId ? { routineId } : {}),
 					...(setup ? { setup: true } : {}),
 				},
@@ -376,7 +428,7 @@ export function Thread({
 	);
 	const told = store.socket.view(target)?.entries ?? view?.entries ?? [];
 	usePromise(async () => store.desks.hear(told), store.desks.hears(told) ? [told] : null);
-	const shown: ConversationView | undefined =
+	const shown: ShownChat | undefined =
 		unconfirmed.length > 0
 			? {
 					running: false,
@@ -410,6 +462,8 @@ export function Thread({
 							actions={actions}
 							facts={{ ...facts, pinned: (entryId) => pinIds.has(entryId) }}
 							focus={entry}
+							onOlder={showOlder}
+							finding={finding.loading}
 							tail={
 								tail ?? (
 									<Working

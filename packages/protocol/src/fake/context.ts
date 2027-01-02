@@ -11,6 +11,7 @@ import type {
 	Onboarding,
 	Page,
 	PinnedMessage,
+	Reaction,
 	RoutineRunEntry,
 	Run,
 	SavedSteps,
@@ -33,6 +34,8 @@ import {
 	WANTS_SIGN_IN,
 	defined,
 } from "./support.ts";
+
+const AFTER_FOUND = 4;
 
 export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: FakeClock } = {}) {
 	const vars: {
@@ -346,24 +349,50 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 		for (const approval of state.approvals)
 			if (approval.state === "pending" && now() > approval.expiresAt) settleApproval(approval, "expired");
 	}
-	function history(key: ThreadKey, before: string | undefined, limit: number | undefined): ConversationView {
-		const view = threadView(key);
-		const end = before ? view.entries.findIndex((e) => e.id === before) : view.entries.length;
-		const stop = end < 0 ? view.entries.length : end;
-		const start = Math.max(0, stop - (limit ?? 50));
-		return { entries: view.entries.slice(start, stop), running: view.running, hasEarlier: start > 0 };
+	function wholeThread(key: ThreadKey): Entry[] {
+		const { entries, from } = threadView(key);
+		const older = state.olderEntries?.[key] ?? [];
+		return older.length === 0 ? entries : [...older, ...entries.slice(entries.findIndex((entry) => entry.id === from))];
 	}
-	function react(key: ThreadKey, entryId: string, emoji: string): { ok: true } {
+	function history(
+		key: ThreadKey,
+		{ before, around, limit = 50 }: { before?: string; around?: string; limit?: number },
+		keep: (entry: Entry) => boolean = () => true,
+	): ConversationView {
+		const whole = wholeThread(key);
+		const place = before === undefined ? whole.length : whole.findIndex((entry) => entry.id === before);
+		if (!around && place < 0 && key.startsWith("bot:"))
+			throw new FakeHttpError(
+				400,
+				"unknown_place",
+				"There is no such place in this chat. Send the last page's `from`.",
+			);
+		const entries = whole.filter(keep);
+		const at = entries.findIndex((entry) => entry.id === around);
+		const stop = around ? at + 1 + AFTER_FOUND : place < 0 ? entries.length : whole.slice(0, place).filter(keep).length;
+		const page = entries.slice(Math.max(0, stop - limit), stop);
+		const hasEarlier = stop > limit;
+		return {
+			entries: around && at < 0 ? [] : page,
+			running: threadView(key).running,
+			hasEarlier,
+			...(hasEarlier && page[0] ? { from: page[0].id } : {}),
+		};
+	}
+	function react(key: ThreadKey, entryId: string, emoji: string): { ok: true; reactions: Reaction[] } {
 		const index = threadView(key).entries.findIndex((e) => e.id === entryId);
-		const entry = index < 0 ? undefined : message(threadView(key).entries[index]!);
+		const found = threadView(key).entries[index] ?? state.olderEntries?.[key]?.find((e) => e.id === entryId);
+		const entry = found && message(found);
 		if (!entry) throw new FakeHttpError(404, "not_found", `no message ${entryId}`);
 		const reactions = (entry.reactions ?? []).map((r) => ({ ...r }));
 		const existing = reactions.find((r) => r.emoji === emoji);
 		if (!existing) reactions.push({ emoji, count: 1, mine: true });
 		else if (existing.mine) Object.assign(existing, { count: existing.count - 1, mine: false });
 		else Object.assign(existing, { count: existing.count + 1, mine: true });
-		hub.commit(key, [["s", ["entries", index, "reactions"], reactions.filter((r) => r.count > 0)]]);
-		return { ok: true };
+		const left = reactions.filter((r) => r.count > 0);
+		if (index < 0) entry.reactions = left;
+		else hub.commit(key, [["s", ["entries", index, "reactions"], left]]);
+		return { ok: true, reactions: left };
 	}
 	function savePage(page: Page, patch: Partial<Page>): Page {
 		const versions = pageHistory.get(page.id) ?? [];
@@ -416,6 +445,7 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 		withFiles,
 		hub,
 		threadView,
+		wholeThread,
 		find,
 		bot,
 		changed,

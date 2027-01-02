@@ -1,4 +1,5 @@
-export { historyPage, type FrameText, routineConversation, sinceCleared, viewOfFrames } from "./history.ts";
+export { type FrameText, routineEntries, sinceCleared, viewOfFrames } from "./history.ts";
+export { botsWithNewEntries, entriesBefore, entriesFrom, restOfTurn, turnOf } from "./stored-entries.ts";
 export { addCard, addHostEntry, findCard, hostEntries, hostEntry, patchCard } from "./host-entries.ts";
 export {
 	botMessageInput,
@@ -9,6 +10,7 @@ export {
 	type Delivery,
 	HANDOVER_EVENT,
 	UNREAD_EVENT,
+	fromTurnStart,
 	hostNote,
 	isKept,
 	isQuiet,
@@ -19,6 +21,7 @@ export {
 	typedWords,
 	project,
 	runningActivity,
+	startsTurn,
 	type ViewExtras,
 	ROUTINE_NOTE,
 	TEXTING_NOTE,
@@ -36,6 +39,7 @@ export {
 	statusOf,
 	withAttachments,
 	withReplyContext,
+	QUOTE_SHOWN,
 	type ReplyContext,
 } from "./reply-context.ts";
 export { addReaction, type Reactions, toggleReaction } from "./reactions.ts";

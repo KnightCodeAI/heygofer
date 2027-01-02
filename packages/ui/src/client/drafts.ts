@@ -7,7 +7,7 @@ export interface ChatDraft {
 	files: File[];
 	missing?: readonly string[];
 	replyTo?: { id: string; text: string };
-	quote?: string;
+	quote?: { id: string; text: string };
 	paste?: { text: string; start: number; end: number };
 	setup?: boolean;
 }
@@ -109,7 +109,7 @@ export class ChatDesks {
 			files: [],
 			...(missing?.length ? { missing } : {}),
 			...(sentWith?.replyTo ? { replyTo: sentWith.replyTo } : {}),
-			...(frame.quote ? { quote: frame.quote } : {}),
+			...(frame.quote ? { quote: { id: frame.quoteOf ?? "", text: frame.quote } } : {}),
 			...(frame.setup ? { setup: true } : {}),
 		};
 		if (!delivered) {
@@ -149,7 +149,7 @@ export class ChatDesks {
 			files: now.files.filter((file) => !files.includes(file)),
 			missing: now.missing?.filter((name) => !missing?.includes(name)),
 			...(now.replyTo?.id === replyTo?.id ? { replyTo: undefined } : {}),
-			...(now.quote === quote ? { quote: undefined } : {}),
+			...(now.quote?.text === quote?.text && now.quote?.id === quote?.id ? { quote: undefined } : {}),
 			...(setup ? { setup: false } : {}),
 		}));
 	}

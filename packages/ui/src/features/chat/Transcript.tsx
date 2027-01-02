@@ -1,22 +1,26 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import type { Bot, ConversationView, Entry } from "@heygofer/protocol";
+import type { Bot, Entry } from "@heygofer/protocol";
 import { useMemo, useRef } from "react";
+import type { Gap, ShownChat } from "../../client/older-messages.ts";
 import { ErrorBoundary } from "../../primitives/ErrorBoundary.tsx";
 import { BotIntro } from "./BotIntro.tsx";
-import { layoutEntries } from "./layout.ts";
+import { layoutEntries, type Row } from "./layout.ts";
+import { OlderMessages } from "./OlderMessages.tsx";
 import { formatStamp, timeZoneName } from "../../framework/time.ts";
 import { type ChatActions, Message, type MessageFacts } from "./Message.tsx";
 import { SelectionQuote } from "./SelectionQuote.tsx";
 import { useLayoutMeasure, useResizeObserver, useSteady } from "../../framework/hooks.ts";
 
 export interface TranscriptProps {
-	view: ConversationView | undefined;
+	view: ShownChat | undefined;
 	bots: ReadonlyMap<string, Bot>;
 	botId?: string;
 	botName?: string;
 	actions: ChatActions;
 	facts?: MessageFacts;
 	focus?: string | null;
+	onOlder?: (gap: Gap) => Promise<() => void>;
+	finding?: boolean;
 	tail?: ReactNode;
 	scrollerRef?: RefObject<HTMLDivElement | null>;
 	onAtBottom?: (atBottom: boolean) => void;
@@ -75,6 +79,8 @@ export function Transcript({
 	actions: given,
 	facts,
 	focus,
+	onOlder,
+	finding,
 	tail,
 	scrollerRef,
 	onAtBottom,
@@ -105,6 +111,21 @@ export function Transcript({
 		}
 		return older;
 	}, [view?.entries]);
+	const gapAt = useMemo(() => gapRows(rows, view), [rows, view]);
+	const held = useRef<{ row: string; top: number; focus: boolean } | undefined>(undefined);
+	const showOlder = async (gap: Gap) => {
+		const add = await onOlder!(gap);
+		const el = scroller.current;
+		const button = el && el.querySelector<HTMLElement>(`[data-gap="${CSS.escape(gap.page)}"]`);
+		const row = rowAfter(button);
+		if (el && row)
+			held.current = {
+				row: row.dataset.entry!,
+				top: row.getBoundingClientRect().top,
+				focus: button?.contains(document.activeElement) === true,
+			};
+		add();
+	};
 	const follow = (el: HTMLElement, matching: string) => {
 		const field = fieldInView(el, matching, seen.current.viewEnd);
 		seen.current = toEnd(el, field);
@@ -113,6 +134,18 @@ export function Transcript({
 	useLayoutMeasure(
 		scroller,
 		(el) => {
+			const kept = held.current;
+			const row = kept && el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(kept.row)}"]`);
+			held.current = undefined;
+			if (row) {
+				el.scrollTop += row.getBoundingClientRect().top - kept.top;
+				if (kept.focus) {
+					row.tabIndex = -1;
+					row.focus({ preventScroll: true });
+				}
+				seen.current = standing(el, atBottom(el));
+				return;
+			}
 			if (focus && focused.current !== focus) {
 				const target = el.querySelector(`[data-entry="${CSS.escape(focus)}"]`);
 				if (target) {
@@ -158,7 +191,15 @@ export function Transcript({
 						onSetup={actions.setup}
 					/>
 				)}
-				{rows.map((row) =>
+				{rows.flatMap((row) => [
+					...(onOlder ? (gapAt.get(row.key) ?? []) : []).map((gap) => (
+						<OlderMessages
+							key={`older-${gap.between}`}
+							gap={gap}
+							finding={finding === true && !gap.between}
+							onLoad={showOlder}
+						/>
+					)),
 					row.kind === "day" ? (
 						<div key={row.key} className="kb-entry">
 							<div className="kb-day">
@@ -179,7 +220,11 @@ export function Transcript({
 								botId={botId}
 								botName={botName}
 								actions={actions}
-								replyText={row.entry.kind === "message" && row.entry.replyTo ? texts.get(row.entry.replyTo) : undefined}
+								replyText={
+									row.entry.kind === "message" && row.entry.replyTo
+										? (texts.get(row.entry.replyTo) ?? row.entry.replyText)
+										: undefined
+								}
 								updatedBelow={updatedBelow.has(row.entry.id)}
 								run={row.run}
 								runs={row.runs}
@@ -188,12 +233,36 @@ export function Transcript({
 							/>
 						</ErrorBoundary>
 					),
-				)}
+				])}
+				{onOlder &&
+					(gapAt.get("end") ?? []).map((gap) => (
+						<OlderMessages key={`older-${gap.between}`} gap={gap} finding={finding === true} onLoad={showOlder} />
+					))}
 				{tail}
 			</div>
 			<SelectionQuote scroller={scroller} onQuote={actions.quote} />
 		</div>
 	);
+}
+
+function gapRows(rows: readonly Row[], view: ShownChat | undefined): Map<string, Gap[]> {
+	const at = new Map<string, Gap[]>();
+	for (const gap of view?.gaps ?? []) {
+		const index = rows.findIndex(
+			(row) =>
+				row.kind === "entry" &&
+				[row.entry, ...(row.run ?? []), ...(row.runs ?? [])].some(({ id }) => id === gap.before),
+		);
+		const key = index < 0 ? "end" : rows[rows[index - 1]?.kind === "day" ? index - 1 : index]!.key;
+		at.set(key, [...(at.get(key) ?? []), gap]);
+	}
+	return at;
+}
+
+function rowAfter(gap: HTMLElement | null): HTMLElement | undefined {
+	for (let row = gap?.nextElementSibling; row; row = row.nextElementSibling)
+		if (row instanceof HTMLElement && row.dataset.entry) return row;
+	return undefined;
 }
 
 function factsOf(entry: Entry, facts: MessageFacts | undefined) {

@@ -2,6 +2,8 @@ import {
 	answerOwnerCard,
 	type BotComputersConfig,
 	cardsChanged,
+	chatHistory,
+	chatMessage,
 	type ChannelFilesConfig,
 	copyFilesToComputer,
 	inputKnown,
@@ -9,6 +11,7 @@ import {
 	type OwnerAnswerConfig,
 	questionsAnswered,
 	queueInput,
+	quotedFrom,
 	transcribeFile,
 	wakeBot,
 	recallText,
@@ -30,10 +33,9 @@ import {
 import { answerQuestions } from "@heygofer/core/channels";
 import { type FileStore, withAttachedFiles } from "@heygofer/core/files";
 import { accountCredentials } from "@heygofer/core/vault";
-import { addHostEntry, hostEntry, viewOfFrames, withReplyContext } from "@heygofer/core/threads";
-import { framesSince } from "@heygofer/db";
+import { addHostEntry, hostEntry, withReplyContext } from "@heygofer/core/threads";
 import type { Database } from "@heygofer/ports";
-import type { Bot, ClientFrame, RoutineRunEntry } from "@heygofer/protocol";
+import type { Bot, ClientFrame, Entry, RoutineRunEntry } from "@heygofer/protocol";
 import { RoutineStore, STOPPED_BY_HAND } from "@heygofer/core/routines";
 import type pg from "pg";
 
@@ -61,29 +63,25 @@ export async function botFrame(
 	if (frame.type === "submit" && (await pausedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit" && (await cappedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit") {
-		const shown = frame.replyTo || frame.routineId || frame.quote ? viewOfFrames(await framesSince(work.pool, accountId, botId, undefined)) : undefined;
-		const replied = frame.replyTo ? shown?.entries.find((entry) => entry.id === frame.replyTo) : undefined;
-		const quoted = frame.quote?.replace(/\s+/g, " ").trim();
-		const quoteFrom = quoted
-			? shown?.entries.flatMap((entry) => (entry.kind === "message" && entry.from && entry.text.replace(/\s+/g, " ").includes(quoted) ? [entry.from] : []))[0]
-			: undefined;
+		const replied = frame.replyTo ? await chatMessage(work, accountId, botId, frame.replyTo) : undefined;
+		const quoteFrom = frame.quote ? await quotedFrom(work, accountId, botId, frame.quote, frame.quoteOf) : undefined;
 		const routine = frame.routineId ? await work.database.account(accountId, (sql) => new RoutineStore(sql, accountId, botId).get(frame.routineId!)) : undefined;
-		const lastRun = routine
-			? shown?.entries.findLast((entry): entry is RoutineRunEntry => entry.kind === "routine-run" && entry.routineId === routine.id && entry.messages.length > 0)
-			: undefined;
+		const reports = (entries: Entry[]) =>
+			entries.filter((entry): entry is RoutineRunEntry => entry.kind === "routine-run" && entry.routineId === routine?.id && entry.messages.length > 0);
+		const lastRun = routine ? reports((await chatHistory(work, accountId, botId, { limit: 1, keep: reports })).entries).at(-1) : undefined;
 		const setup =
 			frame.setup === true &&
 			(await work.database.account(accountId, async (sql) => {
 				const settings = await new SettingsStore(sql, accountId, botId).read();
 				return !settings.purpose.trim() && !settings.instructions.trim();
 			}));
-		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, replied?.kind === "message" ? (replied.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined));
+		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, frame.replyTo ? (replied?.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined));
 		const typed = withReplyContext(frame.text, {
 			...(setup ? { setup: true } : {}),
 			...(frame.replyTo ? { replyTo: frame.replyTo } : {}),
 			...(frame.quote !== undefined ? { quote: frame.quote } : {}),
 			...(quoteFrom ? { quoteFrom } : {}),
-			...(replied?.kind === "message" ? { replyText: replied.text, ...(replied.from ? { replyFrom: replied.from } : {}) } : {}),
+			...(replied ? { replyText: replied.text, ...(replied.from ? { replyFrom: replied.from } : {}) } : {}),
 			...(routine ? { routine: { id: routine.id, name: routine.name, ...(lastRun ? { report: lastRun.messages.map((message) => message.text).join("\n\n") } : {}) } } : {}),
 		});
 		const attachments = frame.attachments ?? [];
