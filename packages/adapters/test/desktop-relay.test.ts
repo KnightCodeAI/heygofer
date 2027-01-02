@@ -206,6 +206,54 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		expect(replayed).toBe(0);
 	}, 30_000);
 
+	it("does not say that a command may have happened when the computer left before it took the command", async () => {
+		const account = "acct-untaken";
+		const holder = await process();
+		const runner = await process();
+		const asking = withLease(holder.pool, `desktop:${account}`, { ttlMs: 5_000 }, async () => {
+			const answer = collect(
+				runner.relay.ask(account, { kind: "exec", botId: "b1", session: "s1", command: "send-invoice" }),
+			).catch((error: unknown) => String(error));
+			await expect.poll(() => kept(account)).toHaveLength(1);
+			return { answer };
+		});
+		expect(await (await asking).answer).toBe("DesktopGone: Your computer stopped answering before it got the request.");
+		expect(await kept(account)).toEqual([]);
+	}, 30_000);
+
+	it("sends nothing and says so at once when the socket closes while the sign-in is checked", async () => {
+		const holder = await process();
+		const runner = await process();
+		const sent: string[] = [];
+		let whileChecked = () => {};
+		const link = desktopLink(
+			{
+				pool: holder.pool,
+				relay: holder.relay,
+				verifyTicket: async () => ({ accountId: "acct-check", sessionId: "s1" }),
+				sessionLive: async () => {
+					whileChecked();
+					return true;
+				},
+				sessionRecheckMs: 0,
+				answerWithinMs: 3_000,
+			},
+			"acct-check",
+			{ send: (text) => void sent.push(text), close: () => undefined },
+		);
+		await link.message(JSON.stringify({ kind: "auth", ticket: "t" }));
+		await expect.poll(() => desktopOnline(runner.pool, "acct-check"), { timeout: 10_000 }).toBe(true);
+		whileChecked = () => link.closed();
+		const answer = await desktopExec(runner.relay, "acct-check", {
+			botId: "b1",
+			session: "s1",
+			command: "send-invoice",
+		});
+		expect(answer).toMatchObject({ ok: false });
+		expect(JSON.stringify(answer)).not.toContain("may have happened");
+		expect(sent).toEqual([]);
+	}, 30_000);
+
 	it("carries output full of quotes, line breaks and non-Latin text whole", async () => {
 		const account = "acct-output";
 		const holder = await process();

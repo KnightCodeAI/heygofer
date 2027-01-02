@@ -278,7 +278,7 @@ Report only the new ones unless the prompt asks for all; mark what you report or
 				});
 				if ("unfinished" in kept)
 					return say(
-						`This run ${kept.unfinished}, so it cannot say that nothing is new. Try that again, unless it may have gone through. If it still fails, end with a short report: what you did, what you could not, and why.`,
+						`This run ${kept.unfinished}, so it cannot say that nothing is new. Try again only what surely failed, never what may have gone through. If it still fails, end with a short report: what you did, what you could not, and why.`,
 						true,
 					);
 				if ("failed" in kept) return say("This run already reported a failure, so its report shows: end with it.");

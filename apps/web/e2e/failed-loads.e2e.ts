@@ -71,7 +71,7 @@ test.describe("a screen whose list does not load", () => {
 	});
 
 	test("shows the first steps when a later try loads them", async ({ page }) => {
-		await page.goto("/?onboarding=1&refuse=getOnboarding:503:3");
+		await page.goto("/?onboarding=1&refuse=getOnboarding:503:2");
 		await expect(page.getByRole("button", { name: "Skip for now" })).toBeVisible();
 	});
 

@@ -86,10 +86,6 @@ export async function routineRunIn(
 	return { requestId, routineId, test: pending.run?.test === true, lane: "chat" };
 }
 
-export const runIsOpen = async (sql: Sql, botId: string, requestId: string): Promise<boolean> =>
-	(await runningBeside(sql, botId))?.requestId === requestId ||
-	(await pendingRoutine(sql, botId))?.requestId === requestId;
-
 export async function callingRoutine(
 	database: Database,
 	harness: Harness,
@@ -351,7 +347,10 @@ export async function withdrawRun(
 		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
 		await store.noteStop(requestId, why);
 		await store.markEnded(requestId, true);
-		if (routineId) await store.endRetry(routineId, requestId);
+		if (routineId) {
+			await store.endRetry(routineId, requestId);
+			await store.withdrawRun(routineId, requestId);
+		}
 		if (here) await keepBeside(sql, accountId, botId, here, "");
 		return { conversation: here?.conversationId };
 	});

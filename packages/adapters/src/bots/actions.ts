@@ -43,7 +43,7 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, callingRoutine, runGrant } from "./lane.ts";
+import { askingTurn, callingRoutine, callingRunStopped, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -218,6 +218,7 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			);
 		},
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),
+		callStopped: () => callingRunStopped()?.aborted === true,
 		...(config.wakeBot
 			? {
 					tell: async (sql: Sql, ended: ActionRecord, afterCutOff?: boolean) => {

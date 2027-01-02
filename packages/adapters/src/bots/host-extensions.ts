@@ -13,8 +13,8 @@ import {
 	callingRunStopped,
 	inItsConversation,
 	lockSettling,
+	pendingRoutine,
 	routineRunIn,
-	runIsOpen,
 	runGrant,
 	runningBeside,
 	turnInputs,
@@ -103,7 +103,8 @@ export function hostExtensions(ctx: HostContext) {
 			if (!run) return;
 			await database.account(accountId, async (sql) => {
 				await lockSettling(sql, run.requestId);
-				if (await runIsOpen(sql, botId, run.requestId)) await note(sql, run.requestId);
+				const open = [await runningBeside(sql, botId), await pendingRoutine(sql, botId)];
+				if (open.some((one) => one?.requestId === run.requestId)) await note(sql, run.requestId);
 			});
 		};
 		const writeDone = (write: { tool: string; what: string }, failure?: string) =>
@@ -187,7 +188,7 @@ export function hostExtensions(ctx: HostContext) {
 		} as ToolRegistration;
 		const gateNoted: BotAgent["gate"] = async (intent, options) => {
 			const result = await gate(gateContext(actions, accountId, botId), intent, options);
-			if (result.decision === "run")
+			if (result.decision === "run" && result.state !== "pending")
 				await writeDone(
 					{ tool: intent.tool === "vault.call" ? intent.title : intent.tool, what: intent.title },
 					writeFailure(result.state, result.error?.replace(/\s+/g, " ")),

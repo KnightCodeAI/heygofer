@@ -86,6 +86,12 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 				let next = 0;
 				let dropped = false;
 				let lastChecked = Date.now();
+				const neverTaken = async () =>
+					(
+						await inAccount(pool, accountId, (db) =>
+							db.query("DELETE FROM desktop_requests WHERE id = $1 AND state = 'queued'", [id]),
+						)
+					).rowCount === 1;
 				while (true) {
 					if (options.signal?.aborted) throw new DesktopGone("The request was stopped.");
 					queue.sort((a, b) => a.seq - b.seq);
@@ -100,7 +106,9 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						yield chunk.data;
 					}
 					if (Date.now() > deadline)
-						throw new DesktopGone(`Your computer did not answer in time.${mayHaveHappened(request)}`);
+						throw new DesktopGone(
+							`Your computer did not answer in time.${(await neverTaken()) ? "" : mayHaveHappened(request)}`,
+						);
 					if (Date.now() - lastChecked > LEASE_CHECK_MS) {
 						const {
 							rows: [seen],
@@ -113,17 +121,15 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 							),
 						);
 						const waiting = seen?.state === "queued";
+						if (!seen && (await neverTaken()))
+							throw new DesktopGone("Your computer stopped answering before it got the request.");
 						if (!seen || (!waiting && !seen.served && dropped))
 							throw new DesktopGone(
 								`Your computer stopped answering. The request was not sent again.${mayHaveHappened(request)}`,
 							);
 						dropped = !waiting && !seen.served;
-						if (waiting && Date.now() - asked > TAKE_WITHIN_MS) {
-							const untaken = await inAccount(pool, accountId, (db) =>
-								db.query("DELETE FROM desktop_requests WHERE id = $1 AND state = 'queued'", [id]),
-							);
-							if (untaken.rowCount) throw new DesktopGone("Your computer did not answer in time.");
-						}
+						if (waiting && Date.now() - asked > TAKE_WITHIN_MS && (await neverTaken()))
+							throw new DesktopGone("Your computer did not answer in time.");
 						lastChecked = Date.now();
 					}
 					await new Promise<void>((resolve) => {
