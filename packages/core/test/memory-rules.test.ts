@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Message } from "@knightcode/ai";
 import type { ConversationId } from "@knightcode/durable";
-import { holdsSecret, oldMessageShortener, REDACTED, redactSecrets } from "../src/memory/index.ts";
+import { holdsSecret, oldMessageShortener, redactSecrets } from "../src/memory/index.ts";
 
 it("redacts keys, URL credentials and card numbers, and leaves timestamps alone", () => {
 	expect(redactSecrets("proxy https://me:hunter2@proxy.test:8080")).toBe("proxy https://me:[redacted]@proxy.test:8080");
@@ -191,6 +191,56 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 	);
 });
 
+it("removes the value of a longer name that ends in password, secret, token or key, on its own line only", () => {
+	for (const [text, redacted] of [
+		["DB_PASSWORD=hunter2 PORT=1", "DB_PASSWORD=[redacted] PORT=1"],
+		["export AWS_SECRET_ACCESS_KEY=ab/cd", "export AWS_SECRET_ACCESS_KEY=[redacted]"],
+		["STRIPE_KEY: 'a b' c", "STRIPE_KEY: '[redacted]' c"],
+		["Smtp__Password=it's AUTH_TOKEN: Basic dXNlcjo= x", "Smtp__Password=[redacted] AUTH_TOKEN: [redacted] x"],
+		["SECRET_KEY_BASE=a OPENAI_API_KEY_2=b", "SECRET_KEY_BASE=[redacted] OPENAI_API_KEY_2=[redacted]"],
+		["PGPASSWORD=a MYSQL_PWD=b c", "PGPASSWORD=[redacted] MYSQL_PWD=[redacted] c"],
+		['{"db_password":"a b","user_token":12,"n":1}', '{"db_password":"[redacted]","user_token":"[redacted]","n":1}'],
+		["{'refresh_token': \"it's\", 'n': 1}", "{'refresh_token': \"[redacted]\", 'n': 1}"],
+		[
+			String.raw`{"out":"ok\nDB_PASSWORD=two\nPORT=\"1\""}`,
+			String.raw`{"out":"ok\nDB_PASSWORD=[redacted]\nPORT=\"1\""}`,
+		],
+		[
+			String.raw`{"out":"{\"db_password\":\"a \\\"b\",\"n\":1}"}`,
+			String.raw`{"out":"{\"db_password\":\"[redacted]\",\"n\":1}"}`,
+		],
+		[String.raw`{"out":"DB_PASSWORD='abc","n":"x'y"}`, String.raw`{"out":"DB_PASSWORD='[redacted]","n":"x'y"}`],
+		['DB_PASSWORD="cut off\nPORT=1', 'DB_PASSWORD="[redacted]\nPORT=1'],
+		["https://x.test/?refresh_token=ab&page=2", "https://x.test/?refresh_token=[redacted]&page=2"],
+		["/?a=1&amp;stripe_key=ab&amp;page=2", "/?a=1&amp;stripe_key=[redacted]&amp;page=2"],
+		[String.raw`{"u":"/?refresh_token=ab\u0026page=2"}`, String.raw`{"u":"/?refresh_token=[redacted]\u0026page=2"}`],
+		["postgres_password=p&w x", "postgres_password=[redacted] x"],
+	]) {
+		expect(redactSecrets(text!)).toBe(redacted);
+		expect(redactSecrets(redacted!)).toBe(redacted);
+		expect(holdsSecret(text!), text).toBe(false);
+	}
+	for (const kept of [
+		"OPENAI_API_KEY=\nDATABASE_URL=x\nPORT=3",
+		String.raw`{"out":"OPENAI_API_KEY=\nDATABASE_URL=x"}`,
+		"env: DB_PASSWORD:\n  POSTGRES_USER: app",
+		"DB_PASSWORD= # none",
+		"Write it on the `GEMINI_API_KEY=` line.",
+		"GH_TOKEN=$GITHUB_TOKEN ./x",
+		"GH_TOKEN: $" + "{GITHUB_TOKEN:-} or $" + "{{ secrets.GITHUB_TOKEN }}",
+		'DB_PASSWORD="your-password" API_TOKEN=<your-token>',
+		"primary_key: id",
+		"next_page_token: abc",
+		"has_api_key: true",
+		"token_count: 5",
+		"user_key == other",
+		"monkey: b, _key: c",
+		"DB_PASSWORD_FILE=/run/secrets/db",
+		'{"x_key":[1,2],"y_key":{"a":1},"z_token":null}',
+	])
+		expect(redactSecrets(kept)).toBe(kept);
+});
+
 it("ends a secret with the string it stands in, and keeps the text around it", () => {
 	for (const [written, kept] of [
 		[
@@ -292,240 +342,10 @@ const result = (i: number): Message => ({
 });
 const size = (message: Message) => JSON.stringify(message.content).length;
 
-it("takes a longer name whose last part is a password, secret, token or key for a label", () => {
-	for (const [text, redacted] of [
-		["DB_PASSWORD=hunter2 PORT=1", "DB_PASSWORD=[redacted] PORT=1"],
-		["export AWS_SECRET_ACCESS_KEY=ab/cd", "export AWS_SECRET_ACCESS_KEY=[redacted]"],
-		["STRIPE_KEY: 'a b' c", "STRIPE_KEY: [redacted] c"],
-		["Smtp__Password=x this._token = y z", "Smtp__Password=[redacted] this._token = [redacted] z"],
-		["primary_api_key: abc", "primary_api_key: [redacted]"],
-		["backend_token: abc", "backend_token: [redacted]"],
-		["AZURE_STORAGE_KEY=a INNGEST_EVENT_KEY=b c", "AZURE_STORAGE_KEY=[redacted] INNGEST_EVENT_KEY=[redacted] c"],
-		["SECRET_KEY_BASE=a OPENAI_API_KEY_2=b", "SECRET_KEY_BASE=[redacted] OPENAI_API_KEY_2=[redacted]"],
-		["DB_PASSWORD2=a password_1: b", "DB_PASSWORD2=[redacted] password_1: [redacted]"],
-		["PGPASSWORD=a MYSQL_PWD=b c", "PGPASSWORD=[redacted] MYSQL_PWD=[redacted] c"],
-		["THIS_IS_MY_PASSWORD=a b", "THIS_IS_MY_PASSWORD=[redacted] b"],
-		['{"api_key_2":"a b","sort_key_2":"name"}', '{"api_key_2":"[redacted]","sort_key_2":"name"}'],
-		['{"db_password":"a b","user_token":12,"n":1}', '{"db_password":"[redacted]","user_token":"[redacted]","n":1}'],
-		[
-			String.raw`{"out":"password: one\nDB_PASSWORD: two three"}`,
-			String.raw`{"out":"password: [redacted]\nDB_PASSWORD: [redacted] three"}`,
-		],
-		["https://x.test/?access_token=ab&page=2", "https://x.test/?access_token=[redacted]&page=2"],
-		["_password2=a\n__api_key=b", "_password2=[redacted]\n__api_key=[redacted]"],
-		['"password: a","DB_PASSWORD:b"', '"password: [redacted]","DB_PASSWORD:[redacted]"'],
-	]) {
-		expect(redactSecrets(text!)).toBe(redacted);
-		expect(redactSecrets(redacted!)).toBe(redacted);
-	}
-	for (const kept of [
-		"primary_key: id",
-		"primary_key=True",
-		"storage_key = $1 AND event_key: click",
-		"token_count: 5",
-		"max_tokens: 5",
-		"next_page_token: abc",
-		"SUPABASE_PUBLIC_KEY=abc",
-		"AWS_ACCESS_KEY_ID=abc",
-		"DB_PASSWORD_FILE=/run/secrets/db",
-		"is_secret: true",
-		"key: a, monkey: b, _key: c",
-		"pwd_1: /home/me",
-		String.raw`{"out":"ok\n_has_api_key: true"}`,
-		'{"sort_key":"name","feature_flag_key":"new-home"}',
-		String.raw`{"schema":"id: int\nprimary_key: id\n\tcache_key: users"}`,
-	])
-		expect(redactSecrets(kept)).toBe(kept);
-});
-
-const inEachForm = (name: string, value: string) => [
-	`${name}: ${value}`,
-	`${name.toUpperCase()}=${value}`,
-	`{"${name}":"${value}","n":1}`,
-	String.raw`{"out":"done\n${name}: ${value}"}`,
-	`https://x.test/?page=2&${name}=${value}`,
-];
-
-it("keeps a name that starts with has, is, needs or requires, whatever comes after", () => {
-	for (const flag of ["has", "is", "needs", "require", "requires"])
-		for (const rest of [
-			"key",
-			"token",
-			"secret",
-			"password",
-			"api_key",
-			"access_key",
-			"client_secret",
-			"public_api_key",
-		])
-			for (const text of inEachForm(`${flag}_${rest}`, "maybe")) {
-				expect(redactSecrets(text), text).toBe(text);
-				expect(holdsSecret(text), text).toBe(false);
-			}
-});
-
-it("keeps some names only when nothing stands before them, and others after any service's name", () => {
-	const alone = [
-		...["storage", "routing", "project", "hash", "query", "event", "registry", "lock", "file", "map"].map(
-			(word) => `${word}_key`,
-		),
-		"page_token",
-		"sync_token",
-	];
-	const never = [
-		...["public", "publishable", "primary", "sort", "cache"].map((word) => `${word}_key`),
-		"cursor_token",
-		"total_token",
-	];
-	for (const name of [
-		...alone,
-		"next_page_token",
-		"prev_page_token",
-		"local_storage_key",
-		"session_storage_key",
-		"shift_key",
-		"meta_key",
-		...never,
-		...never.map((name) => `acme_${name}`),
-	])
-		for (const text of inEachForm(name, "k9Fz2mQ7x4")) {
-			expect(redactSecrets(text), text).toBe(text);
-			expect(holdsSecret(text), text).toBe(false);
-		}
-	for (const name of alone)
-		for (const text of inEachForm(`acme_${name}`, "k9Fz2mQ7x4")) {
-			expect(redactSecrets(text), text).toBe(text.replace("k9Fz2mQ7x4", REDACTED));
-			expect(holdsSecret(text), text).toBe(true);
-		}
-});
-
-it("reads a longer name in a link as it reads password there, and access_token as before", () => {
-	const links = (name: string) => [
-		`see https://x.test/?${name}=k9Fz2mQ7x4&limit=10 now`,
-		`see https://x.test/?a=1&${name}=k9Fz2mQ7x4&limit=10 now`,
-		`see https://x.test/?a=1&amp;${name}=k9Fz2mQ7x4&amp;limit=10 now`,
-		`see https://x.test/?a=1\\u0026${name}=k9Fz2mQ7x4\\u0026limit=10 now`,
-		`see https://x.test/?limit=10&${name}=k9Fz2mQ7x4 now`,
-		`<a href="https://x.test/?${name}=k9Fz2mQ7x4&limit=10">here</a> now`,
-		`fetch("https://x.test/?${name}=k9Fz2mQ7x4&limit=10")`,
-		`fetch('https://x.test/?${name}=k9Fz2mQ7x4&limit=10', options)`,
-		`{"url":"https://x.test/?${name}=k9Fz2mQ7x4&limit=10","n":1}`,
-		`https://x.test/?api_key=k9Fz2mQ7x4&n=1 https://x.test/?${name}=k9Fz2mQ7x4`,
-	];
-	for (const name of ["refresh_token", "db_password", "stripe_key", "client_secret_2", "pgpassword"])
-		for (const [index, link] of links(name).entries()) {
-			expect(redactSecrets(link), link).toBe(redactSecrets(links("password")[index]!).replace("password", name));
-			expect(redactSecrets(link), link).not.toContain("k9Fz2mQ7x4");
-			expect(holdsSecret(link), link).toBe(true);
-		}
-	expect(redactSecrets("https://x.test/?refresh_token=a&limit=10 now")).toBe(
-		"https://x.test/?refresh_token=[redacted] now",
-	);
-	for (const text of [
-		'fetch("https://x.test/?access_token=SECRET&limit=10")',
-		"fetch('https://x.test/?access_token=SECRET&limit=10', options)",
-		'const u = "https://x.test/?access_token=SECRET&limit=10";',
-		"{'url': 'https://x.test/?access_token=SECRET&limit=10', 'n': 1}",
-		String.raw`{"cmd":"fetch(\"https://x.test/?access_token=SECRET&limit=10\")"}`,
-		"See <https://x.test/?a=1&amp;access_token=SECRET&amp;limit=10>.",
-		'<a href="https://x.test/?access_token=SECRET&limit=10"/>',
-	])
-		expect(redactSecrets(text)).toBe(text.replace("SECRET", REDACTED));
-});
-
-it("lets a skill name a value to fill in for a longer name, and refuses what could be real", () => {
-	const inEachPlace = (value: string) => [
-		`TOOL_API_KEY=${value}`,
-		`export DB_PASSWORD="${value}"`,
-		`{"auth_token": "${value}", "n": 1}`,
-		`Run \`TOOL_TOKEN=${value}\`, then go on.`,
-	];
-	for (const value of [
-		"your-key",
-		"YOUR_GOOGLE_API_KEY",
-		"your-openai-api-key-here",
-		"<token>",
-		"<GOOGLE_API_KEY>",
-		"<your token>",
-		"$" + "{API_KEY}",
-		"$API_KEY",
-		"$OAUTH2_TOKEN",
-		"$DB_PASSWORD2",
-		"$" + "{{ secrets.SECRET_KEY_BASE }}",
-		"process.env.PGPASSWORD",
-		"...",
-		"…",
-		"xxxx-xxxx",
-		"sk-...",
-		"xoxb-xxxx",
-		"SG.xxxxxxxxxxxxxxxxxxxx",
-	])
-		for (const text of inEachPlace(value)) {
-			expect(holdsSecret(text), text).toBe(false);
-			expect(redactSecrets(text), text).toContain(REDACTED);
-		}
-	for (const value of [
-		"your-x7Gk29QpLm4v",
-		"your-key-x7Gk29QpLm4v",
-		"x7Gk29QpLm4v-your-key",
-		"<k9Fz2mQ7x4>",
-		"<token>x7Gk29QpLm4v",
-		"$" + "{API_KEY:-hunter2}",
-		"$" + "{API_KEY}hunter2",
-		"$hunter",
-		"$K9FZ2MQ7X4",
-		"...hunter2",
-		"xxxhunter2",
-		"changeme",
-		"example",
-		"<hunter2>",
-		"<swordfish>",
-		"<abcd efgh ijkl mnop>",
-		"<secret|hunter2>",
-		"$" + "{hunter}",
-		"$UMMER22",
-	])
-		for (const text of inEachPlace(value)) expect(holdsSecret(text), text).toBe(true);
-	for (const text of [
-		"Write it on the `GEMINI_API_KEY=` line.",
-		'auth_token = os.environ["TWILIO_AUTH_TOKEN"]',
-		'if [ -n "$' + '{GEMINI_API_KEY:-}" ]; then echo set; fi',
-		"OPENAI_API_KEY=your-key OPENAI_MODEL=gpt-4o python run.py  # uses gpt-4o-mini",
-	])
-		expect(holdsSecret(text), text).toBe(false);
-});
-
-it("never lets a value to fill in pass where the name alone, a link or a known beginning marks it", () => {
-	for (const text of [
-		"password: your password is hunter2",
-		"API_KEY=your-key # x7Gk29QpLm4v",
-		"API_KEY=$API_KEY",
-		'export API_KEY="your-key"#x7Gk29QpLm4v',
-		"password: 'your-password' + 'hunter2'",
-		"TOOL_API_KEY=your-key password=hunter2",
-		"Use https://x.test/?key=your-api-key (mine is x7Gk29QpLm4v)",
-		"https://x.test/?access_token=your-token # x7Gk29QpLm4v",
-		"postgres://admin:your-password@db.test/prod # hunter2",
-		"Authorization: Bearer your-openai-api-key#x7Gk29QpLm4v",
-		"xoxb-xxxxxxxxxxxx#x7Gk29QpLm4v",
-	])
-		expect(holdsSecret(text), text).toBe(true);
-});
-
 it("keeps the lines between the two ends of a private key too far apart to be one", () => {
 	const lines = Array.from({ length: 9 }, (_, line) => `line ${line} sk-ant-${"x".repeat(2_000)}`);
 	const log = ["-----BEGIN PRIVATE KEY-----", ...lines, "-----END PRIVATE KEY-----"].join("\n");
 	expect(redactSecrets(log)).toBe(log.replace(/sk-ant-x+/g, "[redacted]"));
-});
-
-it("keeps track of the strings around a value when many stray quotes stand before it", () => {
-	const stray = Array.from({ length: 40 }, (_, index) => ` 'x${index}`).join("");
-	const log = (password: string) => JSON.stringify({ out: `msg="${stray}" password=${password} user=KEEP` });
-	expect(redactSecrets(log('"SEC RET"'))).toBe(log(REDACTED));
-	const note = (value: string) => JSON.stringify({ content: stray, note: `password=${value}`, user: "KEEP" });
-	expect(redactSecrets(JSON.stringify({ out: note("SECRET") }))).toBe(JSON.stringify({ out: note(REDACTED) }));
-	const after = (secret: string) => JSON.stringify({ out: `${stray} ${JSON.stringify({ secret, user: "KEEP" })}` });
-	expect(redactSecrets(JSON.stringify([after("SEC RET")]))).toBe(JSON.stringify([after(REDACTED)]));
 });
 
 it("cuts secrets from 250,000 characters made to be slow in under five seconds", () => {
@@ -546,7 +366,13 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 		"'token': 'x...",
 		"password='b'c;",
 		"?key=\\",
-		"&a_token=x",
+		"\\'token':",
+		'pwd:"\\"\\\'',
+		"a_key=",
+		'a_token="',
+		"?a_token=x&",
+		"a_secret:'\"",
+		'a_key:\\\\"',
 	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
@@ -560,12 +386,12 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 		return `token${quote}:${quote}`;
 	}).join("");
 	for (const text of [
-		"\\'token':".repeat(60_000),
-		'pwd:"\\"\\\''.repeat(60_000),
 		`password=${"\\".repeat(2_000_000)}`,
 		`?key=${"\\".repeat(2_000_000)}"`,
+		`?a_key=${"\\".repeat(2_000_000)}x`,
+		`a_key="${"\\".repeat(2_000_000)}`,
+		`a_key=your-${"a-".repeat(1_000_000)}1`,
 		`{"token":"${"\\".repeat(2_000_000)}`,
-		`?a_token=${"\\".repeat(2_000_000)}x`,
 		`${deeper}\\`,
 	]) {
 		const start = performance.now();

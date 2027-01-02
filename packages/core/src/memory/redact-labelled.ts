@@ -1,37 +1,15 @@
-import { isPlaceholder } from "./placeholder.ts";
-
 export const REDACTED = "[redacted]";
 
 export const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|(?:\\x1b|\\\\u001[bB])\\[[0-?]{0,64}[ -/]{0,4}[@-~])";
-const NEVER_SECRET = {
-	key: "primary|foreign|public|publishable|unique|composite|natural|surrogate|candidate|partition|sort|range|row|column|cache|lookup|idempotency|dedupe|translation|locale|flag|shift|ctrl|control|alt|enter|shortcut",
-	token:
-		"next|prev|previous|pagination|continuation|cursor|bos|eos|sep|cls|pad|unk|mask|special|max|per|input|output|prompt|completion|cached|total",
-};
-const PLAIN_ALONE = {
-	key: "storage|local_storage|session_storage|hash|item|map|dict|json|group|order|index|object|file|routing|registry|message|config|settings?|feature|query|state|lock|event|job|issue|project|parent|route|theme|status|max|meta",
-	token: "page|next_page|prev_page|previous_page|sync|start|end|first|last|stop",
-};
-const NAME_START = `(?:(?<![a-z0-9_])|${ESCAPED_BREAK})_{0,2}`;
-const unlessPlain = (last: "key" | "token") =>
-	`(?<!(?:(?<![a-z0-9])|${ESCAPED_BREAK})(?:${NEVER_SECRET[last]})_|${NAME_START}(?:${PLAIN_ALONE[last]})_)${last}`;
-const SHORT = "passwd|passcode|api[_ -]?key|access[_ -]?key|client[_ -]?secret";
-const COMPOUND = `${SHORT}|secret[_-]key[_-]base|pgpassword|mysql_pwd`;
-const NUMBERED = "(?:_?\\d{1,2})?";
-const LAST_PART = [
-	`(?<=_)(?=pass|secret|token|key|api|access|client|pgpass|mysql)(?<!${NAME_START}(?:has|is|needs|requires?)_\\w{0,64})`,
-	`(?:password|secret|${COMPOUND}|(?<!(?:[?&]|&amp;|\\\\u0026)access_)${unlessPlain("token")}|(?<=[a-z0-9]_{1,2})${unlessPlain("key")})${NUMBERED}`,
-].join("");
-const KEY_LABEL = `(?:password|secret|token|${COMPOUND})${NUMBERED}`;
-const LABEL = `(?:${KEY_LABEL}|pwd)`;
-const PREFIXED_LABEL = `(?:(?:[\\w.-]{0,64}[.-])?${LABEL}|[\\w.-]{0,64}${LAST_PART})\\s*[:=]`;
-export const BREAK_AND_LABEL = `\\\\+(?:(?:[bfnrt]|u[0-9a-f]{4})${LABEL}\\s*[:=]|(?:[nr]|u000[ad])${PREFIXED_LABEL})`;
-export const LABEL_START = `(?:(?:\\b|${ESCAPED_BREAK})${LABEL}|${LAST_PART})\\s*[:=]`;
+const KEY_LABEL = "(?:password|passwd|passcode|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)";
+const LABEL = `(?:${KEY_LABEL}|pwd)\\s*[:=]`;
+const PREFIXED_LABEL = `(?:[\\w.-]{0,64}[.-])?${LABEL}`;
+export const BREAK_AND_LABEL = `\\\\+(?:(?:[bfnrt]|u[0-9a-f]{4})${LABEL}|(?:[nr]|u000[ad])${PREFIXED_LABEL})`;
+export const LABEL_START = `(?:\\b|${ESCAPED_BREAK})${LABEL}`;
 
-const SHORT_LABEL = new RegExp(`(?:\\b|${ESCAPED_BREAK})(?:password|secret|token|pwd|${SHORT})(?!\\w)`, "iy");
 const LABELLED = new RegExp(`${LABEL_START}\\s*`, "gi");
 const LABEL_AFTER = new RegExp(LABEL_START, "gi");
-const LABELLED_KEY = new RegExp(`(?:(?:\\b|${ESCAPED_BREAK})${KEY_LABEL}|${LAST_PART})(\\\\*)(["'])\\s*:\\s*`, "gi");
+const LABELLED_KEY = new RegExp(`(?:\\b|${ESCAPED_BREAK})${KEY_LABEL}(\\\\*)(["'])\\s*:\\s*`, "gi");
 const NEXT_LABEL = new RegExp(BREAK_AND_LABEL, "iy");
 const LINE_LABEL = new RegExp(PREFIXED_LABEL, "iy");
 const LABEL_AT_END = new RegExp(`${LABEL_START}\\s*\\\\*$`, "i");
@@ -142,7 +120,7 @@ class OpenStrings {
 		}
 		const opened = this.opened(mark, escapes);
 		if (!opened) return;
-		if (this.#open.length === OPEN_MAX) this.#open.splice(OPEN_MAX / 2, 1);
+		if (this.#open.length === OPEN_MAX) this.#open.splice(1, 1);
 		this.#open.push(opened);
 	}
 }
@@ -171,10 +149,7 @@ function keyValueEnd(text: string, from: number, own: OpenString, strings: OpenS
 	return label < 0 ? cut : from + label;
 }
 
-const isToFillIn = (text: string, label: number, start: number, end: number): boolean =>
-	matchAt(SHORT_LABEL, text, label) === null && isPlaceholder(text, start, end);
-
-function withoutKeyValues(text: string, keepsToFillIn: boolean): { text: string; spaced: number[] } {
+function withoutKeyValues(text: string): { text: string; spaced: number[] } {
 	const strings = new OpenStrings(text);
 	const spaced: number[] = [];
 	let kept = "";
@@ -194,10 +169,6 @@ function withoutKeyValues(text: string, keepsToFillIn: boolean): { text: string;
 			if (end <= first || text.slice(first, end) === quote) continue;
 		} else end += matchAt(NUMBER, text, start)?.[0].length ?? 0;
 		if (end === start) continue;
-		if (keepsToFillIn && isToFillIn(text, match.index, start, end)) {
-			LABELLED_KEY.lastIndex = end;
-			continue;
-		}
 		const shown = quote || `${slashes}${keyQuote}`;
 		kept += `${text.slice(from, start)}${shown}${REDACTED}${shown}`;
 		if (/\s/.test(text.slice(start, end))) spaced.push(kept.length);
@@ -269,7 +240,7 @@ function quotedEnd(text: string, start: number, close: number, strings: OpenStri
 	return labelBefore(text, start + 1, close, close + 1) ?? close + 1;
 }
 
-function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }, keepsToFillIn: boolean): string {
+function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }): string {
 	const strings = new OpenStrings(text);
 	let kept = "";
 	let from = 0;
@@ -296,13 +267,11 @@ function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }
 		const word = end === start && strings.double ? matchAt(WORD_AFTER_STRING, text, start) : null;
 		kept += text.slice(from, start);
 		if (word) kept += `${word[1]}${word[2]}${word[1]}${REDACTED}${word[1]}`;
-		else if (end > start)
-			kept += keepsToFillIn && isToFillIn(text, match.index, start, end) ? text.slice(start, end) : REDACTED;
+		else if (end > start) kept += REDACTED;
 		from = LABELLED.lastIndex = word ? WORD_AFTER_STRING.lastIndex : end;
 		if (quoted && end > start) strings.skipTo(end);
 	}
 	return kept + text.slice(from);
 }
 
-export const withoutLabelled = (text: string, keepsToFillIn: boolean): string =>
-	withoutPlainValues(withoutKeyValues(text, keepsToFillIn), keepsToFillIn);
+export const withoutLabelled = (text: string): string => withoutPlainValues(withoutKeyValues(text));

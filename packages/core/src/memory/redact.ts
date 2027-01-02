@@ -1,4 +1,5 @@
 import { BREAK_AND_LABEL, ESCAPED_BREAK, LABEL_START, REDACTED, withoutLabelled } from "./redact-labelled.ts";
+import { withoutLonger } from "./redact-longer.ts";
 
 export { REDACTED };
 
@@ -70,7 +71,7 @@ function withoutCards(text: string): string {
 	return kept + text.slice(from);
 }
 
-function without(text: string, keepsToFillIn: boolean): string {
+function withoutKnown(text: string): string {
 	const pass = (from: string) =>
 		withoutCards(
 			TOKENS.reduce((out, token) => out.replace(token, REDACTED), from)
@@ -78,12 +79,12 @@ function without(text: string, keepsToFillIn: boolean): string {
 				.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`),
 		);
 	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
-	return withoutLabelled(once === text ? once : pass(once), keepsToFillIn);
+	return withoutLabelled(once === text ? once : pass(once));
 }
 
-export const redactSecrets = (text: string): string => without(text, false);
+export const redactSecrets = (text: string): string => withoutLonger(withoutKnown(text));
 
-export const holdsSecret = (text: string): boolean => without(text, true) !== text;
+export const holdsSecret = (text: string): boolean => withoutKnown(text) !== text;
 
 export function redactedStart(text: string, max: number, read = max + 2 * SECRET_MAX): string {
 	const start = text.length > read ? redactSecrets(text.slice(0, read)).slice(0, -SECRET_MAX) : redactSecrets(text);

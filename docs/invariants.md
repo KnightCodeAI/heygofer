@@ -151,47 +151,40 @@ Which quote closes a string is worked out from the start of the line. One reader
 both kinds of quote, with the number of backslashes each kind has inside it. So JSON in JSON, a Python dict in a JSON
 log and JSON in a Python string all end where they should. An apostrophe in a word opens and closes nothing.
 
-A longer name joined with `_` is a label when its last part is one, or is `key`: `DB_PASSWORD=`, `GITHUB_TOKEN:`,
-`STRIPE_KEY=`, `Smtp__Password=`. A number may follow, as in `OPENAI_API_KEY_2=`, and `SECRET_KEY_BASE=`, `PGPASSWORD=`
-and `MYSQL_PWD=` count too. Before, `_` hid the label and the value stayed. What comes last decides, so `token_count: 5`
-and `AWS_ACCESS_KEY_ID=` are kept. A name that starts with `has_`, `is_`, `needs_`, `require_` or `requires_` is no
-label, whatever comes after: `has_api_key: true`.
-
-Two lists in `redact-labelled.ts` hold the words that make a `key` or `token` harmless. After a word of the first, such
-as `public`, `primary`, `sort`, `cache` or `cursor`, it is harmless in any name: `SUPABASE_PUBLIC_KEY=` is kept. A word
-of the second, such as `storage`, `routing`, `project` or `page`, does so only when nothing stands before it:
-`storage_key`, `page_token` and `next_page_token` are kept, but `S3_STORAGE_KEY=`, `PAGERDUTY_ROUTING_KEY=` and
-`FACEBOOK_PAGE_TOKEN=` are credentials. A harmless name with a word in neither list, such as `s3_key`, `jira_key` or
-`design_token`, loses its value. Names joined by capitals, such as `dbPassword`, are not known, nor is `DB_PASS`.
-
-What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`. The one exception is a label
-that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A value in
-a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except one before
-a quote and an escaped line break with a label on its line, and over a label with its value inside the link, as in
-`?key=a:secret:b&page=2`. The next parameter is found after `&amp;` and `\u0026` too. A name that is also a label, such
-as `token` or `password`, is read a second time as a label, so there the value runs on over `&` to the next space: of
-`?token=a&page=2` the page goes too. The longer names do the same, as in `?refresh_token=a&page=2`. Only `access_token`
-in a link is no label, so `?access_token=a&page=2` keeps its page.
+What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`, and
+`"password: a",total:b"` keeps `total:b`. The one exception is a
+label that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A
+value in a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except
+one before a quote and an escaped line break with a label on its line, and over a label with its value inside the link,
+as in `?key=a:secret:b&page=2`. The next parameter is found after `&amp;` and
+`\u0026` too.
 
 A label may also be a key: in `{"password":"hunter2"}` the value is removed and its quotes stay, at any depth of
 quoting, and `'password': "it's"` counts too. A value that was cut off ends at the first of these: the end of the
 string around it, the next label, a quote that opens another string, `...` or `…` with a space, line break or quote
 after it, the end of its line. A number becomes `"[redacted]"`; `null`, `true`, an empty text, a list and an object stay
-as they are. So does a key whose label is joined to more letters, such as `tokens`, and the key `PWD`, which is a folder
-in a list of environment variables. After a hyphen, a dot or a space the label counts: `X-Api-Key`, and also `max-token`
-and `forgot-password`. At most 32 open strings are remembered, the outermost 16 and the latest 16: a page full of stray
-quotes would otherwise take seconds to read. The strings that hold a value are among them, whether the stray quotes come
-before or after they open.
+as they are. So does a key joined to more letters or to `_`, such as `my_password` or `tokens`, and the key `PWD`, which
+is a folder in a list of environment variables. After a hyphen, a dot or a space the label counts: `X-Api-Key`, and also
+`max-token` and `forgot-password`. At most 32 open strings are remembered, the outermost and the latest 31: a page full
+of stray quotes would otherwise take seconds to read.
 
-The longer names would also refuse a skill that says `export OPENAI_API_KEY=your-key`. So the check that refuses a skill
-(`holdsSecret`) passes a value to fill in, but only after such a name. The whole value must be one of a few forms:
-`your-api-key`, `<your token>`, `$API_KEY`, `${API_KEY}`, `${{ secrets.API_KEY }}`, `process.env.API_KEY`,
-`os.environ["API_KEY"]`, letters that end in `...` or `xxx` (`sk-...`, `SG.xxxx`), or punctuation only. What stands
-after `your-`, in `<…>` or after a `$` ends with a word such as key, token or password, so `<hunter2>`, `$UMMER22` and
-`your-x7Gk29QpLm4v` count as secrets. So does `changeme`: it is a real password in places. After `password`, `api_key`
-and the other short names, in a link, and after a known beginning such as `sk-` with 16 characters, the check refuses
-every value, as it did before the longer names. What stands beside a value to fill in is not looked at:
-`DB_PASSWORD=your-password # hunter2` passes, as it did before. Stored text loses such a value like any other.
+A name joined with `_`, such as `DB_PASSWORD=`, `{"refresh_token": "…"}` or `STRIPE_KEY:`, is read by a second, simpler
+pass (`redact-longer.ts`) after everything above, so it can only remove more. It knows names that end in password,
+passwd, passcode, pwd, secret, token or key, with a number after it or not, and `PGPASSWORD` and `SECRET_KEY_BASE`. The
+value is the text in quotes, or what stands up to the next space, and never the next line: an empty `OPENAI_API_KEY=` in
+a list of settings takes nothing. In a link it ends at the next parameter. Kept are:
+
+- a `key` or `token` after a harmless word, such as `primary_key`, `public_key` or `next_page_token`;
+- `true`, `null` and the like, `$NAME`, `${NAME}`, `process.env.NAME`, `your-key` and `<your-token>`;
+- lists, objects and comparisons.
+
+A harmless name with another word, such as `s3_key` or `storage_key`, loses its value. Names joined by capitals
+(`dbPassword`), `DB_PASS`, a value of several words without quotes and one on the line after its name are not known. In
+a text that is JSON, a plain `password: one` still runs on to the next space, over `\nDB_PASSWORD:`, and then the value
+of that one stays.
+
+The check that refuses a skill (`holdsSecret`) does not use this second pass: a skill that says
+`export OPENAI_API_KEY=sk_test` is a normal skill. Notes and a routine's items are refused by both.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -305,14 +298,13 @@ encoded by a reference encoder, decode to the same bytes. The codes match RFC 62
 
 ### P13. Redaction removes every known shape
 
-The order is fixed patterns, query values, URL passwords, card numbers (Luhn), then labelled values. Each replaces a
-match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
+The order is fixed patterns, query values, URL passwords, card numbers (Luhn), labelled values, then values of
+longer names joined with `_`. Each replaces a match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
 which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them,
 every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token, a label or a link with a login must
-start on a word boundary or right after an escape, a label also after a `_`, and a card after an escape or anything but
-a letter or digit; text may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with
-a secret in it, such as the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and
-`{"password": "<yours>"}`.
+start on a word boundary or right after an escape, and a card after an escape or anything but a letter or digit; text
+may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with a secret in it, such as
+the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and `{"password": "<yours>"}`.
 
 ### P14. Expired or malformed signed tokens are refused
 
