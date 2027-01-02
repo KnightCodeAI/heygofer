@@ -78,9 +78,9 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		socket.ws.close();
 	}, 90_000);
 
-	const handedOver = async (name: string, text: string, value: string, replies: Reply[], backup = false) => {
+	const handedOver = async (name: string, text: string, value: string, replies: Reply[], prepare?: (client: Browser) => Promise<unknown>) => {
 		const { client, bot, accountId } = await accountWithBot(front, name);
-		if (backup) await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		await prepare?.(client);
 		await script(name, [
 			{ tool: "tool_search", args: { query: "request_secret ask the owner to add a credential, call_with_secret call an API with a vault credential" } },
 			{ tool: "request_secret", args: { name: "Billing API", origin: serviceOrigin, kind: "api" } },
@@ -104,7 +104,7 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 	] as [string, string, Reply[]][])("keeps a one-task value when %s, and forgets it when the task ends", async (_when, name, first) => {
 		const text = `check the three invoices of ${name} and tell me which are open`;
 		if (name !== "Relay") await harness.models.script({ finishFor: { [text]: '{"verdict": "continue", "missing": "The invoices are not read yet."}' } });
-		const { bot, socket, kept } = await handedOver(name, text, `sk_live_${name}_only`, [...first, { tool: "call_with_secret", args: { name: "Billing API", url: `${serviceOrigin}/${name}` } }, ...(name === "Waiter" ? ["One invoice may be open."] : []), "One invoice is open."], name === "Relay");
+		const { bot, socket, kept } = await handedOver(name, text, `sk_live_${name}_only`, [...first, { tool: "call_with_secret", args: { name: "Billing API", url: `${serviceOrigin}/${name}` } }, ...(name === "Waiter" ? ["One invoice may be open."] : []), "One invoice is open."], (client) => (name === "Relay" ? client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] }) : Promise.resolve()));
 		await expect.poll(() => socket.messages(bot.id), { timeout: 40_000 }).toContain("assistant: One invoice is open.");
 		expect(received.splice(0)).toEqual([{ method: "GET", path: `/${name}`, auth: `Bearer sk_live_${name}_only` }]);
 		await expect.poll(kept, { timeout: 15_000 }).toBe(false);
@@ -172,6 +172,34 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		}
 		await expect.poll(kept, { timeout: 15_000 }).toBe(false);
 		expect(received.splice(0)).toEqual(name === "Allowed" ? [{ method: "POST", path: `/${name}`, auth: `Bearer ${value}` }] : []);
+		socket.ws.close();
+	}, 90_000);
+
+	it("uses a one-task value instead of the saved one with the same name, and leaves the saved one as it was", async () => {
+		const call = (path: string, method = "GET") => ({ tool: "call_with_secret", args: { name: "Billing API", url: `${serviceOrigin}/${path}`, method, ...(method === "POST" ? { body: "{}" } : {}) } });
+		let saved: VaultItem[] = [];
+		const { client, bot, socket } = await handedOver("Twin", "pay the open invoice", "sk_live_this_task", [call("twin-read"), call("twin-pay", "POST"), "It is paid."], async (owner) => {
+			expect((await owner.post("/api/vault", { kind: "api", name: "Billing API", origin: serviceOrigin, injection: "bearer", value: "sk_live_saved" })).status).toBe(200);
+			saved = await vault(owner);
+		});
+		const pending = async () =>
+			((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.filter((approval) => approval.state === "pending");
+		await expect.poll(async () => (await pending()).length, { timeout: 30_000 }).toBe(1);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect((await vault(client)).filter((item) => item.id === saved[0]!.id)).toEqual(saved);
+		expect((await client.post(`/api/approvals/${(await pending())[0]!.id}`, { decision: "allow" })).status).toBe(200);
+		await expect.poll(() => socket.messages(bot.id), { timeout: 30_000 }).toContain("assistant: It is paid.");
+		await expect.poll(() => vault(client), { timeout: 15_000 }).toEqual(saved);
+
+		await script("Twin", [call("twin-again"), "Nothing is open."]);
+		socket.send({ type: "submit", botId: bot.id, text: "look again", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.messages(bot.id), { timeout: 30_000 }).toContain("assistant: Nothing is open.");
+		expect(received.splice(0).map(({ path, auth }) => [path, auth])).toEqual([
+			["/twin-read", "Bearer sk_live_this_task"],
+			["/twin-pay", "Bearer sk_live_this_task"],
+			["/twin-again", "Bearer sk_live_saved"],
+		]);
 		socket.ws.close();
 	}, 90_000);
 

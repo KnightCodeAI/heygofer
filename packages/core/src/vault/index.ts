@@ -10,6 +10,7 @@ export {
 	type RevealPurpose,
 	validateVaultInput,
 	vaultDelete,
+	botVaultList,
 	vaultEnvironment,
 	type VaultInput,
 	VaultInputError,
@@ -17,6 +18,7 @@ export {
 	vaultList,
 	vaultMaskValues,
 	vaultPut,
+	vaultPutForBot,
 	vaultReveal,
 } from "./items.ts";
 export { accountDataKey, importKek, openKek } from "./keys.ts";

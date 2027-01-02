@@ -289,7 +289,7 @@ export async function botComputer(
 				prepare: async (execution) =>
 					void Object.assign(
 						execution.env,
-						await database.account(accountId, (sql) => vaultEnvironment(sql, actions.kek, accountId)),
+						await database.account(accountId, (sql) => vaultEnvironment(sql, actions.kek, accountId, botId)),
 					),
 			});
 			const checked = [

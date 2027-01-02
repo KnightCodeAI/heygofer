@@ -16,7 +16,7 @@ import {
 	VaultInputError,
 	vaultAllowOrigin,
 	vaultDelete,
-	vaultList,
+	botVaultList,
 	vaultPut,
 	vaultReveal,
 	vaultTools,
@@ -41,7 +41,7 @@ export function botVaultTools(
 	const inAccount = <T>(work: (sql: Sql) => Promise<T>) => database.account(accountId, work);
 	return vaultTools({
 		...network(actions),
-		list: () => inAccount((sql) => vaultList(sql)),
+		list: () => inAccount((sql) => botVaultList(sql, botId)),
 		reveal: (id) => inAccount((sql) => vaultReveal(sql, kek, accountId, id, "inject")),
 		forget: (id) => inAccount((sql) => vaultDelete(sql, accountId, id)),
 		put: (input) =>
@@ -62,7 +62,7 @@ export function botVaultTools(
 				})();
 				const saved =
 					input.kind === "login" && site
-						? (await vaultList(sql))
+						? (await botVaultList(sql, botId))
 								.filter((item) => item.kind === "login" && item.origin === site)
 								.slice(0, 8)
 								.map((item) => ({ id: item.id, name: item.name }))
@@ -167,7 +167,7 @@ export function vaultCallAdapter(actions: BotActionsConfig, accountId: string, b
 			const request = action.intent.args as { name: string; method: string; url: string; body?: string };
 			const { localOrigins, transport } = network(actions);
 			const sent = await actions.database.account(accountId, async (sql) => {
-				const item = (await vaultList(sql)).find(
+				const item = (await botVaultList(sql, botId)).find(
 					(candidate) => candidate.name === request.name && candidate.kind === "api",
 				);
 				if (!item?.origin || new URL(request.url).origin !== new URL(item.origin).origin) return undefined;

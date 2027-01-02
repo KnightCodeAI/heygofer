@@ -5,7 +5,10 @@ import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import {
 	accountCredentials,
+	botVaultList,
+	forgetAllTaskSecrets,
 	importKek,
+	keepForTask,
 	openKek,
 	loginFields,
 	resolveAuth,
@@ -15,11 +18,12 @@ import {
 	vaultList,
 	vaultMaskValues,
 	vaultPut,
+	vaultPutForBot,
 	vaultReveal,
 } from "@heygofer/core/vault";
 import type { ProviderConnection, SecurityEvent, VaultItem } from "@heygofer/protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type ApiHarness, browser, openApiHarness } from "./support/api-harness.ts";
+import { accountWithBot, type ApiHarness, browser, openApiHarness } from "./support/api-harness.ts";
 
 const KEK = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
@@ -150,7 +154,7 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 		await database().account(accountId, async (sql) => {
 			await vaultPut(sql, kek, accountId, { kind: "env", name: "T_GREETING", value: "hello-env" });
 			await vaultPut(sql, kek, accountId, { kind: "api", name: "Billing", origin: "https://api.example.com", injection: "bearer", value: "sk_never_exported" });
-			expect(await vaultEnvironment(sql, kek, accountId)).toEqual({ T_GREETING: "hello-env" });
+			expect(await vaultEnvironment(sql, kek, accountId, "a-bot")).toEqual({ T_GREETING: "hello-env" });
 		});
 	});
 
@@ -168,6 +172,28 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 		});
 	});
 
+	it("gives a one-task value to its own bot only, beside the saved one, which the owner can still replace", async () => {
+		const { client, accountId, bot } = await accountWithBot(base, "Courier");
+		const other = (await (await client.post("/api/bots", { name: "Porter" })).json()) as { id: string };
+		await database().account(accountId, async (sql) => {
+			const variable = (value: string) => ({ kind: "env" as const, name: "T_TOKEN", value });
+			const shell = (botId: string) => vaultEnvironment(sql, kek, accountId, botId);
+			const once = async (botId: string, value: string) => keepForTask(sql, accountId, botId, (await vaultPutForBot(sql, kek, accountId, botId, variable(value), true)).id);
+			await vaultPut(sql, kek, accountId, variable("saved"));
+			await once(bot.id, "first-once");
+			await once(bot.id, "second-once");
+			await once(other.id, "other-once");
+			expect([await shell(bot.id), await shell(other.id), await shell("third")]).toEqual([{ T_TOKEN: "second-once" }, { T_TOKEN: "other-once" }, { T_TOKEN: "saved" }]);
+			expect([await vaultList(sql), await botVaultList(sql, bot.id)].map((items) => items.length)).toEqual([3, 1]);
+			await vaultPut(sql, kek, accountId, variable("saved-again"));
+			expect([await shell(bot.id), await shell("third")]).toEqual([{ T_TOKEN: "second-once" }, { T_TOKEN: "saved-again" }]);
+			await vaultPutForBot(sql, kek, accountId, bot.id, variable("saved-on-a-card"), false);
+			expect([await shell(bot.id), await shell(other.id)]).toEqual([{ T_TOKEN: "saved-on-a-card" }, { T_TOKEN: "other-once" }]);
+			await forgetAllTaskSecrets(sql, accountId, other.id);
+			expect([await shell(other.id), (await vaultList(sql)).length]).toEqual([{ T_TOKEN: "saved-on-a-card" }, 1]);
+		});
+	});
+
 	it("replaces an item saved again under the same name and kind, so there is never a second one to guess between", async () => {
 		const { client, accountId } = await signedIn();
 		const put = (body: object) => client.post("/api/vault", body);
@@ -176,7 +202,7 @@ describe.skipIf(!testServerUrl)("the vault", () => {
 		expect((await put({ kind: "api", name: "T_TOKEN", origin: "https://api.example.com", value: "key" })).status).toBe(200);
 		const items = ((await (await client.get("/api/vault")).json()) as { items: VaultItem[] }).items;
 		expect(items.filter((item) => item.name.toLowerCase() === "t_token").map((item) => item.kind).sort()).toEqual(["api", "env"]);
-		await database().account(accountId, async (sql) => expect(await vaultEnvironment(sql, kek, accountId)).toEqual({ t_token: "second" }));
+		await database().account(accountId, async (sql) => expect(await vaultEnvironment(sql, kek, accountId, "a-bot")).toEqual({ t_token: "second" }));
 		const events = ((await (await client.get("/api/security-events")).json()) as { events: { text: string }[] }).events.map((event) => event.text);
 		expect(events).toContain("Replaced the variable t_token");
 	});

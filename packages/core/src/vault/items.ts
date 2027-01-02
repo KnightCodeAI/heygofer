@@ -108,6 +108,20 @@ export async function vaultAllowOrigin(sql: Sql, accountId: string, id: string, 
 	return item;
 }
 
+export const TASK_SECRETS = "once_secrets";
+export const CARD_SECRETS = "card_secrets";
+
+async function oneTimeItems(sql: Sql): Promise<Map<string, string>> {
+	const { rows } = await sql.query<{ id: string; bot_id: string }>(
+		`SELECT id, bot_id FROM bot_meta, jsonb_array_elements_text(NULLIF(value, '')::jsonb) AS id
+			WHERE key IN ('${TASK_SECRETS}', '${CARD_SECRETS}')`,
+	);
+	return new Map(rows.map((row) => [row.id, row.bot_id]));
+}
+
+const sameName = (a: Pick<VaultItem, "kind" | "name">, b: Pick<VaultItem, "kind" | "name">) =>
+	a.kind === b.kind && a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+
 export async function vaultPut(
 	sql: Sql,
 	kek: CryptoKey,
@@ -115,13 +129,39 @@ export async function vaultPut(
 	input: VaultInput,
 	localOrigins: readonly string[] = [],
 ): Promise<VaultItem> {
+	const oneTime = await oneTimeItems(sql);
+	const replaced = (await vaultList(sql)).filter((item) => sameName(item, input) && !oneTime.has(item.id));
+	return addItem(sql, kek, accountId, input, localOrigins, replaced);
+}
+
+export async function vaultPutForBot(
+	sql: Sql,
+	kek: CryptoKey,
+	accountId: string,
+	botId: string,
+	input: VaultInput,
+	forTask: boolean,
+	localOrigins: readonly string[] = [],
+): Promise<VaultItem> {
+	const oneTime = await oneTimeItems(sql);
+	const replaced = (await vaultList(sql)).filter(
+		(item) => sameName(item, input) && (oneTime.has(item.id) ? oneTime.get(item.id) === botId : !forTask),
+	);
+	return addItem(sql, kek, accountId, input, localOrigins, replaced);
+}
+
+async function addItem(
+	sql: Sql,
+	kek: CryptoKey,
+	accountId: string,
+	input: VaultInput,
+	localOrigins: readonly string[],
+	replaced: readonly VaultItem[],
+): Promise<VaultItem> {
 	if (input.kind !== "env" && !input.origin?.startsWith("https://") && !localOrigins.includes(input.origin ?? ""))
 		throw new VaultInputError("a credential needs an https origin");
 	validateVaultInput(input);
-	const replaced = await sql.query("DELETE FROM vault_items WHERE kind = $1 AND lower(name) = lower($2)", [
-		input.kind,
-		input.name.trim(),
-	]);
+	for (const item of replaced) await sql.query("DELETE FROM vault_items WHERE id = $1", [item.id]);
 	const id = `vault_${crypto.randomUUID()}`;
 	const sealed = await seal(await accountDataKey(sql, kek, accountId), encoder.encode(input.value), aad(id));
 	await sql.query(
@@ -142,7 +182,7 @@ export async function vaultPut(
 	const saved = toItem((await sql.query<Row>(`SELECT ${COLUMNS} FROM vault_items WHERE id = $1`, [id])).rows[0]!);
 	await recordSecurityEvent(sql, accountId, {
 		kind: "vault",
-		text: `${replaced.rowCount ? "Replaced" : "Added"} the ${VAULT_KIND[saved.kind]} ${saved.name}${saved.origin ? ` for ${saved.origin}` : ""}`,
+		text: `${replaced.length ? "Replaced" : "Added"} the ${VAULT_KIND[saved.kind]} ${saved.name}${saved.origin ? ` for ${saved.origin}` : ""}`,
 	});
 	return saved;
 }
@@ -150,6 +190,15 @@ export async function vaultPut(
 export async function vaultList(sql: Sql): Promise<VaultItem[]> {
 	const { rows } = await sql.query<Row>(`SELECT ${COLUMNS} FROM vault_items ORDER BY created_at DESC, id`);
 	return rows.map(toItem);
+}
+
+export async function botVaultList(sql: Sql, botId: string): Promise<VaultItem[]> {
+	const items = await vaultList(sql);
+	const oneTime = await oneTimeItems(sql);
+	const own = items.filter((item) => oneTime.get(item.id) === botId);
+	return items.filter((item) =>
+		oneTime.has(item.id) ? own.includes(item) : !own.some((given) => sameName(given, item)),
+	);
 }
 
 export async function vaultDelete(sql: Sql, accountId: string, id: string): Promise<void> {
@@ -178,9 +227,14 @@ export async function vaultReveal(
 	return value;
 }
 
-export async function vaultEnvironment(sql: Sql, kek: CryptoKey, accountId: string): Promise<Record<string, string>> {
+export async function vaultEnvironment(
+	sql: Sql,
+	kek: CryptoKey,
+	accountId: string,
+	botId: string,
+): Promise<Record<string, string>> {
 	const env: Record<string, string> = {};
-	for (const item of (await vaultList(sql)).filter((candidate) => candidate.kind === "env"))
+	for (const item of (await botVaultList(sql, botId)).filter((candidate) => candidate.kind === "env"))
 		env[item.name] = await reveal(sql, kek, accountId, item.id, "inject");
 	return env;
 }

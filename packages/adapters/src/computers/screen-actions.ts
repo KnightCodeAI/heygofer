@@ -17,7 +17,7 @@ import {
 	signInNote,
 	type SignIn,
 } from "@heygofer/core/computers";
-import { authenticatorCode, authenticatorKey, loginField, vaultList, vaultReveal } from "@heygofer/core/vault";
+import { authenticatorCode, authenticatorKey, botVaultList, loginField, vaultReveal } from "@heygofer/core/vault";
 import { brief } from "@heygofer/core/web";
 import { appendAccountEvent } from "@heygofer/db";
 import { loginSite } from "../providers/public-suffix/tldts/index.ts";
@@ -112,7 +112,7 @@ async function withSignInNote(
 	const now = Date.now();
 	if (said?.key === key && now - said.at < SIGN_IN_AGAIN_MS) return rest;
 	signInSaid.set(`${computer} ${botId}`, { key, at: now });
-	const items = await inAccount(config, parseComputerName(computer).accountId, (sql) => vaultList(sql)).catch(
+	const items = await inAccount(config, parseComputerName(computer).accountId, (sql) => botVaultList(sql, botId)).catch(
 		(error: unknown) => {
 			console.error(`bot ${botId}: vault for a sign-in`, error);
 			return [];
@@ -141,7 +141,7 @@ export async function computerFillLogin(
 	if (!(await holds(config, computer, botId))) return ownRefusal("The computer is not running for this bot.");
 	if (!provider.browser) return ownRefusal("This computer has no browser.");
 	const botUser = await botUserFor(botId);
-	const item = (await inAccount(config, accountId, (sql) => vaultList(sql))).find(
+	const item = (await inAccount(config, accountId, (sql) => botVaultList(sql, botId))).find(
 		(candidate) => candidate.id === input.itemId && candidate.kind === "login",
 	);
 	if (!item) return ownRefusal("No login with that id in the vault.");

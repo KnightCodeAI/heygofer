@@ -1,9 +1,6 @@
 import type { Sql } from "@heygofer/ports";
 import { lockStatus, meta, setMeta } from "../bots/bots.ts";
-import { vaultDelete } from "./items.ts";
-
-const TASK = "once_secrets";
-const CARD = "card_secrets";
+import { CARD_SECRETS, TASK_SECRETS, vaultDelete } from "./items.ts";
 
 const NEEDED = `FROM approvals
 	JOIN actions ON actions.id = approvals.action_id
@@ -19,7 +16,7 @@ export async function keepForTask(sql: Sql, accountId: string, botId: string, id
 		`INSERT INTO bot_meta (account_id, bot_id, key, value) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (bot_id, key) DO UPDATE
 		 SET value = (COALESCE(NULLIF(bot_meta.value, ''), '[]')::jsonb || excluded.value::jsonb)::text`,
-		[accountId, botId, TASK, JSON.stringify([id])],
+		[accountId, botId, TASK_SECRETS, JSON.stringify([id])],
 	);
 }
 
@@ -32,7 +29,7 @@ async function answerQueued(sql: Sql, botId: string): Promise<boolean> {
 }
 
 export async function taskSecrets(sql: Sql, botId: string): Promise<string[]> {
-	const ids = await idsOf(sql, botId, TASK);
+	const ids = await idsOf(sql, botId, TASK_SECRETS);
 	return ids.length === 0 || (await answerQueued(sql, botId)) ? [] : ids;
 }
 
@@ -43,7 +40,7 @@ export async function forgetTaskSecrets(
 	ended: readonly string[] = [],
 ): Promise<"kept" | "none"> {
 	await lockStatus(sql, botId);
-	const carded = await idsOf(sql, botId, CARD);
+	const carded = await idsOf(sql, botId, CARD_SECRETS);
 	const ids = [...new Set([...carded, ...ended])];
 	if (ids.length === 0) return "none";
 	if (ended.length > 0)
@@ -52,7 +49,7 @@ export async function forgetTaskSecrets(
 				SELECT COALESCE(jsonb_agg(id), '[]')::text FROM jsonb_array_elements_text(NULLIF(value, '')::jsonb) AS id
 				WHERE NOT $3::jsonb ? id)
 			 WHERE bot_id = $1 AND key = $2`,
-			[botId, TASK, JSON.stringify(ended)],
+			[botId, TASK_SECRETS, JSON.stringify(ended)],
 		);
 	const { rows } = await sql.query<{ id: string }>(
 		`SELECT vault_items.id ${NEEDED} AND (
@@ -64,20 +61,20 @@ export async function forgetTaskSecrets(
 	const answered = await answerQueued(sql, botId);
 	const working = Boolean(await meta(sql, botId, "working_since"));
 	const kept = ids.filter((id) => needed.has(id) || answered || (working && carded.includes(id)));
-	await setMeta(sql, accountId, botId, CARD, JSON.stringify(kept));
+	await setMeta(sql, accountId, botId, CARD_SECRETS, JSON.stringify(kept));
 	for (const id of ids) if (!kept.includes(id)) await vaultDelete(sql, accountId, id);
 	return kept.length > 0 ? "kept" : "none";
 }
 
 export async function forgetAllTaskSecrets(sql: Sql, accountId: string, botId: string): Promise<void> {
-	for (const key of [TASK, CARD]) {
+	for (const key of [TASK_SECRETS, CARD_SECRETS]) {
 		for (const id of await idsOf(sql, botId, key)) await vaultDelete(sql, accountId, id);
 		await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2", [botId, key]);
 	}
 }
 
 export async function cardSecretsUntil(sql: Sql, botId: string): Promise<number | undefined> {
-	const ids = await idsOf(sql, botId, CARD);
+	const ids = await idsOf(sql, botId, CARD_SECRETS);
 	if (ids.length === 0) return undefined;
 	const { rows } = await sql.query<{ until: string | null }>(
 		`SELECT min(approvals.expires_at) AS until ${NEEDED} AND approvals.state = 'pending' AND approvals.expires_at > $3`,

@@ -15,7 +15,7 @@ import {
 	patchCard,
 	toggleReaction,
 } from "@heygofer/core/threads";
-import { forgetAllTaskSecrets, keepForTask, vaultList, vaultPut } from "@heygofer/core/vault";
+import { forgetAllTaskSecrets, keepForTask, vaultList, vaultPutForBot } from "@heygofer/core/vault";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
 import { type Card, type PinnedMessage, PINS_MAX, previewLine } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
@@ -161,12 +161,7 @@ export const THREAD_HANDLERS: Handlers = {
 				const kind = card.kind === "code" ? "login" : card.kind;
 				const sealed =
 					card.kind === "login" ? JSON.stringify({ username: username ?? "", password: value }) : card.kind === "code" ? JSON.stringify({ code: value }) : value;
-				saved = await vaultPut(sql, deps.kek, principal.accountId, {
-					kind,
-					name: card.name,
-					origin: card.origin,
-					value: sealed,
-				} as Parameters<typeof vaultPut>[3], deps.devVaultOrigins);
+				saved = await vaultPutForBot(sql, deps.kek, principal.accountId, botId, { kind, name: card.name, origin: card.origin, value: sealed }, forTask, deps.devVaultOrigins);
 				if (forTask) await keepForTask(sql, principal.accountId, botId, saved.id);
 			}
 			await patchCard(sql, botId, entryId, () => ({ ...card, state: !value ? "dismissed" : forTask ? "once" : "saved" }));
