@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
-import { useResource, useStore } from "../../client/store.ts";
+import { answerInTime, useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { Checkbox } from "../../primitives/Checkbox.tsx";
 
@@ -137,15 +137,21 @@ function LocalServerDialog({
 		setError(undefined);
 		try {
 			onSaved(
-				await store.api.saveLocalServer({
-					...(server ? { id: server.id } : {}),
-					name: name.trim(),
-					url: address,
-					...(key ? { key } : {}),
-					models: known.filter((model) => chosen.includes(model)),
-					vision: seeing.filter((model) => chosen.includes(model)),
-					contextWindow: tokens,
-				}),
+				await answerInTime(
+					store.api.saveLocalServer({
+						...(server ? { id: server.id } : {}),
+						name: name.trim(),
+						url: address,
+						...(key ? { key } : {}),
+						models: known.filter((model) => chosen.includes(model)),
+						vision: seeing.filter((model) => chosen.includes(model)),
+						contextWindow: tokens,
+					}),
+					() => {
+						store.reload(KEY);
+						store.reload("models");
+					},
+				),
 			);
 		} catch (cause) {
 			setError(said(cause, "Could not save the server."));
@@ -157,7 +163,7 @@ function LocalServerDialog({
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && !saving && onClose()}
 			title={server ? `Edit ${server.name}` : "Add a local model server"}
 			width={480}
 			dataRef="local-server"
@@ -171,7 +177,7 @@ function LocalServerDialog({
 					>
 						Find models
 					</Button>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!complete || saving} onClick={() => void save()}>
