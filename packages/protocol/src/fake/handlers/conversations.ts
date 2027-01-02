@@ -37,7 +37,7 @@ export function conversationHandlers(ctx: FakeContext) {
 			const entries = view.entries.filter(
 				(entry) =>
 					(entry.kind === "routine-run" && entry.routineId === routine.id) ||
-					(entry.kind === "message" && entry.routineId === routine.id),
+					(entry.kind === "message" && (entry.routineId ?? entry.aboutRoutineId) === routine.id),
 			);
 			const end = before ? entries.findIndex((entry) => entry.id === before) : entries.length;
 			const stop = end < 0 ? entries.length : end;
