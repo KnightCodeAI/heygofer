@@ -25,6 +25,7 @@ import {
 	DEFAULT_REPLY,
 	FakeHttpError,
 	POINTER_PATH,
+	TOUR_MS,
 	TOUR_STEP_MS,
 	WANTS_COMPUTER,
 	WANTS_LOGIN,
@@ -163,8 +164,7 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 				changed(Object.assign(bot, { needsYou: true }));
 			}
 		},
-		computerTime: (_botId, prompt) =>
-			state.computer.status === "awake" && WANTS_COMPUTER.test(prompt) ? COMPUTER_TOUR.length * TOUR_STEP_MS : 0,
+		computerTime: (_botId, prompt) => (state.computer.status === "awake" && WANTS_COMPUTER.test(prompt) ? TOUR_MS : 0),
 		onAnswered: (entryId) => {
 			for (const item of state.inbox)
 				if (item.entryId === entryId && item.kind === "takeover") {
@@ -308,21 +308,22 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 			hub.commit(key, [["p", ["entries"], threadView(key).entries.length, 0, [entry]]]);
 		}
 		clock.setTimeout(() => {
-			if (run.status !== "running") return;
+			const index = entryId ? threadView(key).entries.findIndex((entry) => entry.id === entryId) : -1;
+			if (run.status !== "running") {
+				if (index >= 0) hub.commit(key, [["s", ["entries", index, "status"], "stopped"]]);
+				return;
+			}
 			run.status = "succeeded";
 			run.endedAt = now();
-			if (routine && entryId) {
-				const index = threadView(key).entries.findIndex((entry) => entry.id === entryId);
-				if (index >= 0)
-					hub.commit(key, [
-						["s", ["entries", index, "status"], "done"],
-						[
-							"s",
-							["entries", index, "messages"],
-							[{ id: newId("msg"), text: state.replies[botId] ?? DEFAULT_REPLY, createdAt: run.endedAt }],
-						],
-					]);
-			}
+			if (index >= 0)
+				hub.commit(key, [
+					["s", ["entries", index, "status"], "done"],
+					[
+						"s",
+						["entries", index, "messages"],
+						[{ id: newId("msg"), text: state.replies[botId] ?? DEFAULT_REPLY, createdAt: run.endedAt }],
+					],
+				]);
 		}, 1_500);
 		return run;
 	}

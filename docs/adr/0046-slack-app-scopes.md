@@ -9,7 +9,8 @@ Scopes are fixed when a workspace installs the app. Adding a scope later does no
 they reinstall. Each scope beyond the basics exists for one feature:
 
 - `files:read`: the pictures, files and voice clips people send. Without it Slack answers a download with its sign-in
-  page and status 200.
+  page and status 200. A file in a channel shared with another workspace (Slack Connect) arrives with only its id, so
+  the app asks `files.info` for its name and address first; a file it cannot have is still named to the bot.
 - `files:write`: chart pictures.
 - `groups:history`, `groups:read`: private channels, which Slack's API calls groups: their posts and their names.
 - `channels:read`: a linked channel's name in Settings.

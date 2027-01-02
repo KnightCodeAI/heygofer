@@ -1,5 +1,6 @@
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
+import { setMeta } from "@heygofer/core/bots";
 import { hostEntry } from "@heygofer/core/threads";
 import type { Database, Sql } from "@heygofer/ports";
 import type { Harness, ToolRegistration } from "@knightcode/durable";
@@ -7,18 +8,20 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	ALONGSIDE,
+	callingRoutine,
 	claimBeside,
 	inItsConversation,
 	keepBeside,
 	keepLimits,
 	limitsAdmitted,
 	notFound,
+	ROUTINE_INPUT,
 	runGrant,
 	runningBeside,
 } from "../src/bots/lane.ts";
 import type { RunningBot } from "../src/runs/index.ts";
 import { type AlongsideConfig, resumeAlongside, startAlongside } from "../src/bots/alongside.ts";
-import { noteAppRead, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
+import { noteAppRead, noteAppWrite, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -50,7 +53,19 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		const owner = new pg.Client({ connectionString: testDatabase.ownerUrl });
 		await owner.connect();
 		await owner.query("INSERT INTO accounts (id, workspace_id, created_at) VALUES ($1, $1, 0)", [ACCOUNT]);
-		for (const id of ["lanes", "claims", "handed", "unsaid", "taken", "late", "other", "twice", "again", "clash"])
+		for (const id of [
+			"lanes",
+			"claims",
+			"handed",
+			"unsaid",
+			"taken",
+			"late",
+			"other",
+			"twice",
+			"again",
+			"clash",
+			"turned",
+		])
 			await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, $1, '', 0)", [
 				id,
 				ACCOUNT,
@@ -332,7 +347,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		await reads(["Gmail", "the sign-in\n ended"], ["Calendar"], ["Gmail", "a later reason"]);
 		expect(await take(true)).toEqual({
 			failed: "Could not check everything. Gmail: the sign-in ended",
-			unread: "Gmail: the sign-in ended",
+			tell: true,
 		});
 		expect(await take(true)).toBeUndefined();
 
@@ -343,12 +358,13 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			["Gmail", "too late"],
 			["Drive", "\u0000"],
 		);
-		const { unread } = (await take(true)) as { unread: string };
-		expect(unread).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
-		expect(unread.length).toBeLessThanOrEqual(300);
+		const lead = "Could not check everything. ".length;
+		const { failed } = (await take(true)) as { failed: string };
+		expect(failed).toMatch(/Drive: .+; Slack: x+$|Slack: x+; Drive: .+$/);
+		expect(failed.length).toBeLessThanOrEqual(lead + 300);
 
 		await reads(...Array.from({ length: 160 }, (_, n): [string, string] => [`App ${n}`, "y".repeat(280)]));
-		expect(((await take(true)) as { unread: string }).unread.length).toBeLessThanOrEqual(300);
+		expect(((await take(true)) as { failed: string }).failed.length).toBeLessThanOrEqual(lead + 300);
 
 		await reads(["Gmail", "not found"]);
 		expect(await take(false)).toBeUndefined();
@@ -357,6 +373,79 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			setRunVerdict(sql, ACCOUNT, "lanes", "run-9", { failed: "I could not sign in." }),
 		);
 		expect(await take(true)).toEqual({ failed: "I could not sign in." });
+	});
+
+	it("keeps a write that failed with the run: a silent run fails, one that reported says so, one that was stopped does not, and a later try that worked clears it", async () => {
+		const mail = { tool: "gmail.SEND", what: "Gmail, Send email" };
+		const label = { tool: "gmail.LABEL", what: "Gmail, Add label" };
+		const writes = (...notes: [write: typeof mail, failure?: string][]) =>
+			database.account(ACCOUNT, async (sql) => {
+				for (const [write, failure] of notes) await noteAppWrite(sql, ACCOUNT, "lanes", "run-w", write, failure);
+			});
+		const take = (silent: boolean) => database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-w", silent));
+
+		await writes([mail], [mail, "address\n not found"], [label]);
+		expect(await take(false)).toEqual({ note: "Could not do everything. Gmail, Send email: address not found" });
+		expect(await take(false)).toBeUndefined();
+
+		await writes([mail, "address not found"], [mail]);
+		expect(await take(true)).toBeUndefined();
+
+		await writes([mail, "timed out"], [label, ""]);
+		await database.account(ACCOUNT, async (sql) => {
+			await noteAppRead(sql, ACCOUNT, "lanes", "run-w", "Calendar", "the sign-in ended");
+			await setRunVerdict(sql, ACCOUNT, "lanes", "run-w", { quiet: true });
+		});
+		expect(await take(true)).toEqual({
+			failed:
+				"Could not do everything. Gmail, Send email: timed out; Gmail, Add label: no reason given; Calendar: the sign-in ended",
+			tell: true,
+		});
+
+		await writes([mail, "timed out"]);
+		await database.account(ACCOUNT, (sql) => setRunVerdict(sql, ACCOUNT, "lanes", "run-w", { quiet: true }));
+		const stopped = await database.account(ACCOUNT, (sql) => takeRunVerdict(sql, "lanes", "run-w", false, true));
+		expect(stopped).toEqual({ quiet: true });
+	});
+
+	it("counts work in the chat to a routine only while its own turn runs, not the turn that follows it", async () => {
+		const runIn = async (turn: number[], conversation: number) => {
+			const chat = {
+				...harness,
+				snapshot: async () => ({ run: turn.length ? { inputs: turn } : undefined }),
+				submission: async (id: string) => ({ status: async () => ({ id: Number(id), status: "done" }) }),
+			} as unknown as Harness;
+			let found: Awaited<ReturnType<typeof callingRoutine>>;
+			const tool = inItsConversation({
+				execute: async () => {
+					found = await callingRoutine(database, chat, ACCOUNT, "turned");
+					return { output: [] };
+				},
+			} as unknown as ToolRegistration);
+			await tool.execute({}, { conversationId: conversation } as never, {} as never);
+			return found?.requestId;
+		};
+		const pending = (more: object) =>
+			database.account(ACCOUNT, (sql) =>
+				setMeta(
+					sql,
+					ACCOUNT,
+					"turned",
+					ROUTINE_INPUT,
+					JSON.stringify({ requestId: "run-4", routineId: "r4", run: {}, submission: "4", ...more }),
+				),
+			);
+		await pending({});
+		for (const conversation of [CHAT, 3]) {
+			expect(await runIn([4], conversation)).toBe("run-4");
+			expect(await runIn([4, 5], conversation)).toBe("run-4");
+			expect(await runIn([], conversation)).toBe("run-4");
+			expect(await runIn([5], conversation)).toBeUndefined();
+		}
+		expect(await runIn([4], BESIDE)).toBeUndefined();
+		await pending({ carriedOn: "unrecorded-backup" });
+		expect(await runIn([9], CHAT)).toBe("run-4");
+		expect(await runIn([5], CHAT)).toBeUndefined();
 	});
 
 	it("lets one of two routines that come due at once run beside the chat", async () => {

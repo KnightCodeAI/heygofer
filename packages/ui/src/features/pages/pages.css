@@ -567,7 +567,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--kb-space-12);
-	width: 400px;
+	width: min(400px, calc(100vw - 2 * var(--kb-space-8)));
 	padding: var(--kb-space-16);
 }
 .kb-share__title {
@@ -683,4 +683,8 @@
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+.kb-page-activity--status .kb-page-activity__text {
+	white-space: normal;
+	overflow-wrap: anywhere;
 }

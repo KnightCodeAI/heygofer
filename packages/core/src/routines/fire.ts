@@ -9,7 +9,14 @@ import { appEventMatches } from "./app-events.ts";
 import { emailMatches } from "./email-trigger.ts";
 import { githubMatches } from "./github.ts";
 import { slackMatches } from "./slack-trigger.ts";
-import { END_DATE_PASSED, endsWithSchedule, nextRunBefore, nextScheduledAt, type RoutineRun } from "./store.ts";
+import {
+	END_DATE_PASSED,
+	endsWithSchedule,
+	nextRunBefore,
+	nextScheduledAt,
+	type RoutineRun,
+	TIME_PASSED,
+} from "./store.ts";
 import { asOutsideText, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 import { webhookMatches } from "./webhook.ts";
 
@@ -20,7 +27,7 @@ export const ROUTINE_MAX_FAILURES = ROUTINE_RETRY_MS.length + 1;
 export const TRIGGERS_PER_MINUTE = 30;
 
 export function mayRetry(routine: Pick<Routine, "active" | "ended" | "triggers">, now: number): boolean {
-	if (routine.active || routine.ended === END_DATE_PASSED) return true;
+	if (routine.active || routine.ended === END_DATE_PASSED || routine.ended === TIME_PASSED) return true;
 	return (
 		routine.ended === undefined && isReminder(routine.triggers) && nextScheduledAt(routine.triggers, now) === undefined
 	);
@@ -34,7 +41,7 @@ export interface RoutineRunSpec {
 	event?: TriggerEvent;
 	test?: boolean;
 	after?: { name: string; hops: number; runId?: string };
-	watched?: { title: string; change: string; url: string };
+	watched?: { title: string; change: string; url: string; found?: string };
 	retryOf?: string;
 	waits?: number;
 }
@@ -245,10 +252,10 @@ export function routineRunData(
 	}
 }
 
-export function clientRuns(botId: string, runs: RoutineRun[], working: boolean): Run[] {
+export function clientRuns(botId: string, runs: RoutineRun[], open: ReadonlyMap<string, "queued" | "running">): Run[] {
 	return [...runs]
 		.sort((a, b) => b.firedAt - a.firedAt)
-		.map((run, index) => ({
+		.map((run) => ({
 			id: run.id,
 			botId,
 			routineId: run.routineId,
@@ -258,11 +265,10 @@ export function clientRuns(botId: string, runs: RoutineRun[], working: boolean):
 				? "stopped"
 				: run.failed
 					? "failed"
-					: index === 0 && working && run.endedAt === undefined
-						? "running"
-						: "succeeded") as RunStatus,
+					: (run.endedAt === undefined && run.requestId !== undefined && open.get(run.requestId)) ||
+						"succeeded") as RunStatus,
 			startedAt: run.firedAt,
-			...(run.failReason ? { summary: run.failReason } : {}),
+			...(run.endedAt !== undefined && run.failReason ? { summary: run.failReason } : {}),
 			...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
 			...(run.lateMs > LATE_MS ? { late: true } : {}),
 		}));

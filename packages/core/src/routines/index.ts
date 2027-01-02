@@ -40,8 +40,8 @@ export {
 export {
 	accountRoutines,
 	END_DATE_PASSED,
+	TIME_PASSED,
 	latestReports,
-	endedOn,
 	nextRunBefore,
 	overWithSchedule,
 	HANDOVER,
@@ -62,7 +62,15 @@ export {
 export { FEED_DAYS, feedAccount, type FeedState, feedState, mintFeed, routineFeed, stopFeed } from "./feed.ts";
 export { type ItemDecision, itemsSeen, ITEMS_KEPT_MS, type RoutineItem, settleRunItems, stageItems } from "./items.ts";
 export { myRoutinesTool, type RoutineRunHere, type RoutineToolContext } from "./tool.ts";
-export { FAIL_REASON_MAX, noteAppRead, runVerdict, type RunVerdict, setRunVerdict, takeRunVerdict } from "./verdict.ts";
+export {
+	FAIL_REASON_MAX,
+	noteAppRead,
+	noteAppWrite,
+	runVerdict,
+	type RunVerdict,
+	setRunVerdict,
+	takeRunVerdict,
+} from "./verdict.ts";
 export { asOutsideText, indexRoutine, routeKeys, routesFor, type TriggerEvent, type TriggerMatch } from "./triggers.ts";
 export {
 	DELIVERY_HEADERS,

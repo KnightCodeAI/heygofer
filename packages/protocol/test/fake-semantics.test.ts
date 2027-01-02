@@ -189,6 +189,30 @@ describe("review fixes", () => {
 		expect(fake.executed("appr-dana")).toBe(0);
 	});
 
+	it("counts the apps whose sign-in ended once each, and not the items that are done", async () => {
+		const seed = defaultSeed();
+		const item = (id: string, entryId: string, done = false) =>
+			({
+				id,
+				kind: "review",
+				botId: "account",
+				title: id,
+				entryId,
+				createdAt: 1,
+				pinned: false,
+				done,
+				read: false,
+			}) as const;
+		seed.inbox = [
+			item("a", "app:gmail"),
+			item("b", "app:gmail:ca_2"),
+			item("c", "app:notion", true),
+			item("d", "app-events:slack:X"),
+		];
+		const api = createApiClient(createFakeBackend(seed).fetch, "https://bots.test");
+		expect(await api.countEndedApps({})).toEqual({ apps: 1 });
+	});
+
 	it("shows the account's one mail address, shared by its bots", async () => {
 		const { api } = client();
 		await api.createBot({ name: "Helper" });

@@ -34,6 +34,7 @@ import {
 	noteInput,
 	toolsChanged,
 	wakeBot,
+	wakeForCards,
 	wakeRun,
 	webSignIns,
 	voice,
@@ -44,17 +45,17 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { recordSecurityEvent } from "@heygofer/core/account";
 import { answerClientApproval, botApprovals, getApproval, type OutsideSource } from "@heygofer/core/approvals";
 import { COMPUTER_DENIED_NOTE, viewOfFrames } from "@heygofer/core/threads";
-import { groupOf } from "@heygofer/core/groups";
+import { groupMessage, groupOf } from "@heygofer/core/groups";
 import { withAttachedFiles } from "@heygofer/core/files";
 import { mailEvent } from "@heygofer/core/routines";
 import { liveSessions, sessionLive, sha256, verifyTicket } from "@heygofer/core/auth";
-import type { FakeSeed } from "@heygofer/protocol";
+import type { FakeSeed, InboxItem } from "@heygofer/protocol";
 import { importSeed } from "./dev-seed.ts";
 import { accountBotIds, accountModels, BotError, SettingsStore } from "@heygofer/core/bots";
 import { accountCredentials, signedInToProvider } from "@heygofer/core/vault";
 import { type AccountConnectors, type ConnectorsConfig, REVOKE_RETRY_MS } from "@heygofer/core/connectors";
 import { jobKeys } from "@heygofer/ports";
-import { framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
+import { appendAccountEvent, framesSince, publish, scopedDatabase, topics } from "@heygofer/db";
 import { createApp } from "./app.ts";
 import { holdDiscordGateway, questionsAnswered } from "@heygofer/adapters";
 import { CARD_ENDED, type ChatAppRouting, type RouteJudge, setChannelTitle, spendSlackCode } from "@heygofer/core/channels";
@@ -126,6 +127,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			composition.jobs.add("connector-revoke", { accountId }, { jobKey: jobKeys.connectorRevoke(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
 		retryAppTriggers: (accountId: string) =>
 			composition.jobs.add("app-triggers", { accountId }, { jobKey: jobKeys.appTriggers(accountId), runAt: new Date(Date.now() + REVOKE_RETRY_MS) }),
+		onInbox: (accountId: string, item: InboxItem) => appendAccountEvent(pool, accountId, { kind: "inbox", item }),
 		onConnected: (accountId: string, appId: string) => {
 			if (appId === "gmail") void learnStyleFromGmail(connectors, { database, models: composition.models, kek: composition.kek }, accountId);
 			void database
@@ -182,6 +184,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		if (denied && approval.action.tool === "computer.use") await tellBot(accountId, botId, COMPUTER_DENIED_NOTE, `computer-denied:${approval.id}`);
 		await resolveInboxItem({ pool, database, jobs: composition.jobs, ...push }, accountId, { approvalId: approval.id });
 		await cardsChanged(pool, botId);
+		wakeForCards(runner, accountId, botId);
 		if (decision === "allow" && result === "ok") return `Allowed: ${approval.action.title}.`;
 		if (denied) return `Declined: ${approval.action.title}.`;
 		return `"${approval.action.title}" was already answered or has expired.`;
@@ -290,8 +293,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			gateContext: ({ accountId }, botId) => gateContext({ ...actions, pressedByOwner: true }, accountId, botId),
 			cardsChanged: async (accountId, botId) => {
 				await cardsChanged(pool, botId);
-				if (!runner.held(botId))
-					void runner.wake(botId, accountId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
+				wakeForCards(runner, accountId, botId);
 			},
 			inbox: { pool, database, jobs: composition.jobs, ...push },
 			tellBot,
@@ -393,7 +395,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					files: { database, storage: composition.storage, kek: composition.kek },
 				},
 				...(channels.telegram ? { telegram: channels.telegram } : {}),
-				slackDownload: (accountId, team, url) => channels.slack.download(accountId, team, url),
+				slackFiles: channels.slack,
 				slackClearChoices: (choice) => channels.slack.clearChoices(choice),
 				...(composition.channels.slack.signingSecret ? { slackSigningSecret: composition.channels.slack.signingSecret } : {}),
 				...(channels.inboundMailSecret ? { inboundMailSecret: channels.inboundMailSecret } : {}),
@@ -510,7 +512,9 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 					const group = await database.account(principal.accountId, (sql) => groupOf(sql, principal.accountId, groupId));
 					return group && groupView(groupsConfig, principal.accountId, groupId, undefined, Number.MAX_SAFE_INTEGER);
 				},
-				submit: async (principal, groupId, text, requestId, attachments) => {
+				submit: async (principal, groupId, frame) => {
+					const { requestId, attachments } = frame;
+					const text = await database.account(principal.accountId, (sql) => groupMessage(sql, groupId, frame));
 					const posted = attachments?.length
 						? await withAttachedFiles(files, principal.accountId, text, attachments, false)
 						: text;

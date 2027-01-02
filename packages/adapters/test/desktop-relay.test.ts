@@ -146,7 +146,8 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		await owner.connect();
 		const request = (command: string) => JSON.stringify({ kind: "exec", botId: "b1", session: "s1", command });
 		for (const [id, state, age] of [
-			["late-stale", "queued", "2 minutes"],
+			["late-stale", "queued", "3 minutes"],
+			["late-waiting", "queued", "90 seconds"],
 			["late-old", "taken", "5 minutes"],
 			["late-fresh", "queued", "0 minutes"],
 		])
@@ -162,7 +163,7 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 				if (asked.kind === "exec") ran.push(asked.command);
 				yield "done";
 			});
-			await expect.poll(() => kept(account), { timeout: 5_000 }).toEqual([]);
+			await expect.poll(() => kept(account), { timeout: 5_000 }).toEqual(["late-waiting"]);
 			stop();
 		});
 		expect(ran).toEqual(["late-fresh"]);
@@ -219,6 +220,82 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		});
 		expect(await (await asking).answer).toBe("DesktopGone: Your computer stopped answering before it got the request.");
 		expect(await kept(account)).toEqual([]);
+	}, 30_000);
+
+	it("still says that a taken command may have happened when the database fails until its deadline", async () => {
+		const account = "acct-brownout";
+		const holder = await process();
+		const runner = await process();
+		await withLease(holder.pool, `desktop:${account}`, { ttlMs: 5_000 }, async (lease) => {
+			const stop = holder.relay.hold(account, lease, async function* () {
+				runner.pool.connect = () => Promise.reject(new Error("the database is away"));
+				await new Promise(() => undefined);
+				yield "never";
+			});
+			const asking = collect(
+				runner.relay.ask(
+					account,
+					{ kind: "exec", botId: "b1", session: "s1", command: "send-invoice" },
+					{ timeoutMs: 3_000 },
+				),
+			);
+			await expect(asking).rejects.toThrow("did not answer in time. It may have happened");
+			stop();
+		});
+	}, 30_000);
+
+	it("does not wait for an answer that was lost while the database was away", async () => {
+		const account = "acct-lost-answer";
+		const holder = await process();
+		const runner = await process();
+		const pools = [holder.pool, runner.pool];
+		const connects = pools.map((pool) => pool.connect);
+		const away = (done?: (error: Error) => void) => {
+			const error = new Error("the database is away");
+			return done ? done(error) : Promise.reject(error);
+		};
+		await withLease(holder.pool, `desktop:${account}`, { ttlMs: 30_000 }, async (lease) => {
+			const stop = holder.relay.hold(account, lease, async function* () {
+				for (const pool of pools) pool.connect = away as typeof pool.connect;
+				setTimeout(() => pools.forEach((pool, at) => (pool.connect = connects[at]!)), 2_500);
+				yield "sent";
+			});
+			const asking = collect(
+				runner.relay.ask(
+					account,
+					{ kind: "exec", botId: "b1", session: "s1", command: "send-invoice" },
+					{ timeoutMs: 20_000 },
+				),
+			);
+			await expect(asking).rejects.toThrow("The request was not sent again. It may have happened");
+			stop();
+		});
+	}, 30_000);
+
+	it("says that a command may have run when one piece of its answer could not be sent, and passes on the app's own error", async () => {
+		const account = "acct-lost-piece";
+		const holder = await process();
+		const runner = await process();
+		await withLease(holder.pool, `desktop:${account}`, { ttlMs: 30_000 }, async (lease) => {
+			const query = holder.pool.query;
+			const stop = holder.relay.hold(account, lease, async function* (request) {
+				if (request.kind === "exec" && request.command === "refused") throw new Error("The owner said no.");
+				holder.pool.query = (() => {
+					holder.pool.query = query;
+					return Promise.reject(new Error("the database is away"));
+				}) as typeof query;
+				yield "sent";
+			});
+			const ask = (command: string) =>
+				collect(
+					runner.relay.ask(account, { kind: "exec", botId: "b1", session: "s1", command }, { timeoutMs: 20_000 }),
+				);
+			await expect(ask("send-invoice")).rejects.toThrow(
+				"The answer from your computer was lost. It may have happened: look before doing it again.",
+			);
+			await expect(ask("refused")).rejects.toThrow(/^The owner said no\.$/);
+			stop();
+		});
 	}, 30_000);
 
 	it("sends nothing and says so at once when the socket closes while the sign-in is checked", async () => {

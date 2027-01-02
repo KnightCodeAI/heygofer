@@ -8,10 +8,11 @@ import {
 	type SubmissionId,
 	type InputEntry,
 	LiveDoc,
+	ROOT_CONVERSATION_ID,
 	UserEntry,
 	type UserInput,
 } from "@knightcode/durable";
-import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
+import { assertLeaseHeld, botStorageKey, type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
@@ -42,7 +43,7 @@ export type BotInput =
 			spoke?: { text: string; answered: string };
 			chain?: { hop: number; intent: BotMessage["intent"] };
 	  }
-	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
+	| { kind: "stop"; requestId: string; run?: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -67,6 +68,7 @@ export const recallText = (text: string): string =>
 		: `${text.slice(0, RECALL_TEXT_MAX / 2).toWellFormed()}\n${text.slice(1 - RECALL_TEXT_MAX / 2).toWellFormed()}`;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
+const CARDS_AGAIN_MS = 2_000;
 
 export const noteInput = (
 	note: string,
@@ -139,6 +141,28 @@ export async function queueInput(
 	);
 }
 
+export async function inputKnown(
+	sql: Pick<Sql, "query">,
+	botId: string,
+	requestId: string,
+): Promise<"waiting" | "taken" | undefined> {
+	const { rows } = await sql.query<{ known: "waiting" | "taken" }>(
+		`SELECT 'waiting' AS known FROM bot_inputs WHERE id = $1 AND bot_id = $2
+		 UNION ALL SELECT 'taken' FROM durable_submissions WHERE storage_key = $3 AND conversation_id = $6 AND request_id = $4
+		 UNION ALL SELECT 'taken' FROM host_entries WHERE bot_id = $2 AND created_at > $5 AND entry->'unread' ? $1
+		 LIMIT 1`,
+		[
+			requestId,
+			botId,
+			botStorageKey(botId),
+			JSON.stringify(requestId),
+			Date.now() - RESENT_WITHIN_MS,
+			ROOT_CONVERSATION_ID,
+		],
+	);
+	return rows[0]?.known;
+}
+
 const RESENT_WITHIN_MS = 7 * 24 * 60 * 60_000;
 
 const takeAll = (pool: pg.Pool, runner: BotRunner, accountId: string, botId: string) =>
@@ -152,6 +176,14 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 	});
 }
 
+export function wakeForCards(runner: BotRunner, accountId: string, botId: string): void {
+	void (async () => {
+		if ((await runner.wake(botId, accountId)).where === "here") return;
+		await new Promise<void>((resolve) => setTimeout(resolve, CARDS_AGAIN_MS).unref());
+		await runner.wake(botId, accountId);
+	})().catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
+}
+
 export interface InputHooks {
 	waits?(bot: RunningBot, input: Extract<BotInput, { content: unknown }>, behind: boolean): Promise<boolean>;
 	limitsRefused?(bot: RunningBot, input: Extract<BotInput, { content: unknown } | { kind: "retry" }>): Promise<boolean>;
@@ -160,6 +192,7 @@ export interface InputHooks {
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
 	callingOff?(sql: Sql, bot: RunningBot, input: Extract<BotInput, { kind: "stop" | "clear" }>): Promise<void>;
+	stopRun?(bot: RunningBot, run: string, why?: string): Promise<boolean>;
 	stopped?(bot: RunningBot): Promise<void>;
 	taken?(bot: RunningBot): Promise<void>;
 }
@@ -192,12 +225,21 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
 	let behind = false;
 	let heldByTurn = false;
+	const calledOff = new Set<string>();
 	for (const { row, input } of [...after, ...waiting]) {
+		if (calledOff.has(row.id)) continue;
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
+			const { run } = input;
+			if (run !== undefined && !input.queued && (await hooks?.stopRun?.(bot, run, input.why))) {
+				calledOff.add(run);
+				taken++;
+				await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
+				continue;
+			}
 			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0), hooks);
 			await root.abort(context);
-			await hooks?.stopped?.(bot);
+			if (run === undefined) await hooks?.stopped?.(bot);
 			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") {

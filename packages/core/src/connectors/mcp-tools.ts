@@ -2,7 +2,7 @@ import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { ActionIntent } from "../actions/actions.ts";
 import { DESTRUCTIVE_REASON } from "./permissions.ts";
 import { toldFailure } from "./mcp-failures.ts";
-import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
+import { type GateResult, gateResult, readFailure, writeFailure } from "../actions/action-tools.ts";
 import { cleanSchema } from "./clean-schema.ts";
 import type { ServerTool } from "./mcp-servers.ts";
 import { resultOutput, type ShownResult } from "./long-results.ts";
@@ -18,6 +18,7 @@ export interface McpToolDeps {
 	): Promise<GateResult>;
 	takeResult(actionId: string): ShownResult | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
+	writeDone?(write: { tool: string; what: string }, failure?: string): Promise<void>;
 }
 
 /** Providers accept letters, digits, "_" and "-" in a tool name, up to 64 characters. */
@@ -39,9 +40,9 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 			const name = toolName(server.appId, tool.name);
 			if (taken.has(name)) continue;
 			taken.add(name);
-			const readDone = async (failure?: string) => {
-				if (tool.read) await deps.readDone?.(server.name, failure);
-			};
+			const write = { tool: `${server.appId}.${tool.name}`, what: `${server.name}, ${tool.name}` };
+			const done = (failure?: string) =>
+				tool.read || tool.unmarked ? deps.readDone?.(server.name, failure) : deps.writeDone?.(write, failure);
 			tools.push(
 				defineTool({
 					name,
@@ -57,7 +58,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 								);
 							const permission = await deps.permission(server.appId, tool.name);
 							if (permission === undefined) {
-								await readDone("it needs to be connected again.");
+								await done("it needs to be connected again.");
 								return ownWords(`${server.name} needs to be connected again.`);
 							}
 							if (permission === "blocked") return ownWords(`This tool is blocked in ${server.name}'s permissions.`);
@@ -76,11 +77,12 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await readDone(readFailure(result.state, response?.text));
-							return response ? resultOutput(response) : ownWords(gateMessage(result).text);
+							if (result.state !== "pending")
+								await done((tool.read ? readFailure : writeFailure)(result.state, response?.text));
+							return response ? resultOutput(response) : gateResult(result);
 						} catch (error) {
 							const said = toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error);
-							await readDone(said);
+							await done(said);
 							return { output: [{ type: "text" as const, text: said }], isError: true };
 						}
 					},

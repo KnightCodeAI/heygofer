@@ -131,6 +131,13 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 	const stored = async (pool: pg.Pool, id: string) =>
 		(await inAccount(pool, ACCOUNT, (db) => db.query("SELECT 1 FROM bot_inputs WHERE id = $1", [id]))).rowCount;
 
+	const endLease = async ({ pool }: Process, botId: string): Promise<void> => {
+		const toRecover = async () => (await botsToRecover(pool)).map((bot) => bot.botId);
+		expect(await toRecover()).not.toContain(botId);
+		await pool.query("UPDATE leases SET expires_at = clock_timestamp() WHERE key = 'bot:' || $1", [botId]);
+		expect(await toRecover()).toContain(botId);
+	};
+
 	const entriesOf = async (bot: RunningBot): Promise<EntryRecord[]> => {
 		const root = await bot.harness.root(context);
 		return [...(await root.entries({}, 1000, undefined, context)).items].reverse();
@@ -433,6 +440,34 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			});
 		});
 		expect(ran.where === "here" ? ran.result : undefined).toEqual(["later-0", "later-1", "later-2"]);
+	}, 30_000);
+
+	it("does not start a waiting run that was called off, also when an earlier Stop is tried again in the same pass", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "called-off");
+		const started: string[] = [];
+		const beforeSubmit = async (_bot: unknown, input: { requestId: string }) => void started.push(input.requestId);
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "called-off", input));
+		const stopRun = async (_bot: unknown, run: string) => {
+			await inAccount(pool, ACCOUNT, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [run]));
+			return true;
+		};
+		const ran = await runner.wake("called-off", ACCOUNT, async (bot) => {
+			await queue(typed("c-0"));
+			await takeInputs(pool, bot);
+			await queue({ requestId: "c-run", content: "sweep", whenBusy: "idle" });
+			await queue({ kind: "stop", requestId: "c-stop" });
+			const broken = takeInputs(pool, bot, { stopRun, stopped: () => Promise.reject(new Error("broke off")) });
+			await expect(broken).rejects.toThrow("broke off");
+			await queue({ kind: "stop", requestId: "c-stop-run", run: "c-run" });
+			await takeInputs(pool, bot, { stopRun, beforeSubmit });
+			expect(started).toEqual([]);
+		});
+		expect(ran.where).toBe("here");
 	}, 30_000);
 
 	it("leaves what other bots sent for after the Stop, also when the Stop is tried again", async () => {
@@ -763,7 +798,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 				}),
 			fauxAssistantMessage([fauxText("answered after the restart")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
 		await doomed.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
 			await root.submit({ type: "input", content: "please answer", requestId: "m1" }, context);
@@ -771,10 +806,8 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await asked;
 		await doomed.kill();
 
-		const survivor = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
-		await expect
-			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
-			.toContain("phoenix");
+		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		await endLease(survivor, "phoenix");
 		const outcome = await survivor.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
 			return (await entriesOf(bot)).map((entry) => entry.model?.[0]).filter(Boolean);
@@ -809,7 +842,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			fauxAssistantMessage([fauxToolCall("look", {}, { id: "c1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("looked")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
 		holds = () => doomed.runner.held("opening") !== undefined;
 		await doomed.runner.wake("opening", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
@@ -819,15 +852,13 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await doomed.kill();
 
 		const survivor = await startProcess(world, {
-			leaseTtlMs: 1_000,
+			leaseTtlMs: 30_000,
 			idleMs: 60_000,
 			withInputs: true,
 			opened: () => ran[1]!.promise,
 		});
 		holds = () => survivor.runner.held("opening") !== undefined;
-		await expect
-			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
-			.toContain("opening");
+		await endLease(survivor, "opening");
 		await survivor.runner.wake("opening", ACCOUNT, (bot) => bot.harness.waitForIdle(context));
 		expect(seen).toEqual([true, true]);
 	}, 30_000);
@@ -853,7 +884,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			fauxAssistantMessage([fauxToolCall("send_email", {}, { id: "c1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("I could not tell whether the email went out")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
 		await doomed.runner.wake("mailer", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
 			await root.submit({ type: "input", content: "email the report", requestId: "m1" }, context);
@@ -861,10 +892,8 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await midSend;
 		await doomed.kill();
 
-		const survivor = await startProcess(world, { leaseTtlMs: 1_000, idleMs: 60_000 });
-		await expect
-			.poll(async () => (await botsToRecover(survivor.pool)).map((bot) => bot.botId), { timeout: 10_000 })
-			.toContain("mailer");
+		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		await endLease(survivor, "mailer");
 		const outcome = await survivor.runner.wake("mailer", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
 			return (await entriesOf(bot))

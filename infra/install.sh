@@ -164,7 +164,7 @@ EOF
 keep_firewall() {
 	with_systemd=""
 	if command -v systemctl >/dev/null && systemctl cat docker.service >/dev/null 2>&1; then
-		with_systemd=" To have systemd do it, run sh $here/install.sh --docker-computers."
+		with_systemd=" To have systemd do it, run: sh \"$here/install.sh\" --docker-computers"
 		if systemctl is-enabled --quiet "$unit" 2>/dev/null || { [ "$new_computers" = true ] && [ "$firewall_unit" = true ]; }; then
 			! write_unit || return 0
 		fi
@@ -226,7 +226,7 @@ main() {
 	fi
 	[ "$docker_computers" = false ] || set_key COMPUTER_PROVIDER docker
 	if [ "$prepare_only" = true ]; then
-		echo "Edit $env_file (compose/.env.example explains each setting), then run $here/install.sh again to start."
+		echo "Edit $env_file (compose/.env.example explains each setting), then run it again to start: \"$here/install.sh\""
 		exit 0
 	fi
 	name_unused_settings
@@ -266,12 +266,12 @@ main() {
 
 	port=$(value_of BOTS_API_PORT)
 	echo "HeyGofer is starting on 127.0.0.1:${port:-8080}. Put a TLS proxy in front of it for $(value_of APP_ORIGIN)"
-	echo "(the README in KnightCodeAI/heygofer/infra has a Caddy example). Run $here/install.sh again to upgrade."
+	echo "(the README in KnightCodeAI/heygofer/infra has a Caddy example). To upgrade, run: \"$here/install.sh\""
 	if [ "$docker_computers" = false ] && [ -n "$(value_of E2B_API_KEY)" ] && [ -z "$(value_of E2B_TEMPLATE)" ]; then
 		echo "The worker builds this version's E2B template in your E2B team when it first starts (a few minutes; until"
 		echo "then bots have no computers). Follow it with: docker compose -f \"$compose_dir/docker-compose.yml\" logs -f worker"
 	elif [ "$docker_computers" = false ] && [ -z "$(value_of E2B_API_KEY)" ]; then
-		echo "Bots have no computers yet: set E2B_API_KEY in $env_file and run $here/install.sh again, or run it with"
+		echo "Bots have no computers yet: set E2B_API_KEY in $env_file and run \"$here/install.sh\" again, or run it with"
 		echo "--docker-computers to run them on this server."
 	fi
 	if [ -z "$(value_of CLOUDFLARE_EMAIL_API_TOKEN)" ]; then

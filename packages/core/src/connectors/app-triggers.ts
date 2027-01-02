@@ -1,7 +1,39 @@
 import { isDeleted } from "../auth/accounts.ts";
-import type { Sql } from "@heygofer/ports";
+import type { IntegrationProvider, Sql } from "@heygofer/ports";
+import { readDoc, writeDoc } from "../account/docs.ts";
 import type { ConnectorsConfig } from "./account.ts";
 import type { Connection } from "./connection.ts";
+import { NoticeWork, tellInbox } from "./sign-in-notices.ts";
+
+type AppEvent = { id: string; name: string; description: string };
+
+const APP_EVENTS_TTL_MS = 24 * 60 * 60_000;
+
+export async function cachedAppEvents(
+	scope: <T>(work: (sql: Sql) => Promise<T>) => Promise<T>,
+	accountId: string,
+	provider: IntegrationProvider,
+	appId: string,
+): Promise<AppEvent[]> {
+	const key = `app-events:${appId}`;
+	type Cached = { at: number; events: AppEvent[] } | undefined;
+	const cached = await scope((sql) => readDoc<Cached>(sql, accountId, key, () => undefined));
+	if (cached && Date.now() - cached.at < APP_EVENTS_TTL_MS) return cached.events;
+	try {
+		const events = (await provider.triggerTypes(appId))
+			.filter((type) => !type.requiresConfig)
+			.map((type) => ({
+				id: type.slug,
+				name: type.name,
+				description: type.description.replace(/\s+/g, " ").trim().slice(0, 300),
+			}));
+		await scope((sql) => writeDoc(sql, accountId, key, { at: Date.now(), events }));
+		return events;
+	} catch (error) {
+		console.error("app events", error);
+		return cached?.events ?? [];
+	}
+}
 
 const syncing = new Map<string, { again: boolean; done: Promise<boolean> }>();
 
@@ -43,10 +75,13 @@ async function reconcileAppTriggers(
 	const provider = config.integration;
 	if (!provider || (await config.database.system("app triggers: deleted?", (sql) => isDeleted(sql, accountId))))
 		return true;
-	return config.database.account(accountId, async (sql) => {
+	const { ok, notices } = await config.database.account(accountId, async (sql) => {
 		await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`app-triggers:${accountId}`]);
-		return reconcileLocked(sql, provider, accountId, connections);
+		const notices = new NoticeWork(sql, accountId);
+		return { ok: await reconcileLocked(sql, provider, accountId, connections, notices), notices };
 	});
+	tellInbox(config.onInbox, accountId, notices);
+	return ok;
 }
 
 async function reconcileLocked(
@@ -54,6 +89,7 @@ async function reconcileLocked(
 	provider: NonNullable<ConnectorsConfig["integration"]>,
 	accountId: string,
 	connections: (sql: Sql) => Promise<Record<string, Connection>>,
+	notices: NoticeWork,
 ): Promise<boolean> {
 	const prefix = `${accountId}:`;
 	const { rows } = await sql.query<{ route_key: string }>(
@@ -89,11 +125,13 @@ async function reconcileLocked(
 					connectedAccountId: row.connected_account_id,
 					userId: accountId,
 				})
+				.then(() => have.add(key))
 				.catch((error: unknown) => {
 					console.error("app trigger", key, error);
 					ok = false;
 				});
 		}
+	await notices.eventsOn([...have]);
 	return ok;
 }
 

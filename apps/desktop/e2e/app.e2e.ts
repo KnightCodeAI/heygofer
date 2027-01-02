@@ -15,8 +15,15 @@ const profiles: string[] = [];
 let running: ElectronApplication | undefined;
 let serving: Server | undefined;
 
+const PICTURE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const SERVER_FILES: Record<string, { name: string; mime: string; body: Buffer }> = {
+	"f-report": { name: "pr-11-review.md", mime: "text/markdown", body: Buffer.from("Two of the tests are flaky.") },
+	"f-chart": { name: "chart.png", mime: "image/png", body: PICTURE },
+};
+
 async function serve(): Promise<{ origin: string; heard: string[]; holdNext(): { arrived: Promise<void>; refuse(): void } }> {
 	const seed = defaultSeed();
+	seed.files.push({ id: "f-chart", name: "chart.png", size: PICTURE.length, mime: "image/png", kind: "bot-output", botId: "reviewer", createdAt: Date.now() });
 	const fake = createFakeBackend(seed);
 	const heard: string[] = [];
 	let held: { arrive(): void; refused: Promise<void> } | undefined;
@@ -40,12 +47,22 @@ async function serve(): Promise<{ origin: string; heard: string[]; holdNext(): {
 			return void response.writeHead(401, { "content-type": "application/json" }).end("{}");
 		}
 		if (path.startsWith("/auth/")) heard.push(`${path} ${request.headers.authorization}`);
+		const [, fileId, content] = /^\/api\/files\/([^/]+?)(\/content)?$/.exec(path) ?? [];
+		const file = SERVER_FILES[fileId ?? ""];
+		if (file && content) {
+			if (request.headers.authorization !== "Bearer desktop-session") return void response.writeHead(401).end();
+			return void response.writeHead(200, { "content-type": file.mime, "content-disposition": `attachment; filename="${file.name}"` }).end(file.body);
+		}
 		const cors = {
 			"access-control-allow-origin": "*",
 			"access-control-allow-headers": "authorization, content-type",
 			"access-control-allow-methods": "*",
 		};
 		if (request.method === "OPTIONS") return void response.writeHead(204, cors).end();
+		if (file && request.method === "GET") {
+			const ref = seed.files.find((candidate) => candidate.id === fileId);
+			return void response.writeHead(200, { "content-type": "application/json", ...cors }).end(JSON.stringify({ file: ref, url: `${path}/content` }));
+		}
 		const answered = await answer(path, {
 			method: request.method!,
 			headers: { "content-type": request.headers["content-type"] ?? "application/json" },
@@ -378,4 +395,24 @@ test("sends passkey steps to the browser instead of asking the window, whose ori
 	await page.evaluate(() => window.open("https://heygofer.example/settings/account"));
 	await expect.poll(() => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened)).toEqual(["https://heygofer.example/settings/account"]);
 	await page.screenshot({ path: join(appDir, "test-results", "passkey-in-browser.png") });
+});
+
+test("shows and saves the files a bot made, which only the server has", async () => {
+	const { origin } = await serve();
+	const app = await launch({ HEYGOFER_ORIGIN: origin });
+	const page = await app.firstWindow();
+	await signInThroughBrowser(app);
+	const saved = join(profiles.at(-1)!, "saved.md");
+	await app.evaluate(({ session }, path) => void session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path)), saved);
+	await page.getByText("Reviewer", { exact: true }).first().click();
+	await page.getByRole("button", { name: "View conversation details" }).first().click();
+	await page.getByRole("tab", { name: "Advanced" }).click();
+	const thumb = page.locator(".kb-library__thumb img");
+	await expect.poll(() => thumb.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+	await page.getByRole("button", { name: "pr-11-review.md", exact: true }).click();
+	await expect(page.getByRole("dialog")).toContainText("Two of the tests are flaky.");
+	await page.screenshot({ path: join(appDir, "test-results", "server-file.png") });
+	await page.getByRole("button", { name: "Download" }).click();
+	await expect.poll(() => existsSync(saved) && readFileSync(saved, "utf8")).toBe("Two of the tests are flaky.");
+	expect(await page.evaluate(() => fetch("/api/account").then((answer) => answer.status))).toBe(404);
 });

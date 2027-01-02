@@ -43,9 +43,9 @@ export const SEND_FILES_MS = 120_000;
 
 const JUST_BEGUN_MS = 1_000;
 
-export const answerInTime = <T>(answer: Promise<T>, late: () => void, ms = SAVE_MS): Promise<T> =>
+export const answerInTime = <T>(answer: Promise<T>, late: (answer?: T) => void, ms = SAVE_MS): Promise<T> =>
 	withTimeout(answer, ms, () => {
-		answer.then(late, late);
+		answer.then(late, () => late());
 		return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
 	});
 
@@ -71,6 +71,7 @@ export class BotsStore {
 		this.api = api;
 		this.socket = socket;
 		socket.onEvent((event) => this.applyEvent(event));
+		socket.onKept?.((message, delivered) => void this.desks.restore(message, delivered));
 		socket.onReady?.((resumed) => resumed && this.refreshAll());
 		socket.onSubmit?.((target) => {
 			if ("botId" in target && this.peek<string>(KEPT_UNREAD) === target.botId)
@@ -315,8 +316,10 @@ export class BotsStore {
 			this.reloadAll("routine:");
 			this.reloadAll("routine-calendar:");
 			this.reloadAll("runs:");
-		} else if (event.kind === "inbox") this.reload(INBOX);
-		else if (event.kind === "approval") this.reload(INBOX);
+		} else if (event.kind === "inbox") {
+			this.reload(INBOX);
+			this.reload(ENDED_APPS);
+		} else if (event.kind === "approval") this.reload(INBOX);
 		else if (event.kind === "page") {
 			this.reload(`page:${event.pageId}`);
 			this.reload("pages");
@@ -334,6 +337,7 @@ export interface BotList {
 export const BOTS = "bots";
 export const KEPT_UNREAD = "kept-unread";
 export const INBOX = "inbox";
+export const ENDED_APPS = "ended-apps";
 export const COMPUTER = "computer";
 export const computerKey = (bot: { id: string; privateComputer?: boolean } | undefined) =>
 	bot?.privateComputer ? `${COMPUTER}:${bot.id}` : COMPUTER;
@@ -371,11 +375,19 @@ export interface Resource<T> {
 	reload: () => void;
 }
 
-export function useBotsStore(api: ApiClient, connect: () => WebSocketLike): BotsStore {
+export function useBotsStore(api: ApiClient, connect: () => WebSocketLike, accountId?: string): BotsStore {
 	const store = useMemo(
 		() =>
-			new BotsStore(api, new ThreadSocket(connect, async () => (await api.issueTicket({ scope: "socket" })).ticket)),
-		[api, connect],
+			new BotsStore(
+				api,
+				new ThreadSocket(
+					connect,
+					async () => (await api.issueTicket({ scope: "socket" })).ticket,
+					undefined,
+					accountId,
+				),
+			),
+		[api, connect, accountId],
 	);
 	// React runs this twice in development (setup, cleanup, setup), so setup reopens what cleanup closed.
 	useEffect(() => {
@@ -387,10 +399,16 @@ export function useBotsStore(api: ApiClient, connect: () => WebSocketLike): Bots
 
 export function useReloadOnOpen(prefixes: readonly string[], alsoWhen: readonly unknown[] = []): void {
 	const store = useStore();
-	const key = JSON.stringify([prefixes, alsoWhen]);
+	const wanted = JSON.stringify(prefixes);
+	const when = JSON.stringify(alsoWhen);
+	const last = useRef({ wanted, when });
 	useEffect(() => {
-		for (const prefix of (JSON.parse(key) as [string[], unknown[]])[0]) store.reloadOpened(prefix);
-	}, [store, key]);
+		const changed = last.current.wanted === wanted && last.current.when !== when;
+		last.current = { wanted, when };
+		for (const prefix of JSON.parse(wanted) as string[])
+			if (changed) store.reloadAll(prefix);
+			else store.reloadOpened(prefix);
+	}, [store, wanted, when]);
 }
 
 export function useResource<T>(key: string | null, loader: (api: ApiClient) => Promise<T>): Resource<T> {

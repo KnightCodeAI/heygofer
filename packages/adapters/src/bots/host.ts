@@ -6,7 +6,7 @@ import { type InputHooks, turnRuns, wakeBot } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
 import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
-import { resumeAlongside, refusedInput, startAlongside, stopAlongside } from "./alongside.ts";
+import { resumeAlongside, refusedInput, startAlongside, stopAlongside, stopOneRun } from "./alongside.ts";
 import { backupModels, fallBack, returnToOwnModel } from "./backup-models.ts";
 import { type BotChannelsConfig, channelInputAdmitted, deliverReplies } from "./channels.ts";
 import { showTyping } from "../channels/typing.ts";
@@ -24,6 +24,7 @@ import {
 	rearmBot,
 	routineInputAdmitted,
 	routinesCalledOff,
+	routinesChanged,
 	routineOutcome,
 	routineStarting,
 	routineWaits,
@@ -183,6 +184,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				if (entry?.view?.().running) entry.calledOff = true;
 				await routinesCalledOff(sql, bot, input);
 			},
+			stopRun: (bot, run, why) => stopOneRun(alongsideFor(bot.accountId), bot, run, why),
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
 					console.error(`bot ${bot.botId}: work beside the chat was not stopped`, error);
@@ -192,6 +194,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			onAdmitted: async (bot, input, id) => {
 				await channelInputAdmitted(database, bot, input, id);
 				await routineInputAdmitted(database, bot, input, id);
+				if ("routine" in input && input.routine) await routinesChanged(pool, bot.accountId, bot.botId);
 				await botRequestAdmitted(database, bot, input, id);
 			},
 		},
@@ -334,7 +337,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					});
 			});
 			let refreshing = Promise.resolve();
-			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), () => {
+			const refreshCards = () => {
 				refreshing = refreshing
 					.then(async () => {
 						extras = await viewExtras(database, accountId, botId);
@@ -342,7 +345,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						if (delivery) await writeChange(delivery);
 					})
 					.catch((error: unknown) => console.error(`bot ${botId}: cards were not refreshed`, error));
-			});
+			};
+			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), refreshCards);
+			refreshCards();
 			let rebuilding = Promise.resolve();
 			entry.stopTools = config.fanout.subscribe(topics.botTools(botId), () => {
 				rebuilding = rebuilding

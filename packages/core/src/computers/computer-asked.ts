@@ -34,7 +34,7 @@ export const QUICK_WEB_TOOLS: ReadonlySet<string> = new Set(["web_fetch", "web_s
 export function onComputerText(tool: string): string {
 	const where =
 		tool === "web_search"
-			? "search there for the same words: browser_navigate to https://duckduckgo.com/?q= and the words, with + between them"
+			? "search there for the same words: browser_navigate to https://duckduckgo.com/?q= and the words, URL-encoded"
 			: "open the same address with browser_navigate";
 	return `Not run: the owner asked you to do this on your computer. Use your browser instead: ${where}, which shows you the page's text. Then show_screen what you found.`;
 }

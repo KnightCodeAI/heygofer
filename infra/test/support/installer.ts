@@ -45,7 +45,13 @@ export function installerServer() {
 		writeFileSync(join(dir, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 	for (const [name, body] of Object.entries(STAND_INS)) standIn(name, body);
 	const url = pathToFileURL(infra).href.replace(/\/$/, "");
-	const run = (file: string, args: string[], input: Buffer = Buffer.alloc(0), extra: Record<string, string> = {}) => {
+	const run = (
+		file: string,
+		args: string[],
+		input: Buffer = Buffer.alloc(0),
+		extra: Record<string, string> = {},
+		cwd = dir,
+	) => {
 		const { BOTS_DIR: _elsewhere, ...inherited } = process.env;
 		const PATH = `${join(dir, "bin")}${delimiter}${process.env.PATH}`;
 		const env = {
@@ -57,7 +63,7 @@ export function installerServer() {
 			PATH,
 			...extra,
 		};
-		return execFileSync(file, args, { cwd: dir, env, input, stdio: "pipe" }).toString();
+		return execFileSync(file, args, { cwd, env, input, stdio: "pipe" }).toString();
 	};
 	const piped = (...args: string[]) => run("sh", ["-s", "--", ...args], SCRIPT);
 	const home = join(dir, "heygofer");

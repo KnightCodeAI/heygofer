@@ -62,6 +62,7 @@ import {
 	answerInTime,
 	BOTS,
 	type BotList,
+	ENDED_APPS,
 	KEPT_UNREAD,
 	useBots,
 	useConversation,
@@ -342,6 +343,14 @@ function arrange(
 }
 
 const recent = (item: Item) => ("lastActivityAt" in item ? (item.lastActivityAt ?? item.createdAt) : item.createdAt);
+
+export function withSection(sections: readonly Section[], id: string, name: string, botId: string): Section[] {
+	const all = sections.some((s) => s.id === id) ? sections : [...sections, { id, name, itemIds: [] }];
+	return all.map((s) => {
+		const others = s.itemIds.filter((item) => item !== botId);
+		return s.id === id ? { ...s, name, itemIds: [...others, botId] } : { ...s, itemIds: others };
+	});
+}
 
 export function sidebarBotOrder(bots: readonly Bot[], sections: readonly Section[], pins: readonly string[]): Bot[] {
 	const { pinned, sections: placed, loose } = arrange(bots, [], sections, pins);
@@ -699,16 +708,14 @@ function BotMenu({
 		const { sections: saved } = await store.api.setSections({ sections: next });
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
-	const moveToNew = async (name: string) => {
-		const section: Section = { id: `section-${crypto.randomUUID()}`, name, itemIds: [] };
-		const next = [...sections, section].map((s) => ({
-			...s,
-			itemIds: s.itemIds.filter((id) => id !== bot.id).concat(s.id === section.id ? [bot.id] : []),
-		}));
-		const { sections: saved } = await answerInTime(store.api.setSections({ sections: next }), () => store.reload(BOTS));
+	const moveToNew = async (id: string, name: string) => {
+		const { sections: saved } = await answerInTime(
+			store.api.setSections({ sections: withSection(sections, id, name, bot.id) }),
+			() => store.reload(BOTS),
+		);
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
-	const [naming, setNaming] = useState<"rename" | "section">();
+	const [naming, setNaming] = useState<"rename" | { section: string }>();
 	const [copying, setCopying] = useState(false);
 	const duplicate = async () => {
 		setCopying(true);
@@ -741,12 +748,12 @@ function BotMenu({
 					onClose={() => setNaming(undefined)}
 				/>
 			)}
-			{naming === "section" && (
+			{typeof naming === "object" && (
 				<NameDialog
 					title="New section"
 					label="Section name"
 					action={`Move ${bot.name} there`}
-					onSave={moveToNew}
+					onSave={(name) => moveToNew(naming.section, name)}
 					onClose={() => setNaming(undefined)}
 				/>
 			)}
@@ -788,7 +795,10 @@ function BotMenu({
 							</MenuItem>
 						))}
 						{sections.length > 0 && <MenuSeparator />}
-						<MenuItem icon={<FolderPlus size={14} />} onSelect={() => setNaming("section")}>
+						<MenuItem
+							icon={<FolderPlus size={14} />}
+							onSelect={() => setNaming({ section: `section-${crypto.randomUUID()}` })}
+						>
 							New section…
 						</MenuItem>
 						{inSection && (
@@ -1010,6 +1020,7 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 	const entries = catalog?.entries ?? [];
 	const isConnected = (entry: (typeof entries)[number]) => entry.connection?.status === "connected";
 	const shown = [...entries.filter(isConnected), ...entries.filter((entry) => !isConnected(entry))].slice(0, 3);
+	const ended = useResource(ENDED_APPS, (api) => api.countEndedApps({})).data?.apps;
 	const initial = account ? (account.name || account.email || "?").slice(0, 1).toUpperCase() : "";
 	const { data: billing } = useResource("billing", (api) => api.getBilling({}));
 	const used = billing?.computerHours.used ?? 0;
@@ -1107,7 +1118,9 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 						type="button"
 						className="kb-connect-apps"
 						aria-label="Connect apps"
+						aria-description={ended ? `${ended} ${ended === 1 ? "needs" : "need"} attention` : undefined}
 						data-ref="connect-apps"
+						data-attention={ended ? "" : undefined}
 						onClick={() => navigate({ name: "connectors" })}
 					>
 						<span className="kb-connect-apps__label">Connect apps</span>

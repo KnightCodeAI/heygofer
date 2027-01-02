@@ -15,6 +15,7 @@ import { viewParam } from "@heygofer/ui";
 export interface Client {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+	fakeAccountId?: string;
 }
 
 export async function createClient(): Promise<Client> {
@@ -59,7 +60,7 @@ export async function createClient(): Promise<Client> {
 		};
 		return socket;
 	};
-	return { api: createApiClient(refused.size > 0 || slowRoute ? answer : fake.fetch, location.origin), connect };
+	return { api: createApiClient(refused.size > 0 || slowRoute ? answer : fake.fetch, location.origin), connect, fakeAccountId: seed.account.id };
 }
 
 async function chooseSeed(): Promise<FakeSeed> {

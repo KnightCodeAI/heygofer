@@ -187,6 +187,10 @@ you; each bot chooses which of them it uses, and asks before using a new one.
 - Connecting an app can add its skills (one checkbox, ticked by default).
 - Finish its sign-in, then enable the app under the bot's Settings → Connected
   apps. Enabling it for one bot does not enable it for other bots.
+- When an app's sign-in ends, Connect apps in the sidebar gets a red dot and the
+  Inbox shows it with a Reconnect button. Until you reconnect it, a routine that
+  reads the app and has nothing else to report shows as failed. To repeat a run
+  you missed, open the routine and press Test run.
 - Finish the sign-in in a browser where you are signed in to HeyGofer. A connect
   link is for the account that made it: if someone else finishes the sign-in,
   the connection is removed.
@@ -409,7 +413,11 @@ without asking.
 
 A run with nothing to tell you stays quiet. That does not hide a broken
 sign-in: when it could not read one of your apps and has nothing to report,
-it shows as failed with the app's reason.
+it shows as failed with the app's reason. The same goes for something it was to
+do in an app, such as sending an email, that failed. If the run did report to
+you, it shows as done, with what failed under it in the run history. Some
+servers you add yourself do not say which of their tools only read. When such a
+tool fails and another one of that server works, the run still counts as quiet.
 
 If you talk to your bots in a chat app such as Telegram or WhatsApp, a routine's
 result also goes to your direct chat there: the one you wrote from last. So does

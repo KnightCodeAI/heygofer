@@ -2,6 +2,7 @@ import { type ApiClient, type CatchUp as CatchUpData, type WebSocketLike } from 
 import { type ReactNode, useCallback, useState } from "react";
 import { MemoryViewer } from "./features/bot/MemoryViewer.tsx";
 import { ClearChat } from "./features/bot/ClearChat.tsx";
+import { MadeKeys } from "./features/settings/ApiKeys.tsx";
 import { LinkGuard } from "./shell/LinkGuard.tsx";
 import { SharePicker } from "./shell/SharePicker.tsx";
 import { takeShareFromLocation } from "./framework/share.ts";
@@ -28,6 +29,7 @@ import { RoutineCalendar } from "./features/routines/RoutineCalendar.tsx";
 import { Button } from "./primitives/Button.tsx";
 import { NotLoaded } from "./primitives/settings-parts.tsx";
 import { ToastProvider } from "./primitives/Toast.tsx";
+import { useNotificationOpens } from "./shell/notified.ts";
 import { useUnhandledRefusals } from "./shell/unhandled.ts";
 import { useAppBadge, useInputModality, useScrollHover, useThemeOnPage } from "./framework/document.ts";
 import { CommandK, useCommandKShortcut } from "./shell/CommandK.tsx";
@@ -63,14 +65,15 @@ import { useDerivedState, useEventListener, pageWindow } from "./framework/hooks
 export interface BotsAppProps {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+	accountId?: string;
 	platform: "web" | "desktop";
 	sidebarHeader?: ReactNode;
 	desktop?: DesktopHost;
 }
 
-export function BotsApp({ api, connect, platform, sidebarHeader, desktop }: BotsAppProps) {
+export function BotsApp({ api, connect, accountId, platform, sidebarHeader, desktop }: BotsAppProps) {
 	useState(() => platform === "desktop" && routeInMemory());
-	const store = useBotsStore(api, connect);
+	const store = useBotsStore(api, connect, accountId);
 	useScrollHover();
 	useInputModality();
 	useThemeOnPage(platform === "web");
@@ -91,6 +94,7 @@ export function BotsApp({ api, connect, platform, sidebarHeader, desktop }: Bots
 
 function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	useUnhandledRefusals();
+	useNotificationOpens();
 	const store = useStore();
 	const [shared, setShared] = useState(takeShareFromLocation);
 	const route = useRoute();
@@ -113,7 +117,8 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 		const tab = event.ctrlKey && event.key === "Tab";
 		const arrow =
 			event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowDown" || event.key === "ArrowUp");
-		if (!tab && !arrow) return;
+		if ((!tab && !arrow) || document.querySelector(':is(.kb-dialog, .kb-sheet, .kb-lightbox)[data-state="open"]'))
+			return;
 		const bots = sidebarBotOrder(
 			(data?.bots ?? []).filter((b) => !b.archived),
 			data?.sections ?? [],
@@ -228,6 +233,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			</div>
 			<CommandK open={paletteOpen} onOpenChange={setPaletteOpen} />
 			<LinkGuard />
+			<MadeKeys />
 			{shared && (
 				<SharePicker
 					text={shared}
