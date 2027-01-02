@@ -1206,9 +1206,21 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect(told()).toHaveLength(1);
 			expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'routine_reads:%'", [bot.id])).rowCount).toBe(0);
 
+			const connection = (await held(accountId)).rows[0]!.id;
+			await fetch(`${composio.url}/__expire`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ id: connection }) });
+			const ended = { failed: true, failReason: expect.stringMatching(/^Could not check everything\. Gmail: This app's sign-in ended/) };
+			expect(await run(read("me"), "PASS")).toMatchObject(ended);
+			expect(await run(read("me"), "PASS")).toMatchObject(ended);
+			await expect.poll(() => told().length, { timeout: 10_000 }).toBe(3);
+			const waiting = async () => ((await (await client.get("/api/inbox")).json()) as { items: { title: string; entryId?: string; done: boolean }[] }).items.filter((item) => !item.done);
+			expect(await waiting()).toMatchObject([{ title: "Reconnect Gmail", entryId: "app:gmail" }]);
+			await allowApp(client, ((await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string }).authorizeUrl);
+			await catalog(client);
+			await expect.poll(waiting, { timeout: 10_000 }).toEqual([]);
+
 			await client.patch("/api/connections/gmail", { permissions: { reads: "blocked", writes: "blocked", tools: {} } });
 			expect((await run(read("me"), "PASS")).failed).toBeFalsy();
-			expect(told()).toHaveLength(1);
+			expect(told()).toHaveLength(3);
 		} finally {
 			socket.ws.close();
 			await pool.end();
@@ -1444,6 +1456,14 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const { client, accountId, bot } = await gmailBot("Ended");
 		const connection = (await held(accountId)).rows[0]!.id;
 		await fetch(`${composio.url}/__expire`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ id: connection }) });
+		expect((await turn(client, bot.id, "Profile?", "GMAIL_GET_PROFILE", { user_id: "me" })).result).toContain("needs to be reconnected");
+		expect((await catalog(client)).find((entry) => entry.id === "gmail")?.connection?.status).toBe("reconnect");
+	}, 60_000);
+
+	it("asks to reconnect an app whose account is gone at its service, instead of naming an error number", async () => {
+		const { client, accountId, bot } = await gmailBot("Gone");
+		const connection = (await held(accountId)).rows[0]!.id;
+		await fetch(`${composio.url}/connected_accounts/${connection}`, { method: "DELETE", headers: { "x-api-key": COMPOSIO_TEST_KEY } });
 		expect((await turn(client, bot.id, "Profile?", "GMAIL_GET_PROFILE", { user_id: "me" })).result).toContain("needs to be reconnected");
 		expect((await catalog(client)).find((entry) => entry.id === "gmail")?.connection?.status).toBe("reconnect");
 	}, 60_000);

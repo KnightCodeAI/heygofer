@@ -58,7 +58,16 @@ import { NameDialog } from "./NameDialog.tsx";
 import { useIsPhone } from "./MobileNav.tsx";
 import { useSignOut } from "../shared/sign-out.ts";
 import { useToast } from "../primitives/Toast.tsx";
-import { answerInTime, BOTS, type BotList, useBots, useConversation, useResource, useStore } from "../client/store.ts";
+import {
+	answerInTime,
+	BOTS,
+	type BotList,
+	ENDED_APPS,
+	useBots,
+	useConversation,
+	useResource,
+	useStore,
+} from "../client/store.ts";
 import { chatMarkdown, exportFileName } from "../features/chat/export-markdown.ts";
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type DropArea, type PinDrag, type PinDragHandlers, usePinDrag } from "./usePinDrag.tsx";
@@ -1000,6 +1009,7 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 	const entries = catalog?.entries ?? [];
 	const isConnected = (entry: (typeof entries)[number]) => entry.connection?.status === "connected";
 	const shown = [...entries.filter(isConnected), ...entries.filter((entry) => !isConnected(entry))].slice(0, 3);
+	const ended = useResource(ENDED_APPS, (api) => api.countEndedApps({})).data?.apps;
 	const initial = account ? (account.name || account.email || "?").slice(0, 1).toUpperCase() : "";
 	const { data: billing } = useResource("billing", (api) => api.getBilling({}));
 	const used = billing?.computerHours.used ?? 0;
@@ -1097,7 +1107,9 @@ function Footer({ collapsed }: { collapsed: boolean }) {
 						type="button"
 						className="kb-connect-apps"
 						aria-label="Connect apps"
+						aria-description={ended ? `${ended} ${ended === 1 ? "needs" : "need"} attention` : undefined}
 						data-ref="connect-apps"
+						data-attention={ended ? "" : undefined}
 						onClick={() => navigate({ name: "connectors" })}
 					>
 						<span className="kb-connect-apps__label">Connect apps</span>

@@ -43,7 +43,7 @@ function App() {
 	const [error, setError] = useState<string>();
 	const press = useRef(0);
 	if (state.kind === "ready")
-		return <BotsApp api={state.backend.api} connect={state.backend.connect} platform="desktop" desktop={desktop} />;
+		return <BotsApp {...state.backend} platform="desktop" desktop={desktop} />;
 	if (state.kind === "loading") return null;
 	const signIn = async () => {
 		const mine = ++press.current;

@@ -209,6 +209,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0143. The plugin index records plugins but never runs their code on the server](0143-plugin-index-never-runs-plugin-code.md)
 - [0144. A server that needs a token is added in Settings, never from chat](0144-secrets-never-through-chat.md)
 - [0240. An app's sign-in counts only for the account that started it](0240-app-sign-in-by-its-own-account.md)
+- [0261. An app whose sign-in ended keeps its tools and waits in the Inbox](0261-an-app-whose-sign-in-ended-keeps-its-tools.md)
 
 ### core/desktop
 

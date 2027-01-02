@@ -1,7 +1,7 @@
 import type { Bot, InboxItem } from "@heygofer/protocol";
 import { describe, expect, it } from "vitest";
 import { awayFor, isAway } from "../src/features/inbox/CatchUp.tsx";
-import { groupInbox } from "../src/features/inbox/Inbox.tsx";
+import { groupInbox, leadsTo } from "../src/features/inbox/Inbox.tsx";
 
 const item = (id: string, botId: string, createdAt: number, extra: Partial<InboxItem> = {}): InboxItem => ({
 	id,
@@ -15,6 +15,17 @@ const item = (id: string, botId: string, createdAt: number, extra: Partial<Inbox
 	...extra,
 });
 const bot = (id: string) => ({ id, name: id }) as Bot;
+
+describe("leadsTo", () => {
+	it("opens Connect apps for an account item that names no entry, never the page of a bot called account", () => {
+		expect(leadsTo(item("old", "account", 1))).toEqual({ to: { name: "connectors" }, label: "Connect apps" });
+		expect(leadsTo(item("new", "account", 1, { entryId: "app:gmail" })).to).toEqual({
+			name: "connectors",
+			appId: "gmail",
+		});
+		expect(leadsTo(item("own", "wren", 1)).to).toMatchObject({ name: "bot", botId: "wren" });
+	});
+});
 
 describe("groupInbox", () => {
 	const items = [
@@ -31,6 +42,17 @@ describe("groupInbox", () => {
 			["reviewer", ["e", "b"]],
 			["inbox", ["a"]],
 		]);
+	});
+	it("shows what belongs to the account and not to a bot, before the bots", () => {
+		const groups = groupInbox([...items, item("f", "account", 1)], [bot("reviewer"), bot("inbox")], "open");
+		expect(groups.map((g) => [g.title, g.items.map((i) => i.id)]).slice(0, 2)).toEqual([
+			["Pinned", ["c"]],
+			["Your account", ["f"]],
+		]);
+	});
+	it("leaves out what an archived bot left open", () => {
+		const groups = groupInbox([item("g", "archived", 1)], [bot("reviewer")], "open");
+		expect(groups).toEqual([]);
 	});
 	it("filters unread and done", () => {
 		expect(

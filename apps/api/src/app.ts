@@ -6,7 +6,6 @@ import { bodyLimit } from "hono/body-limit";
 import { type FakeSeed, PAGE_CSP, pageDocument, parse, ProtocolError, type Route, ROUTES, type RouteName, type RouteRequest } from "@heygofer/protocol";
 import { type DeletionReport, readAccount } from "@heygofer/core/account";
 import {
-	addInboxItem,
 	applyStripeEvent,
 	beginPasskey,
 	finishPasskey,
@@ -433,20 +432,8 @@ function mountHooks(app: Hono, routes: Routes): void {
 		const owner = await routes.database.system("app event: owner", (sql) => connectionOwner(sql, delivery.connectedAccount));
 		if (!owner) return c.json({ ok: true, fired: 0 });
 		const connectors = routes.routines.connectors(owner.accountId);
-		if (delivery.kind === "expired" && (await connectors.appSignInExpired(owner.appId, delivery.connectedAccount)))
-			await addInboxItem(routes.inbox, owner.accountId, {
-				kind: "review",
-				botId: "account",
-				title: `Reconnect ${await connectors.appEventTitle(owner.appId)} to keep its events coming`,
-				detail: "Its sign-in expired, so routines that start on its events will not run until you connect it again.",
-			});
-		if (delivery.kind === "disabled")
-			await addInboxItem(routes.inbox, owner.accountId, {
-				kind: "review",
-				botId: "account",
-				title: `${await connectors.appEventTitle(owner.appId, delivery.slug)} was turned off`.slice(0, 200),
-				detail: "Composio stopped sending this event, so routines that start on it will not run. Save one of those routines again to turn it back on.",
-			});
+		if (delivery.kind === "expired") await connectors.appSignInEnded(owner.appId, delivery.connectedAccount);
+		if (delivery.kind === "disabled") await connectors.appEventTurnedOff(owner.appId, delivery.slug);
 		if (delivery.kind !== "event") return c.json({ ok: true, fired: 0 });
 		const event: TriggerEvent = {
 			kind: "composio",

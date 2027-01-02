@@ -1,4 +1,5 @@
 import { signOut } from "../client/sign-out.ts";
+import { UnsentMessages } from "../client/unsent.ts";
 import { useDesktopHost } from "../framework/platform.ts";
 import { useToast } from "../primitives/Toast.tsx";
 
@@ -7,7 +8,10 @@ export function useSignOut(): () => Promise<boolean> {
 	const desktop = useDesktopHost();
 	return async () => {
 		try {
-			await (desktop ? desktop.signOut() : signOut());
+			if (desktop) {
+				await desktop.signOut();
+				new UnsentMessages().forget();
+			} else await signOut();
 			return true;
 		} catch (cause) {
 			toast({

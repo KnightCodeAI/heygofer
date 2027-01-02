@@ -417,6 +417,27 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await written()).toBe(0);
 	}, 60_000);
 
+	it("says once that an event was turned off, and closes that when the event is subscribed again", async () => {
+		const { client, bot, accountId, account } = await setup("Turned off");
+		const mail = await create(client, bot.id, { name: "Mail", prompt: "Read it.", triggers: [onEvent(NEW_MAIL)] });
+		await expect.poll(() => registered(accountId)).toEqual([`${NEW_MAIL}@${account}`]);
+		const off = (slug: string) =>
+			postComposio({ type: "composio.trigger.disabled", metadata: { trigger_slug: slug, trigger_id: "ti_1", connected_account_id: account }, data: {} });
+		const open = async () =>
+			((await (await client.get("/api/inbox")).json()) as { items: { entryId?: string; done: boolean }[] }).items.filter((item) => !item.done).map((item) => item.entryId).sort();
+		for (const slug of [NEW_MAIL, NEW_MAIL, SENT]) expect((await off(slug)).status).toBe(200);
+		const [sent, newMail] = [`app-events:gmail:${SENT}`, `app-events:gmail:${NEW_MAIL}`];
+		expect(await open()).toEqual([sent, newMail].sort());
+		const { items } = (await (await composioApi(`/trigger_instances/active?user_ids=${accountId}`)).json()) as { items: { id: string }[] };
+		await composioApi(`/trigger_instances/manage/${items[0]!.id}`, { method: "DELETE" });
+		await client.patch(`/api/routines/${mail.id}`, { triggers: [onEvent(NEW_MAIL)] });
+		await expect.poll(open).toEqual([sent]);
+		expect(await registered(accountId)).toEqual([`${NEW_MAIL}@${account}`]);
+		await off(NEW_MAIL);
+		expect(await open()).toEqual([sent, newMail].sort());
+		expect(await (await client.get("/api/inbox/ended-apps")).json()).toEqual({ apps: 0 });
+	}, 60_000);
+
 	it("waits for a new sign-in when an app's sign-in expires", async () => {
 		const { client, accountId, account } = await setup("Expiry");
 		const status = async () =>
@@ -429,7 +450,15 @@ describe.skipIf(!testServerUrl)("routine events", () => {
 		expect(await status()).toBe("reconnect");
 		const titles = ((await (await client.get("/api/inbox")).json()) as { items: { kind: string; title: string }[] }).items.map((item) => [item.kind, item.title]);
 		expect(titles).toContainEqual(["review", expect.stringMatching(/^Gmail: .* was turned off$/)]);
-		expect(titles).toContainEqual(["review", "Reconnect Gmail to keep its events coming"]);
+		expect(titles).toContainEqual(["review", "Reconnect Gmail"]);
+		const ended = async () => (await client.get("/api/inbox/ended-apps")).json();
+		expect(await ended()).toEqual({ apps: 1 });
+		await harness.database.query(
+			"INSERT INTO inbox_items (id, account_id, kind, bot_id, title, entry_id, done, created_at) VALUES ($1, $3, 'review', 'account', 't', 'app:gmail:ca_2', false, 1), ($2, $3, 'review', 'account', 't', 'app:notion', true, 1)",
+			[`${accountId}-second`, `${accountId}-closed`, accountId],
+		);
+		expect(await ended()).toEqual({ apps: 1 });
+		await harness.database.query("DELETE FROM inbox_items WHERE created_at = 1 AND account_id = $1", [accountId]);
 		await postComposio({ type: "composio.connected_account.expired", data: { id: account, status: "EXPIRED" } });
 		expect(((await (await client.get("/api/inbox")).json()) as { items: unknown[] }).items).toHaveLength(2);
 	}, 60_000);
