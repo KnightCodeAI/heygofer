@@ -62,7 +62,7 @@ import {
 	slackDirect,
 	slackDirectMessages,
 	StillHearing,
-	type SlackDownload,
+	type SlackFiles,
 	telegramMessages,
 	verifySlack,
 	verifyInboundMail,
@@ -117,7 +117,7 @@ export interface AppDependencies {
 			routing: ChannelRouting;
 			telegram?: { verify(request: Request): Promise<InboundMessage[] | undefined> };
 			slackSigningSecret?: string;
-			slackDownload?: SlackDownload;
+			slackFiles?: SlackFiles;
 			slackClearChoices?: (choice: SlackChoice) => Promise<void>;
 			inboundMailSecret?: string;
 			completeSlackInstall(query: { state?: string; code?: string; signedInAs?: string }): Promise<string>;
@@ -407,9 +407,9 @@ function mountHooks(app: Hono, routes: Routes): void {
 		return heardOrBusy(c, async () => {
 			await slackDirect(
 				channels.routing,
-				slackDirectMessages(body, channels.slackDownload).map((message) => ({ ...message, acknowledged })),
+				slackDirectMessages(body, channels.slackFiles).map((message) => ({ ...message, acknowledged })),
 			);
-			for (const message of slackChannelMessages(body, channels.slackDownload)) await slackChannelPost(channels.routing, { ...message, acknowledged });
+			for (const message of slackChannelMessages(body, channels.slackFiles)) await slackChannelPost(channels.routing, { ...message, acknowledged });
 			const event = slackEvent(body);
 			return c.json({ ok: true, fired: event ? (await routes.routines.dispatch(event, routes.routines.slackFields(event))).fired : 0 });
 		});

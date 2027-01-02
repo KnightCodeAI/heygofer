@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { slackChannelMessages, slackDirectMessages } from "../src/channels/slack-events.ts";
+import { slackChannelMessages, slackDirectMessages, type SlackFiles } from "../src/channels/slack-events.ts";
 
 const body = (event: Record<string, unknown>) =>
 	JSON.stringify({
@@ -9,6 +9,8 @@ const body = (event: Record<string, unknown>) =>
 		authorizations: [{ user_id: "UAPP" }],
 		event: { type: "message", ts: "1.2", ...event },
 	});
+
+const slack = (download: SlackFiles["download"]): SlackFiles => ({ download, fileInfo: async () => undefined });
 
 describe("files shared with the Slack app", () => {
 	it("carries a DM's files and voice clip, fetched with the workspace's token for the account the message reached", async () => {
@@ -35,7 +37,7 @@ describe("files shared with the Slack app", () => {
 					{ name: "plan.pdf", mimetype: "application/pdf", size: 3, url_private_download: "https://files.slack.com/b" },
 				],
 			}),
-			download,
+			slack(download),
 		);
 		expect(message).toMatchObject({
 			text: "",
@@ -59,7 +61,7 @@ describe("files shared with the Slack app", () => {
 				text: "<@UAPP> look",
 				files: [{ name: "a.png", mimetype: "image/png", url_private_download: "https://files.slack.com/c" }],
 			}),
-			download,
+			slack(download),
 		);
 		expect(post).toMatchObject({ text: "look", mentioned: true, attachments: [{ name: "a.png" }] });
 		const [inPrivate] = slackChannelMessages(
@@ -76,7 +78,7 @@ describe("files shared with the Slack app", () => {
 					text: "",
 					files: [{ name: "x" }],
 				}),
-				download,
+				slack(download),
 			),
 		).toEqual([]);
 		expect(
