@@ -1,5 +1,5 @@
 import type { Page } from "@heygofer/protocol";
-import { ChevronLeft, Download, History, Pin, PinOff } from "../../primitives/icons/index.ts";
+import { ChevronLeft, Download, History, Pin, PinOff, Share } from "../../primitives/icons/index.ts";
 import { useState } from "react";
 import { BotAvatar } from "../../primitives/avatar/BotAvatar.tsx";
 import { formatDay } from "../../framework/time.ts";
@@ -12,6 +12,8 @@ import { isGone, NotLoaded } from "../../primitives/settings-parts.tsx";
 import { pageIcon, pagesHref } from "./Library.tsx";
 import { PageBlocks } from "../../shared/pages/blocks/PageBlocks.tsx";
 import { PageFrame, pageCode } from "../../shared/pages/PageFrame.tsx";
+import { SharePopover } from "../../shared/pages/PageStage.tsx";
+import { saveFrom } from "../../framework/save-file.ts";
 
 export function shownVersion(preview: { pageId: string; page: Page } | undefined, pageId: string): Page | undefined {
 	return preview?.pageId === pageId ? preview.page : undefined;
@@ -47,11 +49,11 @@ export function PageView({ pageId }: { pageId: string }) {
 			store.set(key, () => next);
 			store.reload("pages");
 		}, failed("The page could not be saved"));
-	const exportAs = (format: "markdown" | "pdf") =>
-		store.api
-			.exportPage({ id: page.id, format })
+	const exportMarkdown = () =>
+		void store.api
+			.exportPage({ id: page.id, format: "markdown" })
 			.then(({ fileId }) => store.api.getFile({ id: fileId }))
-			.then(({ url }) => void window.open(url, "_blank", "noopener"), failed("The page could not be exported"));
+			.then(({ url }) => saveFrom(url), failed("The page could not be exported"));
 	return (
 		<div className="kb-view kb-page">
 			<div className="kb-view__inner">
@@ -95,10 +97,8 @@ export function PageView({ pageId }: { pageId: string }) {
 									</MenuItem>
 								))}
 						</Menu>
-						<Menu label="Export" align="end" trigger={<IconButton label="Export" icon={<Download size={16} />} />}>
-							<MenuItem onSelect={() => void exportAs("markdown")}>Export as Markdown</MenuItem>
-							<MenuItem onSelect={() => void exportAs("pdf")}>Export as PDF</MenuItem>
-						</Menu>
+						<IconButton label="Export as Markdown" icon={<Download size={16} />} onClick={exportMarkdown} />
+						<SharePopover page={page} trigger={<IconButton label="Share" icon={<Share size={16} />} />} />
 					</div>
 				</header>
 				<p className="kb-page__meta">

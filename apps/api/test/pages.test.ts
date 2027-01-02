@@ -181,7 +181,7 @@ describe.skipIf(!testServerUrl)("pages", () => {
 		await refuses("This bot has no access to gmail.");
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
 		await client.delete("/api/connections/gmail");
-		await refuses("gmail needs to be connected first.");
+		await refuses("Gmail needs to be connected first.");
 		expect((await client.post(`/api/pages/${page.id}/buttons/w1`, {})).status).toBe(404);
 		const other = await json<{ id: string }>(await client.post("/api/bots", { name: "Other" }));
 		const theirs = await json<Routine>(await client.post("/api/routines", { botId: other.id, name: "Theirs", prompt: "x", triggers: [], grant, active: true }));

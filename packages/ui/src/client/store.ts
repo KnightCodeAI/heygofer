@@ -77,6 +77,7 @@ export class BotsStore {
 		this.api = api;
 		this.socket = socket;
 		socket.onEvent((event) => this.applyEvent(event));
+		socket.onKept?.((message, delivered) => void this.desks.restore(message, delivered));
 		socket.onReady?.((resumed) => resumed && this.refreshAll());
 		if (typeof document !== "undefined") {
 			let hiddenAt: number | undefined;
@@ -283,8 +284,10 @@ export class BotsStore {
 			this.reloadAll("routine:");
 			this.reloadAll("routine-calendar:");
 			this.reloadAll("runs:");
-		} else if (event.kind === "inbox") this.reload(INBOX);
-		else if (event.kind === "approval") this.reload(INBOX);
+		} else if (event.kind === "inbox") {
+			this.reload(INBOX);
+			this.reload(ENDED_APPS);
+		} else if (event.kind === "approval") this.reload(INBOX);
 		else if (event.kind === "page") {
 			this.reload(`page:${event.pageId}`);
 			this.reload("pages");
@@ -301,6 +304,7 @@ export interface BotList {
 
 export const BOTS = "bots";
 export const INBOX = "inbox";
+export const ENDED_APPS = "ended-apps";
 export const COMPUTER = "computer";
 export const computerKey = (bot: { id: string; privateComputer?: boolean } | undefined) =>
 	bot?.privateComputer ? `${COMPUTER}:${bot.id}` : COMPUTER;
@@ -325,11 +329,19 @@ export interface Resource<T> {
 	reload: () => void;
 }
 
-export function useBotsStore(api: ApiClient, connect: () => WebSocketLike): BotsStore {
+export function useBotsStore(api: ApiClient, connect: () => WebSocketLike, accountId?: string): BotsStore {
 	const store = useMemo(
 		() =>
-			new BotsStore(api, new ThreadSocket(connect, async () => (await api.issueTicket({ scope: "socket" })).ticket)),
-		[api, connect],
+			new BotsStore(
+				api,
+				new ThreadSocket(
+					connect,
+					async () => (await api.issueTicket({ scope: "socket" })).ticket,
+					undefined,
+					accountId,
+				),
+			),
+		[api, connect, accountId],
 	);
 	// React runs this twice in development (setup, cleanup, setup), so setup reopens what cleanup closed.
 	useEffect(() => {

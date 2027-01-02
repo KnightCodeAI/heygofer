@@ -29,6 +29,7 @@ import { RoutineCalendar } from "./features/routines/RoutineCalendar.tsx";
 import { Button } from "./primitives/Button.tsx";
 import { NotLoaded } from "./primitives/settings-parts.tsx";
 import { ToastProvider } from "./primitives/Toast.tsx";
+import { useNotificationOpens } from "./shell/notified.ts";
 import { useUnhandledRefusals } from "./shell/unhandled.ts";
 import { useAppBadge, useInputModality, useScrollHover, useThemeOnPage } from "./framework/document.ts";
 import { CommandK, useCommandKShortcut } from "./shell/CommandK.tsx";
@@ -62,14 +63,15 @@ import { useDerivedState, useEventListener, pageWindow } from "./framework/hooks
 export interface BotsAppProps {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+	accountId?: string;
 	platform: "web" | "desktop";
 	sidebarHeader?: ReactNode;
 	desktop?: DesktopHost;
 }
 
-export function BotsApp({ api, connect, platform, sidebarHeader, desktop }: BotsAppProps) {
+export function BotsApp({ api, connect, accountId, platform, sidebarHeader, desktop }: BotsAppProps) {
 	useState(() => platform === "desktop" && routeInMemory());
-	const store = useBotsStore(api, connect);
+	const store = useBotsStore(api, connect, accountId);
 	useScrollHover();
 	useInputModality();
 	useThemeOnPage(platform === "web");
@@ -90,6 +92,7 @@ export function BotsApp({ api, connect, platform, sidebarHeader, desktop }: Bots
 
 function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	useUnhandledRefusals();
+	useNotificationOpens();
 	const store = useStore();
 	const [shared, setShared] = useState(takeShareFromLocation);
 	const route = useRoute();
