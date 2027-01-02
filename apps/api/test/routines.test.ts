@@ -1610,7 +1610,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 				await store.withdrawRun(routine.id, requestId);
 			});
 		const now = async (routine: Routine) => (await withStore((store) => store.get(routine.id)))!;
-		const [ran, two] = [await made("Ran"), await made("Two")];
+		const [ran, two, quietly] = [await made("Ran"), await made("Two"), await made("Quietly")];
 		setRoutineClock(() => at + 1_000);
 		await record(ran, "pills-ran", true);
 		expect(hasReminded(await now(ran))).toBe(true);
@@ -1623,6 +1623,11 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await withdraw(two, "pills-b");
 		expect(await now(two)).toMatchObject({ active: false, ended: "Its end date passed" });
 		expect((await now(two)).lastRunAt).toBeUndefined();
+		await record(quietly, "pills-quiet", true);
+		await withStore((store) => store.markEnded("pills-quiet", true, Date.now(), true));
+		await record(quietly, "pills-c", false);
+		await withdraw(quietly, "pills-c");
+		expect([(await now(quietly)).lastRunAt, (await now(quietly)).ended]).toEqual([at + 2_000, undefined]);
 	});
 
 	const tellingRoutine = async (name: string) => {
