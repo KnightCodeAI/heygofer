@@ -45,6 +45,8 @@ export function ownerLines(stored: string): string {
 	return [...lines, `Owner: ${files}${lines.length ? rest.replace(/^\n/, "") : rest}`].join("\n");
 }
 
+export const QUOTE_SHOWN = 600;
+
 export function withReplyContext(text: string, context: ReplyContext): string {
 	let head = "";
 	if (context.setup) head += `<setup>${SETUP_ASK}</setup>\n`;
@@ -55,7 +57,8 @@ export function withReplyContext(text: string, context: ReplyContext): string {
 	}
 	if (context.replyTo)
 		head += `<reply-to id="${context.replyTo.replace(/"/g, "")}"${notOwner(context.replyFrom)}>${escape((context.replyText ?? "").slice(0, 600))}</reply-to>\n`;
-	if (context.quote) head += `<quote${notOwner(context.quoteFrom)}>${escape(context.quote.slice(0, 600))}</quote>\n`;
+	if (context.quote)
+		head += `<quote${notOwner(context.quoteFrom)}>${escape(context.quote.slice(0, QUOTE_SHOWN))}</quote>\n`;
 	return head ? `${head}\n${text}` : text;
 }
 
@@ -78,7 +81,7 @@ export function splitReplyContext(text: string): {
 	const reply = REPLY.exec(rest);
 	if (reply) {
 		replyTo = reply[1];
-		replyText = unescape(reply[2]!) || undefined;
+		replyText = unescape(reply[3]!) || undefined;
 		rest = rest.slice(reply[0].length);
 	}
 	const quoted = QUOTE.exec(rest);

@@ -52,15 +52,21 @@ export function SelectionQuote({
 
 const TOP_CLEARANCE = 96;
 
+const SAID = '[data-ref="message"], .kb-entry__pieces';
+const elementOf = (node: Node) => (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement);
+
 export function bubbleOf(selection: Selection): { id: string; range: Range } | undefined {
 	if (selection.isCollapsed || selection.rangeCount === 0) return undefined;
 	const range = selection.getRangeAt(0);
-	const common = range.commonAncestorContainer;
-	const bubble = (common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement)?.closest(
-		'[data-ref="message"]',
-	);
-	const id = bubble?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
-	return id ? { id, range } : undefined;
+	const row = elementOf(range.commonAncestorContainer)?.closest<HTMLElement>("[data-entry]");
+	const id = row?.dataset.entry;
+	if (!row || !id) return undefined;
+	const saidHere = (node: Node) => elementOf(node)?.closest(SAID)?.closest("[data-entry]") === row;
+	if (!saidHere(range.startContainer) || !saidHere(range.endContainer)) return undefined;
+	const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+	for (let text = texts.nextNode(); text; text = texts.nextNode())
+		if (text.textContent?.trim() && range.intersectsNode(text) && !saidHere(text)) return undefined;
+	return { id, range };
 }
 
 function measure(scroller: HTMLDivElement | null): Shown | undefined {

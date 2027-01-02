@@ -200,8 +200,8 @@ const IN_JS: Dialect = {
 	digit: "\\p{Nd}",
 	letter: `[[\\p{L}\\p{M}\\p{N}]--${UNSPACED}]`,
 };
-const UNSPACED_IN_POSTGRES =
-	"[\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u3005-\\u3007\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff\\uff66-\\uff9f\\U00020000-\\U0003ffff]";
+export const UNSPACED_IN_POSTGRES =
+	"[\\u0e01-\\u0edf\\u1000-\\u109f\\u1780-\\u17f9\\u19e0-\\u19ff\\u2e80-\\u302d\\u3030-\\u30ff\\u3190-\\u319f\\u31c0-\\u3247\\u3280-\\u32b0\\u32c0-\\u9fff\\ua9e0-\\ua9fe\\uaa60-\\uaa7f\\uf900-\\ufad9\\ufe45-\\ufe46\\uff61-\\uff9f\\U000116d0-\\U000116e3\\U00016fe2-\\U00016fe3\\U00016ff0-\\U00016ff6\\U0001aff0-\\U0001b167\\U0001d360-\\U0001d371\\U0001f200-\\U0001f251\\U00020000-\\U00033479]";
 const IN_POSTGRES: Dialect = {
 	before: "(^|[^[:alnum:]])",
 	digit: "\\d",

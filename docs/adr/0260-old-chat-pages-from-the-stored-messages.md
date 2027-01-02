@@ -26,6 +26,11 @@ be reached by its owner.
   live chat and in the index of the older ones, and marks them with that author. Only then does the owner's or the
   bot's message vouch for them, and only for words in its own text. A mark too many (a word that also stands in some
   mail) costs little; a mark too few lets a mail's words pass as the owner's request.
+- So a message from someone else matches more loosely than the bot's or the owner's own: in any case, after Unicode
+  NFKC, and with or without the list numbers at the start of its lines, because the bot reflows a mail's lines. Only
+  the first 600 characters of a quote count, the part the bot gets. The look into the index waits in the search queue,
+  stops after 5 seconds, and then, or when the database fails, marks the quote "an earlier message", so that it never
+  stops a message from being sent. A message from before a clear is not named: its words are "an earlier message".
 - `before` and `around` come from the browser and are no authorization: the route checks that the bot is the owner's,
   and every read is limited to that bot's entries in the account's own scope.
 - What the owner cleared is never read again: pages and search stop at the time of the clear.

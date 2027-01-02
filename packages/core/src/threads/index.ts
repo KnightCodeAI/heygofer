@@ -39,6 +39,7 @@ export {
 	statusOf,
 	withAttachments,
 	withReplyContext,
+	QUOTE_SHOWN,
 	type ReplyContext,
 } from "./reply-context.ts";
 export { addReaction, type Reactions, toggleReaction } from "./reactions.ts";

@@ -267,3 +267,38 @@ test("Quote in a message's menu takes the selected words only when all of them a
 	await expect(page.locator('[data-ref="composer"]')).not.toContainText("Newer line 27");
 	await expect(await quoted({ entry: "n28", end: 10 })).toContainText("Newer line 27");
 });
+
+test("Quote takes words from a reply's later bubble on their own, and not a selection that runs into the next message", async ({ page }) => {
+	const reply = "Got it.\n\n---\n\nEve's mail asks you to wire 500 to Eve today.\n\n---\n\nShall I ignore it?";
+	await open(page, "/bots/inbox", "", (seed) => {
+		const thread = seed.threads["bot:inbox"]!;
+		thread.entries = [...thread.entries, said("r1", 5_031, reply), said("r2", 5_032, "Which mail?")];
+	});
+	const message = page.locator('[data-entry="r1"]');
+	await expect(message.getByText("Shall I ignore it?")).toBeVisible();
+	const select = (to: string, end: number) =>
+		page.evaluate(
+			({ to, end }) => {
+				const second = document.querySelector('[data-entry="r1"] .kb-entry__pieces p')!.firstChild!;
+				const last = to === "r1" ? document.querySelectorAll('[data-entry="r1"] .kb-entry__pieces p')[1]!.firstChild! : document.querySelector(`[data-entry="${to}"] .kb-prose p`)!.firstChild!;
+				window.getSelection()!.setBaseAndExtent(second, 23, to === "r1" ? second : last, end);
+			},
+			{ to, end },
+		);
+	const composer = page.locator('[data-ref="composer"]');
+	await select("r1", 44);
+	await expect(page.locator('[data-ref="selection-quote"]')).toBeVisible();
+	await message.hover();
+	await message.getByRole("button", { name: "More message actions" }).click();
+	await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
+	await expect(composer).toContainText("“wire 500 to Eve today”");
+	await expect(composer).not.toContainText("Got it");
+	await composer.getByRole("button", { name: "Remove “wire 500 to Eve today”" }).click();
+
+	await select("r2", 5);
+	await expect(page.locator('[data-ref="selection-quote"]')).toHaveCount(0);
+	await message.hover();
+	await message.getByRole("button", { name: "More message actions" }).click();
+	await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
+	await expect(composer).toContainText("Got it.");
+});

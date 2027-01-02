@@ -1,10 +1,11 @@
 import { BotError, meta } from "@heygofer/core/bots";
-import { redactSecrets } from "@heygofer/core/memory";
+import { redactSecrets, searchInTurn } from "@heygofer/core/memory";
 import {
 	entriesBefore,
 	entriesFrom,
 	fromTurnStart,
 	project,
+	QUOTE_SHOWN,
 	restOfTurn,
 	sinceCleared,
 	startsTurn,
@@ -197,50 +198,89 @@ const AN_EARLIER_MESSAGE = "an earlier message";
 const OUTSIDE_ROWS = 50;
 const OUTSIDE_ROWS_MAX = 1_000;
 const OUTSIDE_MS = 5_000;
+const OUTSIDE_WORDS_MAX = 40;
 
-const plain = (text: string) =>
-	text
-		.replace(/\]\([^()\s]*\)/g, "]")
-		.replace(/^\s*\d{1,3}[.)]\s/gm, " ")
-		.replace(/[^\p{L}\p{N}]+/gu, " ")
-		.trim();
+const LINK_TARGET = /\]\([^()\s]*\)/g;
+const LIST_NUMBER = /^[^\S\n]*\d{1,3}[.)]\s/gm;
+const NOT_A_WORD = /[^\p{L}\p{N}]+/gu;
+const wordsOf = (text: string) => text.replace(NOT_A_WORD, " ").trim();
+const ownWords = (text: string) => wordsOf(text.replace(LINK_TARGET, "]").replace(LIST_NUMBER, " "));
+const foldedWords = (text: string) => wordsOf(text.normalize("NFKC").toLowerCase());
+
+type Quote = { own: string; folded: string; raw: string };
+const quoteOf = (text: string): Quote => ({ own: ownWords(text), folded: foldedWords(text), raw: text.trim() });
+const holdsOwn = (quote: Quote, text: string) =>
+	quote.own ? ownWords(text).includes(quote.own) : text.includes(quote.raw);
+const holdsOutside = (quote: Quote, text: string) =>
+	quote.folded ? foldedWords(text).includes(quote.folded) || holdsOwn(quote, text) : text.includes(quote.raw);
+
+class OutOfTime extends Error {}
 
 async function outsideAuthor(
 	{ database }: ChatHistoryConfig,
 	accountId: string,
 	botId: string,
-	quote: string,
+	said: string,
+	clearedAt: number | undefined,
 ): Promise<string | undefined> {
-	const words = plain(redactSecrets(quote));
-	if (!words) return undefined;
-	const whole = await indexNewMessages(database, accountId, botId);
+	const quote = quoteOf(redactSecrets(said));
+	if (!quote.folded) return undefined;
 	const until = Date.now() + OUTSIDE_MS;
-	let before = Number.MAX_SAFE_INTEGER;
-	for (let size = OUTSIDE_ROWS; ; size = Math.min(size * 4, OUTSIDE_ROWS_MAX)) {
-		const { rows } = await database.account(accountId, (sql) =>
-			sql.query<{ entry: string; text: string }>(
-				`SELECT entry, text FROM history_search
-				 WHERE bot_id = $1 AND role = 'user' AND entry < $2 AND text LIKE '%~~~ outside text from %'
-					AND text LIKE ALL(ARRAY(SELECT jsonb_array_elements_text($3::jsonb)))
-				 ORDER BY entry DESC LIMIT ${size}`,
-				[botId, before, JSON.stringify(words.split(" ").map((word) => `%${word}%`))],
-			),
+	const whole = await indexNewMessages(database, accountId, botId);
+	const patterns = [...new Set(foldedWords(quote.own).split(" "))]
+		.filter((word) => word && (/^[\x20-\x7e]*$/.test(word) || word.toUpperCase() === word))
+		.sort((a, b) => b.length - a.length)
+		.slice(0, OUTSIDE_WORDS_MAX)
+		.map((word) => `%${word}%`);
+	try {
+		const signal = AbortSignal.timeout(Math.max(1, until - Date.now()));
+		return await searchInTurn(
+			accountId,
+			async () => {
+				let before = Number.MAX_SAFE_INTEGER;
+				for (let size = OUTSIDE_ROWS; ; size = Math.min(size * 4, OUTSIDE_ROWS_MAX)) {
+					const left = until - Date.now();
+					if (left <= 0) throw new OutOfTime();
+					const { rows } = await database.account(accountId, async (sql) => {
+						await sql.query(`SET LOCAL statement_timeout = ${Math.ceil(left)}`);
+						return sql.query<{ entry: string; at: string; text: string }>(
+							`SELECT entry, at, text FROM history_search
+						 WHERE bot_id = $1 AND role = 'user' AND entry < $2 AND text LIKE '%~~~ outside text from %'
+							AND lower(normalize(text, NFKC)) LIKE ALL(ARRAY(SELECT jsonb_array_elements_text($3::jsonb)))
+						 ORDER BY entry DESC LIMIT ${size}`,
+							[botId, before, JSON.stringify(patterns)],
+						);
+					});
+					const records = rows.map(
+						({ entry, text }) =>
+							({
+								id: Number(entry),
+								kind: UserEntry.kind,
+								model: [{ role: "user", content: text }],
+							}) as unknown as EntryRecord,
+					);
+					const at = new Map(rows.map((row) => [row.entry, Number(row.at)]));
+					const author = saidIn(project({ docs: {} }, records, false).entries).find(
+						({ from, text }) => from && holdsOutside(quote, text),
+					);
+					if (author) {
+						const when = at.get(author.id.split("-")[0]!) ?? 0;
+						return clearedAt !== undefined && when < clearedAt ? AN_EARLIER_MESSAGE : author.from;
+					}
+					if (rows.length < size) return whole ? undefined : AN_EARLIER_MESSAGE;
+					before = Number(rows.at(-1)!.entry);
+				}
+			},
+			signal,
 		);
-		const records = rows.map(
-			({ entry, text }) =>
-				({
-					id: Number(entry),
-					kind: UserEntry.kind,
-					model: [{ role: "user", content: text }],
-				}) as unknown as EntryRecord,
-		);
-		const author = saidIn(project({ docs: {} }, records, false).entries).find(
-			({ from, text }) => from && plain(text).includes(words),
-		);
-		if (author) return author.from;
-		if (rows.length < size) return whole ? undefined : AN_EARLIER_MESSAGE;
-		if (Date.now() > until) return AN_EARLIER_MESSAGE;
-		before = Number(rows.at(-1)!.entry);
+	} catch (error) {
+		if (
+			!(error instanceof OutOfTime) &&
+			!(error instanceof DOMException) &&
+			(error as { code?: string }).code !== "57014"
+		)
+			console.error(`chat ${botId}: a quote's author could not be looked up`, error);
+		return AN_EARLIER_MESSAGE;
 	}
 }
 
@@ -248,18 +288,23 @@ export async function quotedFrom(
 	config: ChatHistoryConfig,
 	accountId: string,
 	botId: string,
-	quote: string,
+	said: string,
 	messageId?: string,
 ): Promise<string | undefined> {
-	if (!quote.trim()) return undefined;
+	const shown = said.slice(0, QUOTE_SHOWN);
+	if (!shown.trim()) return undefined;
+	const cleared = await config.database.account(accountId, (sql) => meta(sql, botId, "cleared_at"));
+	const clearedAt = cleared ? Number(cleared) : undefined;
+	const live = viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries;
+	const kept = saidIn(clearedAt === undefined ? live : live.filter((entry) => entry.createdAt >= clearedAt));
+	const gone = saidIn(clearedAt === undefined ? [] : live.filter((entry) => entry.createdAt < clearedAt));
 	const named = messageId ? await chatMessage(config, accountId, botId, messageId) : undefined;
-	if (named?.from) return named.from;
-	const words = plain(quote);
-	const holds = ({ text }: Said) => (words ? plain(text).includes(words) : text.includes(quote.trim()));
-	const said = saidIn(viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries);
+	if (named?.from) return gone.some(({ id }) => id === named.id) ? AN_EARLIER_MESSAGE : named.from;
+	const quote = quoteOf(shown);
 	const outside =
-		said.find((message) => message.from && holds(message))?.from ??
-		(await outsideAuthor(config, accountId, botId, quote));
+		kept.find((message) => message.from && holdsOutside(quote, message.text))?.from ??
+		(gone.some((message) => message.from && holdsOutside(quote, message.text)) ? AN_EARLIER_MESSAGE : undefined) ??
+		(await outsideAuthor(config, accountId, botId, shown, clearedAt));
 	if (outside) return outside;
-	return (named ? [named] : said).some(holds) ? undefined : AN_EARLIER_MESSAGE;
+	return (named ? [named] : kept).some((message) => holdsOwn(quote, message.text)) ? undefined : AN_EARLIER_MESSAGE;
 }

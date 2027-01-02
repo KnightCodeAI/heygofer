@@ -75,7 +75,7 @@ export async function botFrame(
 				const settings = await new SettingsStore(sql, accountId, botId).read();
 				return !settings.purpose.trim() && !settings.instructions.trim();
 			}));
-		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, quoteFrom ? "" : frame.replyTo ? (replied?.role === "assistant" ? replied.text : "") : undefined));
+		const spoke = await work.database.account(accountId, (sql) => ownerSaid(sql, botId, frame.text, frame.replyTo ? (replied?.role === "assistant" ? replied.text : "") : quoteFrom ? "" : undefined));
 		const typed = withReplyContext(frame.text, {
 			...(setup ? { setup: true } : {}),
 			...(frame.replyTo ? { replyTo: frame.replyTo } : {}),
