@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type CallKind, countedModels } from "./counted-models.ts";
 import { readDoc } from "@heygofer/core/account";
-import { accountBotIds, botModel, type ModelsConfig, onOwnersComputer } from "@heygofer/core/bots";
+import { accountBotIds, botModel, isArchived, type ModelsConfig, onOwnersComputer } from "@heygofer/core/bots";
 import {
 	countRun,
 	dream,
@@ -106,13 +106,14 @@ export async function accountHelper(config: BotMemoryConfig, accountId: string):
 	const bots = await config.database.account(accountId, async (sql) => {
 		const found: { botId: string; model: ModelRef }[] = [];
 		for (const botId of await accountBotIds(sql)) {
+			if (await isArchived(sql, accountId, botId)) continue;
 			const model = await botModel(sql, botId);
 			if (model) found.push({ botId, model });
 		}
 		return found;
 	});
-	const ownLast = bots.sort((a, b) => Number(onOwnersComputer(a.model)) - Number(onOwnersComputer(b.model)));
-	for (const { botId, model } of ownLast) {
+	const atHome = bots.filter(({ model }) => onOwnersComputer(model));
+	for (const { botId, model } of atHome.length > 0 ? atHome : bots) {
 		const kind = { helper: true, routineId: null, background: true };
 		const helper = await helperFrom(config, accountId, botId, model, kind);
 		if (helper) return helper;

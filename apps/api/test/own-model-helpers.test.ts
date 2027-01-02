@@ -226,6 +226,22 @@ describe.skipIf(!testServerUrl)("the helpers of a bot whose model runs on the ow
 		computer.close();
 	}, 90_000);
 
+	it("saves no skill unchecked when the bot's own model is gone and a backup model carries on", async () => {
+		const { client, botId, computer, socket, say } = await open("Keeper");
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		const { servers } = (await (await client.get("/api/settings/local-models")).json()) as LocalModels;
+		expect((await client.delete(`/api/settings/local-models/${servers[0]!.id}`)).status).toBe(200);
+		const saved = { name: "Parcel returns", description: "When returning a parcel", content: "1. Open the order of Dana Miller, 4 Elm Street." };
+		await harness.models.script({ reset: true, forBot: { Keeper: [{ tool: "tool_search", args: { query: "save_skill" } }, { tool: "save_skill", args: saved }, "I could not keep it."] } });
+		await say("Keep how to return a parcel", "I could not keep it.");
+		const { requests } = (await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; tool?: string }[] };
+		expect(requests.findLast((one) => one.bot === "Keeper")?.tool).toMatch(/^Not saved: the skill could not be checked for personal details\./);
+		const { skills } = (await (await client.post("/api/skills/query", { botId })).json()) as { skills: { name: string }[] };
+		expect(skills.filter((skill) => skill.name === saved.name)).toEqual([]);
+		socket.ws.close();
+		computer.close();
+	}, 90_000);
+
 	it("answers in a group chat", async () => {
 		const { client, botId, computer, socket } = await open("Grouper");
 		const other = (await (await client.post("/api/bots", { name: "Second" })).json()) as { id: string };

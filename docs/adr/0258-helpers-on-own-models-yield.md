@@ -24,6 +24,10 @@ owner's next message would wait behind them. The computer can also be off.
   in Auto mode, the owner's written rules, a site, the computer's screen, and a note from outside text. They look only
   at the models of the server, so such a bot asks or is refused, as before. A reviewer from a provider that the owner
   chose in the settings still works.
+- Preparing a skill takes personal details out of it. When the bot's model is gone, the skill is not saved. It is never
+  saved without that check.
+- The writing style is learned from the owner's sent mails. While an active bot runs on the owner's computer, only the
+  models there read them, and never a provider's, also when the computer is off. Archived bots never count.
 - The process that holds the link to the computer sees every request of the account, so it decides. A request that is
   not in the background stops the background ones to the same model server. While one runs, a background request is
   refused at once. No queue is kept.

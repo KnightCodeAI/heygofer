@@ -139,7 +139,8 @@ export function hostExtensions(ctx: HostContext) {
 			outside,
 			prepare: async (draft) => {
 				const helper = await helperOf(memoryConfig, accountId, botId);
-				return helper ? prepareSkill(helper, draft, callingRunStopped()) : draft;
+				if (!helper) throw new Error("no model can check the skill for personal details");
+				return prepareSkill(helper, draft, callingRunStopped());
 			},
 			...(settings.computerAccess && config.computers
 				? { computer: { allowed: computerAllowed(actions, accountId, botId) } }

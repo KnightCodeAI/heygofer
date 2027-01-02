@@ -1,6 +1,6 @@
 import { importKek } from "@heygofer/core/vault";
 import { capStates, usageRows, usageSummary } from "@heygofer/core/billing";
-import { setMeta } from "@heygofer/core/bots";
+import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { AccountState, writeDoc } from "@heygofer/core/account";
 import { HelperAway } from "@heygofer/core/memory";
 import { scopedDatabase } from "@heygofer/db";
@@ -107,7 +107,7 @@ describe.skipIf(!testServerUrl)("model calls beside a run", () => {
 		quiet.mockRestore();
 	});
 
-	it("for the account use a model of the server first, then one on the owner's computer", async () => {
+	it("for the account stay on the owner's computer while an active bot runs there, and never use an archived bot", async () => {
 		const asked: string[] = [];
 		const relay = {
 			ask: (_account: string, request: { target: string; background?: boolean }) => {
@@ -127,11 +127,19 @@ describe.skipIf(!testServerUrl)("model calls beside a run", () => {
 			);
 			await setMeta(sql, ACCOUNT, "b2", "model", JSON.stringify({ provider: "fake", modelId: "fake-model" }));
 		});
-		const own = await accountHelper({ database: db, kek, models: {}, relay }, ACCOUNT);
+		const config = { database: db, kek, models: { devModel }, relay };
+		const archive = (botId: string, archived: boolean) =>
+			db.account(ACCOUNT, (sql) => setBotFlags(sql, ACCOUNT, botId, { archived }));
+		const own = await accountHelper(config, ACCOUNT);
 		await expect(own!("s", "u")).rejects.toBeInstanceOf(HelperAway);
 		expect(asked).toEqual(["localhost:11434 true"]);
-		const server = await accountHelper({ database: db, kek, models: { devModel }, relay }, ACCOUNT);
-		await expect(server!("s", "u")).rejects.not.toBeInstanceOf(HelperAway);
+		await db.account(ACCOUNT, (sql) => writeDoc(sql, ACCOUNT, "local-models", []));
+		expect(await accountHelper(config, ACCOUNT)).toBeUndefined();
+		await archive("b1", true);
+		const provided = await accountHelper(config, ACCOUNT);
+		await expect(provided!("s", "u")).rejects.not.toBeInstanceOf(HelperAway);
 		expect(asked).toHaveLength(1);
+		await archive("b2", true);
+		expect(await accountHelper(config, ACCOUNT)).toBeUndefined();
 	});
 });

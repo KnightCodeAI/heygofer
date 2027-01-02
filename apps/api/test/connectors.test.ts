@@ -17,6 +17,7 @@ import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-e
 import { MCP_TEST_TOKEN, PANEL_HTML, startMcpServer } from "./support/mcp-emulator.ts";
 import { startOAuthMcpServer } from "./support/mcp-oauth-emulator.ts";
 import { ComposioClient } from "@heygofer/adapters/providers/integration/composio";
+import { linkOwnComputer, useOwnModel } from "./support/own-model.ts";
 
 describe.skipIf(!testServerUrl)("connectors", () => {
 	let harness: ApiHarness;
@@ -350,6 +351,22 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		await connect(owner);
 		await new Promise((resolve) => setTimeout(resolve, 2_000));
 		expect((await memory(owner.client)).find((note) => note.name === "writing-style")).toMatchObject({ description: "How I write", body: "Always formal." });
+	}, 60_000);
+
+	it.each([["in use", false], ["archived", true]])("learns the writing style on the owner's computer when a bot runs there, not with the provider of a bot that is %s", async (_, archived) => {
+		const { client, bot, accountId } = await accountWithBot(front, "Provided");
+		const home = (await (await client.post("/api/bots", { name: "Homebody" })).json()) as { id: string };
+		await useOwnModel(client, harness.models.url, [home.id]);
+		if (archived) expect((await client.patch(`/api/bots/${bot.id}`, { archived: true })).status).toBe(200);
+		const computer = await linkOwnComputer(front, client, accountId);
+		await harness.models.script({ reset: true, forText: { [`Friday (${accountId})`]: JSON.stringify({ style: "Brief and warm." }) } });
+		const started = (await (await client.post("/api/connections/gmail", { skills: false })).json()) as { authorizeUrl: string };
+		await allowApp(client, started.authorizeUrl);
+		const notes = async () => ((await (await client.get("/api/memory")).json()) as { notes: { name: string; body: string }[] }).notes.filter((note) => note.name === "writing-style").map((note) => note.body);
+		await expect.poll(notes, { timeout: 20_000 }).toEqual(["Writing style: Brief and warm."]);
+		expect(computer.asked.filter(({ request }) => request.includes(`Friday (${accountId})`))).toHaveLength(1);
+		expect((await harness.database.query("SELECT DISTINCT bot_id FROM usage WHERE account_id = $1", [accountId])).rows).toEqual([{ bot_id: home.id }]);
+		computer.close();
 	}, 60_000);
 
 	it("disconnects an app even when Composio does not answer, and revokes its connection on a later try", async () => {
