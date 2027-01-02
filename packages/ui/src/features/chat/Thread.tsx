@@ -279,9 +279,12 @@ export function Thread({
 		...extraActions,
 	};
 
-	const shownUntilSent = async (text: string, { id, delivered }: ReturnType<ThreadSocket["submit"]>) => {
+	const shownUntilSent = async (text: string, { id, said, delivered }: ReturnType<ThreadSocket["submit"]>) => {
 		if (text)
-			store.desks.pending(chatKey, (rows) => [...rows, { id, text, at: Date.now(), ...lastSeen(latest.current) }]);
+			store.desks.pending(chatKey, (rows) => [
+				...rows,
+				{ id, text, said, at: Date.now(), ...lastSeen(latest.current) },
+			]);
 		try {
 			await delivered;
 			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
@@ -389,6 +392,7 @@ export function Thread({
 							id: `pending:${row.id}`,
 							role: "user" as const,
 							text: row.text,
+							...row.said,
 							createdAt: row.at,
 						})),
 					],

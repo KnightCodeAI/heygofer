@@ -64,6 +64,26 @@ test.describe("what is written in a chat stays there", () => {
 		await expect(waiting).toBeVisible();
 	});
 
+	for (const action of ["Quote", "Reply"] as const) {
+		test(`a message sent with a ${action.toLowerCase()} shows it while the server has not answered`, async ({ page }) => {
+			await page.goto("/bots/reviewer?pane=closed&refuse=submit:4500");
+			const message = page.locator('[data-entry="r2"]');
+			await message.hover();
+			if (action === "Reply") await message.getByRole("button", { name: "Reply to Reviewer message" }).click();
+			else {
+				await message.getByRole("button", { name: "More message actions" }).click();
+				await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
+			}
+			const words = ((await message.locator(".kb-prose").first().textContent()) ?? "").trim().slice(0, 30);
+			const field = page.getByRole("textbox", { name: "Message" });
+			await field.fill("What does this mean?");
+			await field.press("Enter");
+			const sent = page.locator('[data-entry^="pending:"]');
+			await expect(sent).toContainText("What does this mean?");
+			await expect(sent.locator(action === "Reply" ? '[data-ref="reply-quote"]' : "blockquote")).toContainText(words);
+		});
+	}
+
 	test("says which file is being sent, and puts the message back in its chat if that fails while another one is open", async ({ page }) => {
 		await page.goto("/bots/reviewer?pane=closed&slow=uploadFile:1500&refuse=uploadFile");
 		const box = page.getByRole("textbox", { name: /Message/ });

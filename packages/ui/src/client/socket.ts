@@ -164,7 +164,7 @@ export class ThreadSocket {
 		text: string,
 		extra: { attachments?: string[]; replyTo?: string; quote?: string; routineId?: string; setup?: boolean } = {},
 		sentWith?: SentWith,
-	): { id: string; delivered: Promise<void> } {
+	): { id: string; said: { replyTo?: string; quote?: string }; delivered: Promise<void> } {
 		const requestId = crypto.randomUUID();
 		const delivered = this.deliver(
 			{
@@ -177,7 +177,7 @@ export class ThreadSocket {
 			},
 			sentWith,
 		);
-		return { id: requestId, delivered };
+		return { id: requestId, said: { replyTo: extra.replyTo, quote: extra.quote }, delivered };
 	}
 
 	stop(target: ThreadTarget): void {

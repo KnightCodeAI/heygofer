@@ -12,7 +12,15 @@ export interface ChatDraft {
 	setup?: boolean;
 }
 
-export type WaitingRow = { id: string; text: string; at: number; seen?: string; seenAt?: number; stored?: boolean };
+export type WaitingRow = {
+	id: string;
+	text: string;
+	said?: { replyTo?: string; quote?: string };
+	at: number;
+	seen?: string;
+	seenAt?: number;
+	stored?: boolean;
+};
 
 export interface ChatDesk {
 	draft: ChatDraft;
