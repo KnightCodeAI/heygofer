@@ -204,10 +204,9 @@ export class ThreadSocket {
 	}
 
 	reopen(): void {
-		if (!this.closed) return;
 		this.closed = false;
 		this.ended = false;
-		if (this.watches.size > 0 || this.queue.length > 0) void this.open();
+		if (!this.socket && this.retryTimer === undefined) void this.open();
 	}
 
 	resume(): void {

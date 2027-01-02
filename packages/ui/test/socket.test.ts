@@ -2,6 +2,7 @@ import {
 	ApiError,
 	type ClientFrame,
 	type ConversationView,
+	createApiClient,
 	createFakeBackend,
 	type WebSocketLike,
 } from "@heygofer/protocol";
@@ -31,6 +32,28 @@ describe("ThreadSocket", () => {
 		expect(view?.entries.length).toBe(before + 2);
 		expect(lastText(view)).toBe(fake.state.replies.inbox);
 		expect(view?.running).toBe(false);
+	});
+
+	it("opens one connection while no chat is open, and hears on it what changes in the list", async () => {
+		const fake = createFakeBackend();
+		const opened: WebSocketLike[] = [];
+		const socket = new ThreadSocket(
+			() => {
+				const connection = fake.connect();
+				opened.push(connection);
+				return connection;
+			},
+			async () => "ticket",
+		);
+		const names: string[] = [];
+		socket.onEvent((event) => event.kind === "bot" && names.push(event.bot.name));
+		socket.reopen();
+		socket.reopen();
+		await fake.clock.runAll();
+		expect(opened).toHaveLength(1);
+		await createApiClient(fake.fetch, "https://bots.example").updateBot({ botId: "inbox", name: "Mail" });
+		await fake.clock.runAll();
+		expect(names).toEqual(["Mail"]);
 	});
 
 	it("resumes after a dropped connection with no gap and no duplicate text", async () => {
