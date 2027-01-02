@@ -511,7 +511,9 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		await keep("new", 2_000);
 		const left = await inBot("forgetter", async (_notes, _work, sql) => {
 			await dropOldResults(sql, "forgetter", 1_001 + RESULT_KEEP_MS);
-			return Promise.all(["old", "new"].map((id) => readKeptResult(sql, "forgetter", id, 0, 2_000)));
+			const read = [];
+			for (const id of ["old", "new"]) read.push(await readKeptResult(sql, "forgetter", id, 0, 2_000));
+			return read;
 		});
 		expect(left.map((read) => read.isError === true)).toEqual([true, false]);
 	});

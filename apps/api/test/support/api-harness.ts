@@ -23,6 +23,29 @@ export const GITHUB = { clientId: "kb-node-github", clientSecret: "kb-node-githu
 const SECRET = "slice-session-secret";
 const TEST_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
+type Query = (...args: unknown[]) => unknown;
+
+const overlapping: string[] = [];
+const askOne = pg.Client.prototype.query as Query;
+const open = new WeakMap<object, number>();
+
+pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+	const answer = askOne.apply(this, args);
+	if (!(answer instanceof Promise)) return answer;
+	const before = open.get(this) ?? 0;
+	if (before > 0) overlapping.push(String(new Error(JSON.stringify(args[0])).stack));
+	open.set(this, before + 1);
+	const done = () => void open.set(this, open.get(this)! - 1);
+	answer.then(done, done);
+	return answer;
+} as never;
+
+export function expectOneQueryAtATime(): void {
+	const found = overlapping.splice(0);
+	if (found.length > 0)
+		throw new Error(`A database connection got a query before its last one was answered (${found.length} times). Await each query of one \`sql\` in turn, not in Promise.all. The first:\n${found[0]}`);
+}
+
 export type FakeModels = Awaited<ReturnType<typeof startFakeModelServer>>;
 
 export interface ApiHarness {
@@ -164,6 +187,7 @@ export async function openApiHarness(): Promise<ApiHarness> {
 			await github.close();
 			await models.close();
 			await database.drop();
+			expectOneQueryAtATime();
 		},
 	};
 }
