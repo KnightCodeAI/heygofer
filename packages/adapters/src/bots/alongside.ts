@@ -8,6 +8,8 @@ import type { Extension, Harness, SubmissionId } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
+import { reportId } from "@heygofer/core/channels";
+import type { RoutineSaid } from "../channels/routine-chat.ts";
 import { cardsChanged } from "./actions.ts";
 import {
 	answerText,
@@ -47,6 +49,7 @@ export interface AlongsideConfig {
 	database: Database;
 	runner(): BotRunner;
 	told?(botId: string, text: string): Promise<void>;
+	inOwnersChat?(bot: { accountId: string; botId: string }, said: RoutineSaid): Promise<void>;
 	reported?(
 		sql: Sql,
 		store: RoutineStore,
@@ -107,6 +110,7 @@ export async function startAlongside(
 		routineId: input.routineId,
 		name: input.name,
 		...(input.grant ? { grant: input.grant } : {}),
+		...(input.shown.source === "test" ? { test: true } : {}),
 		startedAt: (kept && begun?.startedAt) || Date.now(),
 		conversationId: String(conversation.id),
 	};
@@ -311,6 +315,7 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 	const stopped = settled?.status === "unanswered" && settled.reason === "aborted";
 	let followUp: (() => Promise<void>) | undefined;
 	let unread: string | undefined;
+	let quiet = false;
 	const settledHere = await config.database.account(accountId, async (sql) => {
 		await lockSettling(sql, running.requestId);
 		if ((await runningBeside(sql, botId))?.requestId !== running.requestId) return false;
@@ -324,13 +329,14 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			running.requestId,
 			ok && !(verdict && "failed" in verdict),
 		);
-		if (verdict && ("quiet" in verdict || verdict.unread)) text = "";
+		quiet = verdict !== undefined && "quiet" in verdict;
+		if (quiet || (verdict && "failed" in verdict && verdict.unread)) text = "";
 		if (verdict && "failed" in verdict && verdict.unread)
 			unread = await tellUnread(sql, accountId, botId, running, verdict.unread);
 		if (ok) {
 			await store.markEnded(running.requestId, false, Date.now(), !text);
 			if (verdict && "failed" in verdict) await store.markFailed(running.requestId, verdict.failed);
-			else if (text) followUp = await config.reported?.(sql, store, running, text);
+			else if (text && !running.test) followUp = await config.reported?.(sql, store, running, text);
 		} else {
 			await store.markEnded(running.requestId, stopped);
 			if (!stopped) await store.markFailed(running.requestId);
@@ -365,5 +371,18 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 			.told?.(botId, unread)
 			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, notification`, error));
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
+	const { requestId, startedAt = Date.now() } = running;
+	const answer = settled?.status === "done" && "answer" in settled ? String(settled.answer) : undefined;
+	const inChat = async () => {
+		if (unread) await config.inOwnersChat?.(bot, { requestId: `unread:${requestId}`, text: unread });
+		if (ok && !quiet)
+			await config.inOwnersChat?.(bot, {
+				requestId: reportId(requestId),
+				text,
+				result: { answer, since: startedAt },
+			});
+	};
+	if (!running.test)
+		await inChat().catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error));
 	await followUp?.().catch((error: unknown) => console.error(`bot ${botId}: routine chain`, error));
 }

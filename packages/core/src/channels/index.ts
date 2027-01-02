@@ -11,6 +11,7 @@ export { BOT_TURNS_MAX, botTurn } from "./bot-turns.ts";
 export { contactText, placeText, pollText, type SharedPlace, stickerText } from "./described.ts";
 export {
 	approvalReply,
+	isOnlyNo,
 	type ChannelCommand,
 	channelCommand,
 	COMMANDS_HELP,
@@ -22,6 +23,8 @@ export {
 } from "./commands.ts";
 export {
 	type AnsweringChat,
+	type AskedChat,
+	type CardChoices,
 	type ChannelDelivery,
 	type ChannelId,
 	type ChannelLink,
@@ -31,6 +34,7 @@ export {
 	FileWithheld,
 	type InboundAttachment,
 	type InboundMessage,
+	isOwnersChat,
 	notSetUp,
 	type OutboundAudio,
 	type OutboundImage,
@@ -84,6 +88,7 @@ export {
 	routerAnswer,
 	routerPrompt,
 	ROUTER_MIN_CONFIDENCE,
+	withoutName,
 } from "./router.ts";
 export {
 	type CardTurn,
@@ -95,6 +100,19 @@ export {
 } from "./card-turns.ts";
 export { hearOnce, StillHearing } from "./heard.ts";
 export {
+	CARD_ENDED,
+	noteAnswered,
+	noteHeard,
+	noteSpokeUp,
+	OLD_BUTTON,
+	otherWordsCame,
+	ownersChat,
+	typedAnswer,
+	askInChat,
+	wordsOfRun,
+} from "./owners-chat.ts";
+export { readTap, tapData, tappedCard, YES_OR_NO } from "./taps.ts";
+export {
 	channelInputText,
 	channelRequestId,
 	CHANNEL_TITLES,
@@ -104,6 +122,7 @@ export {
 	waitOnRunInstead,
 	pendingReplies,
 	voiceNotesAnswering,
+	waitingRuns,
 	progressLine,
 	recordChannelReply,
 	replyAdmitted,
@@ -111,6 +130,10 @@ export {
 	replyDone,
 	cardAsked,
 	cardsEnded,
+	waitForCards,
+	cardsBeside,
+	reportId,
+	afterWords,
 	moveToCardRun,
 	readerOfInput,
 	readersOf,

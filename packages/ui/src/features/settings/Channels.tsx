@@ -1,4 +1,4 @@
-import type { Bot, ChannelLink, ModelRef } from "@heygofer/protocol";
+import type { Account, Bot, ChannelLink, ModelRef } from "@heygofer/protocol";
 import { Trash2, X } from "../../primitives/icons/index.ts";
 import { useState } from "react";
 import { ModelPicker, modelKey, useModels } from "../../shared/models/ModelPicker.tsx";
@@ -9,6 +9,7 @@ import { CopyButton } from "../../primitives/CopyButton.tsx";
 import { Alert } from "../../primitives/Feedback.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { Select } from "../../primitives/Select.tsx";
+import { Toggle } from "../../primitives/Toggle.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { useBots, useResource, useStore } from "../../client/store.ts";
 import { useLeave } from "../../framework/hooks.ts";
@@ -196,6 +197,11 @@ export function Channels() {
 				</SettingsSection>
 			)}
 			<ChatApps data={data} />
+			{data.links.some((link) => !link.mode && link.channel !== "email") && (
+				<SettingsSection title="Routines">
+					<RoutinesInChat />
+				</SettingsSection>
+			)}
 			{data.links.length > 0 && (
 				<SettingsSection title="Linked conversations">
 					<SettingsCard>
@@ -273,6 +279,42 @@ function RouterModel({ bots }: { bots: Bot[] }) {
 							)}
 						</span>
 					) : undefined
+				}
+			/>
+		</SettingsCard>
+	);
+}
+
+function RoutinesInChat() {
+	const store = useStore();
+	const toast = useToast();
+	const { data: account, error, reload } = useResource("account", (api) => api.getAccount({}));
+	if (!account) return <NotLoaded error={error} onRetry={reload} what="your routine settings" />;
+	const save = (routinesInChat: boolean) =>
+		void store
+			.save<Account>(
+				"account",
+				(current) => ({ ...current, routinesInChat }),
+				() => store.api.updateAccount({ routinesInChat }),
+			)
+			.catch((cause: unknown) =>
+				toast({
+					text: "That was not saved",
+					detail: cause instanceof Error ? cause.message : undefined,
+					tone: "error",
+				}),
+			);
+	return (
+		<SettingsCard>
+			<SettingsRow
+				title="Send results to my chat app"
+				hint="What a routine finds, asks or could not do also goes to the direct chat you wrote from last. It always shows in HeyGofer too."
+				control={
+					<Toggle
+						label="Send routine results to my chat app"
+						checked={account.routinesInChat !== false}
+						onCheckedChange={save}
+					/>
 				}
 			/>
 		</SettingsCard>

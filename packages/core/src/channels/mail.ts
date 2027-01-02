@@ -406,7 +406,7 @@ export async function recordMailRoute(
 	const { rows: written } = await sql.query<{ bot_id: string }>(
 		`INSERT INTO mail_routes (message_id, account_id, bot_id, correspondent, created_at, sent, settled)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
-		 ON CONFLICT (account_id, message_id) DO UPDATE SET bot_id = excluded.bot_id, correspondent = excluded.correspondent, settled = true
+		 ON CONFLICT (account_id, message_id) DO UPDATE SET bot_id = excluded.bot_id, correspondent = excluded.correspondent, settled = true, created_at = excluded.created_at
 		 WHERE excluded.settled AND NOT mail_routes.settled RETURNING bot_id`,
 		[
 			input.messageId,

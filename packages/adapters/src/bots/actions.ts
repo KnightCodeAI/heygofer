@@ -13,9 +13,23 @@ import {
 	RULES_ACTION,
 	updateApprovalSettings,
 } from "@heygofer/core/approvals";
-import { botModel, meta, type ModelsConfig, noteOwnerRequest } from "@heygofer/core/bots";
+import { botModel, meta, type ModelsConfig, noteOwnerRequest, SettingsStore } from "@heygofer/core/bots";
 import type { PostFiles } from "@heygofer/core/files";
-import { cardAsked, type ChannelLink, forgetCardTurns, waitingChats, waitingOnCard } from "@heygofer/core/channels";
+import {
+	type AskedChat,
+	cardAsked,
+	type ChannelLink,
+	forgetCardTurns,
+	noteSpokeUp,
+	ownersChat,
+	isOwnersChat,
+	reportId,
+	waitForCards,
+	wordsOfRun,
+	waitingChats,
+	waitingOnCard,
+	YES_OR_NO,
+} from "@heygofer/core/channels";
 import { PURCHASE_ACTION, PURCHASE_PASS_MS } from "@heygofer/core/computers";
 import { addHostEntry, cardAnswerNote, hostEntries, type ViewExtras } from "@heygofer/core/threads";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -29,7 +43,7 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, runGrant } from "./lane.ts";
+import { askingTurn, callingRoutine, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -248,12 +262,13 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 			const purchase = approval.action.spend !== undefined || approval.why?.kind === "spend";
 			if (config.channels)
 				await tellWaitingChats(
+					config.database,
 					config.channels,
 					botId,
 					asking,
 					title,
 					purchase ? false : "approval",
-					purchase ? [] : ["Yes", "No"],
+					purchase ? undefined : { card: approval.id, words: YES_OR_NO },
 				);
 		},
 	};
@@ -264,18 +279,34 @@ export async function noteCard(
 	accountId: string,
 	botId: string,
 	cards: readonly string[],
-): Promise<ChannelLink[]> {
+): Promise<AskedChat[]> {
 	if (config.pressedByOwner) {
 		await config.database.account(accountId, (sql) => keepForPressedCards(sql, accountId, botId, cards));
 		return [];
 	}
-	const asking = await askingTurn(config.harnessOf?.(botId));
-	return config.database.account(accountId, async (sql) => {
+	const harness = config.harnessOf?.(botId);
+	const asking = await askingTurn(harness);
+	const routine = harness && (await callingRoutine(config.database, harness, accountId, botId));
+	const chats = async (sql: Sql): Promise<AskedChat[]> => {
 		await keepForCards(sql, accountId, botId, cards, asking.length > 0 ? await chainOf(sql, botId) : undefined);
-		if (asking.length === 0) return [];
-		await cardAsked(sql, botId, asking, cards);
-		return waitingChats(sql, botId, asking);
-	});
+		if (asking.length === 0 && !routine) return [];
+		if (asking.length) await cardAsked(sql, botId, asking, cards);
+		const { name } = await new SettingsStore(sql, accountId, botId).read();
+		const named = (chat: ChannelLink): AskedChat =>
+			chat.routed && chat.mode === "direct" ? { ...chat, called: name } : chat;
+		const waiting = asking.length ? (await waitingChats(sql, botId, asking)).map(named) : [];
+		if (!routine || routine.test) return waiting;
+		const link = await ownersChat(sql, accountId, botId);
+		if (!link || waiting.some((chat) => chat.channel === link.channel && chat.externalChat === link.externalChat))
+			return waiting;
+		if (!(await waitForCards(sql, link, cards, reportId(routine.requestId)))) return waiting;
+		if (link.routed) await noteSpokeUp(sql, link);
+		return [...waiting, named(link)];
+	};
+	const marks = [...cards, ...asking.map(wordsOfRun)];
+	return (await config.database.account(accountId, chats)).map((chat) =>
+		isOwnersChat(chat) ? { ...chat, marks } : chat,
+	);
 }
 
 export async function ownerSpoke(

@@ -44,6 +44,7 @@ export const ACCOUNT_ROUTES = [
 			usageCaps: AccountSchema.properties.usageCaps,
 			talkingStyle: AccountSchema.properties.talkingStyle,
 			quickUpdates: AccountSchema.properties.quickUpdates,
+			routinesInChat: AccountSchema.properties.routinesInChat,
 		}),
 		AccountSchema,
 	),

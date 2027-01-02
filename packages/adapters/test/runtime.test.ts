@@ -112,6 +112,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			},
 			leaseTtlMs: options.leaseTtlMs ?? 2_000,
 			idleMs: options.idleMs ?? 200,
+			...(options.hooks ? { inputHooks: options.hooks } : {}),
 		});
 		const process: Process = {
 			pool,
