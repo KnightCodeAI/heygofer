@@ -1,4 +1,4 @@
-import { redactedStart, redactSecrets } from "../memory/redact.ts";
+import { holdsSecret, redactedStart, redactSecrets } from "../memory/redact.ts";
 
 export interface ObservationSource {
 	id: string;
@@ -137,7 +137,7 @@ export function sanitize(batch: ObservationBatch): ObservationBatch {
 }
 
 function identifier(value: string): string {
-	if (typeof value !== "string" || !value || redactSecrets(value) !== value)
+	if (typeof value !== "string" || !value || holdsSecret(value))
 		throw new Error("A source returned a private identifier.");
 	return value;
 }

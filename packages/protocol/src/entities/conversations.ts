@@ -270,7 +270,7 @@ export const EntrySchema = Type.Union(
 						description: "The event as it arrived (outside text): the email, the webhook's body, the post.",
 					}),
 				),
-				status: Lit(["running", "done", "quiet", "failed"] as const),
+				status: Lit(["running", "done", "quiet", "failed", "stopped"] as const),
 				joined: Opt(
 					Type.Boolean({
 						description: "Handed to the work under way: that turn's answer, in the chat, is its answer too.",
@@ -332,6 +332,19 @@ export type SearchHit = Static<typeof SearchHitSchema>;
 /** A reminder: only one-off schedule triggers, so the routine ends after its run. */
 export const isReminder = (triggers: readonly Trigger[]): boolean =>
 	triggers.length > 0 && triggers.every((t) => t.kind === "schedule" && !t.cron && t.at !== undefined);
+
+export const hasReminded = ({
+	triggers,
+	lastRunAt = 0,
+	endsAt = Infinity,
+}: {
+	triggers: readonly Trigger[];
+	lastRunAt?: number;
+	endsAt?: number;
+}): boolean => {
+	const times = triggers.flatMap((t) => (t.kind === "schedule" && t.at! < endsAt ? [t.at!] : []));
+	return isReminder(triggers) && times.length > 0 && Math.max(...times) <= lastRunAt;
+};
 
 /** The GitHub events a routine can listen for: the API's event names, with the label the editor shows. */
 export const GITHUB_EVENTS: readonly (readonly [string, string])[] = [

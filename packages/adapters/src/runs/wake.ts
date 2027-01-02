@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { type Grant, previewLine } from "@heygofer/protocol";
 import {
 	type AgentChange,
+	type Conversation,
 	ConversationBusy,
 	InboxDoc,
 	type ConversationId,
@@ -43,7 +44,7 @@ export type BotInput =
 			spoke?: { text: string; answered: string };
 			chain?: { hop: number; intent: BotMessage["intent"] };
 	  }
-	| { kind: "stop"; requestId: string; why?: string; queued?: QueuedWords[] }
+	| { kind: "stop"; requestId: string; run?: string; why?: string; queued?: QueuedWords[] }
 	| { kind: "configure"; requestId: string; change: Pick<AgentChange, "model" | "thinkingLevel"> }
 	| { kind: "clear"; requestId: string }
 	| { kind: "retry"; requestId: string }
@@ -192,6 +193,7 @@ export interface InputHooks {
 	observe?(bot: RunningBot, input: Extract<BotInput, { kind: "observe" }>): Promise<void>;
 	alongside?(bot: RunningBot, input: Extract<BotInput, { kind: "alongside" }>): Promise<void>;
 	callingOff?(sql: Sql, bot: RunningBot, input: Extract<BotInput, { kind: "stop" | "clear" }>): Promise<void>;
+	stopRun?(bot: RunningBot, run: string, why?: string): Promise<boolean>;
 	stopped?(bot: RunningBot): Promise<void>;
 	taken?(bot: RunningBot): Promise<void>;
 }
@@ -224,12 +226,21 @@ async function takeStored(pool: pg.Pool, bot: RunningBot, hooks?: InputHooks): P
 	const waiting = before.filter(({ input }) => heldWords(input).length === 0);
 	let behind = false;
 	let heldByTurn = false;
+	const calledOff = new Set<string>();
 	for (const { row, input } of [...after, ...waiting]) {
+		if (calledOff.has(row.id)) continue;
 		if (paused && input.kind !== "stop" && input.kind !== "configure" && input.kind !== "clear") continue;
 		if (input.kind === "stop") {
+			const { run } = input;
+			if (run !== undefined && !input.queued && (await hooks?.stopRun?.(bot, run, input.why))) {
+				calledOff.add(run);
+				taken++;
+				await inAccount(pool, bot.accountId, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [row.id]));
+				continue;
+			}
 			const queued = await noteQueued(pool, bot, root.id, input, held.splice(0), hooks);
 			await root.abort(context);
-			await hooks?.stopped?.(bot);
+			if (run === undefined) await hooks?.stopped?.(bot);
 			await sayUnread(pool, bot, input.requestId, await neverPlaced(bot, queued), queued.filter(isHeld));
 		} else if (input.kind === "configure") await root.configure(input.change, context);
 		else if (input.kind === "clear") {
@@ -341,6 +352,33 @@ async function sayUnread(
 	if (said) await publish(pool, { topic: topics.botCards(botId) });
 }
 
+const noting = new WeakMap<RunningBot["harness"], Promise<unknown>>();
+
+export const lastInputNoted = (harness: RunningBot["harness"]): Promise<unknown> =>
+	noting.get(harness) ?? Promise.resolve();
+
+function submitNoted(
+	bot: RunningBot,
+	input: Extract<BotInput, { content: unknown } | { kind: "retry" }>,
+	what: Parameters<Conversation["submit"]>[0],
+	hooks?: InputHooks,
+): Promise<boolean> {
+	const noted = (async () => {
+		const root = await bot.harness.root(context);
+		const submission = await root.submit(what, context).catch((error: unknown) => {
+			if (error instanceof ConversationBusy) return undefined;
+			throw error;
+		});
+		if (submission) await hooks?.onAdmitted?.(bot, input, String(submission.id));
+		return submission !== undefined;
+	})();
+	noting.set(
+		bot.harness,
+		noted.catch(() => undefined),
+	);
+	return noted;
+}
+
 async function retryRun(
 	pool: pg.Pool,
 	bot: RunningBot,
@@ -348,15 +386,8 @@ async function retryRun(
 	hooks?: InputHooks,
 ): Promise<void> {
 	if (await hooks?.limitsRefused?.(bot, input)) return;
-	const root = await bot.harness.root(context);
-	const submission = await root
-		.submit({ type: "continue", requestId: input.requestId }, context)
-		.catch((error: unknown) => {
-			if (error instanceof ConversationBusy) return undefined;
-			throw error;
-		});
-	if (submission) await hooks?.onAdmitted?.(bot, input, String(submission.id));
-	else await sayRetryDropped(pool, bot, input.requestId);
+	if (!(await submitNoted(bot, input, { type: "continue", requestId: input.requestId }, hooks)))
+		await sayRetryDropped(pool, bot, input.requestId);
 }
 
 async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, requestId: string): Promise<void> {
@@ -384,29 +415,24 @@ async function submitInput(
 	behind: boolean,
 	hooks?: InputHooks,
 ): Promise<"taken" | "held" | "heldByTurn"> {
-	const root = await bot.harness.root(context);
 	const busy = await turnRuns(bot);
 	if (await hooks?.waits?.(bot, input, behind)) return busy || (await turnRuns(bot)) ? "heldByTurn" : "held";
 	if (busy && input.whenBusy === "idle") return "heldByTurn";
 	if (await hooks?.limitsRefused?.(bot, input)) return "taken";
 	await hooks?.beforeSubmit?.(bot, input);
-	const submission = await root
-		.submit(
-			{
-				type: "input",
-				content: input.content,
-				requestId: input.requestId,
-				whenBusy: !busy || input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
-				entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
-			},
-			context,
-		)
-		.catch((error: unknown) => {
-			if (error instanceof ConversationBusy) return undefined;
-			throw error;
-		});
-	if (!submission) return input.whenBusy === "idle" ? "heldByTurn" : submitInput(pool, bot, input, behind, hooks);
-	await hooks?.onAdmitted?.(bot, input, String(submission.id));
+	const submitted = await submitNoted(
+		bot,
+		input,
+		{
+			type: "input",
+			content: input.content,
+			requestId: input.requestId,
+			whenBusy: !busy || input.whenBusy === "idle" ? "reject" : (input.whenBusy ?? "steer"),
+			entry: input.entry ?? { kind: UserEntry.kind, data: { sentAs: input.requestId } },
+		},
+		hooks,
+	);
+	if (!submitted) return input.whenBusy === "idle" ? "heldByTurn" : submitInput(pool, bot, input, behind, hooks);
 	const handover = input.handover;
 	if (busy && handover) {
 		await inAccount(pool, bot.accountId, (db) =>

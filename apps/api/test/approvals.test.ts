@@ -2,7 +2,7 @@ import { type ActionRecord, actionsTool, recentActions, type WriteAdapter } from
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, ApprovalSettings, SecurityEvent } from "@heygofer/protocol";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 
 describe.skipIf(!testServerUrl)("approvals", () => {
@@ -212,36 +212,46 @@ describe.skipIf(!testServerUrl)("approvals", () => {
 	}, 60_000);
 
 	it("shows the answer on the card when it is given at one process while the bot is just closing in another", async () => {
-		const { api, base } = await harness.start({ idleMs: 500, adapters: new Map([["email.send", mail]]) });
-		const answering = await harness.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) });
+		const own = await openApiHarness();
+		onTestFinished(() => own.close());
+		const { api, base } = await own.start({ idleMs: 500, adapters: new Map([["email.send", mail]]) });
+		const answering = await own.start({ idleMs: 30_000, adapters: new Map([["email.send", mail]]) });
 		const { client, bot } = await accountWithBot(base, "Elsewhere");
-		await harness.models.script({ reset: true, forBot: { Elsewhere: [{ tool: "send_email", args: { to: "lee@example.com", subject: "Elsewhere", body: "elsewhere" } }] } });
+		await own.models.script({ reset: true, forBot: { Elsewhere: [{ tool: "send_email", args: { to: "lee@example.com", subject: "Elsewhere", body: "elsewhere" } }] } });
 		const socket = await uiSocket(base, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "approval");
-		const holder = new pg.Client({ connectionString: harness.database.runtimeUrl });
+		const holder = new pg.Client({ connectionString: own.database.runtimeUrl });
 		await holder.connect();
-		const closing = async () => (await harness.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = 434 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).rowCount;
-		await harness.database.query(`
+		await own.database.query(`
 			CREATE FUNCTION hold_close() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(434); RETURN NULL; END $$;
 			CREATE TRIGGER hold_close BEFORE DELETE ON leases FOR EACH STATEMENT EXECUTE FUNCTION hold_close();`);
 		try {
+			await expect.poll(() => api.runner.running(), { timeout: 20_000 }).toEqual([]);
 			await holder.query("SELECT pg_advisory_lock(434)");
 			socket.send({ type: "submit", botId: bot.id, text: "Mail Lee", requestId: "r-elsewhere" });
 			await expect.poll(card, { timeout: 20_000 }).toMatchObject({ card: { approval: { state: "pending" } } });
-			await expect.poll(closing, { timeout: 20_000 }).toBe(1);
+			await expect.poll(async () => (await own.database.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = 434 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).rowCount, { timeout: 20_000 }).toBe(1);
 			expect(api.runner.running()).toEqual([bot.id]);
-			const wake = vi.spyOn(answering.api.runner, "wake");
+			const closed = Promise.withResolvers<void>();
+			const { wake: wakeNow } = answering.api.runner;
+			let firstAt: number | undefined;
+			const wake = vi.spyOn(answering.api.runner, "wake").mockImplementation(async (...asked) => {
+				firstAt ??= Date.now();
+				if (Date.now() - firstAt > 1_000) await closed.promise;
+				return wakeNow(...asked);
+			});
 			const [approval] = await approvalsOf(client, bot.id);
 			const response = await fetch(`${answering.base}/api/approvals/${approval!.id}`, { method: "POST", headers: { cookie: client.cookie(), origin: answering.base, "content-type": "application/json" }, body: JSON.stringify({ decision: "deny" }) });
 			expect(await response.json()).toMatchObject({ result: "revoked" });
 			expect(await wake.mock.results[0]!.value).toEqual({ where: "elsewhere" });
 			await holder.query("SELECT pg_advisory_unlock_all()");
+			await expect.poll(() => api.runner.running(), { timeout: 10_000 }).toEqual([]);
+			closed.resolve();
 			await expect.poll(card, { timeout: 10_000 }).toMatchObject({ card: { approval: { state: "denied" } } });
 		} finally {
 			await holder.end();
-			await harness.database.query("DROP TRIGGER hold_close ON leases; DROP FUNCTION hold_close()");
 			socket.ws.close();
 		}
 	}, 60_000);

@@ -27,8 +27,9 @@ the owner never heard that a bot waits for an approval.
 - What a browser still has to be told is kept in `owed_pushes`: for each bot the newest notification of each kind and
   topic, with its time and without the words. A notification the browser's push service took clears the rows it told,
   and no others. After 429, 5xx or no answer they stay, and the browser's one `push-retry` job tries again after half a
-  minute, 2, 10 and 30 minutes, or later if the service asks, up to an hour. A browser the service no longer knows (404,
-  410) is removed; any other answer is logged and the rows go.
+  minute, 2, 10 and 30 minutes, or later if the service asks, up to an hour. After the last try the rows go, except
+  those of the last half hour: they came while that try was on its way, and their own first try has started new ones. A
+  browser the service no longer knows (404, 410) is removed; any other answer is logged and the rows go.
 - Each try after the first is built from the rows and today's settings. A row is dropped once the owner was in the app
   after it, or, with a line in the log, after five hours. It is left out, and stays, while its bot is archived, its kind
   is turned off, or it says that a bot needs the owner and the bot no longer does. Several rows make one notification,
