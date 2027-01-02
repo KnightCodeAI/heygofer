@@ -303,21 +303,27 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					? write({ ...change, botId } as ServerFrame & { version: number }, change.type)
 					: writeWhole();
 			await writeWhole();
-			watch.start(async (call) => {
-				if (call.kind !== "value") return;
-				const delivery = live.update(call.value);
-				if (delivery) await writeChange(delivery);
-			});
 			let refreshing = Promise.resolve();
-			const refreshCards = () => {
+			const readExtras = (then?: () => Promise<void>) => {
 				refreshing = refreshing
 					.then(async () => {
 						extras = await viewExtras(database, accountId, botId);
-						const delivery = live.refresh();
-						if (delivery) await writeChange(delivery);
+						await then?.();
 					})
 					.catch((error: unknown) => console.error(`bot ${botId}: cards were not refreshed`, error));
+				return refreshing;
 			};
+			watch.start(async (call) => {
+				if (call.kind !== "value") return;
+				if (live.endsRun(call.value)) await lastInputNoted(harness).then(() => readExtras());
+				const delivery = live.update(call.value);
+				if (delivery) await writeChange(delivery);
+			});
+			const refreshCards = () =>
+				void readExtras(async () => {
+					const delivery = live.refresh();
+					if (delivery) await writeChange(delivery);
+				});
 			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), refreshCards);
 			refreshCards();
 			let rebuilding = Promise.resolve();

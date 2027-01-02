@@ -36,7 +36,7 @@ export function routineConversation(view: ConversationView, routine: { id: strin
 		entries: view.entries.filter(
 			(entry) =>
 				(entry.kind === "routine-run" && entry.routineId === routine.id) ||
-				(entry.kind === "message" && entry.routineId === routine.id),
+				(entry.kind === "message" && (entry.routineId ?? entry.aboutRoutineId) === routine.id),
 		),
 	};
 }

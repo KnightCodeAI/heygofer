@@ -43,7 +43,7 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, callingRoutine, callingRunStopped, runGrant } from "./lane.ts";
+import { askingTurn, callingRoutine, callingRunStopped, runGrant, runStates } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -360,6 +360,7 @@ export async function viewExtras(database: Database, accountId: string, botId: s
 		return {
 			entries: [...(await hostEntries(sql, botId)), ...cards],
 			reactions: JSON.parse((await meta(sql, botId, "reactions")) || "{}"),
+			runs: await runStates(sql, botId),
 			...(cleared ? { clearedAt: Number(cleared) } : {}),
 		};
 	});

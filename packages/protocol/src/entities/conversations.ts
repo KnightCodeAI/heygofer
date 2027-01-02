@@ -201,6 +201,12 @@ export const EntrySchema = Type.Union(
 						"Written in this routine's conversation (or the bot's answer there): it shows there, not in the chat.",
 				}),
 			),
+			aboutRoutineId: Opt(
+				Type.With(Id, {
+					description:
+						"The bot's words after the owner stopped this routine's run, such as that a mail may have gone out: they show in the chat and in the routine's conversation.",
+				}),
+			),
 		}),
 		Type.Object({ kind: Type.Literal("card"), id: Id, botId: Opt(Id), createdAt: Time, card: CardSchema }),
 		Type.Object(

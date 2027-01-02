@@ -33,6 +33,7 @@ export interface ViewExtras {
 	entries: Entry[];
 	reactions: Record<string, { emoji: string; count: number; mine: boolean }[]>;
 	clearedAt?: number;
+	runs?: Record<string, "running" | "stopped" | "failed">;
 	mask?: (text: string) => string;
 }
 
@@ -181,6 +182,8 @@ export function typedWords(content: UserInput): string | undefined {
 	return withoutRoomNotes(splitReplyContext(splitAttachments(text).text).text);
 }
 
+const liveOf = (view: ConversationView | undefined) => view?.docs["knightcode.live"] as LiveState | undefined;
+
 export function project(
 	view: ConversationView,
 	all: readonly EntryRecord[] = view.entries,
@@ -194,6 +197,7 @@ export function project(
 	let quietTurn = false;
 	let run: RoutineRunEntry | undefined;
 	let scoped: string | undefined;
+	let about: string | undefined;
 	const handed = extras.entries.flatMap((extra) =>
 		extra.kind === "event" && extra.id.startsWith(HANDOVER_EVENT) ? [extra.id.slice(HANDOVER_EVENT.length)] : [],
 	);
@@ -230,6 +234,7 @@ export function project(
 			const data = entry.data as Partial<RoutineRunData> | undefined;
 			answeringBot = false;
 			scoped = undefined;
+			about = undefined;
 			run = undefined;
 			if (!data?.routineId || !data.name || !data.source || !data.title || typeof data.prompt !== "string") continue;
 			const row: RoutineRunEntry = {
@@ -237,7 +242,7 @@ export function project(
 				id: String(entry.id),
 				createdAt: message.timestamp ?? 0,
 				...routineRunShown(data as RoutineRunData),
-				status: "done",
+				status: (data.requestId && extras.runs?.[data.requestId]) || "done",
 				messages: [],
 			};
 			entries.push(row);
@@ -246,6 +251,7 @@ export function project(
 			if (joined >= 0) {
 				handed.splice(joined, 1);
 				row.joined = true;
+				if (row.status === "running") row.status = "done";
 			}
 			run = joined >= 0 ? undefined : row;
 			continue;
@@ -255,6 +261,7 @@ export function project(
 			answeringBot = false;
 			run = undefined;
 			scoped = undefined;
+			about = undefined;
 			entries.push({
 				kind: "event",
 				id: String(entry.id),
@@ -267,12 +274,19 @@ export function project(
 			const intent = other ? undefined : botMessageIntent(text);
 			answeringBot = intent !== undefined && intent !== "result";
 			run = undefined;
+			about = undefined;
 			scoped = intent === undefined ? shown.routineId : undefined;
 			if (intent !== undefined) continue;
-		} else if (entry.kind === UserEntry.kind) answeringBot = false;
+		} else if (entry.kind === UserEntry.kind) {
+			answeringBot = false;
+			if (run?.status === "stopped") {
+				about = run.routineId;
+				run = undefined;
+			}
+		}
 		if (answeringBot) continue;
 		if (run && entry.kind === AssistantEntry.kind) {
-			if (failed) run.status = "failed";
+			if (failed && run.status !== "stopped") run.status = "failed";
 			else if ((quietTurn || isQuiet(text)) && run.status === "done") run.status = silentStatus;
 			if (text.trim() && !isQuiet(text) && !isKept(text))
 				run.messages.push({ id: String(entry.id), text, createdAt: message.timestamp ?? 0 });
@@ -301,6 +315,7 @@ export function project(
 				...(context.replyTo ? { replyTo: context.replyTo } : {}),
 				...(context.quote !== undefined ? { quote: context.quote } : {}),
 				...(scoped ? { routineId: scoped } : {}),
+				...(about ? { aboutRoutineId: about } : {}),
 				...(attached.files?.length ? { attachments: attached.files } : {}),
 				...(requestId ? { requestId } : {}),
 				...(extras.reactions[String(entry.id)]?.length ? { reactions: extras.reactions[String(entry.id)] } : {}),
@@ -339,8 +354,8 @@ export function project(
 	}
 	const shown = withoutRepeatedLines(entries);
 	if (shown.length !== entries.length) entries.splice(0, entries.length, ...shown);
-	const live = view.docs["knightcode.live"] as LiveState | undefined;
-	if (run && live?.run !== undefined) run.status = "running";
+	const live = liveOf(view);
+	if (run && run.status !== "stopped" && live?.run !== undefined) run.status = "running";
 	for (const [index, entry] of entries.entries())
 		if (entry.kind === "event" && entry.retry && (index !== entries.length - 1 || live?.run !== undefined)) {
 			const { retry: _offered, ...plain } = entry;
@@ -359,6 +374,7 @@ export function project(
 			createdAt: partial.timestamp ?? 0,
 			streaming: true,
 			...(scoped ? { routineId: scoped } : {}),
+			...(about ? { aboutRoutineId: about } : {}),
 		});
 	const activity = live?.run ? (live.generation?.retry ? RETRYING : runningActivity(live, all)) : undefined;
 	return { entries, running: live?.run !== undefined, ...(activity ? { activity } : {}), hasEarlier: earlier };
@@ -449,6 +465,11 @@ export class LiveView {
 
 	get durable(): ConversationView | undefined {
 		return this.#last?.next;
+	}
+
+	endsRun(next: ConversationView): boolean {
+		const run = liveOf(this.#last?.next)?.run;
+		return run !== undefined && liveOf(next)?.run?.first !== run.first;
 	}
 
 	async startAtInput(context: Context, pages = 4): Promise<void> {

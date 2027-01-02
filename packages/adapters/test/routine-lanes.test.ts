@@ -14,14 +14,17 @@ import {
 	keepBeside,
 	keepLimits,
 	limitsAdmitted,
+	lockSettling,
 	notFound,
 	ROUTINE_INPUT,
 	runGrant,
 	runningBeside,
+	runStates,
 } from "../src/bots/lane.ts";
 import type { RunningBot } from "../src/runs/index.ts";
 import { type AlongsideConfig, resumeAlongside, startAlongside } from "../src/bots/alongside.ts";
-import { noteAppRead, noteAppWrite, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
+import { routinesCalledOff } from "../src/bots/routines.ts";
+import { noteAppRead, noteAppWrite, RoutineStore, setRunVerdict, takeRunVerdict } from "@heygofer/core/routines";
 
 const ACCOUNT = "acct-lanes";
 const CHAT = 1;
@@ -65,6 +68,7 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 			"again",
 			"clash",
 			"turned",
+			"ending",
 		])
 			await owner.query("INSERT INTO bots (id, account_id, name, purpose, created_at) VALUES ($1, $2, $1, '', 0)", [
 				id,
@@ -446,6 +450,43 @@ describe.skipIf(!testServerUrl)("which run a tool call belongs to", () => {
 		await pending({ carriedOn: "unrecorded-backup" });
 		expect(await runIn([9], CHAT)).toBe("run-4");
 		expect(await runIn([5], CHAT)).toBeUndefined();
+	});
+
+	it("waits for a chat run that is ending before it writes a Stop to it, so that neither waits for the other", async () => {
+		const run = { requestId: "ending-run", submission: "1" };
+		await database.account(ACCOUNT, async (sql) => {
+			const grant = { actions: [], targets: [], limits: {} };
+			const input = { botId: "ending", name: "Fares", prompt: "Look up the fares.", triggers: [], grant };
+			const { id } = await new RoutineStore(sql, ACCOUNT, "ending").create(input);
+			await setMeta(sql, ACCOUNT, "ending", ROUTINE_INPUT, JSON.stringify({ ...run, routineId: id }));
+			await sql.query(
+				"INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id) VALUES ('ending', $1, 'ending', $3, 1, 'Fares', 'routine', 0, $2)",
+				[ACCOUNT, run.requestId, id],
+			);
+		});
+		const bot = { accountId: ACCOUNT, botId: "ending" } as RunningBot;
+		let stop: Promise<void> | undefined;
+		await database.account(ACCOUNT, async (sql) => {
+			await lockSettling(sql, run.requestId);
+			stop = database.account(ACCOUNT, (other) =>
+				routinesCalledOff(other, bot, { kind: "stop", requestId: "stop", why: "Stopped by hand." }),
+			);
+			stop.catch(() => undefined);
+			await vi.waitFor(async () => {
+				const { rows } = await sql.query(
+					"SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+				);
+				expect(rows).toHaveLength(1);
+			});
+			await new RoutineStore(sql, ACCOUNT, "ending").markEnded(run.requestId, false);
+			await setMeta(sql, ACCOUNT, "ending", ROUTINE_INPUT, "");
+		});
+		await stop;
+		const { rows } = await database.account(ACCOUNT, (sql) =>
+			sql.query("SELECT stopped, fail_reason, ended_at IS NOT NULL AS ended FROM routine_runs WHERE id = 'ending'"),
+		);
+		expect(rows).toEqual([{ stopped: false, fail_reason: null, ended: true }]);
+		expect(await database.account(ACCOUNT, (sql) => runStates(sql, "ending"))).toEqual({});
 	});
 
 	it("lets one of two routines that come due at once run beside the chat", async () => {
