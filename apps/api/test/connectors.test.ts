@@ -1243,7 +1243,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 		const database = scopedDatabase(pool);
 		const store = <T>(work: (routines: RoutineStore) => Promise<T>) => database.account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
-		const calls = ["get_page", "search_pages", "save_page", "delete_page"];
+		const calls = ["get_page", "search_pages", "save_page", "add_page", "delete_page"];
 		const routine = await store((routines) => routines.create({ name: "Page check", prompt: "Tell me when the page changed.", triggers: [], grant: { actions: calls.map((name) => `wiki.${name}`), targets: ["wiki"], limits: {} } } as never));
 		const run = async (...names: string[]) => {
 			const before = (await store((routines) => routines.runs(routine.id))).length;
@@ -1257,6 +1257,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			expect(await run("get_page", "search_pages")).toEqual({ failed: false, failReason: undefined });
 			expect(await run("get_page")).toEqual({ failed: true, failReason: "Could not check everything. Wiki: get_page refused" });
 			expect(await run("save_page", "delete_page", "search_pages")).toEqual({ failed: true, failReason: "Could not do everything. Wiki, save_page: save_page refused; Wiki, delete_page: delete_page refused" });
+			expect(await run("add_page", "search_pages")).toEqual({ failed: true, failReason: "Could not do everything. Wiki, add_page: add_page refused" });
 		} finally {
 			await pool.end();
 		}
@@ -1309,6 +1310,11 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 		expect((await approvalsOf(client, bot.id)).map((approval) => approval.action.tool)).toEqual(["gmail.GMAIL_GET_PROFILE"]);
 	}, 60_000);
 
+	const toldNotDone = async () =>
+		((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { user: string }[] }).requests
+			.map((request) => request.user)
+			.filter((user) => user.includes("could not be done"));
+
 	it("reads from an app again when Composio fails for a moment, never writes again, and leaves it when the owner presses Stop", async () => {
 		const { client, bot } = await gmailBot("Patient");
 		await client.patch("/api/connections/gmail", { permissions: { reads: "auto", writes: "auto", tools: {} } });
@@ -1345,6 +1351,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 4_000 }).toBe(false);
 			await new Promise((resolve) => setTimeout(resolve, 6_000));
 			expect(await tries("GMAIL_GET_PROFILE")).toBe(before.read + 3);
+			expect(await toldNotDone()).toEqual([]);
 			socket.ws.close();
 		} finally {
 			await failNext(0, 1);
@@ -1387,6 +1394,8 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
 			const { executed } = (await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { arguments: { to?: string } }[] };
 			expect(executed.filter((call) => call.arguments.to === `halted-${held}@example.com`)).toEqual([]);
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			expect(await toldNotDone()).toEqual([]);
 		} finally {
 			release.resolve();
 			status.mockRestore();

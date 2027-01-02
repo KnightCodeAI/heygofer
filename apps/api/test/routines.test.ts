@@ -3,11 +3,11 @@ import { dispatchEvent, fireDue, fireRoutine, notifyOwner, resumeAlongside, rout
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
-import { RoutineStore, myRoutinesTool, routineInput, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
+import { RoutineStore, myRoutinesTool, routineInput, routineNow, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
-import type { Approval, ConversationView, Routine, Run } from "@heygofer/protocol";
+import { type Approval, type ConversationView, hasReminded, type Routine, type Run } from "@heygofer/protocol";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -1563,6 +1563,36 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(now.lastRunAt).toBeUndefined();
 		socket.ws.close();
 	}, 60_000);
+
+	it("ends a reminder by the times before its end date, and counts no run that was withdrawn", async () => {
+		const { bot, accountId } = await owner("Pills");
+		const at = Date.now() + 60_000;
+		const [evening, endsAt] = [at + 12 * 3_600_000, at + 3 * 3_600_000];
+		const once = (time: number) => ({ id: `t${time}`, kind: "schedule" as const, at: time, timeZone: "UTC" });
+		const withStore = <T>(work: (store: RoutineStore) => Promise<T>) => scopedDatabase(pool).account(accountId, (sql) => work(new RoutineStore(sql, accountId, bot.id)));
+		const made = (name: string) => withStore((store) => store.create({ name, prompt: "Remind me.", triggers: [once(at), once(evening)], grant: noGrant, endsAt }));
+		const record = (routine: Routine, requestId: string, scheduled: boolean) =>
+			withStore((store) => store.recordRun(routine, { firedAt: routineNow(), title: "Ran", startedBy: "routine", lateMs: 0 }, requestId, scheduled));
+		const withdraw = (routine: Routine, requestId: string) =>
+			withStore(async (store) => {
+				await store.markEnded(requestId, true);
+				await store.withdrawRun(routine.id, requestId);
+			});
+		const now = async (routine: Routine) => (await withStore((store) => store.get(routine.id)))!;
+		const [ran, two] = [await made("Ran"), await made("Two")];
+		setRoutineClock(() => at + 1_000);
+		await record(ran, "pills-ran", true);
+		expect(hasReminded(await now(ran))).toBe(true);
+		expect((await now(ran)).ended).toBeUndefined();
+		await record(two, "pills-a", true);
+		setRoutineClock(() => at + 2_000);
+		await record(two, "pills-b", false);
+		await withdraw(two, "pills-a");
+		expect(await now(two)).toMatchObject({ active: false, lastRunAt: at + 2_000 });
+		await withdraw(two, "pills-b");
+		expect(await now(two)).toMatchObject({ active: false, ended: "Its end date passed" });
+		expect((await now(two)).lastRunAt).toBeUndefined();
+	});
 
 	const tellingRoutine = async (name: string) => {
 		sent.length = 0;

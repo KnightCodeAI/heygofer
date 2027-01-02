@@ -138,20 +138,22 @@ const toTools = (
 		name: string;
 		description?: string;
 		inputSchema?: unknown;
-		annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+		annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
 		_meta?: Record<string, unknown>;
 	}[],
 ): ServerTool[] =>
 	tools.slice(0, TOOLS_MAX).map((tool) => {
 		const app = mcpAppOf(tool);
-		const { readOnlyHint, destructiveHint } = tool.annotations ?? {};
+		const { readOnlyHint, destructiveHint, idempotentHint } = tool.annotations ?? {};
 		const destructive = readOnlyHint !== true && (destructiveHint === true || destroysByName(tool.name));
 		return {
 			name: tool.name,
 			description: (tool.description ?? "").slice(0, 1000),
 			read: readOnlyHint === true,
 			...(destructive ? { destructive } : {}),
-			...(typeof readOnlyHint !== "boolean" && !destructive ? { unmarked: true } : {}),
+			...([readOnlyHint, destructiveHint, idempotentHint].every((hint) => hint === undefined) && !destructive
+				? { unmarked: true }
+				: {}),
 			inputSchema: cleanSchema(tool.inputSchema ?? { type: "object", properties: {} }),
 			...(app ? { app } : {}),
 		};

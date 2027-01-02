@@ -71,7 +71,7 @@ const APP_TOOLS = [
 ];
 
 const plainTool = (name: string) => ({ name, description: `Wiki: ${name}`, inputSchema: { type: "object", properties: {} } });
-const WIKI_TOOLS = [plainTool("get_page"), plainTool("search_pages"), plainTool("delete_page"), { ...plainTool("save_page"), annotations: { readOnlyHint: false } }];
+const WIKI_TOOLS = [plainTool("get_page"), plainTool("search_pages"), plainTool("delete_page"), { ...plainTool("save_page"), annotations: { readOnlyHint: false } }, { ...plainTool("add_page"), annotations: { destructiveHint: false } }];
 
 const read = (request: IncomingMessage) =>
 	new Promise<string>((resolve) => {

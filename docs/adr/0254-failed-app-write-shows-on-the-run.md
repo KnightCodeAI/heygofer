@@ -20,9 +20,10 @@ second mail that failed is not made good by the first.
 
 Many MCP servers do not mark their tools, so `get_page` and `send_message` look the same to us. A failed call of such a
 tool is noted as a read is (0251): any other read or unmarked tool of that server that worked in the run outweighs it. A
-tool counts as a write when its server says so (`readOnlyHint` false or `destructiveHint` true) or when its name says
-that it deletes. For approval an unmarked tool stays one that may write (0135): there a wrong guess would do something
-unasked, here it would only tell the owner each morning of a page that the bot then found another way.
+tool counts as a write when its server says so (`readOnlyHint` false, or `destructiveHint` or `idempotentHint` without
+`readOnlyHint`: both speak only of writes) or when its name says that it deletes. For approval an unmarked tool stays one
+that may write (0135): there a wrong guess would do something unasked, here it would only tell the owner each morning of
+a page that the bot then found another way.
 
 A write counts to a routine in the chat only while the routine's own turn runs (`routineRunIn`). The next turn can begin
 before the end of that run is worked through, and its writes and cards are not the routine's.
@@ -41,7 +42,9 @@ It is never sent again by itself.
 An action that ran without a card and failed is answered in its own tool call, with the reason (`gateResult` in
 `packages/core/src/actions/action-tools.ts`). It used to queue a note for the chat as well, which started one more run
 to tell the owner the same thing again; a routine beside the chat had its failure told in the chat, outside its run.
-The note stays for what no call can answer: an action the owner allowed on a card, and one that a later try ended.
+The note stays for what no call can answer: an action the owner allowed on a card, one that a later try ended, and one
+that failed, or may have gone through, while the owner stopped the turn that sent it: a stopped turn reads no answer. A
+call that the Stop itself kept from being sent gets no note, and neither does a read: nothing was to happen outside.
 
 ## Consequences
 

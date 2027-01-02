@@ -335,10 +335,15 @@ export const isReminder = (triggers: readonly Trigger[]): boolean =>
 export const hasReminded = ({
 	triggers,
 	lastRunAt = 0,
+	endsAt = Infinity,
 }: {
 	triggers: readonly Trigger[];
 	lastRunAt?: number;
-}): boolean => isReminder(triggers) && triggers.every((t) => t.kind === "schedule" && t.at! <= lastRunAt);
+	endsAt?: number;
+}): boolean => {
+	const times = triggers.flatMap((t) => (t.kind === "schedule" && t.at! < endsAt ? [t.at!] : []));
+	return isReminder(triggers) && times.length > 0 && Math.max(...times) <= lastRunAt;
+};
 
 /** The GitHub events a routine can listen for: the API's event names, with the label the editor shows. */
 export const GITHUB_EVENTS: readonly (readonly [string, string])[] = [

@@ -9,9 +9,11 @@ import { eventParts, RoutineRunRow, RunConversationLink, runLabel } from "../src
 
 describe("a routine's run in the chat", () => {
 	it("says a reminder is done once it ran at its time, not after a Test before it", () => {
-		const state = (lastRunAt: number | undefined, ...times: number[]) =>
+		const state = (lastRunAt: number | undefined, ...times: number[]) => stateBefore(undefined, lastRunAt, ...times);
+		const stateBefore = (endsAt: number | undefined, lastRunAt: number | undefined, ...times: number[]) =>
 			routineState({
 				active: false,
+				...(endsAt ? { endsAt } : {}),
 				triggers: times.map((at) => ({ id: `t${at}`, kind: "schedule", at, timeZone: "UTC" })),
 				...(lastRunAt ? { lastRunAt } : {}),
 			} as never);
@@ -21,6 +23,12 @@ describe("a routine's run in the chat", () => {
 			"Done",
 			"Paused",
 		]);
+		const ends = 7_000;
+		expect([
+			stateBefore(ends, 5_010, 5_000, 9_000),
+			stateBefore(ends, 1_000, 5_000, 9_000),
+			stateBefore(ends, 1_000, 9_000),
+		]).toEqual(["Done", "Paused", "Paused"]);
 	});
 
 	it("says that a reminder turned on after its time has ended, and that one that ran is still done", async () => {

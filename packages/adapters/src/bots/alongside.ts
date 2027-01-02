@@ -17,6 +17,7 @@ import {
 	keepLimits,
 	laneOf,
 	LimitsNotKept,
+	lockLane,
 	lockSettling,
 	notFound,
 	pendingRoutine,
@@ -263,6 +264,7 @@ export async function stopOneRun(
 ): Promise<boolean> {
 	const placed = (await submissionsOf(harness, [requestId])).has(requestId);
 	const found = await config.database.account(accountId, async (sql) => {
+		await lockLane(sql, botId);
 		const inChat = await pendingRoutine(sql, botId);
 		if (inChat?.requestId === requestId) return { inChat };
 		const store = new RoutineStore(sql, accountId, botId);

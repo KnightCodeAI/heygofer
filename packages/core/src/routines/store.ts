@@ -274,7 +274,7 @@ export class RoutineStore {
 		};
 		const over = next.active && nextAt === undefined && overWithSchedule(planned);
 		const reopened = patch.active === true || ("endsAt" in patch && (endsAt === null || endsAt > routineNow()));
-		const why = hasReminded({ ...current, triggers: next.triggers }) ? null : noTimeLeft(planned);
+		const why = hasReminded({ ...planned, lastRunAt: current.lastRunAt }) ? null : noTimeLeft(planned);
 		const ended = over
 			? isReminder(planned.triggers)
 				? (current.ended ?? why)
@@ -397,15 +397,19 @@ export class RoutineStore {
 	}
 
 	async withdrawRun(routineId: string, requestId: string): Promise<void> {
+		await this.#sql.query("UPDATE routine_runs SET quiet = true WHERE request_id = $1 AND bot_id = $2", [
+			requestId,
+			this.#botId,
+		]);
 		await this.#sql.query(
-			"UPDATE routines SET last_run_at = (SELECT max(fired_at) FROM routine_runs WHERE routine_id = $1 AND request_id IS DISTINCT FROM $2) WHERE id = $1",
-			[routineId, requestId],
+			"UPDATE routines SET last_run_at = (SELECT max(fired_at) FROM routine_runs WHERE routine_id = $1 AND NOT (stopped AND quiet)) WHERE id = $1",
+			[routineId],
 		);
 		const routine = await this.get(routineId);
 		if (!routine || routine.active || routine.ended || !isReminder(routine.triggers) || hasReminded(routine)) return;
-		if (nextScheduledAt(routine.triggers, routineNow()) !== undefined) return;
+		if (nextRunBefore(routine.triggers, routineNow(), routine.endsAt) !== undefined) return;
 		await this.#sql.query("UPDATE routines SET ended = $1, updated_at = updated_at + 1 WHERE id = $2", [
-			TIME_PASSED,
+			noTimeLeft(routine),
 			routineId,
 		]);
 	}

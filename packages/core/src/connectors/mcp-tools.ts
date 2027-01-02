@@ -77,7 +77,8 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await done((tool.read ? readFailure : writeFailure)(result.state, response?.text));
+							if (result.state !== "pending")
+								await done((tool.read ? readFailure : writeFailure)(result.state, response?.text));
 							return response ? resultOutput(response) : gateResult(result);
 						} catch (error) {
 							const said = toldFailure(`app ${server.appId}: ${JSON.stringify(tool.name)}`, error);

@@ -18,6 +18,7 @@ import {
 	giveUp,
 	markApproved,
 	recordAction,
+	STOPPED_UNSENT,
 	type WriteAdapter,
 } from "../actions/actions.ts";
 import type { GateResult } from "../actions/action-tools.ts";
@@ -201,7 +202,7 @@ export async function gate(
 		await recordAction(sql, accountId, botId, intent, { id });
 		await markApproved(sql, id, allowedBy);
 	});
-	const state = await deliverAction(context, id, { answersCall: true });
+	const state = await deliverAction(context, id, { answersCall: true, ...(options.read ? { read: true } : {}) });
 	if (state !== "failed" && state !== "unknown") return { decision: "run", actionId: id, state };
 	const error = (await database.account(accountId, (sql) => getAction(sql, id)))?.error;
 	return { decision: "run", actionId: id, state, ...(error ? { error } : {}) };
@@ -398,7 +399,7 @@ export async function answerClientApproval(
 export async function deliverAction(
 	context: GateContext,
 	actionId: string,
-	options: { answersCall?: true } = {},
+	options: { answersCall?: true; read?: true } = {},
 ): Promise<ActionState> {
 	const before = await context.database.account(context.accountId, (sql) => getAction(sql, actionId));
 	if (!before) return "failed";
@@ -408,6 +409,9 @@ export async function deliverAction(
 		return before.state;
 	}
 	let told = false;
+	let answered: ActionRecord | undefined;
+	const answerLost = (ended: ActionRecord) =>
+		!options.read && ended.error !== STOPPED_UNSENT && context.callStopped?.() === true;
 	const tellsDone = adapter.tellsDone || (adapter.answersCall && before.approvalId !== undefined);
 	const state = await dispatch(
 		context.database,
@@ -415,9 +419,11 @@ export async function deliverAction(
 		actionId,
 		adapter,
 		async (sql, ended, afterCutOff) => {
-			if (ended.state === "unknown" && options.answersCall && !context.callStopped?.()) return;
-			const answered = options.answersCall || (!ended.approvalId && adapter.answersCall);
-			if (ended.state === "failed" && answered && !afterCutOff && !context.callStopped?.()) return;
+			const byCall = options.answersCall || (!ended.approvalId && adapter.answersCall);
+			if (ended.state === "unknown" ? options.answersCall : ended.state === "failed" && byCall && !afterCutOff) {
+				answered = ended;
+				if (!answerLost(ended)) return;
+			}
 			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
 		},
 	);
@@ -430,6 +436,10 @@ export async function deliverAction(
 			);
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
+	if (answered && !told && answerLost(answered)) {
+		const late = answered;
+		if (await context.database.account(context.accountId, async (sql) => context.tell?.(sql, late))) context.told?.();
+	}
 	return state;
 }
 

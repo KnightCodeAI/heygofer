@@ -1,6 +1,12 @@
 import { fenceSafe } from "@heygofer/core/web";
 import type { ToolRegistration } from "@knightcode/durable";
-import { type DeliveryResult, OutcomeUnknown, TOOL_ERROR, type WriteAdapter } from "@heygofer/core/actions";
+import {
+	type DeliveryResult,
+	OutcomeUnknown,
+	STOPPED_UNSENT,
+	TOOL_ERROR,
+	type WriteAdapter,
+} from "@heygofer/core/actions";
 import {
 	approvalSettings,
 	type Explained,
@@ -31,7 +37,6 @@ import {
 	type ReadLibraryFile,
 	type ShownResult,
 	shownResult,
-	STOPPED_UNSENT,
 	toolName,
 	useAppTool,
 } from "@heygofer/core/connectors";

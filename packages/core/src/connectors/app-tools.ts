@@ -3,7 +3,7 @@ import type { IntegrationProvider, IntegrationTool } from "@heygofer/ports";
 import { asStored } from "@heygofer/protocol";
 import type { ActionIntent } from "../actions/actions.ts";
 import { type GateResult, gateResult, readFailure, writeFailure } from "../actions/action-tools.ts";
-import { OutcomeUnknown } from "../actions/actions.ts";
+import { OutcomeUnknown, STOPPED_UNSENT } from "../actions/actions.ts";
 import type { AccountConnectors } from "./account.ts";
 import {
 	fileSlotSchemas,
@@ -125,7 +125,8 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await done((isReading ? readFailure : writeFailure)(result.state, response?.text));
+							if (result.state !== "pending")
+								await done((isReading ? readFailure : writeFailure)(result.state, response?.text));
 							return response ? resultOutput(response) : gateResult(result);
 						} catch (error) {
 							const said = error instanceof Error ? error.message : String(error);
@@ -140,8 +141,6 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 	}
 	return tools;
 }
-
-export const STOPPED_UNSENT = "The run was stopped or interrupted, so this was not sent to the app.";
 
 function refuseAfterStop(signal: AbortSignal | undefined): void {
 	if (signal?.aborted) throw new Error(STOPPED_UNSENT);

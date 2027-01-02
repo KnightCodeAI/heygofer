@@ -19,6 +19,7 @@ import {
 	holdsPost,
 	latestReports,
 	mayRetry,
+	nextScheduledAt,
 	outsideSourceOf,
 	readingOf,
 	ROUTINE_MAX_FAILURES,
@@ -45,7 +46,7 @@ import {
 } from "@heygofer/core/routines";
 import { Inbox } from "@heygofer/core/inbox";
 import { addHostEntry, routineRunShown } from "@heygofer/core/threads";
-import { type Grant, jsonbText, type Routine, type RoutineWatch, storedText } from "@heygofer/protocol";
+import { type Grant, isReminder, jsonbText, type Routine, type RoutineWatch, storedText } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { LiveDoc, type Wake } from "@knightcode/durable";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
@@ -248,7 +249,7 @@ async function fireIn(
 					botId,
 					run.watched?.found
 						? `Routine "${routine.name}": ${run.watched.found} Its end date has passed, so it did not run and is over.`
-						: `Routine "${routine.name}" was due and did not run: its end date passed before it could. It is over. To run it, give it a later end date.`,
+						: `Routine "${routine.name}" was due and did not run: its end date passed before it could. It is over. To run it, ${nextScheduledAt(routine.triggers, routineNow()) === undefined && isReminder(routine.triggers) ? "turn it on again with a new time" : "give it a later end date"}.`,
 				);
 		}
 		if (attempt === 0) return { ran: false, ...(current?.active ? { noted: missed, over: true } : {}) };
@@ -787,7 +788,7 @@ export async function routineOutcome(
 			pending.requestId,
 			!failed && !stopped && !(verdict && "failed" in verdict),
 		);
-		await store.markEnded(pending.requestId, stopped, Date.now(), quiet);
+		await store.markEnded(pending.requestId, stopped, Date.now(), quiet && !stopped);
 		if (!failed && !stopped && !quiet && !(verdict && "failed" in verdict) && !pending.run.test && report)
 			chained = await chainAfterReport(sql, accountId, store, pending, report);
 		await store.closeLegacy();

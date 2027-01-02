@@ -12,6 +12,7 @@ export {
 	isApproved,
 	OutcomeUnknown,
 	recordAction,
+	STOPPED_UNSENT,
 	type WriteAdapter,
 } from "./actions.ts";
 export {

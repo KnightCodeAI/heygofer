@@ -35,7 +35,8 @@ again.
 A schedule's last time before the end date ends the routine, also when it only checked what the routine watches and
 started no run; the chat then says what the check found and that it was the last one. A reminder that such a check ends
 reads "Ended", because it never ran; one that ran reads "Done", also when it has an end date. A routine that also runs
-after another one stays on until its end date, and a reminder with several times until the last of them.
+after another one stays on until its end date, and a reminder with several times until the last of them. A time after the
+end date does not count: a reminder for 9:00 and 21:00 that ends at 12:00 reads "Done" once it ran at 9:00.
 
 An alarm can come after the end date for a time that lay before it. That run does not start, and the chat says so. For a
 watched page it also says what changed. Example: the worker is down on the last day from 8:00 to 13:00, the end date is

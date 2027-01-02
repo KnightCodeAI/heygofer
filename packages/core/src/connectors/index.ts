@@ -3,7 +3,7 @@ export type { Connection } from "./connection.ts";
 export { type AppSignIn, appSignIn } from "./app-sign-in.ts";
 export { syncAccountAppTriggers } from "./app-triggers.ts";
 export type { HelperPreset } from "./plugin-parts.ts";
-export { type AppToolContext, appToolTarget, appTools, executeAppTool, STOPPED_UNSENT } from "./app-tools.ts";
+export { type AppToolContext, appToolTarget, appTools, executeAppTool } from "./app-tools.ts";
 export {
 	dropOldResults,
 	readKeptResult,
