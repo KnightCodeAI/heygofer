@@ -16,6 +16,8 @@ import { Checkbox } from "../../primitives/Checkbox.tsx";
 
 type Missing = { skill: SkillFolderImport; why?: string };
 
+const sameSkill = (a: SkillFolderImport, b: SkillFolderImport) => a.name === b.name && a.content === b.content;
+
 export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
 	const store = useStore();
 	const zipInput = useRef<HTMLInputElement>(null);
@@ -25,7 +27,7 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 	const [problem, setProblem] = useState<string>();
 	const [missing, setMissing] = useState<Missing[]>([]);
 	const [late, setLate] = useState<string[]>([]);
-	const arrived = useRef(new Set<SkillFolderImport>());
+	const arrived = useRef<SkillFolderImport[]>([]);
 	const [busy, setBusy] = useState<"reading" | "adding">();
 	const [over, setOver] = useState(false);
 	const [stopping, setStopping] = useState(false);
@@ -56,10 +58,11 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 		}
 	};
 	const readZip = (file: File) => read(async () => readZipFiles(new Uint8Array(await file.arrayBuffer())));
+	const hasArrived = (skill: SkillFolderImport) => arrived.current.some((other) => sameSkill(other, skill));
 	const addedLate = (skill: SkillFolderImport) => {
-		arrived.current.add(skill);
-		setChosen((list) => list.filter((other) => other !== skill));
-		setMissing((list) => list.filter((other) => other.skill !== skill));
+		arrived.current.push(skill);
+		setChosen((list) => list.filter((other) => !sameSkill(other, skill)));
+		setMissing((list) => list.filter((other) => !sameSkill(other.skill, skill)));
 		setLate((names) => [...names, skill.name]);
 	};
 	const add = async () => {
@@ -67,11 +70,11 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 		clear();
 		setStopping(false);
 		stopped.current = false;
-		arrived.current.clear();
+		arrived.current = [];
 		const failed: Missing[] = [];
 		let halted = false;
 		for (const skill of chosen) {
-			if (arrived.current.has(skill)) continue;
+			if (hasArrived(skill)) continue;
 			if (halted) {
 				failed.push({ skill });
 				continue;
@@ -98,7 +101,7 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 			halted ||= stopped.current;
 		}
 		onAdded();
-		const left = failed.filter(({ skill }) => !arrived.current.has(skill));
+		const left = failed.filter(({ skill }) => !hasArrived(skill));
 		if (left.length === 0) return onClose();
 		setMissing(left);
 		setChosen(left.map(({ skill }) => skill));

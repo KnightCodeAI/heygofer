@@ -222,7 +222,7 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		expect(await kept(account)).toEqual([]);
 	}, 30_000);
 
-	it("still says that a taken command may have happened when the database fails at its deadline", async () => {
+	it("still says that a taken command may have happened when the database fails until its deadline", async () => {
 		const account = "acct-brownout";
 		const holder = await process();
 		const runner = await process();
@@ -236,7 +236,7 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 				runner.relay.ask(
 					account,
 					{ kind: "exec", botId: "b1", session: "s1", command: "send-invoice" },
-					{ timeoutMs: 1_000 },
+					{ timeoutMs: 3_000 },
 				),
 			);
 			await expect(asking).rejects.toThrow("did not answer in time. It may have happened");

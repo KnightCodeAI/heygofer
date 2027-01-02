@@ -25,6 +25,16 @@ const upload = async (page: Page, folder: string) => {
 	return form;
 };
 
+const editMain = (page: Page, edits: [string, string][]) =>
+	page.route("**/src/main.tsx*", async (route) => {
+		let script = await (await route.fetch()).text();
+		for (const [from, to] of edits) {
+			expect(script).toContain(from);
+			script = script.replaceAll(from, to);
+		}
+		await route.fulfill({ body: script, contentType: "text/javascript" });
+	});
+
 type Form = {
 	what: string;
 	path: string;
@@ -219,6 +229,21 @@ test.describe("a form the server is slow to answer", () => {
 		await expect(form.getByRole("status")).toHaveText("Added after all: first-skill.");
 	});
 
+	test("a skill that is added late is not left chosen when its folder was picked again", async ({ page }, info) => {
+		const folder = skillFolder(info.outputPath("skills"), ["first"]);
+		await page.clock.install();
+		await page.goto("/skills?slow=createSkill:130000");
+		const form = await upload(page, folder);
+		await form.getByRole("button", { name: "Add 1 skill" }).click();
+		await page.clock.runFor(121_000);
+		await form.getByRole("button", { name: "Choose another" }).click();
+		await form.getByLabel("Choose a folder").setInputFiles(folder);
+		await expect(form.getByRole("checkbox").first()).toBeChecked();
+		await page.clock.runFor(10_000);
+		await expect(form.getByRole("status")).toHaveText("Added after all: first-skill.");
+		await expect(form.getByRole("checkbox").first()).not.toBeChecked();
+	});
+
 	test("a skill that is added late while the others are sent is not left to send again", async ({ page }, info) => {
 		await page.clock.install();
 		await page.goto("/skills?slow=createSkill:130000");
@@ -278,7 +303,17 @@ test.describe("a form the server is slow to answer", () => {
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await page.clock.runFor(10_000);
-		await expect(page.getByRole("dialog", { name: "Nightly report is ready" }).getByLabel("API key", { exact: true })).toContainText("kcb_");
+		const shown = page.getByRole("dialog", { name: "Nightly report is ready" });
+		const key = shown.getByLabel("API key", { exact: true });
+		await expect(key).toContainText("kcb_");
+		await page.keyboard.press("Escape");
+		const ask = page.getByRole("dialog", { name: "Close without the key?" });
+		await ask.getByRole("button", { name: "Back to the key" }).click();
+		await expect(ask).toHaveCount(0);
+		await expect(key).toContainText("kcb_");
+		await shown.getByRole("button", { name: "Close dialog" }).click();
+		await ask.getByRole("button", { name: "Close", exact: true }).click();
+		await expect(page.getByRole("dialog")).toHaveCount(0);
 	});
 
 	test("a login the server is slow to take can be sent again, and says so", async ({ page }) => {
@@ -305,12 +340,7 @@ test.describe("a form the server is slow to answer", () => {
 		const seed = defaultSeed();
 		seed.account.handle = "";
 		await page.route("**/__seed/new-account.json", (route) => route.fulfill({ json: seed }));
-		await page.route("**/src/main.tsx*", async (route) => {
-			const script = await (await route.fetch()).text();
-			const signedIn = script.replace('import.meta.env.VITE_FAKE === "1" ? ', "false ? ");
-			expect(signedIn).not.toBe(script);
-			await route.fulfill({ body: signedIn, contentType: "text/javascript" });
-		});
+		await editMain(page, [['import.meta.env.VITE_FAKE === "1" ? ', "false ? "]]);
 		await page.clock.install();
 		await page.goto("/?seed=new-account&slow=claimHandle:40000&next=%2Fsettings%2Fusage");
 		await page.getByLabel("Handle").fill("ada");
@@ -320,6 +350,32 @@ test.describe("a form the server is slow to answer", () => {
 		await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
 		await page.clock.runFor(10_000);
 		await expect(page).toHaveURL(/\/settings\/usage$/);
+		await page.unrouteAll({ behavior: "ignoreErrors" });
+	});
+
+	test("another handle than the one already saved is not called taken: the own one is offered", async ({ page }) => {
+		const seed = defaultSeed();
+		seed.account.handle = "ada";
+		await page.route("**/__seed/has-handle.json", (route) => route.fulfill({ json: seed }));
+		await editMain(page, [['import.meta.env.VITE_FAKE === "1" ? ', "false ? "], ["!signedIn.handle", "true"]]);
+		await page.goto("/?seed=has-handle&next=%2Fsettings%2Fusage");
+		await page.getByLabel("Handle").fill("ada2");
+		await page.getByRole("button", { name: "Continue" }).click();
+		await expect(page.getByRole("alert")).toHaveText("Your handle is already ada. Press Continue to use it.");
+		await expect(page.getByLabel("Handle")).toHaveValue("ada");
+		await page.getByRole("button", { name: "Continue" }).click();
+		await expect(page).toHaveURL(/\/settings\/usage$/);
+		await page.unrouteAll({ behavior: "ignoreErrors" });
+	});
+
+	test("the keys that change the bot do not lead away from a routine being written", async ({ page }) => {
+		await page.goto("/bots/reviewer/routines/new");
+		const prompt = page.getByRole("dialog", { name: "New routine" }).getByRole("textbox").last();
+		await prompt.fill("Read the news");
+		await page.keyboard.press("Alt+ArrowDown");
+		await page.waitForTimeout(300);
+		await expect(prompt).toHaveValue("Read the news");
+		await expect(page).toHaveURL(/\/bots\/reviewer\/routines\/new$/);
 	});
 
 	test("an API key that is made late is still shown, the one time it can be", async ({ page }) => {
@@ -393,8 +449,11 @@ test.describe("a form the server is slow to answer", () => {
 		});
 		let asked = 0;
 		page.on("console", (message) => message.text() === "steps asked" && asked++);
+		const seed = defaultSeed();
+		seed.threads["bot:reviewer"]!.entries.push({ kind: "event", id: "event-steps-1", text: "Saved the steps", createdAt: 1 });
+		await page.route("**/__seed/steps.json", (route) => route.fulfill({ json: seed }));
 		await page.clock.install();
-		await page.goto("/bots/reviewer/computer?slow=listSavedSteps:800");
+		await page.goto("/bots/reviewer/computer?seed=steps&slow=listSavedSteps:800");
 		const message = page.getByRole("textbox", { name: "Message" });
 		await message.fill("Hello");
 		await page.clock.pauseAt(Date.now() + 10_000);

@@ -225,7 +225,7 @@ const inBot = <T>(deps: RouteDependencies, principal: Principal, botId: string, 
 	});
 
 async function cardOf(sql: Sql, botId: string, entryId: string): Promise<Card> {
-	const entry = await hostEntry(sql, botId, entryId);
+	const entry = await hostEntry(sql, botId, entryId, true);
 	if (entry?.kind !== "card") throw new HttpError(404, "not_found", `no card ${entryId}`);
 	return entry.card;
 }

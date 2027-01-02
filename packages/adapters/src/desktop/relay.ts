@@ -90,16 +90,19 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 							`Your computer did not answer in time.${(await neverTaken()) ? "" : mayHaveHappened(request)}`,
 						);
 					if (Date.now() - lastChecked > LEASE_CHECK_MS) {
-						const {
-							rows: [seen],
-						} = await inAccount(pool, accountId, (db) =>
+						const checked = await inAccount(pool, accountId, (db) =>
 							db.query<{ served: boolean | null; state: string | null }>(
 								`SELECT r.taken_fence = l.fence AS served, r.state FROM leases l
 								 LEFT JOIN desktop_requests r ON r.id = $2
 								 WHERE l.key = $1 AND l.expires_at > clock_timestamp()`,
 								[topics.desktop(accountId), id],
 							),
+						).catch((error: unknown) =>
+							console.error(`desktop relay ${accountId}: request ${id} was not checked`, error),
 						);
+						lastChecked = Date.now();
+						if (!checked) continue;
+						const seen = checked.rows[0];
 						const waiting = seen?.state === "queued";
 						if (!seen && (await neverTaken()))
 							throw new DesktopGone("Your computer stopped answering before it got the request.");
@@ -110,7 +113,6 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						dropped = !waiting && !seen.served;
 						if (waiting && Date.now() - asked > TAKE_WITHIN_MS && (await neverTaken()))
 							throw new DesktopGone("Your computer did not answer in time.");
-						lastChecked = Date.now();
 					}
 					await new Promise<void>((resolve) => {
 						wake = resolve;
