@@ -8,6 +8,7 @@ import {
 	inAccount,
 	LeaseHeldError,
 	LeaseLostError,
+	openDatabase,
 	openFanout,
 	openHarnessStorage,
 	publish,
@@ -32,6 +33,36 @@ describe.skipIf(!testServerUrl)("runtime primitives", () => {
 		await runtime?.end();
 		await database?.drop();
 	});
+
+	it("fails only the work whose connection Postgres ended, and serves the next", async () => {
+		const opened = openDatabase(database.runtimeUrl, { applicationName: "cut-off" });
+		const owner = new pg.Client({ connectionString: database.ownerUrl });
+		await owner.connect();
+		const uncaught: string[] = [];
+		const hear = (error: unknown) => uncaught.push(String(error));
+		process.on("uncaughtException", hear);
+		const cut = () =>
+			owner.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'cut-off'");
+		try {
+			const between = inAccount(opened.pool, "acct_cut", async (db) => {
+				await cut();
+				await new Promise((resolve) => setTimeout(resolve, 200));
+				await db.query("SELECT 1");
+			});
+			await expect(between).rejects.toThrow("the database did not answer");
+			const during = inAccount(opened.pool, "acct_cut", async (db) => {
+				setTimeout(() => void cut(), 200);
+				await db.query("SELECT pg_sleep(30)");
+			});
+			await expect(during).rejects.toThrow("terminating connection");
+			const { rows } = await inAccount(opened.pool, "acct_cut", (db) => db.query("SELECT 1 AS one"));
+			expect([rows, uncaught]).toEqual([[{ one: 1 }], []]);
+		} finally {
+			process.off("uncaughtException", hear);
+			await owner.end();
+			await opened.close();
+		}
+	}, 30_000);
 
 	describe("leases", () => {
 		it("lets one holder work at a time and the next one in once it releases", async () => {

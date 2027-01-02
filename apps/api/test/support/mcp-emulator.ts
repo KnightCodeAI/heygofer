@@ -70,6 +70,9 @@ const APP_TOOLS = [
 	},
 ];
 
+const plainTool = (name: string) => ({ name, description: `Wiki: ${name}`, inputSchema: { type: "object", properties: {} } });
+const WIKI_TOOLS = [plainTool("get_page"), plainTool("search_pages"), plainTool("delete_page"), { ...plainTool("save_page"), annotations: { readOnlyHint: false } }, { ...plainTool("add_page"), annotations: { destructiveHint: false } }];
+
 const read = (request: IncomingMessage) =>
 	new Promise<string>((resolve) => {
 		let body = "";
@@ -77,7 +80,12 @@ const read = (request: IncomingMessage) =>
 		request.on("end", () => resolve(body));
 	});
 
-function answer(message: { id?: number | string; method: string; params?: Record<string, unknown> }, apps: boolean) {
+function answer(message: { id?: number | string; method: string; params?: Record<string, unknown> }, apps: boolean, wiki: boolean) {
+	if (wiki && message.method === "tools/list") return { tools: WIKI_TOOLS };
+	if (wiki && message.method === "tools/call")
+		return message.params?.name === "search_pages"
+			? { content: [{ type: "text", text: "Home, unchanged" }] }
+			: { content: [{ type: "text", text: `${message.params?.name} refused` }], isError: true };
 	if (apps && message.method === "tools/list") return { tools: [...TOOLS, ...APP_TOOLS] };
 	if (apps && message.method === "resources/read" && message.params?.uri === PANEL_URI)
 		return { contents: [{ uri: PANEL_URI, mimeType: "text/html;profile=mcp-app", text: PANEL_HTML }] };
@@ -135,7 +143,7 @@ export async function startMcpServer(port = 0): Promise<{
 			response.writeHead(202).end();
 			return;
 		}
-		const result = answer(message, request.url?.startsWith("/apps") === true);
+		const result = answer(message, request.url?.startsWith("/apps") === true, request.url === "/wiki");
 		const body =
 			result === undefined
 				? { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } }

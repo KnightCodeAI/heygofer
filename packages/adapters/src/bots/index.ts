@@ -44,7 +44,7 @@ export {
 	routineOutcome,
 	storeWake,
 } from "./routines.ts";
-export { runGrant, type RunInputSettled } from "./lane.ts";
+export { openRuns, runGrant, type RunInputSettled } from "./lane.ts";
 export { type BotMemoryConfig, emptyShared, SHARED_MEMORY, type SharedMemory } from "./memory.ts";
 export {
 	armNudges,

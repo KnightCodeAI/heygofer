@@ -20,7 +20,7 @@ const context: Context = BACKGROUND_CONTEXT;
 const SETTLE_MS = 10_000;
 const SETTLE_POLL_MS = 50;
 
-export type BotHarnessOptions = Omit<HarnessOptions, "onWake">;
+export type BotHarnessOptions = Omit<HarnessOptions, "onWake" | "onReport">;
 
 export interface RunningBot {
 	readonly botId: string;
@@ -126,6 +126,12 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 				storage,
 				{
 					...(await options.harnessOptions(botId, accountId)),
+					onReport: (report) => {
+						if (report.kind !== "storage_failed") return;
+						if (!(report.error instanceof LeaseLostError))
+							console.error(`bot ${botId}: its storage failed, so it closes`, report.error);
+						finish();
+					},
 					onWake: (wake) => {
 						if (bot === undefined) return;
 						const open = bot;
@@ -153,8 +159,9 @@ export function createBotRunner(options: BotRunnerOptions): BotRunner {
 			);
 			const touch = () => {
 				if (idle) clearTimeout(idle);
+				if (closed) return;
 				idle = setTimeout(() => {
-					if (!harness.wake().active && working === 0) finish();
+					if (!closed && !harness.wake().active && working === 0) finish();
 				}, idleMs);
 			};
 			bot = {

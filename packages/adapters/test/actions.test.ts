@@ -4,6 +4,7 @@ import {
 	isApproved,
 	recentActions,
 	recordAction,
+	STOPPED_UNSENT,
 	type ActionRecord,
 	type DeliveryResult,
 	type WriteAdapter,
@@ -602,6 +603,32 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect(await deliverAction(deliver, answered.id)).toBe("failed");
 		expect((await notes(answered.id))[0]!.input).toContain("no such page");
 		expect(woken).toEqual([BOT, BOT]);
+
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "never" }));
+		const inCall = await gate(deliver, { tool: "test.refused", title: "Post the page", target: "x", args: {} });
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask" }));
+		if (inCall.decision !== "run") throw new Error(inCall.decision);
+		expect(inCall).toMatchObject({ state: "failed", error: "no such page" });
+		expect([await notes(inCall.actionId), woken.length]).toEqual([[], 2]);
+
+		let stops: boolean[] = [];
+		const stoppable = { ...deliver, callStopped: () => stops.shift() ?? true };
+		const during = async (seen: boolean[], error: string, options = {}) => {
+			[stops, answer] = [seen, { ok: false, error }];
+			const call = await gate(stoppable, { tool: "test.refused", title: "Post it", target: "x", args: {} }, options);
+			if (call.decision !== "run") throw new Error(call.decision);
+			return (await notes(call.actionId)).length;
+		};
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "never" }));
+		expect({
+			duringTheSend: await during([true], "no such page"),
+			afterTheSend: await during([false, true], "no such page"),
+			neverStopped: await during([false, false], "no such page"),
+			refusedByTheStop: await during([true], STOPPED_UNSENT),
+			read: await during([true], "no such page", { read: true }),
+		}).toEqual({ duringTheSend: 1, afterTheSend: 1, neverStopped: 0, refusedByTheStop: 0, read: 0 });
+		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask" }));
+		expect(woken.splice(2)).toEqual([BOT, BOT]);
 
 		answer = { ok: true };
 		const done = await refused();

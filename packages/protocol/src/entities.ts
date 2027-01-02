@@ -213,6 +213,7 @@ export {
 	ConversationViewSchema,
 	SearchHitSchema,
 	isReminder,
+	hasReminded,
 	GITHUB_EVENTS,
 	type Card,
 	type RoutineRunSource,

@@ -185,9 +185,8 @@ describe("a reaction to the owner", () => {
 
 describe("a gated action that failed", () => {
 	it("is told as not done, never as queued", () => {
-		const told = gateMessage({ decision: "run", actionId: "a1", state: "failed" });
-		expect(told.isError).toBe(true);
-		expect(told.text).toMatch(/^Not done: it failed/);
+		const told = gateMessage({ decision: "run", actionId: "a1", state: "failed", error: "no such repo" });
+		expect(told).toEqual({ text: "Not done: it failed. Do not say it was done.", isError: true });
 		expect(gateMessage({ decision: "run", actionId: "a1", state: "pending" })).toMatchObject({ isError: false });
 	});
 });

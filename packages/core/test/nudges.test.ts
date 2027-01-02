@@ -161,6 +161,8 @@ describe("a source's records", () => {
 				records: [{ id: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", version: "v", available: true, data: {} }],
 			}),
 		).toThrow(/private identifier/);
+		const ofTool = { id: "get_secret:3f9a0c1d2e4b5a69", version: "v", available: true, data: {} };
+		expect(sanitize({ records: [ofTool] }).records[0]!.id).toBe(ofTool.id);
 	});
 
 	it("are a snapshot only with a real instant", () => {

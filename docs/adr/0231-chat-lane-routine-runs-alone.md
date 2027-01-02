@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Code: `packages/adapters/src/bots/routines.ts` (`fireIn`, `routineWaits`, `routineStarting`, `routineInputAdmitted`,
-  `fireDue` handover), `packages/adapters/src/runs/wake.ts` (`submitInput`, `whenBusy: "idle"`),
+  `fireDue` handover), `packages/adapters/src/runs/wake.ts` (`submitInput`, `whenBusy: "idle"`, `lastInputNoted`),
   `packages/adapters/src/bots/host.ts` (`onWake`)
 
 ## Context
@@ -25,6 +25,10 @@ sweep" fires and waits, the owner sends "What is two plus two?" as a follow-up. 
    to open and would deadlock inside the `onWake` that opening awaits.
 4. The five-minute handover rewrites the waiting input to a steer, which joins the running turn on purpose, unless that
    turn answers a room, a mail or an API task.
+
+5. The engine starts a run before `routine_input` is stored, and a run can end first: a model that refuses at once, on a
+   slow database. So the end of a wake, and a tool that asks which run it is in, wait until the last submitted input is
+   noted. Without that wait the routine is never ended, and every later routine of the bot waits behind it.
 
 ## Consequences
 
