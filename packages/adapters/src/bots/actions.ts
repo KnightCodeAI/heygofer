@@ -11,6 +11,7 @@ import {
 	isOutside,
 	type OutsideSource,
 	RULES_ACTION,
+	type Unheard,
 	updateApprovalSettings,
 } from "@heygofer/core/approvals";
 import { botModel, meta, type ModelsConfig, noteOwnerRequest, SettingsStore } from "@heygofer/core/bots";
@@ -43,7 +44,7 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, callingRoutine, callingRunStopped, runGrant } from "./lane.ts";
+import { askingTurn, atToolReturn, callingRoutine, callingRunStopped, runGrant } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -218,14 +219,15 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 		},
 		settled: (actionId) => config.jobs.remove(jobKeys.actionDelivery(botId, actionId)),
 		callStopped: () => callingRunStopped()?.aborted === true,
+		atReturn: atToolReturn,
 		...(config.wakeBot
 			? {
-					tell: async (sql: Sql, ended: ActionRecord, afterCutOff?: boolean) => {
+					tell: async (sql: Sql, ended: ActionRecord, unheard?: Unheard) => {
 						const { title } = ended.intent;
 						const queue = (note: string, requestId: string, carries?: OutsideSource) =>
 							queueInput(sql, accountId, botId, noteInput(cardAnswerNote(note), requestId, { carries }));
 						if (ended.state === "sent" || ended.state === "confirmed") {
-							if (!afterCutOff) {
+							if (!unheard) {
 								if (await cardNoteQueued(sql, botId, ended.id)) return false;
 								if ((await waitingOnCard(sql, botId, ended.id)).length === 0) {
 									await forgetCardTurns(sql, botId, [ended.id, ...(ended.approvalId ? [ended.approvalId] : [])]);
@@ -233,7 +235,9 @@ export function gateContext(config: BotActionsConfig, accountId: string, botId: 
 								}
 							}
 							await queue(
-								`"${title}" was allowed and is done. Tell the owner in one short line.`,
+								unheard === "stopped"
+									? `"${title}" was already being sent when its run was stopped, and it is done. Tell the owner in one short line that it was not held back.`
+									: `"${title}" was allowed and is done. Tell the owner in one short line.`,
 								`action-done:${ended.id}`,
 							);
 							return true;

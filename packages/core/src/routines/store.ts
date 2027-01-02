@@ -396,7 +396,7 @@ export class RoutineStore {
 		return { id, routineId: routine.id, ...recorded };
 	}
 
-	async withdrawRun(routineId: string, requestId: string): Promise<void> {
+	async withdrawRun(routineId: string, requestId: string, test = false): Promise<void> {
 		await this.#sql.query("UPDATE routine_runs SET quiet = true WHERE request_id = $1 AND bot_id = $2", [
 			requestId,
 			this.#botId,
@@ -408,10 +408,19 @@ export class RoutineStore {
 		const routine = await this.get(routineId);
 		if (!routine || routine.active || routine.ended || !isReminder(routine.triggers) || hasReminded(routine)) return;
 		if (nextRunBefore(routine.triggers, routineNow(), routine.endsAt) !== undefined) return;
+		if (test && !(await this.#withdrawnBeside(routineId, requestId))) return;
 		await this.#sql.query("UPDATE routines SET ended = $1, updated_at = updated_at + 1 WHERE id = $2", [
 			noTimeLeft(routine),
 			routineId,
 		]);
+	}
+
+	async #withdrawnBeside(routineId: string, requestId: string): Promise<boolean> {
+		const { rows } = await this.#sql.query(
+			"SELECT 1 FROM routine_runs WHERE routine_id = $1 AND request_id <> $2 AND stopped AND quiet LIMIT 1",
+			[routineId, requestId],
+		);
+		return rows.length > 0;
 	}
 
 	async timeUsed(routine: Routine, ran: boolean): Promise<"later" | "idle" | "over"> {

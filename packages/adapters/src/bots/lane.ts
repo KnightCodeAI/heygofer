@@ -32,9 +32,15 @@ export type RunningBeside = {
 export const runningBeside = async (sql: Sql, botId: string): Promise<RunningBeside | undefined> =>
 	(JSON.parse((await meta(sql, botId, ALONGSIDE)) || "null") as RunningBeside | null) ?? undefined;
 
-const calling = new AsyncLocalStorage<{ conversation: string; stopped: AbortSignal | undefined }>();
+const calling = new AsyncLocalStorage<{
+	conversation: string;
+	stopped: AbortSignal | undefined;
+	atReturn: (() => Promise<void>)[];
+}>();
 
 export const callingRunStopped = (): AbortSignal | undefined => calling.getStore()?.stopped;
+
+export const atToolReturn = (check: () => Promise<void>): void => void calling.getStore()?.atReturn.push(check);
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
 	const conversation = calling.getStore()?.conversation;
@@ -101,10 +107,18 @@ export async function callingRoutine(
 
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
 	...tool,
-	execute: (args, api, context) =>
-		calling.run({ conversation: String(api.conversationId), stopped: context.abortSignal }, () =>
-			tool.execute(args, api, context),
-		),
+	execute: (args, api, context) => {
+		const atReturn: (() => Promise<void>)[] = [];
+		const call = { conversation: String(api.conversationId), stopped: context.abortSignal, atReturn };
+		return calling.run(call, async () => {
+			try {
+				return await tool.execute(args, api, context);
+			} finally {
+				for (const check of atReturn)
+					await check().catch((error: unknown) => console.error(`${tool.name}: a lost answer was not told`, error));
+			}
+		});
+	},
 });
 
 export async function answerText(harness: Harness, ended: SubmissionRecord): Promise<string> {

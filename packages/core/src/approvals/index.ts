@@ -24,6 +24,7 @@ export {
 	explainAction,
 	gate,
 	type GateContext,
+	type Unheard,
 	giveUpDelivery,
 	noteChecker,
 	policyVersion,
