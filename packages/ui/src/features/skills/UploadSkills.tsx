@@ -17,7 +17,9 @@ import { Checkbox } from "../../primitives/Checkbox.tsx";
 type Missing = { skill: SkillFolderImport; why?: string };
 
 const sameSkill = (a: SkillFolderImport, b: SkillFolderImport) =>
-	a.name === b.name && a.content === b.content && JSON.stringify(a.files) === JSON.stringify(b.files);
+	(Object.keys({ ...a, ...b }) as (keyof SkillFolderImport)[])
+		.filter((field) => field !== "root")
+		.every((field) => JSON.stringify(a[field]) === JSON.stringify(b[field]));
 
 export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
 	const store = useStore();
@@ -29,6 +31,7 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 	const [missing, setMissing] = useState<Missing[]>([]);
 	const [late, setLate] = useState<string[]>([]);
 	const arrived = useRef<SkillFolderImport[]>([]);
+	const unanswered = useRef<SkillFolderImport[]>([]);
 	const [busy, setBusy] = useState<"reading" | "adding">();
 	const [over, setOver] = useState(false);
 	const [stopping, setStopping] = useState(false);
@@ -80,6 +83,12 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 				failed.push({ skill });
 				continue;
 			}
+			if (unanswered.current.some((other) => sameSkill(other, skill))) {
+				failed.push({ skill, why: "still being sent. Wait a moment." });
+				continue;
+			}
+			unanswered.current.push(skill);
+			const answered = () => (unanswered.current = unanswered.current.filter((other) => other !== skill));
 			try {
 				await answerInTime(
 					store.api.createSkill({
@@ -90,14 +99,17 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 						...(skill.files.length ? { files: skill.files } : {}),
 					}),
 					(made) => {
+						answered();
 						if (made) addedLate(skill);
 						onAdded();
 					},
 					SEND_FILES_MS,
 				);
+				answered();
 			} catch (error) {
 				failed.push({ skill, why: error instanceof ApiError && error.message ? error.message : "not added" });
 				halted = error instanceof ApiError && error.code === "timeout";
+				if (!halted) answered();
 			}
 			halted ||= stopped.current;
 		}

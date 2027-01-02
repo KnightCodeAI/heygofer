@@ -214,6 +214,22 @@ test.describe("a form the server is slow to answer", () => {
 		await expect(form).toHaveCount(0);
 	});
 
+	test("a skill whose first sending has no answer yet is not sent a second time", async ({ page }, info) => {
+		await page.clock.install();
+		await page.goto("/skills?slow=createSkill:130000");
+		const form = await upload(page, skillFolder(info.outputPath("skills"), ["first"]));
+		const add = form.getByRole("button", { name: "Add 1 skill" });
+		await add.click();
+		await page.clock.runFor(121_000);
+		await add.click();
+		await expect(form.getByRole("alert")).toHaveText("first-skill: still being sent. Wait a moment.");
+		await page.clock.runFor(10_000);
+		await expect(form.getByRole("status")).toHaveText("Added after all: first-skill.");
+		await page.clock.runFor(130_000);
+		await form.getByRole("button", { name: "Close", exact: true }).click();
+		await expect(page.getByText("first-skill", { exact: true })).toHaveCount(1);
+	});
+
 	test("a skill that is added late stays chosen in no other upload", async ({ page }, info) => {
 		await page.clock.install();
 		await page.goto("/skills?slow=createSkill:130000");

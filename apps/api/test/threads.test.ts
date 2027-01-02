@@ -200,7 +200,7 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		const states = Object.fromEntries((await cardsOf(accountId, bot.id)).map((entry) => [entry.id, (entry.card as { state?: string }).state]));
 		expect(states).toMatchObject({ [kept]: "saved", [dropped]: "discarded" });
 		for (const answered of [kept, dropped]) expect((await client.post(`/api/bots/${bot.id}/entries/${answered}/save-skill`, draft)).status).toBe(409);
-		expect((await client.post(`/api/bots/${bot.id}/entries/${kept}/discard-skill`, {})).status).toBe(400);
+		expect((await client.post(`/api/bots/${bot.id}/entries/${kept}/discard-skill`, {})).status).toBe(409);
 		expect((await cardsOf(accountId, bot.id)).find((entry) => entry.id === kept)!.card).toMatchObject({ state: "saved" });
 		const other = await card(accountId, bot.id, { type: "run-setup", skill: "x" });
 		expect((await client.post(`/api/bots/${bot.id}/entries/${other}/discard-skill`, {})).status).toBe(400);
@@ -271,6 +271,11 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		expect(await refused.text()).toContain("changed again");
 		expect((await now()).purpose).toBe("Plans parties");
 		expect(((await cards()).at(-1)!.card as { undone: boolean }).undone).toBe(false);
+		const old = await card(accountId, bot.id, { type: "settings-change", field: "purpose", before: "Books tables", after: "Plans parties", undone: false });
+		const cannot = await undo(old);
+		expect([cannot.status, await cannot.text()]).toEqual([409, expect.stringContaining("before an update")]);
+		const fourth = await change({ purpose: "Plans weddings", approvals: "ask" }, "r-undo-4");
+		expect((await cards()).find((entry) => entry.id === fourth)!.card).toMatchObject({ field: "purpose, approvals" });
 	}, 90_000);
 
 	it("previews links and serves site icons to signed-in owners only, never from private hosts", async () => {

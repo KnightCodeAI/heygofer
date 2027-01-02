@@ -145,6 +145,7 @@ const LABEL = {
 	thinking: "thinking",
 	computerAccess: "computer access",
 	sites: "sites",
+	approvals: "approvals",
 } as const;
 
 async function changeCard(sql: Sql, accountId: string, botId: string, before: BotSettings, next: BotSettings) {

@@ -101,9 +101,11 @@ export const THREAD_HANDLERS: Handlers = {
 		return { ok: true };
 	},
 	discardSkillDraft: async (deps, principal, { botId, entryId }) => {
-		await answerCard(deps, principal, botId, entryId, (card) =>
-			card.type === "skill-draft" && card.state !== "saved" ? { ...card, state: "discarded" } : undefined,
-		);
+		await answerCard(deps, principal, botId, entryId, (card) => {
+			if (card.type !== "skill-draft") return undefined;
+			if (card.state === "saved") throw new HttpError(409, "conflict", "This draft was already saved.");
+			return { ...card, state: "discarded" };
+		});
 		await inBot(deps, principal, botId, (sql) => new Teaching(sql, principal.accountId, botId).forgetDrafted());
 		return { ok: true };
 	},
@@ -178,7 +180,10 @@ export const THREAD_HANDLERS: Handlers = {
 						: `The owner added ${card.name} (${card.kind}, ${card.origin}) to the vault${forTask ? "; it is for this task only and is deleted when the task ends" : ""}. Use it now.`;
 			return { card, note };
 		});
-		if (!answered) return { ok: true };
+		if (!answered) {
+			await deps.cardsChanged(principal.accountId, botId);
+			return { ok: true };
+		}
 		await resolveInboxItem(deps.inbox, principal.accountId, { entryId });
 		await deps.cardsChanged(principal.accountId, botId);
 		await deps.tellBot(principal.accountId, botId, cardAnswerNote(answered.note), `secret:${entryId}`);
@@ -193,8 +198,10 @@ export const THREAD_HANDLERS: Handlers = {
 				await ownedBot(sql, botId);
 				const card = await cardOf(sql, botId, entryId);
 				if (card.type !== "settings-change") throw new HttpError(400, "invalid", "that card is not a settings change");
-				if (!card.undone) await patchCard(sql, botId, entryId, () => ({ ...card, undone: true }));
-				return card.undone ? undefined : (card.change ?? 0);
+				if (card.undone) return undefined;
+				if (card.change === undefined) throw new HttpError(409, "conflict", "This card is from before an update of HeyGofer, so it cannot undo. Change it in the bot's settings.");
+				await patchCard(sql, botId, entryId, () => ({ ...card, undone: true }));
+				return card.change;
 			},
 		);
 		await deps.cardsChanged(principal.accountId, botId);
