@@ -152,7 +152,7 @@ both kinds of quote, with the number of backslashes each kind has inside it. So 
 log and JSON in a Python string all end where they should. An apostrophe in a word opens and closes nothing.
 
 What follows the quote that closes a string is kept: `say "password: a",b"` keeps `b"`, and
-`"password: a","DB_PASSWORD:b"` keeps `b`, since `_` joins a word and `DB_PASSWORD` is no label. The one exception is a
+`"password: a",total:b"` keeps `total:b`. The one exception is a
 label that ends a string with a bare word or number after the comma: in `["Password:",123]` the number is removed. A
 value in a link's query runs up to `&`, a space, a quote, `<`, `>` or the next label. It runs over a backslash, except
 one before a quote and an escaped line break with a label on its line, and over a label with its value inside the link,
@@ -167,6 +167,41 @@ as they are. So does a key joined to more letters or to `_`, such as `my_passwor
 is a folder in a list of environment variables. After a hyphen, a dot or a space the label counts: `X-Api-Key`, and also
 `max-token` and `forgot-password`. At most 32 open strings are remembered, the outermost and the latest 31: a page full
 of stray quotes would otherwise take seconds to read.
+
+A name joined with `_`, such as `DB_PASSWORD=`, `{"refresh_token": "…"}` or `STRIPE_KEY:`, is read by a second, simpler
+pass (`redact-longer.ts`) after everything above, so it can only remove more. It knows names that end in password,
+passwd, passcode, pwd, secret, token or key, with a number after it or not, and `PGPASSWORD` and `SECRET_KEY_BASE`. The
+value is the text in quotes, or what stands up to the next space, and never the next line: an empty `OPENAI_API_KEY=` in
+a list of settings takes nothing. In a link it ends at the next parameter. Without quotes it also ends before a `,`,
+`;`, `&` or `|` that the next such name follows, as in `DB_PASSWORD=a;STRIPE_KEY="b"`; `DB_PASSWORD=p&w` goes whole. So
+the end of a password that runs into such a name, as the `b` in `DB_PASSWORD=a&b_key=c`, is read as part of that name
+and stays. Kept are:
+
+- a `key` or `token` after a harmless word, such as `primary_key`, `public_key`, `next_page_token` or a plain
+  `hash_key` or `page_token`, but not `FACEBOOK_PAGE_TOKEN`;
+- `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `os.environ['NAME']`,
+  `{{ name }}`, a field with such a name (`s.storage_key`), `your-key` and `<your-token>`;
+- lists and objects after a name in quotes, and comparisons with `==`.
+
+A value in quotes never goes past the end of the string that it stands in, so JSON in JSON stays valid. One in
+apostrophes therefore ends at the first double quote. One whose quote is never closed runs over the line breaks written
+in its JSON string, up to the next quote of its kind or the end of that string. When that is the quote before the value
+of a next name, that value stays. A quote after a name and its `=` can also be the end of the string that they stand in,
+as in `["DB_PASSWORD=","PORT=1"]` and `{"prompt":"Enter 'STRIPE_KEY':","n":1}`. The value is then empty. This holds when
+the reading above says that the quote closes an open string, and JSON goes on after it. So `DB_PASSWORD="],x"` in a file
+of settings is a password and is removed. Code after such a string (`"DB_PASSWORD=" + value`) is taken for the value and
+lost.
+
+A `#` before a name starts a link's fragment only right after a character of a link. In `#DB_PASSWORD=a&b`, a setting
+that is commented out, the value runs to the next space.
+
+A harmless name with another word, such as `s3_key` or `storage_key`, loses its value. Names joined by capitals
+(`dbPassword`), `DB_PASS`, a value of several words without quotes and one on the line after its name are not known. In
+a text that is JSON, a plain `password: one` still runs on to the next space, over `\nDB_PASSWORD:`, and then the value
+of that one stays.
+
+The check that refuses a skill (`holdsSecret`) does not use this second pass: a skill that says
+`export OPENAI_API_KEY=sk_test` is a normal skill. Notes and a routine's items are refused by both.
 
 ### C11. Cron's day rule differed from Vixie cron for stepped wildcards
 
@@ -280,10 +315,14 @@ encoded by a reference encoder, decode to the same bytes. The codes match RFC 62
 
 ### P13. Redaction removes every known shape
 
-The order is fixed patterns, query values, URL passwords, card numbers (Luhn), then labelled values. Each replaces a
-match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
-which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them,
-every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token, a label or a link with a login must
+The order is fixed patterns, query values, URL passwords, card numbers (Luhn), labelled values, then values of longer
+names joined with `_`. Each replaces a match with `[redacted]`, which none of the patterns matches again, except the
+labelled, query, URL-password and longer-name forms, which match their own output and rewrite it unchanged. In a text
+that cuts off inside quotes, a second pass can still add the missing quote after `[redacted]`. Check: 3,000 random
+mixes of the shapes with text between them, every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`;
+and 3,000 random JSON documents, up to three deep in one another, whose strings end in a longer name with or without
+quotes of its own, all still JSON at every depth.
+A token, a label or a link with a login must
 start on a word boundary or right after an escape, and a card after an escape or anything but a letter or digit; text
 may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with a secret in it, such as
 the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and `{"password": "<yours>"}`.
