@@ -15,7 +15,7 @@ import {
 	patchCard,
 	toggleReaction,
 } from "@heygofer/core/threads";
-import { keepForTask, vaultList, vaultPut } from "@heygofer/core/vault";
+import { forgetAllTaskSecrets, keepForTask, vaultList, vaultPut } from "@heygofer/core/vault";
 import { appendAccountEvent, publish, topics } from "@heygofer/db";
 import { type Card, type PinnedMessage, PINS_MAX, previewLine } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
@@ -87,6 +87,7 @@ export const THREAD_HANDLERS: Handlers = {
 			const approvals = await expireApprovals(sql, botId, "now");
 			const cards = (await hostEntries(sql, botId)).filter((entry) => entry.kind === "card").map((entry) => entry.id);
 			await cardsEnded(sql, botId, [...approvals, ...cards]);
+			await forgetAllTaskSecrets(sql, principal.accountId, botId);
 			await setMeta(sql, principal.accountId, botId, "cleared_at", String(Date.now()));
 			await setMeta(sql, principal.accountId, botId, "last_preview", "");
 			await new AccountState(sql, principal.accountId).setBotFlags(botId, { unread: 0 });

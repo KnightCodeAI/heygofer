@@ -488,9 +488,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						await appendAccountEvent(pool, accountId, { kind: "page", pageId: page.id, version: page.version });
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
-				.then(() =>
-					goingOn ? undefined : database.account(accountId, (sql) => forgetTaskSecrets(sql, accountId, botId, spent)),
-				)
+				.then(async () => {
+					if (!turnEnded || goingOn) return;
+					const left = await database.account(accountId, (sql) => forgetTaskSecrets(sql, accountId, botId, spent));
+					if (left === "kept") await rearmBot(routines, accountId, botId);
+				})
 				.catch((error: unknown) => console.error(`bot ${botId}: one-time secrets were not forgotten`, error))
 				.then(() => (routine?.inChat ? inOwnersChat?.(bot, routine.inChat, delivered) : undefined))
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error))

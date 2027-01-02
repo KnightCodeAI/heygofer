@@ -58,6 +58,7 @@ import { armBotAlarm } from "../runs/alarm.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { type BotInput, queueInput, recallText, wakeBot } from "../runs/wake.ts";
 import { reportId } from "@heygofer/core/channels";
+import { cardSecretsUntil, forgetTaskSecrets } from "@heygofer/core/vault";
 import type { RoutineSaid } from "../channels/routine-chat.ts";
 import { markFromOthers } from "../channels/turn-marks.ts";
 import { cardsChanged } from "./actions.ts";
@@ -563,6 +564,7 @@ async function handOver(sql: Sql, botId: string, requestId: string, handover: st
 export async function fireDue(config: BotRoutinesConfig, accountId: string, botId: string): Promise<void> {
 	const now = routineNow();
 	const readings = new Map<string, { watch: string; reading: WatchReading | { error: string } }>();
+	await config.database.account(accountId, (sql) => forgetTaskSecrets(sql, accountId, botId));
 	const watched = await config.database.account(accountId, async (sql) => {
 		if (await offReason(sql, accountId, botId)) return [];
 		const { rows } = await sql.query<{ id: string; watch: RoutineWatch }>(
@@ -929,10 +931,10 @@ export async function rearmBot(
 	botId: string,
 ): Promise<void> {
 	const { wake, deadlines } = await config.database.account(accountId, async (sql) => {
-		const routine = await routineDeadline(sql, botId);
+		const deadlines = [await routineDeadline(sql, botId), await cardSecretsUntil(sql, botId)];
 		return {
 			wake: JSON.parse((await meta(sql, botId, "wake")) || '{"active":false}') as Wake,
-			deadlines: routine === undefined ? [] : [routine],
+			deadlines: deadlines.filter((at) => at !== undefined),
 		};
 	});
 	await armBotAlarm(config.jobs, { botId, accountId }, wake, deadlines);

@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { fireRoutine } from "@heygofer/adapters";
+import { fireDue, fireRoutine } from "@heygofer/adapters";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, InboxItem, Routine, Run, VaultItem } from "@heygofer/protocol";
@@ -79,7 +79,7 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 	}, 90_000);
 
 	const handedOver = async (name: string, text: string, value: string, replies: Reply[], backup = false) => {
-		const { client, bot } = await accountWithBot(front, name);
+		const { client, bot, accountId } = await accountWithBot(front, name);
 		if (backup) await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
 		await script(name, [
 			{ tool: "tool_search", args: { query: "request_secret ask the owner to add a credential, call_with_secret call an API with a vault credential" } },
@@ -93,7 +93,7 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		const before = (await requests(name)).length;
 		expect((await client.post(`/api/bots/${bot.id}/entries/${card()!.id}/secret`, { value, once: true })).status).toBe(200);
 		const kept = async () => (await vault(client)).some((item) => item.name === "Billing API");
-		return { bot, socket, kept, asked: async () => (await requests(name)).length - before };
+		return { client, bot, accountId, socket, kept, asked: async () => (await requests(name)).length - before };
 	};
 	const look = { tool: "set_status", args: { status: "Looking" } };
 
@@ -130,6 +130,50 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		expect(await asked()).toBe(3);
 		socket.ws.close();
 	}, 60_000);
+
+	it.each([
+		["is cleared while it waits for a busy model", "Cleaner", [look, ...Array.from({ length: 4 }, () => ({ error: "Overloaded", status: 529 }))]],
+		["fails for good", "Failer", [look, { error: "401 Unauthorized: invalid api key" }]],
+	] as [string, string, Reply[]][])("forgets a one-task value when the turn %s", async (_when, name, replies) => {
+		const { client, bot, socket, kept, asked } = await handedOver(name, "read the invoices", "sk_live_ended", replies);
+		await expect.poll(asked, { timeout: 30_000 }).toBe(name === "Failer" ? 2 : 3);
+		if (name === "Cleaner") {
+			await new Promise((resolve) => setTimeout(resolve, 2_000));
+			expect([await asked(), await kept()]).toEqual([3, true]);
+			expect((await client.post(`/api/bots/${bot.id}/clear`, {})).status).toBe(200);
+		}
+		await expect.poll(kept, { timeout: 15_000 }).toBe(false);
+		socket.ws.close();
+	}, 60_000);
+
+	it.each(["Allowed", "Refused", "Lapsed", "Wiped"])("keeps a one-task value for the approval card that needs it, and forgets it when the card is done: %s", async (name) => {
+		const value = `sk_live_${name}_card`;
+		const post = { tool: "call_with_secret", args: { name: "Billing API", url: `${serviceOrigin}/${name}`, method: "POST", body: "{}" } };
+		const { client, bot, accountId, socket, kept } = await handedOver(name, "pay the open invoice", value, [post, "It is paid."]);
+		const pending = async () =>
+			((await (await client.post("/api/approvals", { botId: bot.id })).json()) as { approvals: Approval[] }).approvals.filter((approval) => approval.state === "pending");
+		await expect.poll(async () => (await pending()).length, { timeout: 30_000 }).toBe(1);
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 30_000 }).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 2_000));
+		expect(await kept()).toBe(true);
+		const [approval] = await pending();
+		expect(JSON.stringify([approval, socket.view(bot.id)!.entries])).not.toContain(value);
+		if (name === "Allowed") {
+			expect((await client.post(`/api/approvals/${approval!.id}`, { decision: "allow" })).status).toBe(200);
+			await expect.poll(() => socket.messages(bot.id), { timeout: 30_000 }).toContain("assistant: It is paid.");
+		} else if (name === "Refused") expect((await client.post(`/api/approvals/${approval!.id}`, { decision: "deny" })).status).toBe(200);
+		else if (name === "Wiped") expect((await client.post(`/api/bots/${bot.id}/clear`, {})).status).toBe(200);
+		else {
+			const { pool } = started.composition.database;
+			const { rows } = await harness.database.query<{ at: string }>("SELECT extract(epoch FROM run_at) * 1000 AS at FROM graphile_worker._private_jobs WHERE key = $1", [`bot-alarm:${bot.id}`]);
+			expect(Math.abs(Number(rows[0]?.at) - approval!.expiresAt)).toBeLessThan(1_000);
+			await harness.database.query("UPDATE approvals SET expires_at = $2 WHERE id = $1", [approval!.id, Date.now() - 1]);
+			await fireDue({ pool, database: scopedDatabase(pool), runner: () => started.api.runner, jobs: started.composition.jobs }, accountId, bot.id);
+		}
+		await expect.poll(kept, { timeout: 15_000 }).toBe(false);
+		expect(received.splice(0)).toEqual(name === "Allowed" ? [{ method: "POST", path: `/${name}`, auth: `Bearer ${value}` }] : []);
+		socket.ws.close();
+	}, 90_000);
 
 	it("asks for a sign-in as a form: the saved logins for the site are offered, and a username and password make one login", async () => {
 		const { client, bot } = await accountWithBot(front, "Signer");
