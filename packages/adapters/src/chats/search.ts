@@ -1,5 +1,5 @@
 import { GROUP_EVENT } from "@heygofer/core/groups";
-import { askedTerms, lowered, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
+import { askedTerms, lowered, SEARCH_TEXT_MAX, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
 import {
 	project,
 	ROUTINE_RUN_ENTRY,
@@ -36,12 +36,10 @@ export async function searchChats(
 	names: { bots: ReadonlyMap<string, string>; groups: ReadonlyMap<string, string> },
 	signal?: AbortSignal,
 ): Promise<{ hits: SearchHit[]; more: boolean; late: boolean; noWord?: true }> {
-	const terms = askedTerms(query)
-		.filter((term) => !term.part)
-		.slice(0, TERMS_MAX);
+	const terms = termsOf(query);
 	if (terms.length === 0) return { hits: [], more: false, late: false, noWord: true };
 	const late = !(await indexNewMessages(database, accountId));
-	const words = terms.map((term) => new RegExp(beginning(term, "(?<![\\p{L}\\p{N}])"), "v"));
+	const words = terms.map((term) => new RegExp(pattern(term, "(?<![\\p{L}\\p{N}])", "\\p{Nd}"), "v"));
 	const found = await searchInTurn(
 		accountId,
 		async () => {
@@ -168,17 +166,34 @@ const SINCE_CLEARED =
 const withSeparateAccents = (words: readonly string[]) =>
 	[...new Set(words.flatMap((word) => [word, word.normalize("NFD")]))].join("|");
 
-const beginning = (term: SearchTerm, before: string) =>
-	term.within
-		? `(${withSeparateAccents([term.word.replaceAll(".", "[.]")])})`
-		: `${before}(${withSeparateAccents(spellings(term))})`;
+const DIGIT = /^\p{Nd}$/u;
+const LONE_DIGIT = /(?<![\p{L}\p{M}\p{N}][@._:/,-]?)\p{Nd}(?![@._:/,-]?[\p{L}\p{M}\p{N}])/gu;
+const WRITTEN_ONTO_A_WORD: readonly [RegExp, string][] = [
+	[/^\p{Script=Arabic}/u, "(?:[وف]?[بكل]?(?:ال)?|[وف]?لل)"],
+	[/^\p{Script=Hebrew}/u, "[ושהבכלמ]{0,4}"],
+];
+
+function termsOf(query: string): SearchTerm[] {
+	const words = askedTerms(query).filter((term) => !term.part);
+	if (words.length === 0) return [];
+	const digits = query.slice(0, SEARCH_TEXT_MAX).match(LONE_DIGIT) ?? [];
+	const numbers = [...new Set(digits)].map((word) => ({ word, within: false, forms: [word], wholes: [] }));
+	return [...words, ...numbers].slice(0, TERMS_MAX);
+}
+
+function pattern(term: SearchTerm, before: string, digit: string): string {
+	if (DIGIT.test(term.word)) return `(?<!${digit})${term.word}(?!${digit})`;
+	if (term.within) return `(${withSeparateAccents([term.word.replaceAll(".", "[.]")])})`;
+	const onto = WRITTEN_ONTO_A_WORD.find(([script]) => script.test(term.word))?.[1] ?? "";
+	return `${before}${onto}(${withSeparateAccents(spellings(term))})`;
+}
 
 const CHATS = "ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
 
 function matching(terms: readonly SearchTerm[], chats: readonly string[]): { where: string; values: string[] } {
 	return {
 		where: terms.map((_, index) => `lower(text) ~ $${index + 2}`).join(" AND "),
-		values: [JSON.stringify(chats), ...terms.map((term) => beginning(term, "(^|[^[:alnum:]])"))],
+		values: [JSON.stringify(chats), ...terms.map((term) => pattern(term, "(^|[^[:alnum:]])", "\\d"))],
 	};
 }
 

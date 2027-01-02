@@ -31,6 +31,10 @@ be reached by its owner.
   text index in either case (ADR 0253). An accent stored as a sign of its own (Mac file names) is found by asking for
   both spellings: making every stored text alike in the query took a second more in a chat of 50,000 messages.
 - A question without a word of two letters or digits ("c++", "q&a") is not searched, and the answer says so.
+- A single digit beside a word counts, as a whole number: "invoice 7" finds neither "Invoice 17" nor every invoice. The
+  bots' own search leaves it out, because it ranks by rare words and a digit tells it little.
+- An Arabic or Hebrew word is also found behind the article and the short words that are written onto it ("طبيب" finds
+  "الطبيب"). Matching it anywhere would find two-letter Hebrew words in the middle of others.
 - One stored message can be several messages on the screen: the owner's comment and each forward. Each is looked at and
   found by its own id.
 - Results are the 50 newest. When there are more, the search says so.

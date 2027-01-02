@@ -232,6 +232,42 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 		chat.socket.ws.close();
 	}, 60_000);
 
+	it("looks for a single digit in a question as a whole number", async () => {
+		const { client, chat } = await oldChat("Counter", [
+			{ text: "Invoice 7 is for the roof" },
+			{ text: "Flight (7), gate 12.5" },
+			{ text: "Room 5 costs ten, room 17 costs 70" },
+			{ text: "الغرفة ٧ جاهزة" },
+			{ text: "الغرفة ٧٠ جاهزة" },
+			{ text: "The roof costs 1250.50" },
+			...exchanges(60, (index) => `Invoice ${index + 10} came`),
+		]);
+		const found = async (q: string) => (await said(client, q)).map((hit) => hit.id);
+		expect(await found("invoice 7")).toEqual(["1"]);
+		expect(await found("flight 7")).toEqual(["2"]);
+		expect(await found("room 7")).toEqual([]);
+		expect(await found("room 5")).toEqual(["3"]);
+		expect(await found("الغرفة ٧")).toEqual(["4"]);
+		expect(await found("1,250.50")).toEqual(["6"]);
+		for (const q of ["7", "$7", "7 5"]) expect(await search(client, q)).toEqual({ hits: [], messagesSearched: "no-word" });
+		chat.socket.ws.close();
+	}, 60_000);
+
+	it("finds an Arabic or Hebrew word behind the short words written onto it", async () => {
+		const { client, chat } = await oldChat("Linguist", [
+			{ text: "محادثة مع الطبيب" },
+			{ text: "وللطبيب موعد" },
+			{ text: "פגישה עם הרופא" },
+			{ text: "קניתי ירק בערב" },
+		]);
+		const found = async (q: string) => (await said(client, q)).map((hit) => hit.id);
+		expect(await found("طبيب")).toEqual(["2", "1"]);
+		expect(await found("الطبيب")).toEqual(["1"]);
+		expect(await found("רופא")).toEqual(["3"]);
+		expect(await found("רב")).toEqual([]);
+		chat.socket.ws.close();
+	}, 60_000);
+
 	it("never brings back what the owner cleared", async () => {
 		const { client, bot, chat } = await oldChat("Fresh", exchanges(80, (index) => `Walrus ${index}`));
 		expect((await said(client, "walrus")).length).toBe(50);
