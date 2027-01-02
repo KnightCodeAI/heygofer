@@ -57,6 +57,7 @@ export function openDatabase(connectionString: string, options: DatabaseOptions)
 	});
 	// An idle connection the server closed reports here; without a listener it would crash the process.
 	pool.on("error", (error) => console.error(`database pool (${options.applicationName})`, error.message));
+	pool.on("connect", (client) => client.on("error", () => undefined));
 	const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 	return {
 		prisma,
