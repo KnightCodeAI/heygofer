@@ -34,6 +34,18 @@ sw.addEventListener("push", (event) => {
 	);
 });
 
+const APP_ANSWERS_MS = 1_500;
+
+function opensItself(page: WindowClient, url: string): Promise<boolean> {
+	const { pathname, search } = new URL(url);
+	const { port1, port2 } = new MessageChannel();
+	return new Promise((resolve) => {
+		port1.onmessage = () => resolve(true);
+		setTimeout(() => resolve(false), APP_ANSWERS_MS);
+		page.postMessage({ open: `${pathname}${search}` }, [port2]);
+	});
+}
+
 sw.addEventListener("notificationclick", (event) => {
 	event.notification.close();
 	const url = target((event.notification.data as { url?: string } | null)?.url);
@@ -42,8 +54,9 @@ sw.addEventListener("notificationclick", (event) => {
 			const windows = await sw.clients.matchAll({ type: "window", includeUncontrolled: true });
 			const open = windows.find((w) => new URL(w.url).origin === sw.location.origin);
 			if (!open) return sw.clients.openWindow(url);
-			await open.navigate(url);
-			return open.focus();
+			await open.focus().catch(() => undefined);
+			if (await opensItself(open, url)) return;
+			await open.navigate(url).catch(() => sw.clients.openWindow(url));
 		})(),
 	);
 });

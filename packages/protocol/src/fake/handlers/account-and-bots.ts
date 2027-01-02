@@ -37,6 +37,7 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		claimHandle: ({ handle, timeZone }) => {
 			const result = checkName(handle);
 			if (result !== "ok") return { result };
+			if (state.account.handle && state.account.handle !== handle) return { result: "taken" };
 			state.account.handle = handle;
 			if (timeZone && state.account.timeZone === "UTC") state.account.timeZone = timeZone;
 			return { result: "ok" };

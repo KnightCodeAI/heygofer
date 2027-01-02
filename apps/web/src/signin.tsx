@@ -1,5 +1,5 @@
 import { type ApiClient, ApiError, checkName, safeNext } from "@heygofer/protocol";
-import { Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
+import { answerInTime, Button, currentHref, Input, passkeyCredentialJson, passkeyRequestOptions, useTakenParam, viewParam } from "@heygofer/ui";
 import { type FormEvent, useRef, useState } from "react";
 import "./signin.css";
 
@@ -194,10 +194,13 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 		sending.current = true;
 		setError("");
 		setBusy(true);
+		const goOn = () => location.assign(next() === "/handle" ? "/" : next());
 		try {
-			const { result } = await api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-			if (result === "ok") return location.assign(next() === "/handle" ? "/" : next());
-			setError(HANDLE_RESULTS[result] ?? "That handle cannot be used.");
+			const { result } = await answerInTime(api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), (late) => late?.result === "ok" && goOn());
+			if (result === "ok") return goOn();
+			const own = result === "taken" && (await answerInTime(api.getAccount({}), () => undefined).catch(() => undefined))?.handle;
+			if (own) setHandle(own);
+			setError(own ? `Your handle is already ${own}. Press Continue to use it.` : HANDLE_RESULTS[result] ?? "That handle cannot be used.");
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : "Something went wrong.");
 		}

@@ -98,6 +98,16 @@ export class Inbox {
 		return toItem(rows[0]!);
 	}
 
+	async addOnce(item: InboxInput & { entryId: string }): Promise<InboxItem | undefined> {
+		await this.#sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+			`inbox:${this.#accountId}:${item.entryId}`,
+		]);
+		const { rowCount } = await this.#sql.query("SELECT 1 FROM inbox_items WHERE entry_id = $1 AND NOT done", [
+			item.entryId,
+		]);
+		return rowCount ? undefined : this.add(item);
+	}
+
 	async #closeExpired(now = Date.now()): Promise<void> {
 		await this.#sql.query(
 			"UPDATE inbox_items SET done = true WHERE kind = 'approval' AND NOT done AND created_at < $1",
@@ -141,12 +151,27 @@ export class Inbox {
 		return rows.map((row) => row.bot_id);
 	}
 
+	async closeEntries(entryIds: string[]): Promise<InboxItem[]> {
+		const { rows } = await this.#sql.query<ItemRow>(
+			"UPDATE inbox_items SET done = true, read = true WHERE entry_id IN (SELECT jsonb_array_elements_text($1::jsonb)) AND NOT done RETURNING *",
+			[JSON.stringify(entryIds)],
+		);
+		return rows.map(toItem);
+	}
+
 	async waiting(): Promise<Set<string>> {
 		await this.#closeExpired();
 		const { rows } = await this.#sql.query<{ bot_id: string }>(
 			`SELECT DISTINCT bot_id FROM inbox_items WHERE NOT done AND kind IN ${WAITING_KINDS}`,
 		);
 		return new Set(rows.map((row) => row.bot_id));
+	}
+
+	async endedApps(): Promise<number> {
+		const { rows } = await this.#sql.query<{ apps: number }>(
+			"SELECT count(DISTINCT split_part(entry_id, ':', 2))::int AS apps FROM inbox_items WHERE NOT done AND starts_with(entry_id, 'app:')",
+		);
+		return rows[0]!.apps;
 	}
 
 	async mark(id: string, patch: { pinned?: boolean; done?: boolean; read?: boolean }): Promise<InboxItem | undefined> {

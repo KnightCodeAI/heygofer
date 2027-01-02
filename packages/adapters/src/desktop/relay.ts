@@ -35,8 +35,9 @@ export class DesktopGone extends Error {
 
 export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay {
 	const forget = (accountId: string, id: string) =>
-		inAccount(pool, accountId, (db) => db.query("DELETE FROM desktop_requests WHERE id = $1", [id])).catch(
-			(error: unknown) => console.error(`desktop relay ${accountId}: a request was not removed`, error),
+		inAccount(pool, accountId, (db) => db.query("DELETE FROM desktop_requests WHERE id = $1", [id])).then(
+			() => true,
+			(error: unknown) => (console.error(`desktop relay ${accountId}: a request was not removed`, error), false),
 		);
 	return {
 		async *ask(accountId, request, options = {}) {
@@ -67,12 +68,13 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 				let next = 0;
 				let dropped = false;
 				let lastChecked = Date.now();
-				const neverTaken = async () =>
-					(
-						await inAccount(pool, accountId, (db) =>
-							db.query("DELETE FROM desktop_requests WHERE id = $1 AND state = 'queued'", [id]),
-						)
-					).rowCount === 1;
+				const neverTaken = () =>
+					inAccount(pool, accountId, (db) =>
+						db.query("DELETE FROM desktop_requests WHERE id = $1 AND state = 'queued'", [id]),
+					).then(
+						(removed) => removed.rowCount === 1,
+						(error: unknown) => (console.error(`desktop relay ${accountId}: request ${id}`, error), false),
+					);
 				while (true) {
 					queue.sort((a, b) => a.seq - b.seq);
 					while (queue[0]?.seq === next) {
@@ -89,16 +91,19 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 							`Your computer did not answer in time.${(await neverTaken()) ? "" : mayHaveHappened(request)}`,
 						);
 					if (Date.now() - lastChecked > LEASE_CHECK_MS) {
-						const {
-							rows: [seen],
-						} = await inAccount(pool, accountId, (db) =>
+						const checked = await inAccount(pool, accountId, (db) =>
 							db.query<{ served: boolean | null; state: string | null }>(
 								`SELECT r.taken_fence = l.fence AS served, r.state FROM leases l
 								 LEFT JOIN desktop_requests r ON r.id = $2
 								 WHERE l.key = $1 AND l.expires_at > clock_timestamp()`,
 								[topics.desktop(accountId), id],
 							),
+						).catch((error: unknown) =>
+							console.error(`desktop relay ${accountId}: request ${id} was not checked`, error),
 						);
+						lastChecked = Date.now();
+						if (!checked) continue;
+						const seen = checked.rows[0];
 						const waiting = seen?.state === "queued";
 						if (!seen && (await neverTaken()))
 							throw new DesktopGone("Your computer stopped answering before it got the request.");
@@ -109,7 +114,6 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						dropped = !waiting && !seen.served;
 						if (waiting && Date.now() - asked > TAKE_WITHIN_MS && (await neverTaken()))
 							throw new DesktopGone("Your computer did not answer in time.");
-						lastChecked = Date.now();
 					}
 					await new Promise<void>((resolve) => {
 						wake = resolve;
@@ -129,7 +133,7 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 				db.query(
 					`DELETE FROM desktop_requests WHERE account_id = $1 AND CASE WHEN state = 'queued'
 					 THEN created_at < now() - $2 * interval '1 millisecond' ELSE COALESCE(taken_fence, 0) < $3 END`,
-					[accountId, TAKE_WITHIN_MS, lease.fence],
+					[accountId, 2 * TAKE_WITHIN_MS, lease.fence],
 				),
 			).then(
 				() => undefined,
@@ -160,7 +164,12 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 			const serve = async (id: string, request: DesktopRequest) => {
 				let seq = 0;
 				const send = async (chunk: Omit<ReplyChunk, "seq">) => {
-					await publish(pool, { topic: topics.desktopReply(id), detail: JSON.stringify({ seq, ...chunk }) });
+					await publish(pool, { topic: topics.desktopReply(id), detail: JSON.stringify({ seq, ...chunk }) }).catch(
+						(error: unknown) => {
+							console.error(`desktop relay ${accountId}: an answer to request ${id} was not sent`, error);
+							throw new Error(`The answer from your computer was lost.${mayHaveHappened(request)}`);
+						},
+					);
 					seq++;
 				};
 				try {
@@ -177,7 +186,8 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						() => undefined,
 					);
 				}
-				await forget(accountId, id);
+				while (!(await forget(accountId, id)) && !stopped && !lease.signal.aborted)
+					await new Promise((resolve) => setTimeout(resolve, LEASE_CHECK_MS));
 			};
 			const unsubscribe = fanout.subscribe(topics.desktop(accountId), take);
 			const unresync = fanout.onReconnect(take);

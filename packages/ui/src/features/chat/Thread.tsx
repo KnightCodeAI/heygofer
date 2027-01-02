@@ -3,6 +3,7 @@ import { confirmSpend } from "../../client/spend.ts";
 import { type ChatDraft, deskKey, type WaitingRow } from "../../client/drafts.ts";
 import { type Gap, holds, pageBefore, type ShownChat } from "../../client/older-messages.ts";
 import {
+	answerInTime,
 	BOTS,
 	INBOX,
 	useBots,
@@ -12,6 +13,7 @@ import {
 	useStore,
 	useUploading,
 } from "../../client/store.ts";
+import { wasTooLate } from "../../client/unsent.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -259,7 +261,7 @@ export function Thread({
 			}),
 		discardSkillDraft: (entryId) => botId && void store.api.discardSkillDraft({ botId, entryId }),
 		answerSecret: async (entryId, answer) => {
-			if (botId) await store.api.answerSecretRequest({ botId, entryId, ...answer });
+			if (botId) await answerInTime(store.api.answerSecretRequest({ botId, entryId, ...answer }), () => undefined);
 		},
 		runSetup: (skill) => void store.socket.submit(target, `/${skill}`),
 		testSkillDraft: (draft) => void store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),
@@ -335,9 +337,8 @@ export function Thread({
 			await delivered;
 			store.desks.pending(chatKey, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
 		} catch (error) {
-			store.desks.refused(id);
 			store.desks.pending(chatKey, (rows) => rows.filter((row) => row.id !== id));
-			throw error;
+			if (store.desks.refused(id, error) === "not sent") throw error;
 		}
 	};
 
@@ -365,15 +366,23 @@ export function Thread({
 							upload,
 						)
 					: undefined;
-			const submitted = store.socket.submit(target, text, {
-				attachments,
-				replyTo: draft.replyTo?.id,
-				quote: draft.quote?.text,
-				quoteOf: draft.quote?.id,
-				...(routineId ? { routineId } : {}),
-				...(setup ? { setup: true } : {}),
-			});
-			store.desks.sent(submitted.id, chatKey, typed);
+			const submitted = store.socket.submit(
+				target,
+				text,
+				{
+					attachments,
+					replyTo: draft.replyTo?.id,
+					quote: draft.quote?.text,
+					...(draft.quote?.id ? { quoteOf: draft.quote.id } : {}),
+					...(routineId ? { routineId } : {}),
+					...(setup ? { setup: true } : {}),
+				},
+				{
+					...(draft.files.length > 0 ? { files: draft.files.map((file) => file.name) } : {}),
+					...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
+				},
+			);
+			store.desks.sent(submitted.id, chatKey, { ...typed, ...(setup ? { setup } : {}) });
 			await shownUntilSent(text, submitted);
 		} catch (error) {
 			if (setup) setSetupNext(true);
@@ -488,7 +497,7 @@ export function Thread({
 						draftKey={chatKey}
 						onSend={(text, draft) =>
 							void send(text, draft).catch((error: unknown) => {
-								store.desks.putBack(chatKey, { text, ...draft });
+								if (!wasTooLate(error)) store.desks.putBack(chatKey, { text, ...draft });
 								throw error instanceof ApiError && error.code !== "not_found"
 									? new ApiError(
 											error.status,

@@ -3,8 +3,8 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 export const FAKE_MODELS = ["fake-model", "fake-fast"];
 const WORD_MS = 40;
 
-type ToolReply = { tool: string; args: Record<string, unknown>; say?: string ; delayMs?: number };
-export type Reply = string | ToolReply | { calls: ToolReply[] } | { error: string; status?: number; delayMs?: number } | { text: string; delayMs: number };
+type ToolReply = { tool: string; args: Record<string, unknown>; say?: string ; delayMs?: number; hold?: string };
+export type Reply = string | ToolReply | { calls: ToolReply[] } | { error: string; status?: number; delayMs?: number } | { text: string; delayMs: number } | { text: string; hold: string };
 
 export type FakeScript = {
 	replies?: Reply[];
@@ -50,6 +50,7 @@ export async function startFakeModelServer(port = 0): Promise<{
 	server: Server;
 	script(body: FakeScript): Promise<void>;
 	scriptFor(bot: string, replies: Reply[]): Promise<void>;
+	release(hold: string): void;
 	close(): Promise<void>;
 }> {
 	const scripted: Reply[] = [];
@@ -65,6 +66,12 @@ export async function startFakeModelServer(port = 0): Promise<{
 	};
 	const byBot = new Map<string, string>();
 	const forText = new Map<string, Reply>();
+	const holds = new Map<string, PromiseWithResolvers<void>>();
+	const holdOf = (name: string) => {
+		const held = holds.get(name) ?? Promise.withResolvers<void>();
+		holds.set(name, held);
+		return held;
+	};
 	const passing = new Set<string>();
 	const finishFor = new Map<string, string>();
 	const finishChecks: { input: string; answer: string }[] = [];
@@ -195,13 +202,14 @@ export async function startFakeModelServer(port = 0): Promise<{
 		else reply = scripted.shift() ?? (bot && byBot.has(bot) ? byBot.get(bot)! : `You said: ${textOf(lastUser).slice(0, 300)}`);
 		const id = `chatcmpl-${Date.now()}`;
 		const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+		if (typeof reply !== "string" && "hold" in reply && reply.hold !== undefined) await holdOf(reply.hold).promise;
 		if (typeof reply !== "string" && "error" in reply) {
 			const { error, status = 401, delayMs = 0 } = reply;
 			await new Promise((resolve) => setTimeout(resolve, delayMs));
 			return json(status, { error: { message: error } });
 		}
 		if (typeof reply !== "string" && "text" in reply) {
-			const { text, delayMs } = reply;
+			const { text, delayMs = 0 } = reply as { text: string; delayMs?: number };
 			await new Promise((resolve) => setTimeout(resolve, delayMs));
 			reply = text;
 		}
@@ -242,7 +250,11 @@ export async function startFakeModelServer(port = 0): Promise<{
 		server,
 		script,
 		scriptFor: (bot: string, replies: Reply[]) => script({ forBot: { [bot]: replies } }),
-		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+		release: (hold: string) => holdOf(hold).resolve(),
+		close: () => {
+			for (const { resolve } of holds.values()) resolve();
+			return new Promise<void>((resolve) => server.close(() => resolve()));
+		},
 	};
 }
 

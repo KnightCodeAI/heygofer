@@ -6,6 +6,7 @@ import type {
 	ChannelOutbound,
 	ChannelSender,
 	SlackChoice,
+	SlackFile,
 } from "@heygofer/core/channels";
 import { bareEmoji, FileWithheld, speakerLine, splitMarkdown, tapData, toSlackMrkdwn } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
@@ -303,6 +304,13 @@ export function slack(config: SlackConfig) {
 					"Slack sent its sign-in page in place of the file. If the app was installed before it could open files, the owner can choose Reinstall under Slack in HeyGofer, Settings, Chat apps; then the file can be sent again",
 				);
 			return new Uint8Array(await response.arrayBuffer());
+		},
+		async fileInfo(accountId: string, team: string, id: string): Promise<SlackFile | undefined> {
+			const token = await config.token(accountId, team);
+			if (!token) throw new Error("the Slack app is not installed for this workspace");
+			const path = `files.info?file=${encodeURIComponent(id)}`;
+			const body = (await read(token, path, AbortSignal.timeout(LOOKUP_WAIT_MS))) as { file?: SlackFile } | undefined;
+			return body?.file;
 		},
 		async channelName(
 			accountId: string,

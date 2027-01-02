@@ -16,6 +16,7 @@ const inInbox = <T>(deps: RouteDependencies, principal: Principal, work: (inbox:
 export const INBOX_HANDLERS: Handlers = {
 	listInbox: async (deps, principal) =>
 		inInbox(deps, principal, async (inbox) => ({ items: await inbox.list({ includeDone: true }), tasks: await inbox.tasks() })),
+	countEndedApps: async (deps, principal) => ({ apps: await inInbox(deps, principal, (inbox) => inbox.endedApps()) }),
 	markInboxRead: async (deps, principal) => {
 		const items = await inInbox(deps, principal, (inbox) => inbox.markAllRead());
 		for (const item of items) await appendAccountEvent(deps.pool, principal.accountId, { kind: "inbox", item });

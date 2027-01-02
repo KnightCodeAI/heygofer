@@ -26,6 +26,7 @@ import {
 	DEFAULT_REPLY,
 	FakeHttpError,
 	POINTER_PATH,
+	TOUR_MS,
 	TOUR_STEP_MS,
 	WANTS_COMPUTER,
 	WANTS_LOGIN,
@@ -165,8 +166,7 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 				changed(Object.assign(bot, { needsYou: true }));
 			}
 		},
-		computerTime: (_botId, prompt) =>
-			state.computer.status === "awake" && WANTS_COMPUTER.test(prompt) ? COMPUTER_TOUR.length * TOUR_STEP_MS : 0,
+		computerTime: (_botId, prompt) => (state.computer.status === "awake" && WANTS_COMPUTER.test(prompt) ? TOUR_MS : 0),
 		onAnswered: (entryId) => {
 			for (const item of state.inbox)
 				if (item.entryId === entryId && item.kind === "takeover") {

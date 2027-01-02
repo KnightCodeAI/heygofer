@@ -8,10 +8,11 @@ import {
 	type SubmissionId,
 	type InputEntry,
 	LiveDoc,
+	ROOT_CONVERSATION_ID,
 	UserEntry,
 	type UserInput,
 } from "@knightcode/durable";
-import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
+import { assertLeaseHeld, botStorageKey, type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
@@ -67,6 +68,7 @@ export const recallText = (text: string): string =>
 		: `${text.slice(0, RECALL_TEXT_MAX / 2).toWellFormed()}\n${text.slice(1 - RECALL_TEXT_MAX / 2).toWellFormed()}`;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
+const CARDS_AGAIN_MS = 2_000;
 
 export const noteInput = (
 	note: string,
@@ -139,6 +141,28 @@ export async function queueInput(
 	);
 }
 
+export async function inputKnown(
+	sql: Pick<Sql, "query">,
+	botId: string,
+	requestId: string,
+): Promise<"waiting" | "taken" | undefined> {
+	const { rows } = await sql.query<{ known: "waiting" | "taken" }>(
+		`SELECT 'waiting' AS known FROM bot_inputs WHERE id = $1 AND bot_id = $2
+		 UNION ALL SELECT 'taken' FROM durable_submissions WHERE storage_key = $3 AND conversation_id = $6 AND request_id = $4
+		 UNION ALL SELECT 'taken' FROM host_entries WHERE bot_id = $2 AND created_at > $5 AND entry->'unread' ? $1
+		 LIMIT 1`,
+		[
+			requestId,
+			botId,
+			botStorageKey(botId),
+			JSON.stringify(requestId),
+			Date.now() - RESENT_WITHIN_MS,
+			ROOT_CONVERSATION_ID,
+		],
+	);
+	return rows[0]?.known;
+}
+
 const RESENT_WITHIN_MS = 7 * 24 * 60 * 60_000;
 
 const takeAll = (pool: pg.Pool, runner: BotRunner, accountId: string, botId: string) =>
@@ -150,6 +174,14 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 		console.error(`bot ${botId}: could not take its stored inputs`, error);
 		void wakeLater(pool, runner, accountId, botId);
 	});
+}
+
+export function wakeForCards(runner: BotRunner, accountId: string, botId: string): void {
+	void (async () => {
+		if ((await runner.wake(botId, accountId)).where === "here") return;
+		await new Promise<void>((resolve) => setTimeout(resolve, CARDS_AGAIN_MS).unref());
+		await runner.wake(botId, accountId);
+	})().catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
 }
 
 export interface InputHooks {

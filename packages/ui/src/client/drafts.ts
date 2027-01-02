@@ -1,9 +1,11 @@
-import type { Entry } from "@heygofer/protocol";
+import { ApiError, type Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
+import { REFUSED_ELSEWHERE, type UnsentMessage, wasTooLate } from "./unsent.ts";
 
 export interface ChatDraft {
 	text: string;
 	files: File[];
+	missing?: readonly string[];
 	replyTo?: { id: string; text: string };
 	quote?: { id: string; text: string };
 	paste?: { text: string; start: number; end: number };
@@ -30,7 +32,8 @@ const toldOf = (entry: Entry): readonly string[] =>
 export class ChatDesks {
 	private readonly desks = new Map<string, ChatDesk>();
 	private readonly listeners = new Set<() => void>();
-	private readonly unheard = new Map<string, { key: string; draft: ChatDraft }>();
+	private readonly unheard = new Map<string, { key: string; draft: ChatDraft; inBox?: boolean }>();
+	private readonly heard = new Set<string>();
 
 	subscribe = (listener: () => void): (() => void) => {
 		this.listeners.add(listener);
@@ -61,8 +64,10 @@ export class ChatDesks {
 		this.unheard.set(id, { key, draft });
 	}
 
-	refused(id: string): void {
+	refused(id: string, error: unknown): "arrived" | "not sent" {
+		if (wasTooLate(error)) return this.heard.has(id) ? "arrived" : "not sent";
 		this.unheard.delete(id);
+		return "not sent";
 	}
 
 	hears(entries: readonly Entry[]): boolean {
@@ -75,8 +80,10 @@ export class ChatDesks {
 				const own = this.unheard.get(id);
 				if (!own) continue;
 				this.unheard.delete(id);
+				this.heard.add(id);
 				this.pending(own.key, (rows) => rows.filter((row) => row.id !== id));
-				if (entry.kind === "event") this.putBack(own.key, own.draft);
+				if (own.inBox) this.takeBack(own.key, own.draft, entry);
+				else if (entry.kind === "event") this.putBack(own.key, own.draft);
 			}
 	}
 
@@ -93,12 +100,57 @@ export class ChatDesks {
 		}
 	}
 
+	async restore({ frame, at, sentWith }: UnsentMessage, delivered: Promise<void> | undefined): Promise<void> {
+		const key = deskKey(frame as ThreadTarget, frame.routineId);
+		const { requestId: id, text } = frame;
+		const missing = sentWith?.files ?? frame.attachments?.map((_, index) => `file ${index + 1}`);
+		const draft: ChatDraft = this.unheard.get(id)?.draft ?? {
+			text,
+			files: [],
+			...(missing?.length ? { missing } : {}),
+			...(sentWith?.replyTo ? { replyTo: sentWith.replyTo } : {}),
+			...(frame.quote ? { quote: { id: frame.quoteOf ?? "", text: frame.quote } } : {}),
+			...(frame.setup ? { setup: true } : {}),
+		};
+		if (!delivered) {
+			if (this.heard.has(id)) return;
+			this.unheard.set(id, { key, draft, inBox: true });
+			return this.putBack(key, draft);
+		}
+		this.sent(id, key, draft);
+		if (text) this.pending(key, (rows) => [...rows, { id, text, at }]);
+		try {
+			await delivered;
+			this.pending(key, (rows) => rows.map((row) => (row.id === id ? { ...row, stored: true } : row)));
+		} catch (error) {
+			this.pending(key, (rows) => rows.filter((row) => row.id !== id));
+			if (this.refused(id, error) === "arrived") return;
+			if (error instanceof ApiError && error.code === REFUSED_ELSEWHERE) return;
+			if (!wasTooLate(error)) this.putBack(key, draft);
+			throw error;
+		}
+	}
+
 	putBack(key: string, unsent: ChatDraft): void {
 		this.draft(key, (now) => ({
 			text: [unsent.text, now.text].filter((part) => part.trim()).join("\n"),
 			files: [...unsent.files, ...now.files],
+			...(unsent.missing ? { missing: [...unsent.missing, ...(now.missing ?? [])] } : {}),
 			replyTo: now.replyTo ?? unsent.replyTo,
 			quote: now.quote ?? unsent.quote,
+			...(unsent.setup ? { setup: true } : {}),
+		}));
+	}
+
+	private takeBack(key: string, { text, files, missing, replyTo, quote, setup }: ChatDraft, heard: Entry): void {
+		if (heard.kind !== "message" || this.read(key).draft.text !== text) return;
+		this.draft(key, (now) => ({
+			text: "",
+			files: now.files.filter((file) => !files.includes(file)),
+			missing: now.missing?.filter((name) => !missing?.includes(name)),
+			...(now.replyTo?.id === replyTo?.id ? { replyTo: undefined } : {}),
+			...(now.quote?.text === quote?.text && now.quote?.id === quote?.id ? { quote: undefined } : {}),
+			...(setup ? { setup: false } : {}),
 		}));
 	}
 

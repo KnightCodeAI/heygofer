@@ -24,7 +24,10 @@ export async function receiveChannelFiles(
 	room = CHANNEL_FILES_MAX,
 ): Promise<ReceivedFiles> {
 	const received: ReceivedFiles = { heard: [], kept: [] };
-	for (const [index, attachment] of attachments.entries()) {
+	const missed = (error: unknown): undefined =>
+		void console.error(`bot ${link.botId}: a file sent in a chat app was not fetched`, error);
+	for (const [index, sent] of attachments.entries()) {
+		const attachment = (index < room && (await sent.find?.(link.accountId).catch(missed))) || sent;
 		const what = attachment.voice ? "A voice note" : attachment.name;
 		if (index >= room) {
 			received.heard.push(`(${what} was not kept: a message keeps at most ${CHANNEL_FILES_MAX} files.)`);
@@ -35,7 +38,7 @@ export async function receiveChannelFiles(
 			continue;
 		}
 		const bytes = await attachment.load(link.accountId).catch((error: unknown) => {
-			console.error(`bot ${link.botId}: a file sent in a chat app was not fetched`, error);
+			missed(error);
 			return error instanceof FileWithheld ? error : undefined;
 		});
 		if (bytes instanceof Error) {

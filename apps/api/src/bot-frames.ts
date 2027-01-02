@@ -6,6 +6,7 @@ import {
 	chatMessage,
 	type ChannelFilesConfig,
 	copyFilesToComputer,
+	inputKnown,
 	type BotRunner,
 	type OwnerAnswerConfig,
 	questionsAnswered,
@@ -56,6 +57,9 @@ export async function botFrame(
 ): Promise<boolean> {
 	const { accountId } = principal;
 	await work.database.account(accountId, (sql) => ownedBot(sql, botId));
+	const known = frame.type === "submit" ? await work.database.account(accountId, (sql) => inputKnown(sql, botId, frame.requestId)) : undefined;
+	if (known === "waiting") wakeBot(work.pool, work.runner, accountId, botId);
+	if (known) return true;
 	if (frame.type === "submit" && (await pausedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit" && (await cappedNote(work, accountId, botId))) return false;
 	if (frame.type === "submit") {

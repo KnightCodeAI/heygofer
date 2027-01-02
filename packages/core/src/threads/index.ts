@@ -34,6 +34,7 @@ export {
 export { APPROVAL_WAITING, ASKED_OWNER, askedOwner, guardModelReply, reasoningGuard } from "./model-reply.ts";
 export {
 	splitAttachments,
+	ownerLines,
 	splitReplyContext,
 	statusOf,
 	withAttachments,

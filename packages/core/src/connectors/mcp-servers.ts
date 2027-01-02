@@ -72,6 +72,7 @@ export interface McpServersDeps {
 	builtin(id: string): { url: string; auth: ServerAuth["kind"] } | undefined;
 	transport?: FetchPolicy["fetch"];
 	readYaml(text: string): unknown;
+	signInSeen?(sql: Sql, id: string, works: boolean): Promise<() => void>;
 }
 
 const DOC = "mcp-servers";
@@ -187,8 +188,9 @@ export class McpServers {
 
 	async #patch(id: string, patch: Partial<ServerConfig>): Promise<void> {
 		const builtin = this.#deps.builtin(id);
-		await this.#doc((sql) =>
-			updateDoc(
+		const status = patch.health?.status;
+		const tell = await this.#doc(async (sql) => {
+			await updateDoc(
 				sql,
 				this.#deps.accountId,
 				DOC,
@@ -197,8 +199,12 @@ export class McpServers {
 					const current = servers[id] ?? (builtin ? { url: builtin.url, auth: builtin.auth } : undefined);
 					if (current) servers[id] = { ...current, ...patch };
 				},
-			),
-		);
+			);
+			return status === "ok" || status === "signin"
+				? await this.#deps.signInSeen?.(sql, id, status === "ok")
+				: undefined;
+		});
+		tell?.();
 	}
 
 	policy(): FetchPolicy {

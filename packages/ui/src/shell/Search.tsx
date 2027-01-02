@@ -1,6 +1,6 @@
 import type { SearchHit } from "@heygofer/protocol";
 import { useMemo } from "react";
-import { useBots, useStore } from "../client/store.ts";
+import { useBots, useResource, useStore } from "../client/store.ts";
 import type { Route } from "../framework/routes.ts";
 import { usePromise } from "../framework/hooks.ts";
 import { delay, formatStamp } from "../framework/time.ts";
@@ -9,7 +9,7 @@ export interface Hit {
 	key: string;
 	title: string;
 	snippet?: string;
-	kind: SearchHit["kind"];
+	kind: SearchHit["kind"] | "routine";
 	route: Route | string;
 }
 
@@ -26,6 +26,7 @@ export function useSearch(query: string): {
 	const { data } = useBots();
 	const asked = query.trim();
 	const needle = asked.toLowerCase();
+	const { data: routines } = useResource(needle.length >= 2 ? "routines:all" : null, (api) => api.listRoutines({}));
 	const remote = usePromise(
 		async (signal) => {
 			await delay(150, signal);
@@ -54,6 +55,20 @@ export function useSearch(query: string): {
 				kind: "group",
 				route: { name: "group", groupId: g.id },
 			})),
+			...(needle.length >= 2 ? (routines?.routines ?? []) : []).flatMap((routine): Hit[] => {
+				const bot = data?.bots.find((b) => b.id === routine.botId && !b.archived);
+				return bot && routine.name.toLowerCase().includes(needle)
+					? [
+							{
+								key: `routine:${routine.id}`,
+								title: routine.name,
+								snippet: bot.name,
+								kind: "routine",
+								route: { name: "bot", botId: bot.id, pane: "routines", routineId: routine.id },
+							},
+						]
+					: [];
+			}),
 		];
 		const seen = new Set(local.map((h) => h.key));
 		const fromServer = (found?.hits ?? [])
@@ -69,7 +84,7 @@ export function useSearch(query: string): {
 			failed,
 			retry,
 		};
-	}, [data, needle, found, searching, failed, retry]);
+	}, [data, needle, routines, found, searching, failed, retry]);
 }
 
 function toHit(hit: SearchHit): Hit | undefined {
