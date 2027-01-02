@@ -1,4 +1,5 @@
 import { GITHUB_EVENTS, type RoutineRunEntry, type RoutineRunSource } from "@heygofer/protocol";
+import type { EntryRecord } from "@knightcode/durable";
 
 export const ROUTINE_RUN_ENTRY = "bots.routine-run";
 
@@ -12,6 +13,12 @@ export type RoutineRunData = {
 	prompt: string;
 	event?: string;
 };
+
+export const shownRuns = (entries: readonly EntryRecord[]): string[] =>
+	entries.flatMap((entry) => {
+		const id = entry.kind === ROUTINE_RUN_ENTRY && (entry.data as Partial<RoutineRunData> | undefined)?.requestId;
+		return id ? [id] : [];
+	});
 
 export type RoutineRunShown = Pick<RoutineRunEntry, "routineId" | "name" | "source" | "title" | "prompt"> &
 	Partial<Pick<RoutineRunEntry, "appId" | "event">>;

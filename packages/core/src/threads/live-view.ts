@@ -5,7 +5,7 @@ import { diffRevisions } from "@knightcode/chord/delta";
 import type { ConversationView as ProtocolView, Entry, RoutineRunEntry } from "@heygofer/protocol";
 import { activityOf, splitAttachments, splitReplyContext, statusOf, type ToolCall } from "./reply-context.ts";
 import { withoutRepeatedLines } from "./repeat-bubbles.ts";
-import { ROUTINE_RUN_ENTRY, type RoutineRunData, routineRunShown } from "./routine-runs.ts";
+import { ROUTINE_RUN_ENTRY, type RoutineRunData, routineRunShown, shownRuns } from "./routine-runs.ts";
 import {
 	AssistantEntry,
 	ConversationTranscript,
@@ -453,6 +453,10 @@ export class LiveView {
 
 	get durable(): ConversationView | undefined {
 		return this.#last?.next;
+	}
+
+	get runs(): string[] {
+		return shownRuns(this.#last?.entries ?? []);
 	}
 
 	async startAtInput(context: Context, pages = 4): Promise<void> {

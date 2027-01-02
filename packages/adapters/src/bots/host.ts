@@ -254,7 +254,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const selected = new Set((await root.agent(context)).extensions.map((extension) => extension.name));
 			const missing = extensions.filter((extension) => !selected.has(extension.name));
 			if (missing.length > 0) await root.configure({ extensions: { add: missing } }, context);
-			let extras: ViewExtras = await viewExtras(database, accountId, botId);
+			let extras: ViewExtras = { entries: [], reactions: {} };
 			const live = new LiveView(
 				(query, limit, ctx) => root.entries(query, limit, undefined, ctx),
 				() => {
@@ -290,6 +290,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			};
 			live.update(watch.value);
 			await live.startAtInput(context);
+			extras = await viewExtras(database, accountId, botId, live.runs);
 			live.refresh();
 			const writeWhole = () => {
 				wholeAt = live.version;
@@ -309,7 +310,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const refreshCards = () => {
 				refreshing = refreshing
 					.then(async () => {
-						extras = await viewExtras(database, accountId, botId);
+						extras = await viewExtras(database, accountId, botId, live.runs);
 						const delivery = live.refresh();
 						if (delivery) await writeChange(delivery);
 					})
