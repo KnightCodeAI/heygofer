@@ -94,7 +94,6 @@ const moment = (at: number) =>
 		hour: "numeric",
 		minute: "2-digit",
 	});
-const cellDots = (runs: number, narrow: boolean) => (narrow ? (runs > 6 ? 4 : 6) : 8);
 
 function Dot({ state, color, picked }: { state: RunState; color?: RoutineColor; picked?: boolean }) {
 	return (
@@ -323,7 +322,7 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 								return <span key={`blank-${index}`} className="kb-calendar__cell" data-blank="" aria-hidden />;
 							const inDay = byDay.get(day) ?? [];
 							const groups = byRoutine(inDay);
-							const dots = cellDots(groups.length, narrow);
+							const dots = !narrow ? 8 : groups.length > 6 ? 4 : 6;
 							const failed = inDay.some((slot) => slotState(slot) === "failed");
 							const date = new Date(day);
 							const name = date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });

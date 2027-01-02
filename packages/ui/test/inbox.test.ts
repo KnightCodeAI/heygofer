@@ -1,7 +1,7 @@
 import type { Bot, InboxItem } from "@heygofer/protocol";
 import { describe, expect, it } from "vitest";
 import { awayFor, isAway } from "../src/features/inbox/CatchUp.tsx";
-import { groupInbox } from "../src/features/inbox/Inbox.tsx";
+import { groupInbox, leadsTo } from "../src/features/inbox/Inbox.tsx";
 
 const item = (id: string, botId: string, createdAt: number, extra: Partial<InboxItem> = {}): InboxItem => ({
 	id,
@@ -15,6 +15,17 @@ const item = (id: string, botId: string, createdAt: number, extra: Partial<Inbox
 	...extra,
 });
 const bot = (id: string) => ({ id, name: id }) as Bot;
+
+describe("leadsTo", () => {
+	it("opens Connect apps for an account item that names no entry, never the page of a bot called account", () => {
+		expect(leadsTo(item("old", "account", 1))).toEqual({ to: { name: "connectors" }, label: "Connect apps" });
+		expect(leadsTo(item("new", "account", 1, { entryId: "app:gmail" })).to).toEqual({
+			name: "connectors",
+			appId: "gmail",
+		});
+		expect(leadsTo(item("own", "wren", 1)).to).toMatchObject({ name: "bot", botId: "wren" });
+	});
+});
 
 describe("groupInbox", () => {
 	const items = [

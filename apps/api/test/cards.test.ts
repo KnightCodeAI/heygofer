@@ -104,6 +104,22 @@ describe.skipIf(!testServerUrl)("cards", () => {
 		bot.socket.ws.close();
 	}, 90_000);
 
+	it("wakes the bot when a message that is sent again still waits for it", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Sleeper");
+		await script("Sleeper", ["Awake."]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await harness.database.query("INSERT INTO bot_inputs (id, account_id, bot_id, input) VALUES ('r-stuck', $1, $2, $3)", [
+			accountId,
+			bot.id,
+			JSON.stringify({ requestId: "r-stuck", content: "Are you there?", typed: true }),
+		]);
+		socket.send({ type: "submit", botId: bot.id, text: "Are you there?", requestId: "r-stuck" });
+		await expect.poll(() => socket.messages(bot.id), { timeout: 15_000 }).toEqual(["user: Are you there?", "assistant: Awake."]);
+		socket.ws.close();
+	}, 60_000);
+
 	it("one card asks several questions, and the bot hears every answer", async () => {
 		const bot = await asked(
 			"Scheduler",

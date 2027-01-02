@@ -34,6 +34,15 @@ test("a pick on a new bot's first question is sent as the owner's answer", async
 	await expect(card).toHaveCount(0);
 });
 
+test("a pick that waited for more than a day comes back into the message box", async ({ page }) => {
+	await openBlank(page, "&refuse=submit:4000");
+	await page.getByRole("button", { name: "Research and digging into topics" }).click();
+	await expect(page.locator(".kb-bubble").filter({ hasText: "Research and digging into topics" })).toBeVisible();
+	await page.clock.setFixedTime(Date.now() + 25 * 3_600_000);
+	await expect(page.getByRole("textbox", { name: /message/i }).first()).toHaveValue("Research and digging into topics", { timeout: 15_000 });
+	await expect(page.getByText("It may not have been sent.").first()).toBeVisible();
+});
+
 test("Something else has the bot ask in the owner's words, and the next message answers", async ({ page }) => {
 	await openBlank(page);
 	const card = page.getByRole("group", { name: "What should I help you with first?" });

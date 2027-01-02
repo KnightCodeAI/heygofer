@@ -11,6 +11,7 @@ import {
 	useStore,
 	useUploading,
 } from "../../client/store.ts";
+import { wasTooLate } from "../../client/unsent.ts";
 import { bytesToBase64, uploadPicked } from "../../client/upload.ts";
 import { getPrefs, usePref } from "../../framework/prefs.ts";
 import { navigate, setViewParam, useViewParam } from "../../framework/routes.ts";
@@ -441,7 +442,7 @@ export function Thread({
 						draftKey={chatKey}
 						onSend={(text, draft) =>
 							void send(text, draft).catch((error: unknown) => {
-								store.desks.putBack(chatKey, { text, ...draft });
+								if (!wasTooLate(error)) store.desks.putBack(chatKey, { text, ...draft });
 								throw error instanceof ApiError && error.code !== "not_found"
 									? new ApiError(
 											error.status,

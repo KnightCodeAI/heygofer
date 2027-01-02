@@ -1,6 +1,6 @@
 import type { InboxItem } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
-import { readDoc, updateDoc } from "../account/docs.ts";
+import { lockDoc, readDoc, updateDoc } from "../account/docs.ts";
 import { Inbox } from "../inbox/inbox.ts";
 import { type Connection, connectionNow } from "./connection.ts";
 
@@ -57,6 +57,7 @@ export class NoticeWork {
 	}
 
 	async appEnded(app: App, connectionId?: string): Promise<void> {
+		await lockDoc(this.#sql, this.#accountId, CONNECTIONS);
 		const { rows } = await this.#sql.query<{ id: string; extra: boolean; label: string | null; approved: boolean }>(
 			"SELECT connected_account_id AS id, extra, label, approved FROM integration_accounts WHERE app_id = $1 ORDER BY seq FOR UPDATE",
 			[app.id],

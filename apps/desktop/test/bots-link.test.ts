@@ -307,6 +307,8 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 	const fakeFetch = (async (url: string, init: RequestInit) => {
 		calls.push({ url, authorization: new Headers(init.headers).get("authorization"), body: String(init.body ?? "") });
 		if (url.endsWith("/auth/desktop/exchange")) return Response.json({ token: "desktop-session", accountId: "acc-1" });
+		if (url.includes("/api/favicon/"))
+			return new Response("x", { headers: { "cache-control": "private, max-age=86400", etag: '"v1"', "set-cookie": "a=b" } });
 		return Response.json({ ticket: "api-ticket", expiresAt: 1 });
 	}) as never;
 	const keychain = {
@@ -335,6 +337,8 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 		authorization: "Bearer desktop-session",
 		body: JSON.stringify({ scope: "api" }),
 	});
+	const icon = await bots.file("/api/favicon/example.com");
+	expect(["cache-control", "etag", "set-cookie"].map((name) => icon.headers.get(name))).toEqual(["private, max-age=86400", '"v1"', null]);
 	const signingOut = bots.signOut();
 	expect(bots.status().signedIn).toBe(false);
 	await signingOut;

@@ -3,7 +3,7 @@ import type { CredentialStore } from "@knightcode/ai";
 import type { Database, IntegrationKeyField, IntegrationProvider, ObjectStorage, Sql } from "@heygofer/ports";
 import { markOnboarding } from "../account/account.ts";
 import { recordSecurityEvent } from "../account/audit.ts";
-import { readDoc, updateDoc } from "../account/docs.ts";
+import { lockDoc, readDoc, updateDoc } from "../account/docs.ts";
 import {
 	appKey,
 	appSkills,
@@ -155,6 +155,7 @@ export class AccountConnectors {
 				if (connections[row.app_id]?.status !== "reconnect" || !row.approved) continue;
 				if ((await provider.connectionStatus(row.connected_account_id, signal).catch(() => "")) !== "ACTIVE") continue;
 				const promoted = await this.#noticing(async (sql, notices) => {
+					await lockDoc(sql, this.#accountId, CONNECTIONS);
 					const { rowCount } = await sql.query(
 						"SELECT 1 FROM integration_accounts WHERE connected_account_id = $1 AND approved FOR SHARE",
 						[row.connected_account_id],

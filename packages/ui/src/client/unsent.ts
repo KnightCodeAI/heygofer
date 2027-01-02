@@ -1,4 +1,4 @@
-import type { ClientFrame } from "@heygofer/protocol";
+import { ApiError, type ClientFrame } from "@heygofer/protocol";
 
 export type SubmitFrame = Extract<ClientFrame, { type: "submit" }>;
 export type SentWith = { files?: string[]; replyTo?: { id: string; text: string } };
@@ -7,11 +7,20 @@ export type UnsentMessage = { frame: SubmitFrame; at: number; sentWith?: SentWit
 const PREFIX = "kb.unsent:";
 export const SEND_WITHIN_MS = 24 * 60 * 60_000;
 export const LATE = "late";
+export const wasTooLate = (error: unknown) => error instanceof ApiError && error.code === LATE;
+
+function deviceStorage(): Storage | undefined {
+	try {
+		return localStorage;
+	} catch {
+		return undefined;
+	}
+}
 
 export class UnsentMessages {
 	private readonly storage: Storage | undefined;
 
-	constructor(storage: Storage | undefined = typeof localStorage === "undefined" ? undefined : localStorage) {
+	constructor(storage = deviceStorage()) {
 		this.storage = storage;
 	}
 

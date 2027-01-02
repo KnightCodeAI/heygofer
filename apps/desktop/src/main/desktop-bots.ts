@@ -308,8 +308,10 @@ export class DesktopBots {
 			"content-disposition": answer.headers.get("content-disposition") ?? "attachment",
 			"x-content-type-options": "nosniff",
 		});
-		const type = answer.headers.get("content-type");
-		if (type) headers.set("content-type", type);
+		for (const name of ["content-type", "cache-control", "etag", "last-modified"]) {
+			const value = answer.headers.get(name);
+			if (value) headers.set(name, value);
+		}
 		return new Response(answer.body, { status: answer.status, headers });
 	}
 

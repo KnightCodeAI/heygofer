@@ -1,6 +1,6 @@
-import { ApiError, type Entry } from "@heygofer/protocol";
+import type { Entry } from "@heygofer/protocol";
 import { type ThreadTarget, threadKey } from "./socket.ts";
-import { LATE, type UnsentMessage } from "./unsent.ts";
+import { type UnsentMessage, wasTooLate } from "./unsent.ts";
 
 export interface ChatDraft {
 	text: string;
@@ -33,6 +33,7 @@ export class ChatDesks {
 	private readonly desks = new Map<string, ChatDesk>();
 	private readonly listeners = new Set<() => void>();
 	private readonly unheard = new Map<string, { key: string; draft: ChatDraft; inBox?: boolean }>();
+	private readonly heard = new Set<string>();
 
 	subscribe = (listener: () => void): (() => void) => {
 		this.listeners.add(listener);
@@ -64,11 +65,9 @@ export class ChatDesks {
 	}
 
 	refused(id: string, error: unknown): "arrived" | "not sent" {
-		const own = this.unheard.get(id);
-		const late = error instanceof ApiError && error.code === LATE;
-		if (late && own) this.unheard.set(id, { ...own, inBox: true });
-		else this.unheard.delete(id);
-		return late && !own ? "arrived" : "not sent";
+		if (wasTooLate(error)) return this.heard.has(id) ? "arrived" : "not sent";
+		this.unheard.delete(id);
+		return "not sent";
 	}
 
 	hears(entries: readonly Entry[]): boolean {
@@ -81,6 +80,7 @@ export class ChatDesks {
 				const own = this.unheard.get(id);
 				if (!own) continue;
 				this.unheard.delete(id);
+				this.heard.add(id);
 				this.pending(own.key, (rows) => rows.filter((row) => row.id !== id));
 				if (own.inBox) this.takeBack(own.key, own.draft, entry);
 				else if (entry.kind === "event") this.putBack(own.key, own.draft);
@@ -104,7 +104,7 @@ export class ChatDesks {
 		const key = deskKey(frame as ThreadTarget, frame.routineId);
 		const { requestId: id, text } = frame;
 		const missing = sentWith?.files ?? frame.attachments?.map((_, index) => `file ${index + 1}`);
-		const draft: ChatDraft = {
+		const draft: ChatDraft = this.unheard.get(id)?.draft ?? {
 			text,
 			files: [],
 			...(missing?.length ? { missing } : {}),
@@ -112,6 +112,7 @@ export class ChatDesks {
 			...(frame.quote ? { quote: frame.quote } : {}),
 		};
 		if (!delivered) {
+			if (this.heard.has(id)) return;
 			this.unheard.set(id, { key, draft, inBox: true });
 			return this.putBack(key, draft);
 		}
@@ -123,7 +124,7 @@ export class ChatDesks {
 		} catch (error) {
 			this.pending(key, (rows) => rows.filter((row) => row.id !== id));
 			if (this.refused(id, error) === "arrived") return;
-			this.putBack(key, draft);
+			if (!wasTooLate(error)) this.putBack(key, draft);
 			throw error;
 		}
 	}

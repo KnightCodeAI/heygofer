@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { accountConnectors } from "@heygofer/adapters";
 import { ComposioClient } from "@heygofer/adapters/providers/integration/composio";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { InboxItem } from "@heygofer/protocol";
+import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
@@ -109,6 +111,56 @@ describe.skipIf(!testServerUrl)("the Inbox item of an app whose sign-in ended", 
 		expect((await client.delete(`/api/connections/gmail/accounts/${personal}`)).status).toBe(200);
 		expect(await waiting(client)).toEqual([]);
 	}, 90_000);
+
+	it("lets the bot use the second account while the main one is ended, when it names that account", async () => {
+		const { client, accountId, profile } = await gmail("Spare");
+		await allowApp(client, ((await (await client.post("/api/connections/gmail/accounts", { label: "Personal" })).json()) as { authorizeUrl: string }).authorizeUrl);
+		await client.get("/api/connections/gmail/accounts");
+		const main = (await rows(accountId)).find((row) => !row.extra)!.id;
+		await fetch(`${composio.url}/__expire`, { method: "POST", headers: { "x-api-key": COMPOSIO_TEST_KEY }, body: JSON.stringify({ id: main }) });
+		await profile();
+		expect(await statusOf(client, "gmail")).toBe("reconnect");
+		const run = vi.spyOn(provider, "execute");
+		await profile();
+		await profile("Main");
+		expect(run).not.toHaveBeenCalled();
+		await profile("Personal");
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(await waiting(client)).toHaveLength(1);
+	}, 90_000);
+
+	it("does not stand in the way of a Disconnect at the same moment", async () => {
+		const { accountId } = await gmail("Crossing");
+		const { composition } = harness.processes[0]!;
+		const database = scopedDatabase(composition.database.pool);
+		const connectors = accountConnectors({ ...composition.connectors, database, storage: composition.storage, appOrigin: harness.origin }, composition.kek, accountId);
+		const owner = new pg.Client({ connectionString: harness.database.ownerUrl });
+		await owner.connect();
+		try {
+			await owner.query("BEGIN");
+			await owner.query("SELECT 1 FROM account_docs WHERE account_id = $1 AND key = 'connections' FOR UPDATE", [accountId]);
+			const ended = connectors.appSignInEnded("gmail", (await rows(accountId))[0]!.id);
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			await owner.query("UPDATE integration_accounts SET approved = false WHERE account_id = $1", [accountId]);
+			await owner.query("COMMIT");
+			await ended;
+		} finally {
+			await owner.end();
+		}
+		expect((await rows(accountId)).length).toBe(1);
+	}, 60_000);
+
+	it("replaces the account items from before they led anywhere: the update closes those, and no others", async () => {
+		const { accountId } = await accountWithBot(front, "Older");
+		const add = (id: string, botId: string, entryId: string | null) =>
+			harness.database.query("INSERT INTO inbox_items (id, account_id, kind, bot_id, title, entry_id, created_at) VALUES ($1, $2, 'review', $3, 't', $4, 1)", [`${accountId}-${id}`, accountId, botId, entryId]);
+		await add("dead", "account", null);
+		await add("leads", "account", "app:gmail");
+		await add("bots", "some-bot", null);
+		await harness.database.query(readFileSync(new URL("../../../packages/db/prisma/migrations/0083_account_items_lead_somewhere/migration.sql", import.meta.url), "utf8"));
+		const { rows: open } = await harness.database.query<{ id: string }>("SELECT id FROM inbox_items WHERE account_id = $1 AND NOT done ORDER BY id", [accountId]);
+		expect(open.map(({ id }) => id.slice(accountId.length + 1))).toEqual(["bots", "leads"]);
+	}, 60_000);
 
 	it("does not come for a sign-in the owner has already replaced", async () => {
 		const { client, accountId, profile } = await gmail("Replaced");

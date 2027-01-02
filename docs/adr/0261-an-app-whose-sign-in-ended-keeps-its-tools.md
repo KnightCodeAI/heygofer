@@ -25,8 +25,9 @@ was never shown.
   process saw the change: the API, the worker, or a call to the owner's own app server. Open pages hear of it after the
   commit.
 - An app's second account has an item of its own that names the account. A sign-in the owner has already replaced files
-  nothing.
+  nothing. While only the main account is ended, a call that names a second account still goes through.
 - The red dot at Connect apps counts the apps with an open item, and not every app whose status says "reconnect": a
   sign-in the owner began and left has that status too, and nothing is wrong there.
-- Items of the account have their own group in the Inbox, and one press opens the app.
+- Items of the account have their own group in the Inbox, and one press opens the app. Account items from before this
+  decision named no app, were never shown and could never close, so a migration closes them.
 - A missed run is not repeated by itself: it is named in the chat, and the owner can press Test run.

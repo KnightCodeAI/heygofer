@@ -82,6 +82,49 @@ describe("messages that were not delivered", () => {
 		expect(Object.keys(storage)).toEqual([]);
 	});
 
+	it("go out from another open page, before what is written there and when it connects again", async () => {
+		const storage = memory();
+		const closed = page(storage, true);
+		const open = page(storage);
+		await settle(closed);
+		await settle(open);
+		closed.socket.submit({ botId: "inbox" }, "Book the 9:00 train");
+		await settle(closed);
+		closed.socket.close();
+		open.socket.submit({ botId: "inbox" }, "No, book the 11:00");
+		await settle(open);
+		expect(open.sent).toMatchObject([{ text: "Book the 9:00 train" }, { text: "No, book the 11:00" }]);
+
+		const gone = page(storage, true);
+		await settle(gone);
+		gone.socket.submit({ botId: "inbox" }, "And a window seat");
+		gone.socket.close();
+		open.socket.close();
+		open.socket.reopen();
+		await settle(open);
+		expect(open.sent.slice(2)).toMatchObject([{ text: "And a window seat" }]);
+		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("go out in the order they were written, also when two pages wrote them without a connection", async () => {
+		const storage = memory();
+		const open = page(storage, true);
+		const closed = page(storage, true);
+		await settle(open);
+		await settle(closed);
+		open.socket.submit({ botId: "inbox" }, "one");
+		await settle(open);
+		closed.socket.submit({ botId: "inbox" }, "two");
+		await settle(closed);
+		closed.socket.close();
+		open.socket.submit({ botId: "inbox" }, "three");
+		open.sent.length = 0;
+		open.socket.close();
+		open.socket.reopen();
+		await settle(open);
+		expect(open.sent).toMatchObject([{ text: "one" }, { text: "two" }, { text: "three" }]);
+	});
+
 	it("are kept from the start by a page that knows its account and never connected", async () => {
 		const storage = memory();
 		const { account } = defaultSeed();
@@ -108,10 +151,42 @@ describe("messages that were not delivered", () => {
 		} finally {
 			clock.mockRestore();
 		}
+		expect(open.desks.read("bot:inbox").draft.text).toBe("from Friday");
 		const before = open.sent.length;
 		await settle(open);
 		expect(open.sent).toHaveLength(before);
 		expect(Object.keys(storage)).toEqual([]);
+	});
+
+	it("come back into the box once: after Clear chat too, and not when a Stop already gave them back", async () => {
+		const { desks } = page(memory());
+		const box = () => desks.read("bot:inbox").draft.text;
+		const late = (requestId: string, text: string) =>
+			desks.restore({ frame: { type: "submit", botId: "inbox", text, requestId }, at: 0 }, undefined);
+		desks.sent("r1", "bot:inbox", { text: "before the clear", files: [] });
+		desks.forgetPending("bot:inbox");
+		await late("r1", "before the clear");
+		expect(box()).toBe("before the clear");
+
+		desks.draft("bot:inbox", () => ({ text: "" }));
+		desks.sent("r2", "bot:inbox", { text: "stopped", files: [] });
+		desks.hear([{ kind: "event", id: "e1", text: "Stopped", createdAt: 1, unread: ["r2"] }] as Entry[]);
+		await late("r2", "stopped");
+		expect(box()).toBe("stopped");
+	});
+
+	it("are sent as ever in a browser that refuses site data", () => {
+		const own = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+		const get = () => {
+			throw new DOMException("denied", "SecurityError");
+		};
+		Object.defineProperty(globalThis, "localStorage", { configurable: true, get });
+		try {
+			expect(new UnsentMessages().list("me")).toEqual([]);
+		} finally {
+			if (own) Object.defineProperty(globalThis, "localStorage", own);
+			else Reflect.deleteProperty(globalThis, "localStorage");
+		}
 	});
 
 	it("leave the box again when the chat shows that they had arrived, whatever page finds out", async () => {
@@ -124,19 +199,21 @@ describe("messages that were not delivered", () => {
 		const { desks } = open;
 		const box = () => desks.read("bot:inbox").draft.text;
 
+		const from = (requestId: string) => ({ type: "submit" as const, botId: "inbox", text: "Pay", requestId });
 		desks.sent("r1", "bot:inbox", draft);
+		await desks.restore({ frame: from("r1"), at: 0 }, undefined);
 		expect(desks.refused("r1", late)).toBe("not sent");
-		desks.putBack("bot:inbox", draft);
 		expect(box()).toBe("Pay");
 		desks.hear(arrived("r1"));
 		expect(box()).toBe("");
 
 		desks.sent("r2", "bot:inbox", draft);
 		desks.hear(arrived("r2"));
+		await desks.restore({ frame: from("r2"), at: 0 }, undefined);
 		expect(desks.refused("r2", late)).toBe("arrived");
+		expect(box()).toBe("");
 
-		const frame = { type: "submit" as const, botId: "inbox", text: "Pay", requestId: "r3" };
-		await desks.restore({ frame, at: 0 }, undefined);
+		await desks.restore({ frame: from("r3"), at: 0 }, undefined);
 		expect(box()).toBe("Pay");
 		desks.draft("bot:inbox", () => ({ text: "Pay twice" }));
 		desks.hear(arrived("r3"));

@@ -69,13 +69,12 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 			return [];
 		});
 		const accounts = (app.accounts ?? []).filter((account) => account.status === "connected");
-		const accountParameter =
-			accounts.length > 1
-				? {
-						type: "string",
-						description: `Which ${app.name} account to use: ${accounts.map((account) => account.label).join(", ")}. Leave it out for ${accounts.find((account) => account.main)?.label ?? "the main one"}.`,
-					}
-				: undefined;
+		const accountParameter = accounts.some((account) => !account.main)
+			? {
+					type: "string",
+					description: `Which ${app.name} account to use: ${accounts.map((account) => account.label).join(", ")}. Leave it out for ${accounts.find((account) => account.main)?.label ?? "the main one"}.`,
+				}
+			: undefined;
 		for (const definition of definitions) {
 			if (definition.toolkit.slug !== app.id) continue;
 			const parameters = fileSlotSchemas(definition.input_parameters) as { properties?: Record<string, unknown> };
@@ -241,7 +240,9 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 			.catch((error: unknown) => console.error("app sign-in ended: owner not told", error));
 		return new OwnRefusal(SIGN_IN_ENDED);
 	};
-	if (app.connection.status !== "connected") throw await ended();
+	const named = account?.trim().toLowerCase();
+	const second = app.accounts?.some((one) => !one.main && one.label.toLowerCase() === named);
+	if (app.connection.status !== "connected" && !second) throw await ended();
 	const tool = await provider.tool(slug, context.signal);
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
