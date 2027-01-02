@@ -9,6 +9,7 @@ import { addCard, addHostEntry } from "../threads/host-entries.ts";
 import { RoutineStore } from "../routines/store.ts";
 import { channels } from "../channels/settings.ts";
 import { CHANNEL_TITLES } from "../channels/replies.ts";
+import { HelperAway } from "../memory/recall.ts";
 import { redactSecrets } from "../memory/redact.ts";
 import { textOf } from "./files.ts";
 import { sameSkillName, SkillLibrary } from "./library.ts";
@@ -320,8 +321,9 @@ export function skillTools(context: AbilitiesContext): {
 					let prepared: { description: string; content: string } | null;
 					try {
 						prepared = await context.prepare(fields);
-					} catch {
-						return text("Not saved: the skill could not be checked for personal details. Try saving it again.", true);
+					} catch (error) {
+						const next = error instanceof HelperAway ? `${error.message}.` : "Try saving it again.";
+						return text(`Not saved: the skill could not be checked for personal details. ${next}`, true);
 					}
 					if (!prepared)
 						return text(

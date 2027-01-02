@@ -10,6 +10,7 @@ import { OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 import {
 	callingLane,
 	callingRoutine,
+	callingRunStopped,
 	inItsConversation,
 	lockSettling,
 	pendingRoutine,
@@ -31,6 +32,7 @@ import { myComputerTool } from "./my-computer.ts";
 import { myScreenTools } from "./my-screen.ts";
 import { botPreparedTools, observerExtension } from "./nudges.ts";
 import { ownerCards } from "./owner-cards.ts";
+import { quickUpdatesModel } from "./quick-updates.ts";
 import { rearmBot, routinesChanged } from "./routines.ts";
 import { updateOwnSettings } from "./self-settings.ts";
 import { botVaultTools } from "./vault.ts";
@@ -138,7 +140,8 @@ export function hostExtensions(ctx: HostContext) {
 			outside,
 			prepare: async (draft) => {
 				const helper = await helperOf(memoryConfig, accountId, botId);
-				return helper ? prepareSkill(helper, draft) : draft;
+				if (!helper) throw new Error("no model can check the skill for personal details");
+				return prepareSkill(helper, draft, callingRunStopped());
 			},
 			...(settings.computerAccess && config.computers
 				? { computer: { allowed: computerAllowed(actions, accountId, botId) } }
@@ -152,7 +155,7 @@ export function hostExtensions(ctx: HostContext) {
 			presets: async () => (connectors ? accountConnectors(connectors, config.kek, accountId).helperPresets() : []),
 			changed: () => cardsChanged(pool, botId),
 		});
-		const cloudModels = countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
+		const cloudModels = await countedModels({ database, models: config.models, kek: config.kek }, accountId, botId);
 		const images = await availableImageModels(cloudModels);
 		let ownTools: readonly ToolRegistration[] = [];
 		const laneSession = async (session: string) => {
@@ -196,10 +199,11 @@ export function hostExtensions(ctx: HostContext) {
 			...(apps ? { apps } : {}),
 			settings: () => settingsOf(botId, accountId),
 			computer: settings.computerAccess && config.computers !== undefined,
-			talk: async () => {
-				const profile = await database.account(accountId, (sql) => new AccountState(sql, accountId).profile());
-				return { style: talkingStyleOf(profile.talkingStyle), quickUpdates: profile.quickUpdates !== false };
-			},
+			talk: () =>
+				database.account(accountId, async (sql) => ({
+					style: talkingStyleOf((await new AccountState(sql, accountId).profile()).talkingStyle),
+					quickUpdates: (await quickUpdatesModel(sql, accountId, botId)) !== undefined,
+				})),
 			web: {
 				transport: publicOnlyFetch(),
 				...(config.searchKey ? { searchKey: config.searchKey } : {}),

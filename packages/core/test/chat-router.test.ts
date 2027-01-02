@@ -1,12 +1,13 @@
 import type { ModelRef } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { speakerLine } from "../src/channels/format.ts";
 import {
 	FOLLOW_UP_MS,
 	mainBot,
 	namedBot,
 	pickBot,
+	ROUTER_TIMEOUT_MS,
 	type RouteCandidate,
 	type RouteJudge,
 	routerAnswer,
@@ -192,6 +193,24 @@ describe("pickBot", () => {
 		expect(pick).toEqual({ botId: "b1", how: "router" });
 		expect(calls[0]?.user).toContain("last talking with Pip");
 		expect(calls[0]?.model).toEqual({ provider: "fake", modelId: "fake-model" });
+	});
+	it("stops the router's request when it answers too late", async () => {
+		vi.useFakeTimers();
+		try {
+			let given: AbortSignal | undefined;
+			const silent: RouteJudge = (_accountId, _model, _system, _user, _botId, signal) => {
+				given = signal;
+				return new Promise(() => {});
+			};
+			const picked = pickBot(database, silent, { accountId: "a", text: "book a hotel" });
+			await vi.advanceTimersByTimeAsync(ROUTER_TIMEOUT_MS - 1);
+			expect(given?.aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await picked).toMatchObject({ botId: "b1", undecided: "unreachable" });
+			expect(given?.aborted).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 	it("runs on the owner's Routing model when one is chosen", async () => {
 		calls.length = 0;

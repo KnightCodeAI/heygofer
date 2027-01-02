@@ -93,6 +93,8 @@ export async function dream(
 							`## ${note.name}${note.site ? `, only for ${note.site}` : ""} (${isoDay(note.updatedAt)}): ${note.description}\n${note.body}`,
 					)
 					.join("\n\n"),
+				undefined,
+				true,
 			),
 		);
 		const read = new Map(notes.map((note) => [note.name, note.version]));

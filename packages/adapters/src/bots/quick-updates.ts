@@ -1,5 +1,8 @@
 import { type BeatKind, beatPrompt, cleanBeat, dueBeat, generalAck, repeats } from "@heygofer/core/threads";
-import type { ConversationView } from "@heygofer/protocol";
+import { AccountState } from "@heygofer/core/account";
+import { onOwnersComputer, SettingsStore } from "@heygofer/core/bots";
+import type { Sql } from "@heygofer/ports";
+import type { ConversationView, ModelRef } from "@heygofer/protocol";
 
 export const BEAT_ID_PREFIX = "beat-";
 
@@ -12,6 +15,14 @@ export interface QuickUpdatesDeps {
 	recentAcks: string[];
 	now?: () => number;
 	tickMs?: number;
+}
+
+export async function quickUpdatesModel(sql: Sql, accountId: string, botId: string): Promise<ModelRef | undefined> {
+	const { quickUpdates, helperModels } = await new AccountState(sql, accountId).profile();
+	if (quickUpdates === false) return undefined;
+	const { model: turns } = await new SettingsStore(sql, accountId, botId).read();
+	const model = helperModels.updates ?? turns;
+	return model && onOwnersComputer(model) && model.provider === turns?.provider ? undefined : model;
 }
 
 export function watchQuickUpdates(deps: QuickUpdatesDeps): () => void {

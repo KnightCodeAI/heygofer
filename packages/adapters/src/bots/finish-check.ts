@@ -15,6 +15,7 @@ import {
 	withoutOthersWords,
 	worthChecking,
 } from "@heygofer/core/threads";
+import { HelperAway, unlessAway } from "@heygofer/core/memory";
 import { stepLines } from "@heygofer/core/skills";
 import { AssistantEntry, UserEntry } from "@knightcode/durable";
 import type pg from "pg";
@@ -26,6 +27,7 @@ import { OTHERS_KEY } from "../channels/turn-marks.ts";
 const context = BACKGROUND_CONTEXT;
 
 const COUNT_KEY = "finish_check";
+export const FINISH_CHECK_MS = 30_000;
 
 export interface FinishCheckConfig extends BotMemoryConfig {
 	pool: pg.Pool;
@@ -108,14 +110,17 @@ export async function checkFinished(config: FinishCheckConfig, bot: RunningBot, 
 	if (count >= FINISH_CHECK_MAX) return false;
 	const earlier = same ? (state.count!.steps ?? []) : [];
 	if (count > 0 && run.steps.length > 0 && run.steps.every((step) => earlier.includes(step))) return false;
-	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null });
+	const helper = await helperOf(config, accountId, botId, { helper: true, routineId: null, background: true });
 	if (!helper) return false;
-	const verdict = parseFinishVerdict(
-		await helper(
-			FINISH_CHECK_SYSTEM,
-			finishCheckInput({ request: request.text, steps: request.steps, answer: request.replies || run.reply }),
-		),
+	const answer = request.replies || run.reply;
+	const asked = finishCheckInput({ request: request.text, steps: request.steps, answer });
+	const limit = AbortSignal.timeout(FINISH_CHECK_MS);
+	const said = await unlessAway(`bot ${botId}: finish check`, () =>
+		helper(FINISH_CHECK_SYSTEM, asked, limit).catch((error: unknown) => {
+			throw limit.aborted ? new HelperAway(`no answer within ${FINISH_CHECK_MS / 1_000} seconds`) : error;
+		}),
 	);
+	const verdict = said === undefined ? undefined : parseFinishVerdict(said);
 	if (verdict?.verdict !== "continue") return false;
 	await database.account(accountId, async (sql) => {
 		const steps = [...new Set([...earlier, ...run.steps])].slice(-200);

@@ -3,20 +3,72 @@ import type { ModelRef } from "@heygofer/protocol";
 import type { ContextView } from "@knightcode/durable";
 import type { StoredNote } from "./notes.ts";
 import type { NoteHit } from "./search.ts";
+import { onOwnersComputer } from "../bots/local-models.ts";
 
-export type Helper = (system: string, user: string, signal?: AbortSignal) => Promise<string>;
+export type Helper = (system: string, user: string, signal?: AbortSignal, whole?: boolean) => Promise<string>;
+
+export class HelperAway extends Error {
+	override readonly name = "HelperAway";
+
+	constructor(answered: string) {
+		super(sentenceIn(answered.replace(/^\d{3}:? /, "")));
+	}
+}
+
+function sentenceIn(answered: string): string {
+	try {
+		const { message } = JSON.parse(answered) as { message?: unknown };
+		return typeof message === "string" ? message : answered;
+	} catch {
+		return answered;
+	}
+}
+
+export async function unlessAway<T>(what: string, work: () => Promise<T>): Promise<T | undefined> {
+	try {
+		return await work();
+	} catch (error) {
+		if (!(error instanceof HelperAway)) throw error;
+		console.warn(`${what} skipped: ${error.message}`);
+		return undefined;
+	}
+}
+
+const BYTES_PER_TOKEN = 3;
+const CUT = "\n\n[… left out, since it did not fit …]\n\n";
+
+function fitted(
+	model: { contextWindow: number; maxTokens: number },
+	system: string,
+	user: string,
+	whole: boolean,
+): string {
+	const forAnswer = Math.min(model.maxTokens, model.contextWindow / 4);
+	const room = (model.contextWindow - forAnswer) * BYTES_PER_TOKEN - Buffer.byteLength(system);
+	const bytes = Buffer.byteLength(user);
+	if (!(model.contextWindow > 0) || bytes <= room) return user;
+	if (whole) throw new HelperAway("the request is longer than this model can read at once");
+	const half = Math.max(0, Math.floor((user.length * (room / bytes) - CUT.length) / 2));
+	return `${user.slice(0, half)}${CUT}${user.slice(user.length - half)}`.toWellFormed();
+}
 
 export function modelHelper(models: Models, ref: ModelRef): Helper {
-	return async (system, user, signal) => {
+	return async (system, user, signal, whole = false) => {
 		const model = models.getModel(ref.provider, ref.modelId);
 		if (!model) throw new Error("the memory model is unavailable");
+		const own = onOwnersComputer(model);
 		const reply = await models.completeSimple(
 			model,
-			{ systemPrompt: system, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
+			{
+				systemPrompt: system,
+				messages: [{ role: "user", content: own ? fitted(model, system, user, whole) : user, timestamp: Date.now() }],
+			},
 			signal ? { signal } : {},
 		);
-		if (reply.stopReason === "error" || reply.stopReason === "aborted")
-			throw new Error(reply.errorMessage ?? "the memory model failed");
+		if (reply.stopReason === "error" || reply.stopReason === "aborted") {
+			const why = reply.errorMessage ?? "the memory model failed";
+			throw own ? new HelperAway(why) : new Error(why);
+		}
 		return reply.content
 			.filter((block) => block.type === "text")
 			.map((block) => block.text)

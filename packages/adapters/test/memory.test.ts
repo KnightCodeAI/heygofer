@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import { dropOldResults, readKeptResult, RESULT_KEEP_MS, shownResult } from "@heygofer/core/connectors";
-import { createModels } from "@knightcode/ai";
+import { createModels, type Models } from "@knightcode/ai";
 import {
 	countRun,
 	dream,
@@ -11,6 +11,7 @@ import {
 	LET_GO_KEPT_MS,
 	memoryText,
 	memoryTools,
+	modelHelper,
 	type NoteInput,
 	NotesStore,
 	OpenWork,
@@ -63,6 +64,7 @@ describe.skipIf(!testServerUrl)("memory", () => {
 			"reviewer",
 			"ender",
 			"longreader",
+			"shortreader",
 			"crowded",
 			"forgetter",
 			"historian",
@@ -221,6 +223,28 @@ describe.skipIf(!testServerUrl)("memory", () => {
 		expect((await inBot("dreamer", (notes) => notes.get("trip")))?.body).toBe(
 			`Flying out on ${new Date(now - 9 * DAY).toISOString().slice(0, 10)}`,
 		);
+	});
+
+	it("leaves the notes as they are when the model on the owner's computer cannot read them all at once", async () => {
+		const now = Date.now();
+		for (const name of ["long", "longer"])
+			await writeNote("shortreader", { name, description: name, body: `${name} ${"word ".repeat(2_000)}` }, now - DAY);
+		await db.account(ACCOUNT, (sql) => countRun(sql, ACCOUNT, "shortreader"));
+		const before = await inBot("shortreader", (notes) => notes.active(now));
+		let asked = 0;
+		const models = {
+			getModel: () => ({ provider: "local-1", id: "m", contextWindow: 4_096, maxTokens: 1_024 }),
+			completeSimple: async () => {
+				asked++;
+				const merge = [{ name: "long", description: "long", body: "word", from: ["long", "longer"] }];
+				return { stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ merge, delete: [] }) }] };
+			},
+		} as unknown as Models;
+		const helper = modelHelper(models, { provider: "local-1", modelId: "m" });
+		const bot = { database: db, accountId: ACCOUNT, botId: "shortreader", helper };
+		await expect(dream(bot, { minHours: 1, minRuns: 1, now })).rejects.toThrow("longer than this model can read");
+		expect(asked).toBe(0);
+		expect(await inBot("shortreader", (notes) => notes.active(now))).toEqual(before);
 	});
 
 	it("tidies nothing that changed while the model thought, and overwrites no other note", async () => {

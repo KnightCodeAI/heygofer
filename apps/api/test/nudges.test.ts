@@ -8,6 +8,7 @@ import { ComposioClient } from "@heygofer/adapters/providers/integration/composi
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Reply } from "./support/fake-model-server.ts";
 import { accountWithBot, type ApiHarness, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
+import { linkOwnComputer, useOwnModel } from "./support/own-model.ts";
 import { allowApp, COMPOSIO_TEST_KEY, startComposio } from "./support/composio-emulator.ts";
 
 const REQUEST_USD = (10 * 5 + 5 * 25) / 1_000_000;
@@ -403,4 +404,20 @@ describe.skipIf(!testServerUrl)("nudges", () => {
 		const settings = (await (await client.get("/api/settings/preparation")).json()) as { settings: { allowanceUsd: number; paused: boolean }; spentUsd: number };
 		expect(settings).toMatchObject({ settings: { allowanceUsd: 5, paused: false }, spentUsd: 0 });
 	}, 60_000);
+
+	it("checks with a model on the owner's computer while that is online, whatever is left of the allowance", async () => {
+		const { client, bot, accountId } = await watcher("Homely");
+		await useOwnModel(client, harness.models.url, [bot.id]);
+		await harness.database.query("INSERT INTO nudge_spend (account_id, month, spent) VALUES ($1, $2, 9)", [accountId, new Date().toISOString().slice(0, 7)]);
+		await runNudges(process().nudges, accountId, bot.id);
+		expect((await checks(bot.id)).rows).toEqual([]);
+		const computer = await linkOwnComputer(front, client, accountId);
+		await harness.models.script({ reset: true, forBot: { Homely: ["Nothing needs you."] } });
+		await runNudges(process().nudges, accountId, bot.id);
+		await expect.poll(async () => (await checks(bot.id)).rows.map((row) => row.status), { timeout: 30_000 }).toEqual(["succeeded"]);
+		expect(computer.asked.length).toBeGreaterThanOrEqual(2);
+		const { rows } = await harness.database.query<{ total: string }>("SELECT reserved + spent AS total FROM nudge_spend WHERE account_id = $1", [accountId]);
+		expect(rows.map((row) => Number(row.total))).toEqual([9]);
+		computer.close();
+	}, 90_000);
 });

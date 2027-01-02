@@ -1,8 +1,8 @@
-import { type BotRunner, wakeRun } from "@heygofer/adapters";
+import { type BotRunner, FINISH_CHECK_MS, wakeRun } from "@heygofer/adapters";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Bot } from "@heygofer/protocol";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import type { FakeScript } from "./support/fake-model-server.ts";
 
@@ -151,6 +151,20 @@ describe.skipIf(!testServerUrl)("the finish check", () => {
 		await new Promise((resolve) => setTimeout(resolve, 1_500));
 		expect((await checks()).some((check) => check.input.includes("sort the invoices by month"))).toBe(false);
 		expect((await requests("Unchecked")).length).toBe(1);
+	}, 60_000);
+
+	it("says in one line of the log that the model took too long", async () => {
+		const { client, bot } = await accountWithBot(front, "Tardy");
+		const [warned, failed] = [vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
+		const real = AbortSignal.timeout.bind(AbortSignal);
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms === FINISH_CHECK_MS ? AbortSignal.abort() : real(ms)));
+		await script({ forBot: { Tardy: ["The drawers are sorted."] } });
+		const socket = await open(client, bot.id, "sort all the drawers in the office");
+		await expect.poll(() => socket.messages(bot.id), { timeout: 30_000 }).toContain("assistant: The drawers are sorted.");
+		const ofBot = (log: typeof warned | typeof failed) => log.mock.calls.filter(([said]) => String(said).includes(`bot ${bot.id}: finish check`));
+		await expect.poll(() => [...ofBot(warned), ...ofBot(failed)], { timeout: 15_000 }).toEqual([[`bot ${bot.id}: finish check skipped: no answer within 30 seconds`]]);
+		for (const spy of [warned, failed, timeout]) spy.mockRestore();
+		socket.ws.close();
 	}, 60_000);
 
 	it("is on for a new bot", async () => {

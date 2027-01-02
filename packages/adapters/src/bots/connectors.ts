@@ -62,7 +62,7 @@ export async function learnStyleFromGmail(
 	const { database } = memory;
 	if (!provider) return;
 	const helper = await accountHelper(memory, accountId).then(
-		(found) => found ?? void console.warn("writing style", "no bot of the account has a model"),
+		(found) => found ?? void console.warn("writing style", "no active bot of the account has a model it can use"),
 		(error: unknown) => console.error("writing style", error),
 	);
 	if (!helper) return;

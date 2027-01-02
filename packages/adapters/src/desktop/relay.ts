@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { assertLeaseHeld, type Fanout, type HeldLease, inAccount, publish, type Signal, topics } from "@heygofer/db";
 import type pg from "pg";
 import { actsOnOwnersComputer } from "@heygofer/core/approvals";
-import type { ScreenRequest } from "@heygofer/core/desktop";
+import { LOCAL_BUSY, type ScreenRequest } from "@heygofer/core/desktop";
 
 export type DesktopRequest =
 	| { kind: "exec"; botId: string; session: string; command: string }
-	| { kind: "tunnel"; target: string; request: string; tls?: boolean }
+	| { kind: "tunnel"; target: string; request: string; tls?: boolean; background?: boolean }
 	| ({ kind: "screen" } & ScreenRequest);
 
 export const mayHaveHappened = (request: DesktopRequest): string =>
@@ -21,12 +21,21 @@ export type ReplyChunk = { seq: number; data: string } | { seq: number; end: tru
 export const CHUNK_BYTES = 6_000;
 export const LEASE_CHECK_MS = 1_000;
 const TAKE_WITHIN_MS = 60_000;
+const STOP = "stop:";
 const NOTIFIED_MAX = 6_500;
 const notifiedBytes = (text: string) => Buffer.byteLength(JSON.stringify(JSON.stringify(text)));
 
 export interface DesktopRelay {
-	ask(accountId: string, request: DesktopRequest, options?: { timeoutMs?: number }): AsyncIterable<string>;
-	hold(accountId: string, lease: HeldLease, answer: (request: DesktopRequest) => AsyncIterable<string>): () => void;
+	ask(
+		accountId: string,
+		request: DesktopRequest,
+		options?: { timeoutMs?: number; signal?: AbortSignal },
+	): AsyncIterable<string>;
+	hold(
+		accountId: string,
+		lease: HeldLease,
+		answer: (request: DesktopRequest, signal: AbortSignal) => AsyncIterable<string>,
+	): () => void;
 }
 
 export class DesktopGone extends Error {
@@ -35,9 +44,16 @@ export class DesktopGone extends Error {
 
 export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay {
 	const forget = (accountId: string, id: string) =>
-		inAccount(pool, accountId, (db) => db.query("DELETE FROM desktop_requests WHERE id = $1", [id])).catch(
-			(error: unknown) => console.error(`desktop relay ${accountId}: a request was not removed`, error),
-		);
+		inAccount(pool, accountId, (db) =>
+			db.query<{ state: string }>("DELETE FROM desktop_requests WHERE id = $1 RETURNING state", [id]),
+		).catch((error: unknown) => console.error(`desktop relay ${accountId}: a request was not removed`, error));
+	const leave = async (accountId: string, id: string, answered: boolean) => {
+		const left = await forget(accountId, id);
+		if (!answered && left?.rows[0]?.state === "taken")
+			await publish(pool, { topic: topics.desktop(accountId), detail: `${STOP}${id}` }).catch((error: unknown) =>
+				console.error(`desktop relay ${accountId}: a request was not stopped`, error),
+			);
+	};
 	return {
 		async *ask(accountId, request, options = {}) {
 			const held = await inAccount(pool, accountId, (db) =>
@@ -47,6 +63,9 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 			const id = randomUUID();
 			const queue: ReplyChunk[] = [];
 			let wake: (() => void) | undefined;
+			let answered = false;
+			const stopped = () => wake?.();
+			options.signal?.addEventListener("abort", stopped, { once: true });
 			const unsubscribe = fanout.subscribe(topics.desktopReply(id), (signal: Signal) => {
 				if (signal.detail === undefined) return;
 				queue.push(JSON.parse(signal.detail) as ReplyChunk);
@@ -74,12 +93,14 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 						)
 					).rowCount === 1;
 				while (true) {
+					if (options.signal?.aborted) throw new DesktopGone("The request was stopped.");
 					queue.sort((a, b) => a.seq - b.seq);
 					while (queue[0]?.seq === next) {
 						const chunk = queue.shift()!;
 						next++;
 						dropped = false;
 						lastChecked = Date.now();
+						answered = "error" in chunk || "end" in chunk;
 						if ("error" in chunk) throw new DesktopGone(chunk.error);
 						if ("end" in chunk) return;
 						yield chunk.data;
@@ -119,12 +140,17 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 				}
 			} finally {
 				unsubscribe();
-				await forget(accountId, id);
+				options.signal?.removeEventListener("abort", stopped);
+				await leave(accountId, id, answered);
 			}
 		},
 
 		hold(accountId, lease, answer) {
 			let stopped = false;
+			const running = new Map<string, AbortController>();
+			const stoppedEarly = new Set<string>();
+			const turns = new Map<string, number>();
+			const helpers = new Map<AbortController, string>();
 			let taking = inAccount(pool, accountId, (db) =>
 				db.query(
 					`DELETE FROM desktop_requests WHERE account_id = $1 AND CASE WHEN state = 'queued'
@@ -157,14 +183,36 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 					})
 					.catch((error: unknown) => console.error(`desktop relay ${accountId}: taking requests failed`, error));
 			};
+			const stopRequest = (id: string) => {
+				const serving = running.get(id);
+				if (serving) serving.abort(new Error("The request was stopped."));
+				else stoppedEarly.add(id);
+			};
+			const takeTurn = (target: string) => {
+				turns.set(target, (turns.get(target) ?? 0) + 1);
+				for (const [helper, at] of helpers) if (at === target) helper.abort(new Error(LOCAL_BUSY));
+				return () => {
+					const left = turns.get(target)! - 1;
+					if (left > 0) turns.set(target, left);
+					else turns.delete(target);
+				};
+			};
 			const serve = async (id: string, request: DesktopRequest) => {
+				if (stoppedEarly.delete(id)) return;
+				const stop = new AbortController();
+				running.set(id, stop);
+				let done: (() => void) | undefined;
 				let seq = 0;
 				const send = async (chunk: Omit<ReplyChunk, "seq">) => {
 					await publish(pool, { topic: topics.desktopReply(id), detail: JSON.stringify({ seq, ...chunk }) });
 					seq++;
 				};
 				try {
-					for await (const piece of answer(request)) {
+					if (request.kind === "tunnel" && request.background) {
+						if (turns.has(request.target)) throw new Error(LOCAL_BUSY);
+						helpers.set(stop, request.target);
+					} else if (request.kind === "tunnel") done = takeTurn(request.target);
+					for await (const piece of answer(request, stop.signal)) {
 						for (let at = 0, size = 0; at < piece.length; at += size) {
 							size = CHUNK_BYTES;
 							while (notifiedBytes(piece.slice(at, at + size)) > NOTIFIED_MAX) size = Math.floor(size / 2);
@@ -176,10 +224,16 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 					await send({ error: (error instanceof Error ? error.message : String(error)).slice(0, 500) }).catch(
 						() => undefined,
 					);
+				} finally {
+					done?.();
+					helpers.delete(stop);
+					running.delete(id);
 				}
 				await forget(accountId, id);
 			};
-			const unsubscribe = fanout.subscribe(topics.desktop(accountId), take);
+			const unsubscribe = fanout.subscribe(topics.desktop(accountId), ({ detail }: Signal) =>
+				detail?.startsWith(STOP) ? stopRequest(detail.slice(STOP.length)) : take(),
+			);
 			const unresync = fanout.onReconnect(take);
 			take();
 			return () => {

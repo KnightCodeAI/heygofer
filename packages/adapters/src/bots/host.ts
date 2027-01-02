@@ -485,8 +485,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.then(async () => void (await reviewSkills({ ...memoryConfig, pool }, accountId, botId, steps)))
 				.catch((error: unknown) => console.error(`bot ${botId}: skill review`, error));
 			learning.set(botId, learned);
-			await learned;
-			if (learning.get(botId) === learned) learning.delete(botId);
+			const kept = bot.begin?.();
+			void learned.finally(() => {
+				if (learning.get(botId) === learned) learning.delete(botId);
+				if (kept) bot.end?.();
+			});
 		},
 
 		async onClose(bot) {

@@ -11,9 +11,8 @@ import { type BotMessagesConfig, chainHop } from "./messages.ts";
 import type { BotNudgesConfig } from "./nudges.ts";
 import { type RoutineSaid, sayInOwnersChat } from "../channels/routine-chat.ts";
 import type { TypingSign } from "../channels/typing.ts";
-import { watchQuickUpdates } from "./quick-updates.ts";
+import { quickUpdatesModel, watchQuickUpdates } from "./quick-updates.ts";
 import { type BotRoutinesConfig, chainedReport } from "./routines.ts";
-import { AccountState } from "@heygofer/core/account";
 import { SettingsStore, meta } from "@heygofer/core/bots";
 import { waitingRuns, reportId } from "@heygofer/core/channels";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
@@ -31,6 +30,7 @@ import pg from "pg";
 export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 	const database = scopedDatabase(pool);
 	const files = { database, storage: config.storage, kek: config.kek };
+	const relay = config.desktop ? { relay: config.desktop } : {};
 	const connectors: ConnectorsConfig | undefined = config.connectors && {
 		...config.connectors,
 		database,
@@ -81,12 +81,13 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		...(inOwnersChat ? { inOwnersChat } : {}),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
-	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek };
+	const memoryConfig: BotMemoryConfig = { database, models: config.models, kek: config.kek, ...relay };
 	const nudges: BotNudgesConfig = {
 		pool,
 		database,
 		models: config.models,
 		kek: config.kek,
+		...relay,
 		jobs: config.jobs,
 		runner: config.runner,
 		...(connectors ? { connectors } : {}),
@@ -106,7 +107,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		database,
 		models: config.models,
 		kek: config.kek,
-		...(config.desktop ? { relay: config.desktop } : {}),
+		...relay,
 	};
 	const hosted = new Map<string, Hosted>();
 	const delivering = new Map<string, Promise<void>>();
@@ -143,17 +144,15 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		entry.updatesFor = newest.id;
 		const run = entry.runsEnded ?? 0;
 		const setup = await database.account(accountId, async (sql) => {
-			const profile = await new AccountState(sql, accountId).profile();
-			if (profile.quickUpdates === false) return undefined;
-			if (await meta(sql, botId, "routine_input")) return undefined;
+			const model = await quickUpdatesModel(sql, accountId, botId);
+			if (!model || (await meta(sql, botId, "routine_input"))) return undefined;
 			const settings = await new SettingsStore(sql, accountId, botId).read();
-			const model = profile.helperModels.updates ?? settings.model;
-			return model ? { model, name: settings.name, purpose: settings.purpose } : undefined;
+			return { model, name: settings.name, purpose: settings.purpose };
 		});
 		if (!setup || (await chainHop(database, accountId, botId)) > 0) return;
 		if ((entry.runsEnded ?? 0) !== run || entry.stopUpdates) return;
 		const helper = modelHelper(
-			countedModels({ database, models: config.models, kek: config.kek }, accountId, botId),
+			await countedModels(memoryConfig, accountId, botId, { helper: true, background: true }),
 			setup.model,
 		);
 		entry.stopUpdates = watchQuickUpdates({

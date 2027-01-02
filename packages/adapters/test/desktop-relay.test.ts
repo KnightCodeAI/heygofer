@@ -388,6 +388,69 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		link.closed();
 	}, 30_000);
 
+	it("closes the connection on the owner's computer when a request is stopped, and lets a bot's turn go before a helper", async () => {
+		const account = "acct-turns";
+		const holder = await process();
+		const [turnSide, helperSide] = [await process(), await process()];
+		const opened: { id: string; host: string; closed: boolean }[] = [];
+		const link = desktopLink(
+			{
+				pool: holder.pool,
+				relay: holder.relay,
+				verifyTicket: async () => ({ accountId: account, sessionId: "s1" }),
+				sessionLive: async () => true,
+			},
+			account,
+			{
+				send: (text) => {
+					const frame = JSON.parse(text) as { kind: string; id: string; host: string };
+					if (frame.kind === "proxy-open") opened.push({ id: frame.id, host: frame.host, closed: false });
+					if (frame.kind === "proxy-close") opened.find(({ id }) => id === frame.id)!.closed = true;
+				},
+				close: () => undefined,
+			},
+		);
+		await link.message(JSON.stringify({ kind: "auth", ticket: "t" }));
+		await expect.poll(() => desktopOnline(holder.pool, account), { timeout: 10_000 }).toBe(true);
+		const ask = (side: typeof holder, host: string, background: boolean, signal?: AbortSignal) =>
+			desktopFetch(side.relay, account, new URL(`http://${host}:11434/v1/chat/completions`), {
+				method: "POST",
+				headers: {},
+				body: "{}",
+				background,
+				...(signal ? { signal } : {}),
+			}).then(
+				() => "answered",
+				(error: Error) => error.message,
+			);
+		const states = () => opened.map(({ host, closed }) => `${host} ${closed ? "closed" : "open"}`);
+
+		const helper = ask(helperSide, "ollama", true);
+		const elsewhere = new AbortController();
+		const other = ask(helperSide, "lmstudio", true, elsewhere.signal);
+		await expect.poll(() => states().sort()).toEqual(["lmstudio open", "ollama open"]);
+		const stop = new AbortController();
+		const turn = ask(turnSide, "ollama", false, stop.signal);
+		expect(await helper).toBe("the model is busy with a bot's turn");
+		await expect.poll(() => states().sort()).toEqual(["lmstudio open", "ollama closed", "ollama open"]);
+		expect(await ask(helperSide, "ollama", true)).toBe("the model is busy with a bot's turn");
+		expect(opened).toHaveLength(3);
+
+		stop.abort();
+		expect(await turn).toBe("The request was stopped.");
+		await expect.poll(() => states().filter((state) => state === "ollama closed")).toHaveLength(2);
+		elsewhere.abort();
+		await other;
+		await expect.poll(states).not.toContain("lmstudio open");
+		const again = new AbortController();
+		const free = ask(helperSide, "ollama", true, again.signal);
+		await expect.poll(states).toContain("ollama open");
+		again.abort();
+		await free;
+		await expect.poll(() => kept(account)).toEqual([]);
+		link.closed();
+	}, 40_000);
+
 	it("says the computer is not reachable when no desktop is linked", async () => {
 		const runner = await process();
 		await expect(
