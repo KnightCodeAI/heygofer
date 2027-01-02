@@ -31,6 +31,7 @@ export interface InboundAttachment {
 	size?: number;
 	voice?: boolean;
 	shared?: boolean;
+	find?(accountId: string): Promise<InboundAttachment | undefined>;
 	load(accountId: string): Promise<Uint8Array>;
 }
 

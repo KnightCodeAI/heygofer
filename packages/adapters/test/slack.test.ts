@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { slackChannelMessages } from "@heygofer/core/channels";
 import { type ChannelFilesConfig, receiveChannelFiles } from "../src/bots/channel-files.ts";
 import { SCOPES, SLACK_BRIEF_TTL_MS, SLACK_NAME_TTL_MS, slack } from "../src/providers/messaging/slack/index.ts";
 
@@ -568,6 +569,67 @@ describe("files people send on Slack", () => {
 			),
 			expect.stringMatching(/^\(report\.html could not be fetched\. Slack sent its sign-in page/),
 		]);
+	});
+
+	it("asks Slack about a file from a channel shared with another workspace, and names one it cannot have", async () => {
+		const known: Record<string, object> = {
+			F1: { name: "plan.png", mimetype: "image/png", size: 3, url_private_download: "/files/plan.png" },
+			F2: { name: "memo.webm", mimetype: "audio/webm", subtype: "slack_audio", url_private_download: "/files/memo" },
+			F3: { name: "film.mov", size: 30 * 1024 * 1024, url_private_download: "/files/film.mov" },
+			F4: { name: "sheet", mimetype: "application/vnd.slack-remote" },
+		};
+		const asked: string[] = [];
+		server = createServer((request, response) => {
+			const url = new URL(request.url!, addressOf(server!));
+			asked.push(`${request.headers.authorization} ${url.pathname}${url.search}`);
+			if (url.pathname.startsWith("/files/"))
+				return response.writeHead(200, { "content-type": "image/png" }).end("PNG");
+			const file = known[url.searchParams.get("file")!] as { url_private_download?: string } | undefined;
+			const at = file?.url_private_download;
+			response
+				.writeHead(200, { "content-type": "application/json" })
+				.end(
+					JSON.stringify(
+						file
+							? { ok: true, file: { ...file, ...(at ? { url_private_download: addressOf(server!) + at } : {}) } }
+							: { ok: false, error: "file_not_found" },
+					),
+				);
+		});
+		await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+		const app = slack({
+			sessionSecret: "s",
+			appOrigin: "https://bots.example",
+			apiUrl: addressOf(server),
+			token: async (account, team) => `${account}-${team}`,
+		});
+		const stub = (id: string) => ({ id, mode: "file_access", file_access: "check_file_info" });
+		const event = { type: "message", channel_type: "channel", channel: "C1", user: "U1", ts: "1.2", text: "look" };
+		const [message] = slackChannelMessages(
+			JSON.stringify({
+				type: "event_callback",
+				team_id: "T1",
+				event: { ...event, files: ["F1", "F2", "F3", "F4", "F5"].map(stub) },
+			}),
+			app,
+		);
+		const files = message?.attachments ?? [];
+		expect(files).toHaveLength(5);
+		const [plan, memo] = await Promise.all(files.slice(0, 2).map((file) => file.find!("a")));
+		expect(plan).toMatchObject({ name: "plan.png", mime: "image/png", size: 3 });
+		expect(memo).toMatchObject({ name: "memo.webm", mime: "audio/webm", voice: true });
+		expect(new TextDecoder().decode(await plan!.load("a"))).toBe("PNG");
+		expect(asked).toContain("Bearer a-T1 /files.info?file=F1");
+		expect(asked.at(-1)).toBe("Bearer a-T1 /files/plan.png");
+		const missed = await receiveChannelFiles({} as ChannelFilesConfig, { accountId: "a", botId: "b" }, files.slice(2));
+		expect(missed).toEqual({
+			kept: [],
+			heard: [
+				"(film.mov was not kept: files go up to 20 MB.)",
+				"(sheet could not be fetched from the chat app.)",
+				"(File could not be fetched from the chat app.)",
+			],
+		});
 	});
 
 	it("asks for what files and private channels need, and the app's manifest allows it", () => {
