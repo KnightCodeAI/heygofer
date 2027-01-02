@@ -172,10 +172,13 @@ A name joined with `_`, such as `DB_PASSWORD=`, `{"refresh_token": "…"}` or `S
 pass (`redact-longer.ts`) after everything above, so it can only remove more. It knows names that end in password,
 passwd, passcode, pwd, secret, token or key, with a number after it or not, and `PGPASSWORD` and `SECRET_KEY_BASE`. The
 value is the text in quotes, or what stands up to the next space, and never the next line: an empty `OPENAI_API_KEY=` in
-a list of settings takes nothing. In a link it ends at the next parameter. Kept are:
+a list of settings takes nothing. In a link it ends at the next parameter. Without quotes it also ends before a `,`,
+`;`, `&` or `|` that the next such name follows, as in `DB_PASSWORD=a;STRIPE_KEY="b"`; `DB_PASSWORD=p&w` goes whole. So
+the end of a password that runs into such a name, as the `b` in `DB_PASSWORD=a&b_key=c`, is read as part of that name
+and stays. Kept are:
 
 - a `key` or `token` after a harmless word, such as `primary_key`, `public_key`, `next_page_token` or a plain
-  `hash_key`;
+  `hash_key` or `page_token`, but not `FACEBOOK_PAGE_TOKEN`;
 - `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `{{ name }}`, a field with
   such a name (`s.storage_key`), `your-key` and `<your-token>`;
 - lists and objects after a name in quotes, and comparisons with `==`.
