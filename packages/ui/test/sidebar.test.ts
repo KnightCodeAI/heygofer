@@ -2,7 +2,7 @@ import { createApiClient, createFakeBackend } from "@heygofer/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { Sidebar, sidebarBotOrder } from "../src/shell/Sidebar.tsx";
+import { Sidebar, sidebarBotOrder, withSection } from "../src/shell/Sidebar.tsx";
 import { ThreadSocket } from "../src/client/socket.ts";
 import { BOTS, BotsStore, StoreContext } from "../src/client/store.ts";
 
@@ -59,4 +59,18 @@ it("orders pinned bots as the owner arranged them, any not arranged yet last", (
 	const bot = (id: string, createdAt: number) => ({ id, name: id, createdAt, pinned: true }) as never;
 	const bots = [bot("a", 1), bot("b", 2), bot("c", 3), bot("d", 4)];
 	expect(sidebarBotOrder(bots, [], ["c", "gone", "a"]).map((b: { id: string }) => b.id)).toEqual(["c", "a", "b", "d"]);
+});
+
+it("saves a new section again without moving out the bots that came into it meanwhile", () => {
+	const work = { id: "work", name: "Work", itemIds: ["reviewer", "inbox"] };
+	const made = withSection([work], "night", "Night shift", "reviewer");
+	expect(made).toEqual([
+		{ id: "work", name: "Work", itemIds: ["inbox"] },
+		{ id: "night", name: "Night shift", itemIds: ["reviewer"] },
+	]);
+	const since = [{ id: "night", name: "Night shift", itemIds: ["reviewer", "analyst"] }, made[0]!];
+	expect(withSection(since, "night", "Night owls", "reviewer")).toEqual([
+		{ id: "night", name: "Night owls", itemIds: ["analyst", "reviewer"] },
+		made[0],
+	]);
 });

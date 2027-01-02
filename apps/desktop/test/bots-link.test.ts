@@ -307,6 +307,8 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 	const fakeFetch = (async (url: string, init: RequestInit) => {
 		calls.push({ url, authorization: new Headers(init.headers).get("authorization"), body: String(init.body ?? "") });
 		if (url.endsWith("/auth/desktop/exchange")) return Response.json({ token: "desktop-session", accountId: "acc-1" });
+		if (url.includes("/api/favicon/"))
+			return new Response("x", { headers: { "cache-control": "private, max-age=86400", etag: '"v1"', "set-cookie": "a=b" } });
 		return Response.json({ ticket: "api-ticket", expiresAt: 1 });
 	}) as never;
 	const keychain = {
@@ -335,6 +337,8 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 		authorization: "Bearer desktop-session",
 		body: JSON.stringify({ scope: "api" }),
 	});
+	const icon = await bots.file("/api/favicon/example.com");
+	expect(["cache-control", "etag", "set-cookie"].map((name) => icon.headers.get(name))).toEqual(["private, max-age=86400", '"v1"', null]);
 	const signingOut = bots.signOut();
 	expect(bots.status().signedIn).toBe(false);
 	await signingOut;
@@ -356,6 +360,26 @@ test("signs in to HeyGofer through the browser, keeping the session encrypted an
 	} finally {
 		logged.mockRestore();
 	}
+});
+
+test("asks its server for no other address than a file or an icon", async () => {
+	const { DesktopBots } = await import("../src/main/desktop-bots.ts");
+	dir = mkdtempSync(join(tmpdir(), "kc-bots-desktop-"));
+	const asked: string[] = [];
+	const bots = new DesktopBots({
+		dir,
+		keychain: { isEncryptionAvailable: () => false, encryptString: (text) => Buffer.from(text), decryptString: (data) => data.toString() },
+		openExternal: async () => undefined,
+		showCode: () => undefined,
+		fetch: (async (url: string) => {
+			asked.push(url);
+			return new Response("x");
+		}) as never,
+	});
+	for (const path of ["\\..\\..\\auth\\x", "a/../../auth/x", "a?b", "a#b"])
+		expect((await bots.file(`/api/favicon/${path}`)).status).toBe(404);
+	expect((await bots.file("/api/files/..\\..\\auth\\x/content")).status).toBe(404);
+	expect(asked).toEqual([]);
 });
 
 async function signedOutApp(

@@ -120,6 +120,12 @@ export class BotsSession {
 			.catch((error: unknown) => console.error("sign-out: the session was not ended on the server", error));
 	}
 
+	async read(path: string): Promise<Response> {
+		const token = this.#token();
+		if (!token) return new Response(null, { status: 401 });
+		return this.#fetch(`${this.#origin}${path}`, { headers: { authorization: `Bearer ${token}` } });
+	}
+
 	async ticket(scope: "socket" | "screen" | "api"): Promise<{ ticket: string; expiresAt: number }> {
 		const token = this.#token();
 		if (!token) throw new Error("Not signed in to HeyGofer.");

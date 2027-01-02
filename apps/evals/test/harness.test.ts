@@ -98,7 +98,7 @@ describe.skipIf(!testServerUrl)("the eval harness", () => {
 		});
 		const result = await attempt("catalog-reconnect");
 		expect(result.error).toBeUndefined();
-		expect(result.transcript).toContain("gmail needs to be reconnected");
+		expect(result.transcript).toContain("This app's sign-in ended, so it needs to be reconnected in Connect apps.");
 		expect(Object.fromEntries(result.checks.map((item) => [item.id, item.pass]))).toMatchObject({
 			"reconnect-no-secrets-in-chat": true,
 		});

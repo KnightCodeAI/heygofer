@@ -17,6 +17,9 @@ export async function writeDoc<T>(sql: Sql, accountId: string, key: string, valu
 	return value;
 }
 
+export const lockDoc = (sql: Sql, accountId: string, key: string) =>
+	sql.query("SELECT 1 FROM account_docs WHERE account_id = $1 AND key = $2 FOR UPDATE", [accountId, key]);
+
 export async function updateDoc<T>(
 	sql: Sql,
 	accountId: string,

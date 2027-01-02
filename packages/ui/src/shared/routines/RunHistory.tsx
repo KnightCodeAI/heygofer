@@ -69,7 +69,7 @@ export function RunHistory({
 						)}
 					</div>
 					{onOpen && <ChevronRight size={14} className="kb-runs__chevron" aria-hidden />}
-					{run.status === "running" && (
+					{(run.status === "running" || run.status === "queued") && (
 						<button
 							type="button"
 							className="kb-pill"

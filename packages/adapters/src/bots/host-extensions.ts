@@ -2,7 +2,6 @@ import { storedText } from "@heygofer/protocol";
 import { desktopExec, desktopScreen } from "../desktop/desktop.ts";
 import { sideRoutine } from "./alongside.ts";
 import { countedModels, countUsage } from "./counted-models.ts";
-import { lastInputNoted } from "../runs/wake.ts";
 import { publicOnlyFetch } from "../network/public-fetch.ts";
 import { transcribeFile } from "../voice/transcribe.ts";
 import { NoVoiceKey } from "../voice/index.ts";
@@ -10,8 +9,10 @@ import { cardsChanged, gateContext, postFiles } from "./actions.ts";
 import { OTHERS_KEY, RUN_KEY } from "../channels/turn-marks.ts";
 import {
 	callingLane,
+	callingRoutine,
 	inItsConversation,
 	lockSettling,
+	pendingRoutine,
 	routineRunIn,
 	runGrant,
 	runningBeside,
@@ -34,7 +35,7 @@ import { rearmBot, routinesChanged } from "./routines.ts";
 import { updateOwnSettings } from "./self-settings.ts";
 import { botVaultTools } from "./vault.ts";
 import { AccountState, readAccount } from "@heygofer/core/account";
-import { actionsTool, recentActions } from "@heygofer/core/actions";
+import { actionsTool, recentActions, writeFailure } from "@heygofer/core/actions";
 import {
 	approvalSettings,
 	computerChecker,
@@ -63,7 +64,8 @@ import {
 } from "@heygofer/core/files";
 import { fleetTools, messageBotTool, startHelperTool, teamText } from "@heygofer/core/groups";
 import { pageTools } from "@heygofer/core/pages";
-import { myRoutinesTool, noteAppRead } from "@heygofer/core/routines";
+import type { Sql } from "@heygofer/ports";
+import { myRoutinesTool, noteAppRead, noteAppWrite } from "@heygofer/core/routines";
 import { prepareSkill, skillTools } from "@heygofer/core/skills";
 import { addCard, addReaction, isKept, isQuiet, latestOwnerEntry, patchCard, reactTool } from "@heygofer/core/threads";
 import { accountCredentials } from "@heygofer/core/vault";
@@ -93,25 +95,28 @@ export function hostExtensions(ctx: HostContext) {
 	} = ctx;
 	const shorteners = new Map<string, ReturnType<typeof oldMessageShortener>>();
 	const extensionsOf = async (botId: string, accountId: string) => {
-		const readDone = async (app: string, failure?: string) => {
+		const noteInRun = async (note: (sql: Sql, requestId: string) => Promise<void>) => {
 			const harness = config.runner().held(botId)?.harness;
-			const lane = harness && (await callingLane(harness));
-			if (!harness || lane === undefined) return;
-			const chat = String((await harness.root(context)).id);
+			const run = harness && (await callingRoutine(database, harness, accountId, botId));
+			if (!run) return;
 			await database.account(accountId, async (sql) => {
-				const run = await routineRunIn(sql, botId, lane, chat);
-				if (!run) return;
 				await lockSettling(sql, run.requestId);
-				if ((await routineRunIn(sql, botId, lane, chat))?.requestId === run.requestId)
-					await noteAppRead(sql, accountId, botId, run.requestId, app, failure);
+				const open = [await runningBeside(sql, botId), await pendingRoutine(sql, botId)];
+				if (open.some((one) => one?.requestId === run.requestId)) await note(sql, run.requestId);
 			});
 		};
+		const writeDone = (write: { tool: string; what: string }, failure?: string) =>
+			noteInRun((sql, requestId) => noteAppWrite(sql, accountId, botId, requestId, write, failure)).catch(
+				(error: unknown) => console.error(`bot ${botId}: noting ${write.tool}`, error),
+			);
 		const apps = connectors
-			? await botApps(connectors, actions, accountId, botId, (app, failure) =>
-					readDone(app, failure).catch((error: unknown) =>
-						console.error(`bot ${botId}: noting a read of ${app}`, error),
-					),
-				).catch((error: unknown) => {
+			? await botApps(connectors, actions, accountId, botId, {
+					readDone: (app, failure) =>
+						noteInRun((sql, requestId) => noteAppRead(sql, accountId, botId, requestId, app, failure)).catch(
+							(error: unknown) => console.error(`bot ${botId}: noting a read of ${app}`, error),
+						),
+					writeDone,
+				}).catch((error: unknown) => {
 					console.error(`bot ${botId}: its apps were not loaded`, error);
 					return undefined;
 				})
@@ -178,6 +183,15 @@ export function hostExtensions(ctx: HostContext) {
 			}),
 			deferred: true as const,
 		} as ToolRegistration;
+		const gateNoted: BotAgent["gate"] = async (intent, options) => {
+			const result = await gate(gateContext(actions, accountId, botId), intent, options);
+			if (result.decision === "run" && result.state !== "pending")
+				await writeDone(
+					{ tool: intent.tool === "vault.call" ? intent.title : intent.tool, what: intent.title },
+					writeFailure(result.state, result.error?.replace(/\s+/g, " ")),
+				);
+			return result;
+		};
 		const agent: BotAgent = {
 			...(apps ? { apps } : {}),
 			settings: () => settingsOf(botId, accountId),
@@ -203,7 +217,7 @@ export function hostExtensions(ctx: HostContext) {
 			onCompacted: () => forgetPageOf(botId),
 			shortenOld: shorteners.get(botId) ?? shorteners.set(botId, oldMessageShortener()).get(botId)!,
 			knowledge: botKnowledge(files, accountId, botId),
-			gate: (intent, options) => gate(gateContext(actions, accountId, botId), intent, options),
+			gate: gateNoted,
 			memory: memory.memory,
 			skills: skills.section,
 			...(settings.computerAccess && config.computers
@@ -349,12 +363,8 @@ export function hostExtensions(ctx: HostContext) {
 						await routinesChanged(pool, accountId, botId);
 						if (appEvents) await routines.appEventsChanged?.(accountId);
 					},
-					routineRun: async (conversationId) => {
-						const held = config.runner().held(botId);
-						if (held) await lastInputNoted(held.harness);
-						const chat = held ? String((await held.harness.root(context)).id) : undefined;
-						return database.account(accountId, (sql) => routineRunIn(sql, botId, conversationId, chat));
-					},
+					routineRun: (conversationId) =>
+						routineRunIn(database, config.runner().held(botId)?.harness, accountId, botId, conversationId),
 					...(connectors
 						? {
 								appEvents: async (app: string) => {
@@ -381,7 +391,7 @@ export function hostExtensions(ctx: HostContext) {
 				}),
 				helper,
 				...ownerCards(actions, settings.computerAccess ? config.computers : undefined, accountId, botId),
-				...botVaultTools(actions, accountId, botId),
+				...botVaultTools(actions, accountId, botId, gateNoted),
 				...(fleetTools(fleetDeps(actions, accountId, botId)) as ToolRegistration[]),
 				transcribeTool({
 					transcribe: (fileId) =>

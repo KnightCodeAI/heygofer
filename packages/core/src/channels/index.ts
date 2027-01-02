@@ -158,8 +158,9 @@ export {
 	slackChannelMessages,
 	slackChoice,
 	type SlackChoice,
-	type SlackDownload,
 	slackDirectMessages,
+	type SlackFile,
+	type SlackFiles,
 	verifySlack,
 } from "./slack-events.ts";
 export {

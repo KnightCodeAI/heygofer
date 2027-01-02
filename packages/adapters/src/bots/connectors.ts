@@ -1,6 +1,12 @@
 import { fenceSafe } from "@heygofer/core/web";
 import type { ToolRegistration } from "@knightcode/durable";
-import { type DeliveryResult, OutcomeUnknown, TOOL_ERROR, type WriteAdapter } from "@heygofer/core/actions";
+import {
+	type DeliveryResult,
+	OutcomeUnknown,
+	STOPPED_UNSENT,
+	TOOL_ERROR,
+	type WriteAdapter,
+} from "@heygofer/core/actions";
 import {
 	approvalSettings,
 	type Explained,
@@ -23,6 +29,7 @@ import {
 	executeAppTool,
 	failedOnOurSide,
 	logOurFailure,
+	type McpToolDeps,
 	mcpServerTools,
 	permissionFor,
 	readKeptResult,
@@ -30,7 +37,6 @@ import {
 	type ReadLibraryFile,
 	type ShownResult,
 	shownResult,
-	STOPPED_UNSENT,
 	toolName,
 	useAppTool,
 } from "@heygofer/core/connectors";
@@ -128,7 +134,7 @@ export async function botApps(
 	actions: BotActionsConfig,
 	accountId: string,
 	botId: string,
-	readDone?: (app: string, failure?: string) => Promise<void>,
+	noted: Pick<McpToolDeps, "readDone" | "writeDone"> = {},
 ): Promise<{ tools: ToolRegistration[]; text(): Promise<string | undefined> }> {
 	const account = accountConnectors(connectors, actions.kek, accountId);
 	const settings = () => readSettings(connectors, accountId, botId);
@@ -175,7 +181,7 @@ export async function botApps(
 				readFile: libraryFiles(connectors, actions.kek, accountId, botId),
 				gate: botGate,
 				takeResult,
-				...(readDone ? { readDone } : {}),
+				...noted,
 			})),
 			...(await mcpServerTools({
 				servers: async () => account.mcpTools(await appIds()),
@@ -183,7 +189,7 @@ export async function botApps(
 				permission: (appId, tool) => account.mcpPermission(appId, tool),
 				gate: botGate,
 				takeResult,
-				...(readDone ? { readDone } : {}),
+				...noted,
 			})),
 		],
 		text: async () => {
