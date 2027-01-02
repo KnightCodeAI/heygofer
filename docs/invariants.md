@@ -175,8 +175,12 @@ value is the text in quotes, or what stands up to the next space, and never the 
 a list of settings takes nothing. In a link it ends at the next parameter. Kept are:
 
 - a `key` or `token` after a harmless word, such as `primary_key`, `public_key` or `next_page_token`;
-- `true`, `null` and the like, `$NAME`, `${NAME}`, `process.env.NAME`, `your-key` and `<your-token>`;
-- lists, objects and comparisons.
+- `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `{{ name }}`, another such
+  name (`s.storage_key`), `your-key` and `<your-token>`;
+- lists, objects and comparisons with `==`.
+
+A value in quotes never goes past the end of the string that it stands in, so JSON in JSON stays valid. One in
+apostrophes therefore ends at the first double quote.
 
 A harmless name with another word, such as `s3_key` or `storage_key`, loses its value. Names joined by capitals
 (`dbPassword`), `DB_PASS`, a value of several words without quotes and one on the line after its name are not known. In
