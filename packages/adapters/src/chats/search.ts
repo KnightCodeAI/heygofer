@@ -27,7 +27,6 @@ type Shown = { id: string; text: string; files: string[]; routineId?: string };
 type SaidRow = { id: string; entry: string; at: string; headed: string | null; prompt: boolean };
 
 class OutOfTime extends Error {}
-const outOfTime = (error: unknown) => error instanceof OutOfTime || (error as { code?: unknown }).code === "57014";
 
 export async function searchChats(
 	database: Database,
@@ -39,7 +38,7 @@ export async function searchChats(
 	const terms = termsOf(query);
 	if (terms.length === 0) return { hits: [], more: false, late: false, noWord: true };
 	const late = !(await indexNewMessages(database, accountId));
-	const words = terms.map((term) => new RegExp(pattern(term, "(?<![\\p{L}\\p{N}])", "\\p{Nd}"), "v"));
+	const words = terms.map((term) => new RegExp(pattern(term, IN_JS), "v"));
 	const found = await searchInTurn(
 		accountId,
 		async () => {
@@ -54,6 +53,7 @@ export async function searchChats(
 				});
 			};
 			const extras = new Map<string, ViewExtras>();
+			const lastTurns = new Map<string, EntryRecord[][]>();
 			const extrasOf = async (botId: string) => {
 				const known = extras.get(botId) ?? (await viewExtras(database, accountId, botId));
 				extras.set(botId, known);
@@ -78,7 +78,8 @@ export async function searchChats(
 					if (title === undefined) continue;
 					const known = await extrasOf(botId);
 					const ids = ofBot.map((row) => Number(row.entry));
-					const turns = await inTime((sql) => turnsOf(sql, botId, ids, until));
+					const turns = await inTime((sql) => turnsOf(sql, botId, ids, until, lastTurns.get(botId) ?? []));
+					lastTurns.set(botId, turns);
 					const all = turns.flatMap((turn) => shownIn(turn, known));
 					for (const row of ofBot) {
 						for (const shown of all) {
@@ -148,15 +149,16 @@ async function newest(found: AsyncIterable<MessageHit[]>): Promise<{ hits: Messa
 			if (hits.size > MESSAGES_FOUND_MAX) return { hits: [...hits.values()], more: true };
 		}
 	} catch (error) {
-		if (!searched || !outOfTime(error)) throw error;
+		const late = error instanceof OutOfTime || (error as { code?: unknown }).code === "57014";
+		if (!searched || !late) throw error;
 		return { hits: [...hits.values()], more: true };
 	}
 	return { hits: [...hits.values()], more: false };
 }
 
 function ownWordsMatch(stored: string, words: readonly RegExp[]): boolean {
-	const { text } = splitAttachments(stored);
-	const own = lowered(`${stored.slice(0, stored.length - text.length)}\n${splitReplyContext(text).text}`);
+	const { text, files = [] } = splitAttachments(stored);
+	const own = lowered([splitReplyContext(text).text, ...files.map((file) => file.name)].join("\n"));
 	return words.every((word) => word.test(own));
 }
 
@@ -181,11 +183,24 @@ function termsOf(query: string): SearchTerm[] {
 	return [...words, ...numbers].slice(0, TERMS_MAX);
 }
 
-function pattern(term: SearchTerm, before: string, digit: string): string {
-	if (DIGIT.test(term.word)) return `(?<!${digit})${term.word}(?!${digit})`;
-	if (term.within) return `(${withSeparateAccents([term.word.replaceAll(".", "[.]")])})`;
-	const onto = WRITTEN_ONTO_A_WORD.find(([script]) => script.test(term.word))?.[1] ?? "";
-	return `${before}${onto}(${withSeparateAccents(spellings(term))})`;
+interface Dialect {
+	before: string;
+	digit: string;
+	letter: string;
+}
+const IN_JS: Dialect = { before: "(?<![\\p{L}\\p{N}])", digit: "\\p{Nd}", letter: "[\\p{L}\\p{M}\\p{N}]" };
+const IN_POSTGRES: Dialect = { before: "(^|[^[:alnum:]])", digit: "\\d", letter: "[[:alnum:]]" };
+
+function pattern(term: SearchTerm, { before, digit, letter }: Dialect): string {
+	const { word } = term;
+	if (DIGIT.test(word)) return `(?<!${letter}[@._:\\/,\\-]?)${word}(?![@._:\\/,\\-]?${letter})`;
+	const joined = /[@._:/-]/.test(word);
+	if (term.within && !joined) return `(${withSeparateAccents([word])})`;
+	const onto = word.length > 2 ? (WRITTEN_ONTO_A_WORD.find(([script]) => script.test(word))?.[1] ?? "") : "";
+	const words = withSeparateAccents(joined ? [word.replaceAll(".", "[.]")] : spellings(term));
+	const openStart = joined && /^\P{L}/u.test(word);
+	const wholeEnd = joined && /\p{Nd}$/u.test(word);
+	return `${openStart ? "" : before + onto}(${words})${wholeEnd ? `(?!${digit})` : ""}`;
 }
 
 const CHATS = "ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
@@ -193,7 +208,7 @@ const CHATS = "ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
 function matching(terms: readonly SearchTerm[], chats: readonly string[]): { where: string; values: string[] } {
 	return {
 		where: terms.map((_, index) => `lower(text) ~ $${index + 2}`).join(" AND "),
-		values: [JSON.stringify(chats), ...terms.map((term) => pattern(term, "(^|[^[:alnum:]])", "\\d"))],
+		values: [JSON.stringify(chats), ...terms.map((term) => pattern(term, IN_POSTGRES))],
 	};
 }
 
@@ -239,12 +254,20 @@ async function saidInGroups(sql: Sql, terms: readonly SearchTerm[], groups: read
 	return rows;
 }
 
-async function turnsOf(sql: Sql, botId: string, ids: readonly number[], until: number): Promise<EntryRecord[][]> {
+async function turnsOf(
+	sql: Sql,
+	botId: string,
+	ids: readonly number[],
+	until: number,
+	known: readonly EntryRecord[][],
+): Promise<EntryRecord[][]> {
 	const turns: EntryRecord[][] = [];
-	for (const id of ids) {
-		if (turns.some((turn) => turn.some((record) => Number(record.id) === id))) continue;
+	const goOn = () => {
 		if (Date.now() > until) throw new OutOfTime();
-		turns.push(await turnOf(sql, botId, id));
+	};
+	for (const id of ids) {
+		const holds = (turn: EntryRecord[]) => turn.some((record) => Number(record.id) === id);
+		if (!turns.some(holds)) turns.push(known.find(holds) ?? (await turnOf(sql, botId, id, goOn)));
 	}
 	return turns;
 }

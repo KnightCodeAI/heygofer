@@ -116,7 +116,7 @@ export function Transcript({
 	const showOlder = async (gap: Gap) => {
 		const add = await onOlder!(gap);
 		const el = scroller.current;
-		const button = el && gapElement(el, gap);
+		const button = el && el.querySelector<HTMLElement>(`[data-gap="${CSS.escape(gap.page)}"]`);
 		const row = rowAfter(button);
 		if (el && row)
 			held.current = {
@@ -257,10 +257,6 @@ function gapRows(rows: readonly Row[], view: ShownChat | undefined): Map<string,
 		at.set(key, [...(at.get(key) ?? []), gap]);
 	}
 	return at;
-}
-
-function gapElement(el: HTMLElement, gap: Gap): HTMLElement | null {
-	return el.querySelector(`[data-gap="${CSS.escape(gap.page)}"]`);
 }
 
 function rowAfter(gap: HTMLElement | null): HTMLElement | undefined {

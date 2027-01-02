@@ -74,6 +74,7 @@ async function pageAround(
 	view: ConversationView,
 	id: number,
 	wanted: number,
+	keep: (entries: Entry[]) => Entry[],
 ): Promise<ConversationView> {
 	const nothing = { entries: [], running: view.running, hasEarlier: false };
 	if (Number.isNaN(id)) return nothing;
@@ -90,9 +91,14 @@ async function pageAround(
 		accountId,
 		botId,
 		Number(last) + (end === undefined ? 1 : 0),
-		(entries) => entries.length >= wanted,
+		(entries) => keep(entries).length >= wanted,
 	);
-	return { entries, running: view.running, hasEarlier: from !== undefined, ...(from === undefined ? {} : { from }) };
+	return {
+		entries: keep(entries),
+		running: view.running,
+		hasEarlier: from !== undefined,
+		...(from === undefined ? {} : { from }),
+	};
 }
 
 async function sinceStored(
@@ -126,7 +132,7 @@ export async function chatHistory(
 	);
 	const wanted = Math.max(1, Math.min(limit, PAGE_MAX));
 	const older = view.hasEarlier ? view.from : undefined;
-	if (around !== undefined) return pageAround(config, accountId, botId, view, storedId(around), wanted);
+	if (around !== undefined) return pageAround(config, accountId, botId, view, storedId(around), wanted, keep);
 	const live = keep(older === undefined ? view.entries : await sinceStored(config, accountId, botId, view, older));
 	const at = before === undefined ? live.length : live.findIndex((entry) => entry.id === before);
 	const shown = live.slice(Math.max(0, at - wanted), Math.max(0, at));
@@ -193,10 +199,14 @@ export async function quotedFrom(
 	messageId?: string,
 ): Promise<string | undefined> {
 	if (!quote.trim()) return undefined;
-	const named = messageId ? await chatMessage(config, accountId, botId, messageId) : undefined;
-	if (named) return named.from;
-	const plain = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+	const plain = (text: string) =>
+		text
+			.replace(/\]\([^()\s]*\)/g, "]")
+			.replace(/[^\p{L}\p{N}]+/gu, " ")
+			.trim();
 	const words = plain(quote);
+	const named = messageId ? await chatMessage(config, accountId, botId, messageId) : undefined;
+	if (named && (named.from || named.role === "assistant" || plain(named.text).includes(words))) return named.from;
 	const said = saidIn(viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries);
 	const sources = words ? said.filter(({ text }) => plain(text).includes(words)) : [];
 	const source = sources.find(({ from }) => from) ?? sources[0];

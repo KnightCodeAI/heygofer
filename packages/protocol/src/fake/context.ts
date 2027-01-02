@@ -358,9 +358,17 @@ export function fakeContext(seed: FakeSeed = defaultSeed(), options: { clock?: F
 		{ before, around, limit = 50 }: { before?: string; around?: string; limit?: number },
 		keep: (entry: Entry) => boolean = () => true,
 	): ConversationView {
-		const entries = wholeThread(key).filter(keep);
-		const at = entries.findIndex((entry) => entry.id === (around ?? before));
-		const stop = around ? at + 1 + AFTER_FOUND : at < 0 ? entries.length : at;
+		const whole = wholeThread(key);
+		const place = before === undefined ? whole.length : whole.findIndex((entry) => entry.id === before);
+		if (!around && place < 0 && key.startsWith("bot:"))
+			throw new FakeHttpError(
+				400,
+				"unknown_place",
+				"There is no such place in this chat. Send the last page's `from`.",
+			);
+		const entries = whole.filter(keep);
+		const at = entries.findIndex((entry) => entry.id === around);
+		const stop = around ? at + 1 + AFTER_FOUND : place < 0 ? entries.length : whole.slice(0, place).filter(keep).length;
 		const page = entries.slice(Math.max(0, stop - limit), stop);
 		const hasEarlier = stop > limit;
 		return {

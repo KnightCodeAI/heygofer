@@ -374,6 +374,10 @@ it("pages through the messages before the live chat, gives one with those around
 	const around = await api.getHistory({ botId: "inbox", around: "o3" });
 	expect(around.entries.map((entry) => entry.id)).toContain("o4");
 	expect((await api.getHistory({ botId: "inbox", around: "gone" })).entries).toEqual([]);
+	await expect(api.getHistory({ botId: "inbox", before: "gone" })).rejects.toMatchObject({
+		status: 400,
+		code: "unknown_place",
+	});
 	expect((await api.search({ q: "old o29" })).hits).toMatchObject([
 		{ kind: "message", id: "o29", botId: "inbox", at: 29 },
 	]);

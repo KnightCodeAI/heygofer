@@ -72,10 +72,9 @@ export function withPage(kept: Kept, live: ConversationView, before: string, pag
 	if (!far || next.from === undefined) return { near: { entries, ...next } };
 	if (!far.entries.some((entry) => ids.has(entry.id))) return { near: { entries, ...next }, far };
 	const older = without(far.entries, ids);
-	return { near: { entries: [...older, ...entries], ...(older.length > 0 ? stretchFrom(far) : next) } };
+	const from = older.length > 0 ? far.from : next.from;
+	return { near: { entries: [...older, ...entries], ...(from === undefined ? {} : { from }) } };
 }
-
-const stretchFrom = ({ from }: Stretch) => (from === undefined ? {} : { from });
 
 export function withFound(kept: Kept, live: ConversationView, page: ConversationView): Kept {
 	const next = page.hasEarlier && page.from !== undefined ? { from: page.from } : {};

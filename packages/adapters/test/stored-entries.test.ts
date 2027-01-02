@@ -1,10 +1,11 @@
-import { entriesBefore, entriesFrom } from "@heygofer/core/threads";
+import { entriesBefore, entriesFrom, turnOf } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ACCOUNT = "acct-stored-entries";
+const SAVED = JSON.stringify({ name: "Dana", total: 7, path: "C:\\x", list: JSON.stringify(["a"]) });
 const PICTURE = { type: "image", data: "iVBORw0KGgo".repeat(14_000), mimeType: "image/png" };
 
 describe.skipIf(!testServerUrl)("stored entries", () => {
@@ -44,6 +45,22 @@ describe.skipIf(!testServerUrl)("stored entries", () => {
 				id: 5,
 				conversationId: 1,
 			},
+			{
+				model: [
+					{
+						role: "assistant",
+						content: [
+							{ type: "text", text: "A long answer. ".repeat(1_000) },
+							{ type: "toolCall", id: "call-6", name: "pages", arguments: { data: SAVED, title: "Dana" } },
+							{ type: "toolCall", id: "call-7", name: "pages", arguments: { data: "C:\\", title: '"data":"kept"' } },
+						],
+						timestamp: 6,
+					},
+				],
+				kind: "knightcode.assistant",
+				id: 6,
+				conversationId: 1,
+			},
 		];
 		for (const record of records)
 			await owner.query(
@@ -61,11 +78,11 @@ describe.skipIf(!testServerUrl)("stored entries", () => {
 
 	it("reads what a chat page needs, and leaves pictures and long tool results in the database", async () => {
 		const [before, from] = await scopedDatabase(pool).account(ACCOUNT, async (sql) => [
-			await entriesBefore(sql, "ada", 6, 10),
+			await entriesBefore(sql, "ada", 7, 10),
 			await entriesFrom(sql, "ada", 1, 10),
 		]);
 		expect(from).toEqual(before);
-		expect(from.map((entry) => entry.id)).toEqual([1, 2, 3, 4, 5]);
+		expect(from.map((entry) => entry.id)).toEqual([1, 2, 3, 4, 5, 6]);
 		expect(from[0]!.model).toMatchObject([
 			{
 				content: [
@@ -81,5 +98,28 @@ describe.skipIf(!testServerUrl)("stored entries", () => {
 			{ kind: "knightcode.tool-result", id: 4 },
 		]);
 		expect(JSON.stringify(from[4])).toContain("A long answer. ".repeat(1_000));
+	});
+
+	it("keeps a record readable when a tool was given data with quotes and backslashes in it", async () => {
+		const [record] = await scopedDatabase(pool).account(ACCOUNT, (sql) => entriesFrom(sql, "ada", 6, 1));
+		expect(record!.model).toMatchObject([
+			{
+				content: [
+					{ type: "text" },
+					{ arguments: { data: "", title: "Dana" } },
+					{ arguments: { data: "", title: '"data":"kept"' } },
+				],
+			},
+		]);
+	});
+
+	it("asks whether there is time left before each read of a turn", async () => {
+		let asked = 0;
+		const read = scopedDatabase(pool).account(ACCOUNT, (sql) =>
+			turnOf(sql, "ada", 3, () => {
+				if (++asked === 2) throw new Error("out of time");
+			}),
+		);
+		await expect(read).rejects.toThrow("out of time");
 	});
 });

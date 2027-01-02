@@ -68,3 +68,50 @@ it("a search has one time for all it reads, and says there is more when the time
 	expect(limits[0]).toBeLessThanOrEqual(5_000);
 	expect(limits.at(-1)).toBeLessThanOrEqual(limits[0]! - 50);
 });
+
+const record = (id: number, role: "user" | "assistant", text: string) => ({
+	record: JSON.stringify({
+		id,
+		conversationId: 1,
+		kind: `knightcode.${role}`,
+		model: [{ role, content: [{ type: "text", text }], timestamp: id }],
+	}),
+});
+
+it("a turn with many matching answers is read once, also over several batches", async () => {
+	const turn = [
+		record(1, "user", "Go"),
+		...Array.from({ length: 30 }, (_, index) => record(index + 2, "assistant", `lisbon ${index}`)),
+	];
+	let starts = 0;
+	const database = answering(async (text) => {
+		if (text.includes("history_search h"))
+			return {
+				rows: Array.from({ length: 30 }, (_, index) => ({
+					id: "b",
+					entry: String(31 - index),
+					at: String(31 - index),
+					headed: null,
+					prompt: false,
+				})),
+			};
+		if (text.includes("id < $3")) starts++;
+		return { rows: text.includes("id < $3") ? turn.toReversed() : [] };
+	});
+	expect((await searchChats(database, "a", "lisbon", names)).hits).toHaveLength(30);
+	expect(starts).toBe(1);
+});
+
+it("reads no turn for a word that stands only in the details of an attached file", async () => {
+	const file = { id: "f1", name: "roof.pdf", size: 3, mime: "application/pdf" };
+	const headed = `<attachments>${JSON.stringify([file])}</attachments>\nHere it is`;
+	let turns = 0;
+	const database = answering(async (text) => {
+		if (text.includes("history_search h")) return { rows: [{ id: "b", entry: "1", at: "1", headed, prompt: false }] };
+		if (text.includes("id < $3")) turns++;
+		return { rows: text.includes("id < $3") ? [record(1, "user", headed)] : [] };
+	});
+	expect((await searchChats(database, "a", "application", names)).hits).toEqual([]);
+	expect(turns).toBe(0);
+	expect((await searchChats(database, "a", "roof", names)).hits).toMatchObject([{ id: "1", snippet: "roof.pdf" }]);
+});
