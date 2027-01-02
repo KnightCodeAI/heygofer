@@ -396,6 +396,20 @@ export class RoutineStore {
 		return { id, routineId: routine.id, ...recorded };
 	}
 
+	async withdrawRun(routineId: string, requestId: string): Promise<void> {
+		await this.#sql.query(
+			"UPDATE routines SET last_run_at = (SELECT max(fired_at) FROM routine_runs WHERE routine_id = $1 AND request_id IS DISTINCT FROM $2) WHERE id = $1",
+			[routineId, requestId],
+		);
+		const routine = await this.get(routineId);
+		if (!routine || routine.active || routine.ended || !isReminder(routine.triggers) || hasReminded(routine)) return;
+		if (nextScheduledAt(routine.triggers, routineNow()) !== undefined) return;
+		await this.#sql.query("UPDATE routines SET ended = $1, updated_at = updated_at + 1 WHERE id = $2", [
+			TIME_PASSED,
+			routineId,
+		]);
+	}
+
 	async timeUsed(routine: Routine, ran: boolean): Promise<"later" | "idle" | "over"> {
 		if ((await this.skipRun(routine)) !== undefined) return "later";
 		if (!overWithSchedule(routine)) return "idle";

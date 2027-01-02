@@ -65,6 +65,7 @@ export interface GateContext {
 	told?(): void;
 	queueDelivery?(actionId: string, failures?: number, backOff?: boolean): Promise<void>;
 	settled?(actionId: string): Promise<void>;
+	callStopped?(): boolean;
 }
 
 export async function policyVersion(
@@ -416,7 +417,7 @@ export async function deliverAction(
 		async (sql, ended, afterCutOff) => {
 			if (ended.state === "unknown" && options.answersCall) return;
 			const answered = options.answersCall || (!ended.approvalId && adapter.answersCall);
-			if (ended.state === "failed" && answered && !afterCutOff) return;
+			if (ended.state === "failed" && answered && !afterCutOff && !context.callStopped?.()) return;
 			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
 		},
 	);

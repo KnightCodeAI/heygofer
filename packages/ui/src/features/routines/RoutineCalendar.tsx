@@ -35,6 +35,7 @@ import { useToast } from "../../primitives/Toast.tsx";
 import { useCopy } from "../../primitives/use-copy.ts";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
+import { routineState } from "./RoutineList.tsx";
 import { runDuration } from "../../shared/routines/RunHistory.tsx";
 import { triggerWords } from "../../framework/schedule-words.ts";
 import { useInterval, useDerivedState, useLayoutMeasure, useTimeout } from "../../framework/hooks.ts";
@@ -707,7 +708,7 @@ function RunDetail({
 						? "Its answer shows here once the run ends."
 						: "Not run yet: its answer shows here after it runs.";
 	const flags = [
-		routine && !routine.active ? (routine.ended ? `Ended: ${routine.ended}` : "Paused") : undefined,
+		routine && !routine.active ? (routine.ended ? `Ended: ${routine.ended}` : routineState(routine)) : undefined,
 		routine?.tellOnly ? "Only tells you what it finds" : undefined,
 		routine?.until ? `Runs until ${routine.until}` : undefined,
 		routine?.endsAt

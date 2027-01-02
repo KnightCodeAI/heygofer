@@ -284,7 +284,10 @@ export async function stopOneRun(
 		await sql.query("DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2", [requestId, botId]);
 		await store.noteStop(requestId, why);
 		await store.markEnded(requestId, true);
-		if (routineId) await store.endRetry(routineId, requestId);
+		if (routineId) {
+			await store.endRetry(routineId, requestId);
+			await store.withdrawRun(routineId, requestId);
+		}
 		if (beside?.requestId === requestId) await keepBeside(sql, accountId, botId, beside, "");
 		return { conversation, withdrawn: true };
 	});
