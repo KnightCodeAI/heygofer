@@ -1633,9 +1633,11 @@ describe.skipIf(!testServerUrl)("computers", () => {
 		const latest = await pending(client, bot.id);
 		expect(latest.map((approval) => approval.action.tool)).toEqual(["computer.use"]);
 		expect(latest[0]!.id).not.toBe(first!.id);
-		const items = ((await (await client.get("/api/inbox")).json()) as { items: InboxItem[] }).items;
-		expect(items.find((item) => item.approvalId === first!.id)?.done).toBe(true);
-		expect(items.find((item) => item.approvalId === latest[0]!.id)?.done).toBe(false);
+		const done = async () => {
+			const { items } = (await (await client.get("/api/inbox")).json()) as { items: InboxItem[] };
+			return [first, latest[0]].map((approval) => items.find((item) => item.approvalId === approval!.id)?.done);
+		};
+		await expect.poll(done, { timeout: 10_000 }).toEqual([true, false]);
 		socket.ws.close();
 	}, 90_000);
 });
