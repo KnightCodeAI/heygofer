@@ -2,12 +2,13 @@ import type { ProviderConnection, SignInState } from "@heygofer/protocol";
 import { providerMark } from "../../shared/models/provider-marks.ts";
 import { Search } from "../../primitives/icons/index.ts";
 import { useRef, useState } from "react";
+import { useEscapeLayer } from "../../framework/escape.ts";
 import { useDesktopHost } from "../../framework/platform.ts";
 import { Button } from "../../primitives/Button.tsx";
 import { Confirm } from "../../primitives/Confirm.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
-import { useResource, useStore } from "../../client/store.ts";
+import { answerInTime, useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 import { useInterval } from "../../framework/hooks.ts";
 
@@ -185,6 +186,7 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 	const [signingIn, setSigningIn] = useState(false);
 	const [adding, setAdding] = useState(false);
 	const [saving, setSaving] = useState(false);
+	const sending = useRef(false);
 	const [confirming, setConfirming] = useState(false);
 	const [step, setStep] = useState<SignInState>();
 	const [code, setCode] = useState("");
@@ -218,6 +220,9 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 		setKey("");
 		setSettings({});
 	};
+	useEscapeLayer(() => {
+		if (!saving) closeKey();
+	}, adding && !step);
 	const startSignIn = () => {
 		setSigningIn(true);
 		const started = desktop
@@ -289,15 +294,18 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 					className="kb-prov__panel"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!ready || saving) return;
+						if (!ready || sending.current) return;
+						sending.current = true;
 						setSaving(true);
-						void store.api
+						const kept = store.api
 							.connectProvider({ provider: provider.provider, apiKey: key, env: settings })
-							.then(() => {
-								closeKey();
-								onChange();
-							}, failed)
-							.finally(() => setSaving(false));
+							.then(closeKey);
+						void answerInTime(kept, onChange)
+							.then(onChange, failed)
+							.finally(() => {
+								sending.current = false;
+								setSaving(false);
+							});
 					}}
 				>
 					{fields.map((field) => (
@@ -320,15 +328,12 @@ function ProviderRow({ provider, onChange }: { provider: ProviderConnection; onC
 							placeholder={`Paste your ${provider.name} key`}
 							value={key}
 							onChange={(e) => setKey(e.target.value)}
-							onKeyDown={(e) => {
-								if (e.key === "Escape") closeKey();
-							}}
 						/>
 					</label>
 					<div className="kb-prov__panel-foot">
 						<span className="kb-prov__muted">Kept in your vault. Billed per use by {provider.name}.</span>
 						<div className="kb-prov__panel-buttons">
-							<Button variant="subtle" size="sm" onClick={closeKey}>
+							<Button variant="subtle" size="sm" disabled={saving} onClick={closeKey}>
 								Cancel
 							</Button>
 							<Button variant="primary" size="sm" type="submit" disabled={!ready || saving}>

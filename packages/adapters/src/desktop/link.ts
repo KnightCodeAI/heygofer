@@ -73,7 +73,7 @@ export function desktopLink(
 		frame: Extract<DesktopFrame, { kind: "exec" | "screen" }>,
 	): Promise<Answer | "late" | "cut" | undefined> => {
 		gone();
-		if (!(await stillSignedIn())) return undefined;
+		if (!(await stillSignedIn()) || !open) return undefined;
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
 				pending.delete(frame.id);
@@ -128,7 +128,7 @@ export function desktopLink(
 
 	async function* tunnelThroughDesktop(request: Extract<DesktopRequest, { kind: "tunnel" }>): AsyncIterable<string> {
 		gone();
-		if (!(await stillSignedIn())) throw new Error(OFFLINE);
+		if (!(await stillSignedIn()) || !open) throw new Error(OFFLINE);
 		if (request.tls && !linked?.tls) throw new Error("update the desktop app to load https pages through it");
 		const [host, port] = splitTarget(request.target);
 		const id = crypto.randomUUID();

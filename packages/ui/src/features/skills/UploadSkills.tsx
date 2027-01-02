@@ -3,7 +3,7 @@ import { FolderOpen, FileArchive } from "../../primitives/icons/index.ts";
 import { useRef, useState } from "react";
 import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
-import { useStore } from "../../client/store.ts";
+import { answerInTime, SEND_FILES_MS, useStore } from "../../client/store.ts";
 import {
 	readPickedFolder,
 	readZipFiles,
@@ -48,30 +48,42 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 		setBusy("adding");
 		setProblem(undefined);
 		const failed: string[] = [];
-		for (const index of chosen) {
+		const left: number[] = [];
+		for (const [turn, index] of chosen.entries()) {
 			const skill = found![index]!;
 			try {
-				await store.api.createSkill({
-					name: skill.name,
-					description: skill.description,
-					content: skill.content,
-					...(skill.ownerOnly ? { ownerOnly: true } : {}),
-					...(skill.files.length ? { files: skill.files } : {}),
-				});
+				await answerInTime(
+					store.api.createSkill({
+						name: skill.name,
+						description: skill.description,
+						content: skill.content,
+						...(skill.ownerOnly ? { ownerOnly: true } : {}),
+						...(skill.files.length ? { files: skill.files } : {}),
+					}),
+					onAdded,
+					SEND_FILES_MS,
+				);
 			} catch (error) {
 				failed.push(`${skill.name}: ${error instanceof ApiError && error.message ? error.message : "not added"}`);
+				left.push(index);
+				const untried = chosen.slice(turn + 1);
+				if (!(error instanceof ApiError && error.code === "timeout") || untried.length === 0) continue;
+				failed.push(`${untried.length === 1 ? "1 skill was" : `${untried.length} skills were`} not sent.`);
+				left.push(...untried);
+				break;
 			}
 		}
 		onAdded();
 		if (failed.length) {
 			setProblem(failed.join(" "));
+			setChosen(left);
 			setBusy(undefined);
 		} else onClose();
 	};
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && busy !== "adding" && onClose()}
 			title="Upload skills"
 			width={560}
 			footer={
@@ -86,7 +98,7 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 						</Button>
 					)}
 					<span className="kb-create__spacer" />
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={busy === "adding"} onClick={onClose}>
 						Cancel
 					</Button>
 					{found && (

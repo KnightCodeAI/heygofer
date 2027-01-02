@@ -31,13 +31,10 @@ export function latestUserText(messages: readonly { role: string; content?: unkn
 
 export const QUICK_WEB_TOOLS: ReadonlySet<string> = new Set(["web_fetch", "web_search"]);
 
-export function onComputerText(tool: string, args: unknown): string {
-	const { url, query } = (args ?? {}) as { url?: unknown; query?: unknown };
+export function onComputerText(tool: string): string {
 	const where =
-		tool === "web_search" && typeof query === "string"
-			? `search there: browser_navigate to https://duckduckgo.com/?q=${encodeURIComponent(query)}`
-			: typeof url === "string"
-				? `open ${url} with browser_navigate`
-				: "open the page with browser_navigate";
+		tool === "web_search"
+			? "search there for the same words: browser_navigate to https://duckduckgo.com/?q= and the words, with + between them"
+			: "open the same address with browser_navigate";
 	return `Not run: the owner asked you to do this on your computer. Use your browser instead: ${where}, which shows you the page's text. Then show_screen what you found.`;
 }

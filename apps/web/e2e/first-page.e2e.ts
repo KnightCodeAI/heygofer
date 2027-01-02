@@ -4,6 +4,36 @@ import { expect, REAL, test } from "./fixtures.ts";
 test.describe("the first page", () => {
 	test.skip(REAL, "the seed is made here");
 
+	test("asks for the first steps once when it opens, and once more on the way back to them", async ({ page }) => {
+		await page.addInitScript(() => {
+			const answer = Response.json.bind(Response);
+			Response.json = (body, init) => {
+				const items = (body as { items?: unknown } | null)?.items;
+				if (Array.isArray(items) && items.some((item: { id?: string }) => item.id === "providers")) console.info("first steps asked");
+				return answer(body, init);
+			};
+		});
+		let asked = 0;
+		page.on("console", (message) => message.text() === "first steps asked" && asked++);
+		const seed = defaultSeed();
+		const onboarding = { items: seed.onboarding.items.map((item) => ({ ...item, done: false })) };
+		await page.route("**/__seed/new.json", (route) => route.fulfill({ json: { ...seed, onboarding } }));
+		await page.goto("/?seed=new");
+		const steps = page.getByRole("heading", { name: "Get started" });
+		await expect(steps).toBeVisible();
+		await page.waitForTimeout(500);
+		expect(asked).toBe(1);
+		await page.evaluate(() => {
+			history.pushState(null, "", "/inbox");
+			dispatchEvent(new PopStateEvent("popstate"));
+		});
+		await expect(steps).toHaveCount(0);
+		await page.goBack();
+		await expect(steps).toBeVisible();
+		await page.waitForTimeout(500);
+		expect(asked).toBe(2);
+	});
+
 	test("says that it is loading, and later that it is slow, while the account has not come", async ({ page }) => {
 		await page.clock.install();
 		let answer = () => {};

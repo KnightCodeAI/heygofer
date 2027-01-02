@@ -12,7 +12,7 @@ import { Input } from "../../primitives/Input.tsx";
 import { RadioGroup } from "../../primitives/RadioGroup.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
-import { useBots, useResource, useStore } from "../../client/store.ts";
+import { answerInTime, useBots, useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 const KEYS = "api-keys";
@@ -129,7 +129,10 @@ function MakeKeyDialog({
 		setError(undefined);
 		try {
 			onMade(
-				await store.api.createApiKey({ name: name.trim(), scope, outside, ...(everyBot ? {} : { bots: chosen }) }),
+				await answerInTime(
+					store.api.createApiKey({ name: name.trim(), scope, outside, ...(everyBot ? {} : { bots: chosen }) }),
+					() => store.reload(KEYS),
+				),
 			);
 		} catch (cause) {
 			setError(cause instanceof Error && cause.message ? cause.message : "The key was not made. Try again.");
@@ -139,13 +142,13 @@ function MakeKeyDialog({
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && !saving && onClose()}
 			title="Make an API key"
 			width={480}
 			dataRef="make-api-key"
 			footer={
 				<>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!complete || saving} onClick={() => void make()}>

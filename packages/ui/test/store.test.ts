@@ -44,6 +44,33 @@ it("reloads every bot's loaded skill list when skills change, so each `/` menu s
 	expect(loads.sort()).toEqual(["skills:all", "skills:b1", "skills:b2"]);
 });
 
+it("asks once for what a screen shows first, and again when the screen is opened later", async () => {
+	vi.useFakeTimers();
+	try {
+		const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+		let asked = 0;
+		const answers: (() => void)[] = [];
+		const open = () => {
+			store.read("onboarding", () => {
+				asked++;
+				return new Promise<void>((resolve) => answers.push(resolve));
+			});
+			store.reloadOpened("onboarding");
+		};
+		open();
+		expect(asked).toBe(1);
+		await vi.advanceTimersByTimeAsync(1_500);
+		open();
+		expect(asked).toBe(2);
+		answers.forEach((answer) => answer());
+		await vi.advanceTimersByTimeAsync(0);
+		open();
+		expect(asked).toBe(3);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("tries a read again after a passing failure, and takes a refusal as the answer", async () => {
 	vi.useFakeTimers();
 	try {
