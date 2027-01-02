@@ -9,11 +9,11 @@ export async function hostEntries(sql: Sql, botId: string): Promise<Entry[]> {
 	return rows.map((row) => row.entry);
 }
 
-export async function hostEntry(sql: Sql, botId: string, id: string): Promise<Entry | undefined> {
-	const { rows } = await sql.query<{ entry: Entry }>("SELECT entry FROM host_entries WHERE bot_id = $1 AND id = $2", [
-		botId,
-		id,
-	]);
+export async function hostEntry(sql: Sql, botId: string, id: string, lock = false): Promise<Entry | undefined> {
+	const { rows } = await sql.query<{ entry: Entry }>(
+		`SELECT entry FROM host_entries WHERE bot_id = $1 AND id = $2${lock ? " FOR UPDATE" : ""}`,
+		[botId, id],
+	);
 	return rows[0]?.entry;
 }
 

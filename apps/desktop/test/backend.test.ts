@@ -42,6 +42,18 @@ describe("the desktop app's calls", () => {
 		expect(used).toEqual(["expired", "fresh", "fresh"]);
 	});
 
+	it("forget the messages kept for the last account once nobody is signed in", async () => {
+		const kept = new Map([["kb.unsent:a1", "[]"]]);
+		vi.stubGlobal(
+			"localStorage",
+			new Proxy({ removeItem: (key: string) => void kept.delete(key) }, { ownKeys: () => [...kept.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) }),
+		);
+		vi.stubGlobal("navigator", {});
+		vi.stubGlobal("window", { botsHost: { call: async () => ({ origin: ORIGIN, signedIn: false }) } });
+		expect(await botsState(true)).toEqual({ kind: "signed-out" });
+		expect([...kept.keys()]).toEqual([]);
+	});
+
 	it.each([
 		["the server", ["expired"]],
 		["the app's own ticket request", []],

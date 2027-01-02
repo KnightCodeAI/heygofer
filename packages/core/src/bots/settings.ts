@@ -83,19 +83,34 @@ export class SettingsStore {
 		);
 	}
 
-	async undo(): Promise<BotSettings | undefined> {
-		await this.#sql.query("SELECT 1 FROM bot_settings WHERE bot_id = $1 FOR UPDATE", [this.#botId]);
-		const { rows } = await this.#sql.query<{ version: number; value: Partial<BotSettings> }>(
-			"DELETE FROM bot_settings_history WHERE bot_id = $1 AND version = (SELECT max(version) FROM bot_settings_history WHERE bot_id = $1) RETURNING version, value",
+	async lastChange(): Promise<number> {
+		const { rows } = await this.#sql.query<{ last: number }>(
+			"SELECT coalesce(max(version), 0) AS last FROM bot_settings_history WHERE bot_id = $1",
 			[this.#botId],
 		);
-		const last = rows[0];
-		if (!last) return undefined;
-		const restored = { ...DEFAULTS, ...last.value };
-		await this.#sql.query(
-			"INSERT INTO bot_settings (account_id, bot_id, value) VALUES ($1, $2, $3::jsonb) ON CONFLICT (bot_id) DO UPDATE SET value = excluded.value",
-			[this.#accountId, this.#botId, jsonbText(restored)],
+		return rows[0]!.last;
+	}
+
+	async undo(change: number): Promise<BotSettings | undefined> {
+		await this.#sql.query("SELECT 1 FROM bot_settings WHERE bot_id = $1 FOR UPDATE", [this.#botId]);
+		const { rows } = await this.#sql.query<{ version: number; value: Partial<BotSettings> }>(
+			"SELECT version, value FROM bot_settings_history WHERE bot_id = $1 AND version IN ($2, $3) ORDER BY version",
+			[this.#botId, change, change + 1],
 		);
+		if (rows[0]?.version !== change) return undefined;
+		const now = await this.read();
+		const before: BotSettings = { ...DEFAULTS, ...rows[0].value };
+		const after: BotSettings = rows[1] ? { ...DEFAULTS, ...rows[1].value } : now;
+		const differs = (a: BotSettings, b: BotSettings) => (field: keyof BotSettings) =>
+			JSON.stringify(a[field]) !== JSON.stringify(b[field]);
+		const changed = (Object.keys({ ...before, ...after }) as (keyof BotSettings)[])
+			.filter((field) => field !== "instructionsVersion" && field !== "updatedBy")
+			.filter(differs(before, after));
+		if (changed.some(differs(after, now))) return undefined;
+		const restored: BotSettings = { ...now, ...Object.fromEntries(changed.map((field) => [field, before[field]])) };
+		if (changed.includes("instructions")) restored.instructionsVersion = now.instructionsVersion + 1;
+		delete restored.updatedBy;
+		await this.write(restored);
 		return restored;
 	}
 

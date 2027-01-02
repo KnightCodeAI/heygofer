@@ -103,7 +103,7 @@ export const PAGE_ROUTES = [
 		"exportPage",
 		"POST",
 		"/api/pages/:id/export",
-		Obj({ id: Id, format: Type.Union([Type.Literal("markdown"), Type.Literal("pdf")]) }),
+		Obj({ id: Id, format: Type.Literal("markdown") }),
 		Obj({ fileId: Id }),
 	),
 
@@ -113,6 +113,14 @@ export const PAGE_ROUTES = [
 		"/api/inbox",
 		None,
 		Obj({ items: Type.Array(InboxItemSchema), tasks: Type.Array(TaskSchema) }),
+	),
+	route(
+		"countEndedApps",
+		"GET",
+		"/api/inbox/ended-apps",
+		None,
+		Obj({ apps: Type.Number() }),
+		"How many apps have an open inbox item that says their sign-in ended.",
 	),
 	route(
 		"markInboxRead",

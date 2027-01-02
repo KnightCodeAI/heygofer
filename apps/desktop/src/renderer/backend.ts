@@ -7,6 +7,7 @@ import {
 	type WebSocketLike,
 } from "@heygofer/protocol";
 import { TEMPLATES } from "@heygofer/protocol/templates";
+import { UnsentMessages } from "@heygofer/ui/unsent";
 import { useEffect, useState } from "react";
 import type { Host } from "../shared/host-protocol.ts";
 
@@ -21,6 +22,7 @@ export const host = (): Host => window.botsHost;
 export interface BotsBackend {
 	api: ApiClient;
 	connect: () => WebSocketLike;
+	accountId?: string;
 }
 
 export type BotsState = { kind: "loading" } | { kind: "signed-out" } | { kind: "ready"; backend: BotsBackend };
@@ -56,6 +58,7 @@ function realBackend(origin: string, accountId: string): BotsBackend {
 	};
 	const sockets = origin.replace(/^http/, "ws");
 	return {
+		accountId,
 		api: createApiClient(send, origin),
 		connect: () =>
 			new WebSocket(`${sockets}/api/socket?account=${encodeURIComponent(accountId)}`) as unknown as WebSocketLike,
@@ -69,6 +72,7 @@ async function load(): Promise<BotsState> {
 	const status = await host().call("bots/status", {});
 	if (!status.signedIn) {
 		void navigator.clearAppBadge?.().catch(() => undefined);
+		new UnsentMessages().forget();
 		return { kind: "signed-out" };
 	}
 	if (status.origin === "fake") return { kind: "ready", backend: fakeBackend() };

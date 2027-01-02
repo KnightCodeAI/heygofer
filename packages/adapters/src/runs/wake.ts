@@ -8,10 +8,11 @@ import {
 	type SubmissionId,
 	type InputEntry,
 	LiveDoc,
+	ROOT_CONVERSATION_ID,
 	UserEntry,
 	type UserInput,
 } from "@knightcode/durable";
-import { assertLeaseHeld, type Fanout, inAccount, publish, topics } from "@heygofer/db";
+import { assertLeaseHeld, botStorageKey, type Fanout, inAccount, publish, topics } from "@heygofer/db";
 import { isPaused } from "@heygofer/core/bots";
 import { addHostEntry, HANDOVER_EVENT, hostNote, typedWords, type RoutineRunShown } from "@heygofer/core/threads";
 import type { OutsideSource } from "@heygofer/core/approvals";
@@ -138,6 +139,28 @@ export async function queueInput(
 		"DELETE FROM bot_inputs WHERE id = $1 AND bot_id = $2 AND EXISTS (SELECT 1 FROM host_entries WHERE bot_id = $2 AND created_at > $3 AND entry->'unread' ? $1)",
 		[input.requestId, botId, Date.now() - RESENT_WITHIN_MS],
 	);
+}
+
+export async function inputKnown(
+	sql: Pick<Sql, "query">,
+	botId: string,
+	requestId: string,
+): Promise<"waiting" | "taken" | undefined> {
+	const { rows } = await sql.query<{ known: "waiting" | "taken" }>(
+		`SELECT 'waiting' AS known FROM bot_inputs WHERE id = $1 AND bot_id = $2
+		 UNION ALL SELECT 'taken' FROM durable_submissions WHERE storage_key = $3 AND conversation_id = $6 AND request_id = $4
+		 UNION ALL SELECT 'taken' FROM host_entries WHERE bot_id = $2 AND created_at > $5 AND entry->'unread' ? $1
+		 LIMIT 1`,
+		[
+			requestId,
+			botId,
+			botStorageKey(botId),
+			JSON.stringify(requestId),
+			Date.now() - RESENT_WITHIN_MS,
+			ROOT_CONVERSATION_ID,
+		],
+	);
+	return rows[0]?.known;
 }
 
 const RESENT_WITHIN_MS = 7 * 24 * 60 * 60_000;

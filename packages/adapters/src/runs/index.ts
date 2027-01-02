@@ -13,6 +13,7 @@ export {
 	inputHooks,
 	type InputHooks,
 	noteInput,
+	inputKnown,
 	queueInput,
 	recallText,
 	takeInputs,
