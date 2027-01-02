@@ -932,6 +932,23 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect((await runsOf(client, routine.id)).map((run) => run.title)).toEqual(["Email from jo@example.com: Réunion 🎉"]);
 	}, 60_000);
 
+	it("leaves a mail to the routine that took it, also when a second copy comes before the first is kept", async () => {
+		const { client, accountId, bot, address } = await owner("Listed");
+		const routine = await create(client, bot.id, { name: "Inbox", prompt: "Read it.", triggers: [{ kind: "email" }], grant: reviewGrant });
+		const { rows } = await harness.database.query<{ email: string }>("SELECT email FROM accounts WHERE id = $1", [accountId]);
+		const post = (from: string) =>
+			postMail(front, MAIL_SECRET, {
+				from,
+				to: address,
+				raw: `Subject: Rent\r\nMessage-ID: <listed@example.com>\r\nAuthentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com; spf=none smtp.helo=out.example\r\nFrom: Jo <jo@example.com>\r\n\r\nPay it.`,
+			});
+		expect((await post("bounce@list.test")).status).toBe(200);
+		await harness.database.query("DELETE FROM bot_mail WHERE account_id = $1", [accountId]);
+		expect((await post(rows[0]!.email)).status).toBe(200);
+		expect(await runsOf(client, routine.id)).toHaveLength(1);
+		expect((await harness.database.query("SELECT * FROM channel_replies WHERE account_id = $1", [accountId])).rows).toEqual([]);
+	}, 60_000);
+
 	it("fires an email routine with words only on mail that mentions one of them, any case", async () => {
 		const { client, bot, address } = await owner("Invoices");
 		const routine = await create(client, bot.id, { name: "Invoices", prompt: "File it.", triggers: [{ kind: "email", words: ["invoice"] }], grant: reviewGrant });
