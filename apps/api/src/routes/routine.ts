@@ -56,11 +56,9 @@ async function routineBot(sql: Sql, id: string): Promise<string> {
 async function botRuns(sql: Sql, accountId: string, botId: string, routineId?: string): Promise<Run[]> {
 	const store = new RoutineStore(sql, accountId, botId);
 	const ids = routineId ? [routineId] : (await store.list()).map((routine) => routine.id);
-	const runs = clientRuns(
-		botId,
-		(await Promise.all(ids.map((id) => store.runs(id)))).flat(),
-		(await meta(sql, botId, "status")) === "working",
-	);
+	const recorded = [];
+	for (const id of ids) recorded.push(...(await store.runs(id)));
+	const runs = clientRuns(botId, recorded, (await meta(sql, botId, "status")) === "working");
 	const costs = await runCosts(sql, runs);
 	return runs.map((run) => (costs.has(run.id) ? { ...run, costUsd: costs.get(run.id)! } : run));
 }

@@ -5,6 +5,7 @@ export {
 	connectedApps,
 	giveAppToBots,
 	BotError,
+	botEntities,
 	botEntity,
 	TAB_RECORDING_KEY,
 	botModel,

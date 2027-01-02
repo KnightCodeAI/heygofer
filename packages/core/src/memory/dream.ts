@@ -107,7 +107,11 @@ export async function dream(
 			for (const merge of plan.merge) {
 				const from = [...new Set(merge.from)].filter((name) => read.has(name));
 				if (from.length === 0) continue;
-				const sources = (await Promise.all(from.map(asRead))).filter((note) => note !== undefined);
+				const sources = [];
+				for (const name of from) {
+					const note = await asRead(name);
+					if (note) sources.push(note);
+				}
 				if (sources.length < from.length || (!from.includes(merge.name) && (await store.get(merge.name)))) continue;
 				if (new Set(sources.flatMap((note) => note.site ?? [])).size > 1) continue;
 				const newest = Math.max(...sources.map((note) => note.updatedAt));

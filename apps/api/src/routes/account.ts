@@ -34,7 +34,9 @@ export const ACCOUNT_HANDLERS: Handlers = {
 		const hits: SearchHit[] = [];
 		const bots = await deps.database.account(accountId, async (sql) => {
 			const ids = (await sql.query<{ id: string }>("SELECT id FROM bots ORDER BY created_at")).rows.map((row) => row.id);
-			return Promise.all(ids.map(async (id) => ({ id, settings: await new SettingsStore(sql, accountId, id).read() })));
+			const read = [];
+			for (const id of ids) read.push({ id, settings: await new SettingsStore(sql, accountId, id).read() });
+			return read;
 		});
 		for (const { id, settings } of bots) {
 			if (settings.name.toLowerCase().includes(needle))

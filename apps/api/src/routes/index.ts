@@ -5,6 +5,7 @@ import { claimHandle, issueTicket, listDevices, type OAuthConfig, type Principal
 import { ApiKeyError, createApiKey, listApiKeys, listApiTasks, revokeApiKey } from "@heygofer/core/api";
 import {
 	BotError,
+	botEntities,
 	botEntity,
 	connectedApps,
 	createBot,
@@ -444,7 +445,7 @@ export const HANDLERS: Handlers = {
 		bots: await botCall(() =>
 			inAccount(deps, principal, async (sql) => {
 				const ids = await managedBotIds(sql, await ownedBot(sql, botId));
-				return Promise.all(ids.map((id) => botEntity(sql, principal.accountId, id)));
+				return botEntities(sql, principal.accountId, ids);
 			}),
 		),
 	}),
@@ -452,7 +453,7 @@ export const HANDLERS: Handlers = {
 		const bots = await botCall(() =>
 			inAccount(deps, principal, async (sql) => {
 				await setManagedBots(sql, botId, botIds);
-				return Promise.all(botIds.map((id) => botEntity(sql, principal.accountId, id)));
+				return botEntities(sql, principal.accountId, botIds);
 			}),
 		);
 		for (const bot of bots) await changed(deps, principal, bot);

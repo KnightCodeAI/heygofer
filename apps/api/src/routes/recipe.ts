@@ -1,5 +1,6 @@
 import type { Principal } from "@heygofer/core/auth";
 import {
+	botEntities,
 	botEntity,
 	exportRecipe,
 	instructionVersions,
@@ -175,7 +176,7 @@ export const RECIPE_HANDLERS: Handlers = {
 			});
 			if (created) groups.push(created);
 		}
-		const bots = await deps.database.account(accountId, async (sql) => Promise.all([...made.values()].map((bot) => botEntity(sql, accountId, bot.id))));
+		const bots = await deps.database.account(accountId, (sql) => botEntities(sql, accountId, [...made.values()].map((bot) => bot.id)));
 		return { bots, groups, unmatchedPlugins: [...unmatched], droppedFiles: dropped };
 	},
 	exportChallenge: async (deps, principal) => {

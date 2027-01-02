@@ -170,14 +170,19 @@ export async function accountBotIds(sql: Sql): Promise<string[]> {
 	return rows.map((row) => row.id);
 }
 
+export async function botEntities(sql: Sql, accountId: string, ids: string[], sidebar?: Sidebar): Promise<Bot[]> {
+	const bots: Bot[] = [];
+	for (const id of ids) bots.push(await botEntity(sql, accountId, id, sidebar));
+	return bots;
+}
+
 export async function listBots(
 	sql: Sql,
 	accountId: string,
 	archived = false,
 ): Promise<{ bots: Bot[]; sections: Section[]; pins: string[] }> {
 	const sidebar = await new AccountState(sql, accountId).sidebar();
-	const bots: Bot[] = [];
-	for (const id of await accountBotIds(sql)) bots.push(await botEntity(sql, accountId, id, sidebar));
+	const bots = await botEntities(sql, accountId, await accountBotIds(sql), sidebar);
 	return {
 		bots: bots.filter((bot) => bot.archived === archived),
 		sections: sidebar.sections,

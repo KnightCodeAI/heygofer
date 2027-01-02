@@ -134,14 +134,13 @@ export async function typedAnswer(
 		return { questions: own.filter((one) => one.question).map((one) => one.id) };
 	if (which) {
 		const marks: string[] = [];
-		const ways = await Promise.all(
-			bots.slice(0, NAMES_MAX).map(async (id) => {
-				const { name: bot } = await new SettingsStore(sql, link.accountId, id).read();
-				const [only, more] = shown.filter((one) => one.botId === id);
-				if (!more) marks.push(mark(only!.id));
-				return `"${bot}, ${words.toLowerCase()}" for ${more ? "one of its cards" : `"${only!.title}"`}`;
-			}),
-		);
+		const ways: string[] = [];
+		for (const id of bots.slice(0, NAMES_MAX)) {
+			const { name: bot } = await new SettingsStore(sql, link.accountId, id).read();
+			const [only, more] = shown.filter((one) => one.botId === id);
+			if (!more) marks.push(mark(only!.id));
+			ways.push(`"${bot}, ${words.toLowerCase()}" for ${more ? "one of its cards" : `"${only!.title}"`}`);
+		}
 		return { said: `Which one is that for? Reply ${ways.join(" or ")}.`, marks, questions: [] };
 	}
 	if (!card) return { questions: [] };
