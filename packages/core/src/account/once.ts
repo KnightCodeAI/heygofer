@@ -38,7 +38,8 @@ export class OnceRequest {
 
 	changed<T extends object>(earlier: Made, now: T, unset: Partial<T>): Partial<T> {
 		const before = { ...this.#marks(unset), ...earlier.marks };
-		const after = { ...unset, ...now };
+		const given = Object.fromEntries(Object.entries(now).filter(([, value]) => value !== undefined));
+		const after = { ...unset, ...given };
 		const marks = this.#marks(after);
 		return Object.fromEntries(
 			Object.entries(after).filter(([key]) => marks[key] !== undefined && marks[key] !== before[key]),

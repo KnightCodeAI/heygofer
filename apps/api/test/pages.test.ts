@@ -176,7 +176,7 @@ describe.skipIf(!testServerUrl)("pages", () => {
 			expect([pressed.status, await pressed.text()]).toEqual([400, expect.stringContaining(words)]);
 		};
 		await client.patch("/api/connections/gmail", { permissions: { tools: { GMAIL_SEND_EMAIL: "blocked" }, reads: "auto", writes: "auto" } });
-		await refuses("GMAIL_SEND_EMAIL is blocked in this app's permissions.");
+		await refuses("This tool is blocked in this app's permissions.");
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: [] });
 		await refuses("This bot has no access to gmail.");
 		await client.put(`/api/bots/${bot.id}/apps`, { appIds: ["gmail"] });
