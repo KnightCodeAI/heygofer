@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { testServerUrl } from "@heygofer/db/testing";
 import type { Approval, InboxItem, VaultItem } from "@heygofer/protocol";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import type { Reply } from "./support/fake-model-server.ts";
@@ -112,6 +113,42 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		expect((await requests("Signer")).at(-1)!.recent).toContain("request_takeover");
 		socket.ws.close();
 	}, 120_000);
+
+	it("stores a login once when the owner sends it again before the first answer is saved", async () => {
+		const { client, bot } = await accountWithBot(front, "Twice");
+		await script("Twice", [
+			{ tool: "tool_search", args: { query: "request_secret" } },
+			{ tool: "request_secret", args: { name: "Bank login", origin: "https://bank.example", kind: "login" } },
+			"Signing in.",
+		]);
+		const socket = await open(client, bot.id, "check the balance");
+		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "secret-request");
+		await expect.poll(card, { timeout: 30_000 }).toBeDefined();
+		const owner = new pg.Client({ connectionString: harness.database.ownerUrl });
+		await owner.connect();
+		try {
+			await owner.query("BEGIN");
+			await owner.query("SELECT 1 FROM host_entries WHERE id = $1 FOR UPDATE", [card()!.id]);
+			const answers = [1, 2].map(() => client.post(`/api/bots/${bot.id}/entries/${card()!.id}/secret`, { value: "pw-123", username: "ada" }));
+			await expect
+				.poll(
+					async () =>
+						(
+							await harness.database.query(
+								"SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+							)
+						).rowCount,
+					{ timeout: 10_000 },
+				)
+				.toBe(2);
+			await owner.query("COMMIT");
+			expect((await Promise.all(answers)).map((answer) => answer.status).sort()).toEqual([200, 409]);
+		} finally {
+			await owner.end();
+		}
+		expect((await vault(client)).filter((item) => item.name === "Bank login")).toHaveLength(1);
+		socket.ws.close();
+	}, 60_000);
 
 	it("takes a one-time code for this task only, as a login field the bot fills without seeing", async () => {
 		const { client, bot } = await accountWithBot(front, "Coder");
