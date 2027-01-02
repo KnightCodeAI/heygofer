@@ -2,8 +2,8 @@ export const REDACTED = "[redacted]";
 
 export const ESCAPED_BREAK = "(?<=\\\\[bfnrt]|\\\\u[0-9a-fA-F]{4}|(?:\\x1b|\\\\u001[bB])\\[[0-?]{0,64}[ -/]{0,4}[@-~])";
 const KEY_LABEL = "(?:password|passwd|passcode|secret|token|api[_ -]?key|access[_ -]?key|client[_ -]?secret)";
-const LABEL = `(?:${KEY_LABEL}|pwd)\\s*[:=]`;
-const PREFIXED_LABEL = `(?:[\\w.-]{0,64}[.-])?${LABEL}`;
+const LABEL = `(?:${KEY_LABEL}|pwd)\\*{0,3}\\s*[:=](?:\\*{1,2}(?=\\s))?`;
+const PREFIXED_LABEL = `\\*{0,3}(?:[\\w.-]{0,64}[.-])?${LABEL}`;
 export const BREAK_AND_LABEL = `\\\\+(?:(?:[bfnrt]|u[0-9a-f]{4})${LABEL}|(?:[nr]|u000[ad])${PREFIXED_LABEL})`;
 export const LABEL_START = `(?:\\b|${ESCAPED_BREAK})${LABEL}`;
 
@@ -22,7 +22,7 @@ const VALUE_QUOTE = /(\\*)(["'])/y;
 const NUMBER = /\d[^\s,}\]"'\\]*(?=[\r\n]|\s*(?:[,}\]"'\\]|$))/y;
 const WORD = `(?!${LABEL_START}|${BREAK_AND_LABEL})(?:[^\\s"'\\\\]|'(?=[\\p{L}\\p{N}])|\\\\+(?!["'\\\\]))`;
 const WORD_AFTER_STRING = new RegExp(
-	`(\\\\*")([,:])(?![,:\\]}[{])${WORD}(?:${WORD})*?(?=[,\\]}](?:["'\\s\\]}[{\\\\]|$)|\\\\*"|'(?![\\p{L}\\p{N}])|${BREAK_AND_LABEL}|\\s|$)`,
+	`(\\\\*")([,:])(?![,:\\]}[{])${WORD}(?:${WORD})*?(?=[,\\]}](?:[,"'\\s\\]}[{\\\\]|$)|\\\\*"|'(?![\\p{L}\\p{N}])|${BREAK_AND_LABEL}|\\s|$)`,
 	"iuy",
 );
 

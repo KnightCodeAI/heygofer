@@ -139,6 +139,11 @@ sequences, such as the `m` that ends a colour. A token, a card, a link with a lo
 start right after any of them. Not known are other notations, such as `\033[31m` written out, and a terminal's escapes
 without the `[`, such as `ESC 7`, `ESC M` or `ESC ( B`, and the one-byte U+009B.
 
+A label may be bold or italic in Markdown, as in `**Password:** hunter2` or `**Password**: hunter2`. The stars that
+close it belong to the label. Before, they were taken for the value, and the password after them stayed. After the colon
+only one or two stars with a space behind them count, so the masked value in `password:*** next` is still a value, and
+`***Secret:*** hunter2` is not known. Nor are names in backticks (`` `password`: x ``) and in the cells of a table.
+
 For the same reason a value ran on to the next space, over the end of its line, and could take the next label with it:
 in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, so each
 label removes its own value, and one that starts with a label is empty: the `password:` line above `token: abc` in YAML.
