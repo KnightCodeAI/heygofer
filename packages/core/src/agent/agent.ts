@@ -199,7 +199,8 @@ function botExtension(agent: BotAgent): Extension {
 					guardModelReply(message as AssistantMessage, waitingForOwner);
 					const content = (message as { content?: unknown }).content;
 					const blocks = Array.isArray(content) ? (content as { type?: string; text?: string; name?: string }[]) : [];
-					agent.onToolCalls?.(blocks.filter((block) => block.type === "toolCall").map((block) => block.name ?? ""));
+					if ((message as AssistantMessage).stopReason !== "error")
+						agent.onToolCalls?.(blocks.filter((block) => block.type === "toolCall").map((block) => block.name ?? ""));
 					const text = blocks
 						.filter((block) => block.type === "text")
 						.map((block) => block.text ?? "")

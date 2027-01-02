@@ -21,7 +21,7 @@ describe.skipIf(!testServerUrl)("saved steps", () => {
 
 	beforeAll(async () => {
 		harness = await openApiHarness();
-		front = (await harness.start({ idleMs: 30_000, computerProvider: fakeOf })).base;
+		front = (await harness.start({ idleMs: 30_000, vision: true, computerProvider: fakeOf })).base;
 		pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
 	}, 180_000);
 
@@ -136,6 +136,53 @@ describe.skipIf(!testServerUrl)("saved steps", () => {
 		expect(requests.filter((request) => request.bot === "Namer").at(-1)!.system).toContain(
 			"Browser tasks you saved as steps (replay one with saved_steps, found with tool_search, instead of doing it again by hand):\n- Open statements (steps.example)",
 		);
+		socket.ws.close();
+	}, 120_000);
+
+	it("keeps the steps and the computer model of a turn when its owner writes while it waits for a busy model", async () => {
+		const { client, accountId, bot } = await accountWithBot(front, "Patient");
+		await scopedDatabase(pool).account(accountId, (sql) => grantCredits(sql, accountId, 1_000, `grant-${crypto.randomUUID()}`));
+		expect((await client.put("/api/settings/computer-model", { model: { provider: "fake", modelId: "fake-fast" } })).status).toBe(200);
+		await script({
+			forBot: {
+				Patient: [
+					{ tool: "browser_navigate", args: { url: "https://steps.example/" } },
+					{ tool: "browser_act", args: { ref: "101", do: "type", text: "march" } },
+					{ error: "Overloaded", status: 529 },
+					{ error: "Overloaded", status: 529 },
+					{ tool: "browser_act", args: { ref: "104", do: "click" } },
+					{ tool: "tool_search", args: { query: "saved_steps" } },
+					{ tool: "saved_steps", args: { action: "save", label: "Download statement", description: "This month's statement", inputs: { march: "month" } } },
+					"Downloaded.",
+				],
+			},
+		});
+		const asked = async () =>
+			((await (await fetch(`${models()}/__requests`)).json()) as { requests: { bot?: string; model: string }[] }).requests.filter((request) => request.bot === "Patient").map((request) => request.model);
+		const socket = await open(client, bot.id);
+		socket.send({ type: "submit", botId: bot.id, text: "download my march statement from steps.example", requestId: "r-patient" });
+		await expect.poll(async () => (await asked()).length, { timeout: 40_000 }).toBe(4);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		socket.send({ type: "submit", botId: bot.id, text: "the newest one, please", requestId: "r-patient-2" });
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 40_000 }).toBe("assistant: Downloaded.");
+		const { savedSteps } = (await (await client.get(`/api/bots/${bot.id}/saved-steps`)).json()) as { savedSteps: SavedSteps[] };
+		expect({ models: (await asked()).slice(0, 6), steps: savedSteps[0]?.steps }).toEqual({
+			models: ["fake-model", ...Array.from({ length: 5 }, () => "fake-fast")],
+			steps: ["open https://steps.example/", 'type textbox "Search" "{{month}}"', 'click button "Download statement"'],
+		});
+		socket.ws.close();
+	}, 120_000);
+
+	it("carries on from the bot's own model when the computer model fails for good", async () => {
+		const { client, accountId, bot } = await accountWithBot(front, "Carrier");
+		await scopedDatabase(pool).account(accountId, (sql) => grantCredits(sql, accountId, 1_000, `grant-${crypto.randomUUID()}`));
+		expect((await client.put("/api/settings/computer-model", { model: { provider: "fake", modelId: "fake-fast" } })).status).toBe(200);
+		expect((await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] })).status).toBe(200);
+		await script({ forBot: { Carrier: [{ tool: "browser_navigate", args: { url: "https://steps.example/" } }, { error: "401 Unauthorized: invalid api key" }, "The page is open."] } });
+		const socket = await open(client, bot.id);
+		socket.send({ type: "submit", botId: bot.id, text: "open steps.example", requestId: "r-carrier" });
+		await expect.poll(() => socket.messages(bot.id).at(-1), { timeout: 40_000 }).toBe("assistant: The page is open.");
+		expect((await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'computer_return'", [bot.id])).rows).toEqual([{ value: "" }]);
 		socket.ws.close();
 	}, 120_000);
 });
