@@ -14,17 +14,29 @@ import {
 } from "../../shared/skill-files.ts";
 import { Checkbox } from "../../primitives/Checkbox.tsx";
 
+type Missing = { skill: SkillFolderImport; why?: string };
+
 export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
 	const store = useStore();
 	const zipInput = useRef<HTMLInputElement>(null);
 	const folderInput = useRef<HTMLInputElement>(null);
 	const [found, setFound] = useState<SkillFolderImport[]>();
-	const [chosen, setChosen] = useState<number[]>([]);
+	const [chosen, setChosen] = useState<SkillFolderImport[]>([]);
 	const [problem, setProblem] = useState<string>();
+	const [missing, setMissing] = useState<Missing[]>([]);
+	const [late, setLate] = useState<string[]>([]);
+	const arrived = useRef(new Set<SkillFolderImport>());
 	const [busy, setBusy] = useState<"reading" | "adding">();
 	const [over, setOver] = useState(false);
-	const read = async (files: () => Promise<Map<string, Uint8Array>>) => {
+	const [stopping, setStopping] = useState(false);
+	const stopped = useRef(false);
+	const clear = () => {
 		setProblem(undefined);
+		setMissing([]);
+		setLate([]);
+	};
+	const read = async (files: () => Promise<Map<string, Uint8Array>>) => {
+		clear();
 		setBusy("reading");
 		try {
 			const all = skillsFromFiles(await files());
@@ -36,7 +48,7 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 				);
 			else if (skills.length === 0) setProblem("No skills there: a skill is a folder with a SKILL.md file in it.");
 			setFound(skills.length ? skills : undefined);
-			setChosen(skills.map((_, index) => index));
+			setChosen(skills);
 		} catch (error) {
 			setProblem(error instanceof Error ? error.message : "That could not be read.");
 		} finally {
@@ -44,13 +56,26 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 		}
 	};
 	const readZip = (file: File) => read(async () => readZipFiles(new Uint8Array(await file.arrayBuffer())));
+	const addedLate = (skill: SkillFolderImport) => {
+		arrived.current.add(skill);
+		setChosen((list) => list.filter((other) => other !== skill));
+		setMissing((list) => list.filter((other) => other.skill !== skill));
+		setLate((names) => [...names, skill.name]);
+	};
 	const add = async () => {
 		setBusy("adding");
-		setProblem(undefined);
-		const failed: string[] = [];
-		const left: number[] = [];
-		for (const [turn, index] of chosen.entries()) {
-			const skill = found![index]!;
+		clear();
+		setStopping(false);
+		stopped.current = false;
+		arrived.current.clear();
+		const failed: Missing[] = [];
+		let halted = false;
+		for (const skill of chosen) {
+			if (arrived.current.has(skill)) continue;
+			if (halted) {
+				failed.push({ skill });
+				continue;
+			}
 			try {
 				await answerInTime(
 					store.api.createSkill({
@@ -60,26 +85,31 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 						...(skill.ownerOnly ? { ownerOnly: true } : {}),
 						...(skill.files.length ? { files: skill.files } : {}),
 					}),
-					onAdded,
+					(made) => {
+						if (made) addedLate(skill);
+						onAdded();
+					},
 					SEND_FILES_MS,
 				);
 			} catch (error) {
-				failed.push(`${skill.name}: ${error instanceof ApiError && error.message ? error.message : "not added"}`);
-				left.push(index);
-				const untried = chosen.slice(turn + 1);
-				if (!(error instanceof ApiError && error.code === "timeout") || untried.length === 0) continue;
-				failed.push(`${untried.length === 1 ? "1 skill was" : `${untried.length} skills were`} not sent.`);
-				left.push(...untried);
-				break;
+				failed.push({ skill, why: error instanceof ApiError && error.message ? error.message : "not added" });
+				halted = error instanceof ApiError && error.code === "timeout";
 			}
+			halted ||= stopped.current;
 		}
 		onAdded();
-		if (failed.length) {
-			setProblem(failed.join(" "));
-			setChosen(left);
-			setBusy(undefined);
-		} else onClose();
+		const left = failed.filter(({ skill }) => !arrived.current.has(skill));
+		if (left.length === 0) return onClose();
+		setMissing(left);
+		setChosen(left.map(({ skill }) => skill));
+		setBusy(undefined);
 	};
+	const unsent = missing.filter(({ why }) => !why).length;
+	const problems = [
+		problem,
+		...missing.map(({ skill, why }) => why && `${skill.name}: ${why}`),
+		unsent > 0 && `${unsent === 1 ? "1 skill was" : `${unsent} skills were`} not sent.`,
+	].filter(Boolean);
 	return (
 		<Dialog
 			open
@@ -89,18 +119,24 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 			footer={
 				<>
 					{found && (
-						<Button
-							variant="secondary"
-							disabled={busy !== undefined}
-							onClick={() => (setFound(undefined), setProblem(undefined))}
-						>
+						<Button variant="secondary" disabled={busy !== undefined} onClick={() => (setFound(undefined), clear())}>
 							Choose another
 						</Button>
 					)}
 					<span className="kb-create__spacer" />
-					<Button variant="secondary" disabled={busy === "adding"} onClick={onClose}>
-						Cancel
-					</Button>
+					{busy === "adding" && chosen.length > 1 ? (
+						<Button
+							variant="secondary"
+							disabled={stopping}
+							onClick={() => ((stopped.current = true), setStopping(true))}
+						>
+							{stopping ? "Stopping after this one…" : "Stop"}
+						</Button>
+					) : (
+						<Button variant="secondary" disabled={busy === "adding"} onClick={onClose}>
+							{late.length > 0 && chosen.length === 0 ? "Close" : "Cancel"}
+						</Button>
+					)}
 					{found && (
 						<Button variant="primary" disabled={chosen.length === 0 || busy !== undefined} onClick={() => void add()}>
 							{busy === "adding" ? "Adding…" : `Add ${chosen.length === 1 ? "1 skill" : `${chosen.length} skills`}`}
@@ -149,9 +185,14 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 						</div>
 					</div>
 				)}
-				{problem && (
+				{problems.length > 0 && (
 					<p className="kb-create__error kb-skill-file__problem" role="alert">
-						{problem}
+						{problems.join(" ")}
+					</p>
+				)}
+				{late.length > 0 && (
+					<p className="kb-settings__hint" role="status">
+						Added after all: {late.join(", ")}.
 					</p>
 				)}
 				{found?.map((skill, index) => {
@@ -159,9 +200,10 @@ export function UploadSkills({ onClose, onAdded }: { onClose: () => void; onAdde
 					return (
 						<label key={`${skill.name}-${index}`} className="kb-recipe__check">
 							<Checkbox
-								checked={chosen.includes(index)}
+								checked={chosen.includes(skill)}
+								disabled={busy === "adding"}
 								onCheckedChange={(checked) =>
-									setChosen((list) => (checked ? [...list, index] : list.filter((other) => other !== index)))
+									setChosen((list) => (checked ? [...list, skill] : list.filter((other) => other !== skill)))
 								}
 							/>
 							<span>

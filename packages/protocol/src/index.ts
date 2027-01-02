@@ -13,3 +13,4 @@ export * from "./tool-words.ts";
 export * from "./text.ts";
 export * from "./validate.ts";
 export * from "./fake/index.ts";
+export * from "./fake/check-answer.ts";

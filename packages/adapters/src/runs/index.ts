@@ -17,5 +17,6 @@ export {
 	recallText,
 	takeInputs,
 	wakeBot,
+	wakeForCards,
 	wakeRun,
 } from "./wake.ts";
