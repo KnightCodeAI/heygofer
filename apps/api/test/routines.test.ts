@@ -1604,13 +1604,13 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const made = (name: string) => withStore((store) => store.create({ name, prompt: "Remind me.", triggers: [once(at), once(evening)], grant: noGrant, endsAt }));
 		const record = (routine: Routine, requestId: string, scheduled: boolean) =>
 			withStore((store) => store.recordRun(routine, { firedAt: routineNow(), title: "Ran", startedBy: "routine", lateMs: 0 }, requestId, scheduled));
-		const withdraw = (routine: Routine, requestId: string) =>
+		const withdraw = (routine: Routine, requestId: string, test = false) =>
 			withStore(async (store) => {
 				await store.markEnded(requestId, true);
-				await store.withdrawRun(routine.id, requestId);
+				await store.withdrawRun(routine.id, requestId, test);
 			});
 		const now = async (routine: Routine) => (await withStore((store) => store.get(routine.id)))!;
-		const [ran, two, quietly] = [await made("Ran"), await made("Two"), await made("Quietly")];
+		const [ran, two, tested, quietly] = [await made("Ran"), await made("Two"), await made("Tested"), await made("Quietly")];
 		setRoutineClock(() => at + 1_000);
 		await record(ran, "pills-ran", true);
 		expect(hasReminded(await now(ran))).toBe(true);
@@ -1623,6 +1623,12 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await withdraw(two, "pills-b");
 		expect(await now(two)).toMatchObject({ active: false, ended: "Its end date passed" });
 		expect((await now(two)).lastRunAt).toBeUndefined();
+		await record(tested, "pills-d", true);
+		await record(tested, "pills-test", false);
+		await withdraw(tested, "pills-d");
+		expect((await now(tested)).ended).toBeUndefined();
+		await withdraw(tested, "pills-test", true);
+		expect(await now(tested)).toMatchObject({ active: false, ended: "Its end date passed" });
 		await record(quietly, "pills-quiet", true);
 		await withStore((store) => store.markEnded("pills-quiet", true, Date.now(), true));
 		await record(quietly, "pills-c", false);
