@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, connect as connectTcp } from "node:net";
+import type { Duplex } from "node:stream";
 import { appendAccountEvent, appendFrame, type Fanout, openFanout } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
 import { type ConversationView, encodeFrame } from "@heygofer/protocol";
@@ -27,6 +28,7 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 	let lookup: (() => Promise<void>) | undefined;
 	let busy: Promise<void> | undefined;
 	let opening: (() => Promise<void>) | undefined;
+	let checking: Promise<void> | undefined;
 
 	beforeAll(async () => {
 		database = await createTestDatabase();
@@ -35,7 +37,14 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		hub = new SocketHub(fanout);
 		server = createServer((_request, response) => response.end("http"));
 		closeSockets = serveSockets(server, {
-			screens: { ...noScreens, open: async (token) => (await opening?.(), { sessionId: token, attach: () => ({ message: () => undefined, closed: () => void screensShut.add(token) }) }) },
+			screens: {
+				...noScreens,
+				open: async (token) => {
+					await opening?.();
+					if (token.startsWith("refused")) return { status: 403, reason: "expired" };
+					return { sessionId: token, attach: () => ({ message: () => undefined, closed: () => void screensShut.add(token) }), release: () => void screensShut.add(`${token} let go`) };
+				},
+			},
 			calls: () => (callsEnded.size ? [] : [{ sessionId: () => "good-old", end: () => void callsEnded.add("good-old") }]),
 			liveSessions: async (sessionIds) => {
 				looked.push(sessionIds);
@@ -44,10 +53,12 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 			},
 			desktop: { pool, relay: { hold: () => () => undefined } as never, verifyTicket: async (ticket) => ({ accountId: "acct-ws", sessionId: ticket }), sessionLive: async () => true },
 			sessionRecheckMs: 50,
+			signInMs: 1_000,
+			pingMs: 200,
 			bot: {
 				pool,
 				hub,
-				verifyTicket: async (ticket) => (ticket.startsWith("good") ? { accountId: "acct-ws", sessionId: ticket } : undefined),
+				verifyTicket: async (ticket) => (await checking, ticket.startsWith("good") ? { accountId: "acct-ws", sessionId: ticket } : undefined),
 				handle: async () => true,
 			},
 			ui: {
@@ -252,15 +263,109 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		(await open()).close();
 	});
 
-	const upgrade = (path: string) => {
+	const upgrade = (path: string, key = "dGhlIHNhbXBsZSBub25jZQ==", allowHalfOpen = false) => {
 		const { port } = server.address() as AddressInfo;
-		const client = connectTcp(port, "127.0.0.1");
+		const client = connectTcp({ port, host: "127.0.0.1", allowHalfOpen });
 		client.on("error", () => undefined);
 		client.write(
-			`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`,
+			`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`,
 		);
 		return client;
 	};
+	const serverSide = () => new Promise<Duplex>((resolve) => server.once("upgrade", (_request, socket: Duplex) => resolve(socket)));
+	const masked = (text: string) => {
+		const payload = Buffer.from(text);
+		return Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), Buffer.alloc(4), payload]);
+	};
+	const closing = (ws: WebSocket) => new Promise<number>((resolve) => ws.once("close", resolve));
+
+	it("closes a socket that does not sign in in time, but waits for a sign-in it already got", async () => {
+		const silent = await connect("/api/socket");
+		const slow = await connect("/api/bots/slowbot/socket");
+		const screen = await connect("/api/computer/screen/good-slow");
+		const checked = Promise.withResolvers<void>();
+		checking = checked.promise;
+		slow.ws.send(JSON.stringify({ type: "auth", ticket: "good-slow" }));
+		await expect.poll(() => silent.closes, { timeout: 3_000 }).toEqual([4408]);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect([slow.closes, screen.closes]).toEqual([[], []]);
+		checking = undefined;
+		checked.resolve();
+		await expect.poll(() => slow.received.map((text) => JSON.parse(text).type)).toEqual(["ready"]);
+		slow.ws.close();
+		screen.ws.close();
+	});
+
+	it("closes an unsigned socket on its first frame that is not a sign-in, and reads no more of it", async () => {
+		const firsts: [string | Buffer, number][] = [
+			["{", 4401],
+			[JSON.stringify({ type: "subscribe", botId: "x" }), 4401],
+			[JSON.stringify({ type: "auth", ticket: "bad" }), 4401],
+			["x".repeat(100_000), 1009],
+			[Buffer.from("auth"), 1003],
+		];
+		for (const [first, expected] of firsts) {
+			const socket = await connect("/api/socket");
+			const code = closing(socket.ws);
+			socket.ws.send(first);
+			expect(await code).toBe(expected);
+			expect(socket.received.length).toBeLessThanOrEqual(1);
+		}
+		const side = serverSide();
+		const flood = upgrade("/api/socket");
+		const socket = await side;
+		let answered = "";
+		flood.on("data", (data: Buffer) => (answered += data.toString("latin1")));
+		await expect.poll(() => answered).toMatch(/^HTTP\/1.1 101/);
+		flood.write(Buffer.concat(Array.from({ length: 10_000 }, () => masked("{"))));
+		await expect.poll(() => socket.destroyed, { timeout: 5_000 }).toBe(true);
+		expect(answered.split("bad_frame").length - 1).toBeLessThanOrEqual(1);
+		flood.destroy();
+		const link = await connect("/api/desktop/acct-ws/link");
+		const code = closing(link.ws);
+		link.ws.send(JSON.stringify({ kind: "exec-result", id: "x" }));
+		expect(await code).toBe(4401);
+	});
+
+	it("serves a client that sends more frames right after its sign-in, before the answer", async () => {
+		const ws = new WebSocket(`${base}/api/socket`);
+		const received: { type: string }[] = [];
+		ws.on("message", (data) => received.push(JSON.parse(data.toString())));
+		await new Promise((resolve) => ws.once("open", resolve));
+		ws.send(JSON.stringify({ type: "auth", ticket: "good" }));
+		ws.send(JSON.stringify({ type: "subscribe", botId: "eagerbot" }));
+		ws.send(JSON.stringify({ type: "submit", botId: "eagerbot", text: "hi", requestId: "r-eager" }));
+		await expect.poll(() => received.filter((frame) => frame.type !== "view").map((frame) => frame.type)).toEqual(["ready", "ack"]);
+		ws.close();
+	});
+
+	it("ends a signed-in socket that stops answering pings", async () => {
+		const side = serverSide();
+		const client = upgrade("/api/bots/pingbot/socket");
+		const socket = await side;
+		await new Promise((resolve) => client.once("data", resolve));
+		client.write(masked(JSON.stringify({ type: "auth", ticket: "good-ping" })));
+		await expect.poll(() => socket.destroyed, { timeout: 3_000 }).toBe(true);
+		client.destroy();
+	});
+
+	it("lets the socket of a refused screen go once the refusal is sent", async () => {
+		const side = serverSide();
+		const client = upgrade("/api/computer/screen/refused-here", undefined, true);
+		const socket = await side;
+		const answer = await new Promise<string>((resolve) => client.once("data", (data) => resolve(data.toString())));
+		expect(answer).toMatch(/^HTTP\/1.1 403/);
+		await expect.poll(() => socket.destroyed).toBe(true);
+		client.destroy();
+	});
+
+	it("lets a screen go that was opened for a handshake that then failed", async () => {
+		const client = upgrade("/api/computer/screen/good-bad-key", "not a key");
+		const answer = await new Promise<string>((resolve) => client.once("data", (data) => resolve(data.toString())));
+		expect(answer).toMatch(/^HTTP\/1.1 400/);
+		await expect.poll(() => screensShut.has("good-bad-key let go")).toBe(true);
+		client.destroy();
+	});
 
 	it("drops an upgrade whose address cannot be read, and goes on serving", async () => {
 		for (const path of ["/api/bots/%ZZ/socket", "/api/desktop/%E0%A4%A/link"]) {
@@ -285,6 +390,7 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		await expect.poll(() => broken).toEqual(["closed"]);
 		opening = undefined;
 		answer.resolve();
+		await expect.poll(() => screensShut.has("good-reset let go")).toBe(true);
 		const ws = new WebSocket(`${base}/api/bots/wsbot/socket`);
 		await new Promise((resolve) => ws.once("open", resolve));
 		ws.close();

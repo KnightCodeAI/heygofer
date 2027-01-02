@@ -44,6 +44,10 @@ What each release changed, for the people who run it. Releases are tagged `v<ver
 
 ### Security
 
+- The API closes a socket connection that does not sign in within 15 seconds, or whose first message is not a
+  sign-in, and one that stops answering for a minute. A bot screen that is closed while it opens lets the computer
+  sleep again at once. Before, such connections stayed open, and the screen kept the computer awake for 15 minutes.
+  The web app, the desktop app and its link to the computer reconnect as before.
 - Signing a device out, or deleting the account, also ends what that sign-in has open, within about 30 seconds: chats,
   bot screens, calls and the desktop app's link. Before, these went on until the tab or the app was closed. A bot
   screen that is open during the upgrade says that its access expired: open it again.

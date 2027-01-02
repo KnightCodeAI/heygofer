@@ -631,6 +631,35 @@ describe.skipIf(!testServerUrl)("computer screens and maintenance", () => {
 	});
 
 	describe("awake only while used", () => {
+		it("lets the computer and its screen go when a screen cannot be opened after its channel, or is opened and never shown", async () => {
+			const { accountId: computer } = await account("Halfopen", 1_000);
+			const fake = fakeOf(computer);
+			const channels: string[] = [];
+			const vnc = fake.vnc.bind(fake);
+			const spied = vi.spyOn(fake, "vnc").mockImplementation(async (id, user) => {
+				const channel = await vnc(id, user);
+				return { ...channel, close: () => (channels.push("closed"), channel.close()) };
+			});
+			try {
+				await setMeta(computer, "controllers", "{");
+				const { url } = await issue(computer, "b1", "view");
+				await expect(screens.open(tokenOf(url))).rejects.toThrow();
+				expect(channels).toEqual(["closed"]);
+				await until(async () => (await holds(computer)) === 0);
+
+				await setMeta(computer, "controllers", "{}");
+				const opening = await screens.open(tokenOf((await issue(computer, "b1", "view")).url));
+				if ("status" in opening) throw new Error(`the screen did not open (${opening.status})`);
+				expect(await holds(computer)).toBe(1);
+				opening.release();
+				opening.release();
+				expect(channels).toEqual(["closed", "closed"]);
+				await until(async () => (await holds(computer)) === 0);
+			} finally {
+				spied.mockRestore();
+			}
+		});
+
 		it("a screen out of sight stops holding the computer, which sleeps ten idle minutes later and closes the screen", async () => {
 			const { accountId: computer } = await account("Hidden", 1_000);
 			const screen = await openScreen(computer, "b1", "view");

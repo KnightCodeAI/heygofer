@@ -49,7 +49,8 @@ export interface ScreenSession {
 }
 
 export type ScreenOpening =
-	{ status: number; reason: string } | { sessionId: string; attach(client: ScreenClient): ScreenSession };
+	| { status: number; reason: string }
+	| { sessionId: string; attach(client: ScreenClient): ScreenSession; release(): void };
 
 export interface Screens {
 	issue(computer: string, botId: string, mode: ScreenMode, sessionId: string): Promise<CapabilityUrl>;
@@ -166,15 +167,33 @@ async function openScreen(config: ScreensConfig, check: Screens["check"], token:
 		await releaseHold(computers, computer, held.holdId);
 		return { status: 502, reason: "screen unavailable" };
 	}
-	const { accountId } = parseComputerName(computer);
-	const controllers = JSON.parse(
-		(await computers.database.account(accountId, (sql) => computerMeta(sql, computer, "controllers"))) ?? "{}",
-	) as Record<string, string>;
-	const controlled = controllers[grant.botId] === "user";
-	return {
-		sessionId: grant.sessionId,
-		attach: (client) => attachScreen(config, grant, computer, held.holdId, vnc, client, controlled),
+	let taken = false;
+	const release = () => {
+		if (taken) return;
+		taken = true;
+		vnc.close();
+		void releaseHold(computers, computer, held.holdId).catch((error: unknown) =>
+			console.error("computer screen hold", error),
+		);
 	};
+	try {
+		const { accountId } = parseComputerName(computer);
+		const controllers = JSON.parse(
+			(await computers.database.account(accountId, (sql) => computerMeta(sql, computer, "controllers"))) ?? "{}",
+		) as Record<string, string>;
+		const controlled = controllers[grant.botId] === "user";
+		return {
+			sessionId: grant.sessionId,
+			attach: (client) => {
+				taken = true;
+				return attachScreen(config, grant, computer, held.holdId, vnc, client, controlled);
+			},
+			release,
+		};
+	} catch (error) {
+		release();
+		throw error;
+	}
 }
 
 function attachScreen(
