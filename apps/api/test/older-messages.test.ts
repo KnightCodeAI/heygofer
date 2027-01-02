@@ -64,7 +64,10 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 					}, { timeout: 20_000, interval: 20 })
 					.toBe(true);
 			},
-			reopened: () => new Promise((resolve) => setTimeout(resolve, IDLE_MS * 4)),
+			closed: () =>
+				expect
+					.poll(async () => (await harness.database.query("SELECT 1 FROM leases WHERE key = $1", [`bot:${botId}`])).rowCount, { timeout: 20_000 })
+					.toBe(0),
 		};
 	}
 
@@ -88,7 +91,7 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 			[key, JSON.stringify(records)],
 		);
 		await harness.database.query("UPDATE history_search_state SET indexed = -1 WHERE bot_id = $1", [made.bot.id]);
-		await chat.reopened();
+		await chat.closed();
 		await chat.say("The second real message");
 		return { ...made, chat };
 	}
@@ -98,12 +101,12 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 	it("shows the whole chat again after the bot was closed and opened, and finds and answers its first message", async () => {
 		await harness.models.script({ byBot: { Keeper: "ok" } });
 		const { client, bot } = await accountWithBot(front, "Keeper");
-		const { socket, say, reopened } = await talk(client, bot.id);
+		const { socket, say, closed } = await talk(client, bot.id);
 		await say("The plumber is Aldous Finch");
 		for (let index = 0; index < 29; index++) await say(`Errand ${index}`);
 		const before = socket.view(bot.id)!.entries;
 		expect(before.length).toBe(60);
-		await reopened();
+		await closed();
 		await say("Back again");
 		const cut = socket.view(bot.id)!;
 		expect(cut.hasEarlier).toBe(true);
@@ -308,7 +311,7 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 		await json(await client.post(`/api/bots/${bot.id}/clear`, {}));
 		await expect.poll(() => chat.socket.view(bot.id)?.entries.length, { timeout: 10_000 }).toBe(0);
 		await chat.say("A new start");
-		await chat.reopened();
+		await chat.closed();
 		await chat.say("And on");
 		expect((await allPages(client, bot.id, { limit: 30 })).flat().map((entry) => (entry.kind === "message" ? entry.text : entry.kind))).toEqual(["A new start", "ok", "And on", "ok"]);
 		expect((await history(client, bot.id, { before: "100" })).entries).toEqual([]);
@@ -333,7 +336,7 @@ describe.skipIf(!testServerUrl)("older messages", () => {
 		const records = stored.map(({ kind, role = "user", text, data }, index) => ({ id: 100 + index, conversationId: 1, kind: kind ?? `knightcode.${role}`, ...(data ? { data } : {}), model: [{ role, content: role === "user" ? text : [{ type: "text", text }], timestamp: START + DAY + index * 1_000 }] }));
 		await harness.database.query("INSERT INTO durable_entries (storage_key, id, conversation_id, head, commit_seq, record) SELECT $1, (value ->> 'id')::bigint, 1, NULL, 0, value::text FROM jsonb_array_elements($2::jsonb)", [`bot:${bot.id}`, JSON.stringify(records)]);
 		await harness.database.query("UPDATE history_search_state SET indexed = -1 WHERE bot_id = $1", [bot.id]);
-		await made.chat.reopened();
+		await made.chat.closed();
 		await made.chat.say("Reopen it");
 		const talkAbout = (await allPages(client, bot.id, { limit: 25, routineId: routine.id })).flat();
 		expect(talkAbout.filter((entry) => entry.kind === "routine-run")).toHaveLength(40);
