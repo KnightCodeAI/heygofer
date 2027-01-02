@@ -1,7 +1,7 @@
 import type { Card } from "@heygofer/protocol";
 import type { SecretAnswer } from "../../../shared/cards.ts";
 import { Hash, KeyRound, Settings2, Wand2 } from "../../../primitives/icons/index.ts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../../primitives/Button.tsx";
 import { Input } from "../../../primitives/Input.tsx";
 import { Checkbox } from "../../../primitives/Checkbox.tsx";
@@ -56,6 +56,7 @@ export function SecretRequestCard({
 	onAnswer: (answer: SecretAnswer | undefined) => Promise<void>;
 }) {
 	const [busy, setBusy] = useState(false);
+	const sending = useRef(false);
 	const [value, setValue] = useState("");
 	const [username, setUsername] = useState("");
 	const [once, setOnce] = useState(false);
@@ -70,11 +71,13 @@ export function SecretRequestCard({
 		myself: "You're signing in on the screen",
 	};
 	const answer = async (given: SecretAnswer | undefined) => {
-		if (busy) return;
+		if (sending.current) return;
+		sending.current = true;
 		setBusy(true);
 		try {
 			await onAnswer(given);
 		} finally {
+			sending.current = false;
 			setBusy(false);
 		}
 	};

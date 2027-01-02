@@ -33,13 +33,9 @@ it("takes the latest user message, in either content form", () => {
 	expect(latestUserText([])).toBe("");
 });
 
-it("says where to do it instead: the page in the browser, or a search there", () => {
-	expect(onComputerText("web_fetch", { url: "https://knightcode.dev/changelog" })).toContain(
-		"open https://knightcode.dev/changelog with browser_navigate",
-	);
-	expect(onComputerText("web_search", { query: "knightcode latest" })).toContain(
-		"https://duckduckgo.com/?q=knightcode%20latest",
-	);
+it("says where to do it instead: the same address in the browser, or a search there", () => {
+	expect(onComputerText("web_fetch")).toContain("open the same address with browser_navigate");
+	expect(onComputerText("web_search")).toContain("browser_navigate to https://duckduckgo.com/?q=");
 });
 
 it("opens a page and shows its text and elements in the same call", async () => {

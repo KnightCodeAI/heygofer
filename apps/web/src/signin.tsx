@@ -186,10 +186,12 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 	const [handle, setHandle] = useState(suggestion);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const sending = useRef(false);
 	const name = handle.trim();
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
-		if (busy) return;
+		if (sending.current) return;
+		sending.current = true;
 		setError("");
 		setBusy(true);
 		try {
@@ -198,16 +200,16 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 			setError(HANDLE_RESULTS[result] ?? "That handle cannot be used.");
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : "Something went wrong.");
-		} finally {
-			setBusy(false);
 		}
+		sending.current = false;
+		setBusy(false);
 	};
 	return (
 		<main className="kb-signin">
 			<form className="kb-signin__card" onSubmit={submit}>
 				<h1 className="kb-signin__title">Choose your handle</h1>
 				<p className="kb-signin__hint">
-					{mailDomain ? `It is part of your bots' email addresses, such as ${checkName(name) === "invalid" ? "you" : name}+scout@${mailDomain}.` : "It names your account, and it is yours alone on this server."}
+					{mailDomain ? `It is part of your bots' email addresses, such as ${checkName(name) === "ok" ? name : "you"}+scout@${mailDomain}.` : "It names your account, and it is yours alone on this server."}
 				</p>
 				<label htmlFor="kb-handle">Handle</label>
 				<Input id="kb-handle" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={handle} onChange={(event) => { setHandle(event.target.value.toLowerCase()); setError(""); }} />
