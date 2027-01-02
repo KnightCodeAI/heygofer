@@ -2,8 +2,8 @@ import { defineTool, type ToolRegistration } from "@knightcode/durable";
 import type { IntegrationProvider, IntegrationTool } from "@heygofer/ports";
 import { asStored } from "@heygofer/protocol";
 import type { ActionIntent } from "../actions/actions.ts";
-import { gateMessage, type GateResult, gateResult, readFailure } from "../actions/action-tools.ts";
-import { OutcomeUnknown } from "../actions/actions.ts";
+import { type GateResult, gateResult, readFailure, writeFailure } from "../actions/action-tools.ts";
+import { OutcomeUnknown, STOPPED_UNSENT } from "../actions/actions.ts";
 import type { AccountConnectors } from "./account.ts";
 import {
 	fileSlotSchemas,
@@ -34,6 +34,7 @@ interface ToolDeps extends AppToolContext {
 	): Promise<GateResult>;
 	takeResult(actionId: string): ShownResult | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
+	writeDone?(write: { tool: string; what: string }, failure?: string): Promise<void>;
 }
 
 const definitionsCache = new WeakMap<
@@ -82,9 +83,10 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 				accountParameter && !parameters.properties?.[ACCOUNT_ARG]
 					? { ...parameters, properties: { ...parameters.properties, [ACCOUNT_ARG]: accountParameter } }
 					: parameters;
-			const readDone = async (failure?: string) => {
-				if (definition.tags.includes("readOnlyHint")) await deps.readDone?.(app.name, failure);
-			};
+			const isReading = definition.tags.includes("readOnlyHint");
+			const write = { tool: `${app.id}.${definition.slug}`, what: `${app.name}, ${definition.name}` };
+			const done = (failure?: string) =>
+				isReading ? deps.readDone?.(app.name, failure) : deps.writeDone?.(write, failure);
 			tools.push(
 				defineTool({
 					name: definition.slug,
@@ -122,11 +124,12 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 							);
 							if (result.decision !== "run") return gateResult(result);
 							const response = deps.takeResult(result.actionId);
-							await readDone(readFailure(result.state, response?.text));
-							return response ? resultOutput(response) : ownWords(gateMessage(result).text);
+							if (result.state !== "pending")
+								await done((isReading ? readFailure : writeFailure)(result.state, response?.text));
+							return response ? resultOutput(response) : gateResult(result);
 						} catch (error) {
 							const said = error instanceof Error ? error.message : String(error);
-							if (!(error instanceof NotAllowed)) await readDone(said);
+							if (!(error instanceof NotAllowed)) await done(said);
 							if (error instanceof OwnRefusal) return ownWords(said);
 							return { output: [{ type: "text" as const, text: said }], isError: true };
 						}
@@ -137,8 +140,6 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 	}
 	return tools;
 }
-
-export const STOPPED_UNSENT = "The run was stopped or interrupted, so this was not sent to the app.";
 
 function refuseAfterStop(signal: AbortSignal | undefined): void {
 	if (signal?.aborted) throw new Error(STOPPED_UNSENT);

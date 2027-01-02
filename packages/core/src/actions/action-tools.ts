@@ -2,12 +2,12 @@ import { defineTool } from "@knightcode/durable";
 import { num, obj, opt, str } from "@knightcode/schema";
 import type { ActionIntent, ActionState } from "./actions.ts";
 import { APPROVAL_WAITING } from "../threads/model-reply.ts";
-import { ownWords } from "../web/own-words.ts";
+import { ownWords, withOwnWords } from "../web/own-words.ts";
 
 export type GateResult =
 	| { decision: "refuse"; reason: string }
 	| { decision: "ask"; approvalId: string }
-	| { decision: "run"; actionId: string; state: ActionState };
+	| { decision: "run"; actionId: string; state: ActionState; error?: string };
 
 export type Gate = (
 	intent: ActionIntent,
@@ -16,7 +16,7 @@ export type Gate = (
 
 const DONE = "Done.";
 const QUEUED = "Queued for delivery.";
-const FAILED = "Not done: it failed. Do not say it was done. Your chat with the owner gets a message with the reason.";
+const FAILED = "Not done: it failed. Do not say it was done.";
 
 export function gateMessage(result: GateResult): { text: string; isError: boolean } {
 	switch (result.decision) {
@@ -45,10 +45,20 @@ export const readFailure = (state: ActionState, response = ""): string | undefin
 		? response.slice(response.indexOf("\n") + 1)
 		: undefined;
 
+export const writeFailure = (state: ActionState, response?: string): string | undefined => {
+	const failure = readFailure(state, response);
+	return failure !== undefined && state === "unknown" ? `it may have gone through. ${failure}`.trim() : failure;
+};
+
 export const END_TURN = { terminate: true } as const;
 
 export function gateResult(result: GateResult) {
 	const message = gateMessage(result);
+	if (result.decision === "run" && result.state === "failed" && result.error)
+		return withOwnWords(
+			{ output: [{ type: "text" as const, text: result.error }], isError: true },
+			{ before: `${message.text} What came back:` },
+		);
 	return { ...ownWords(message.text, message.isError), ...(result.decision === "ask" ? { control: END_TURN } : {}) };
 }
 
