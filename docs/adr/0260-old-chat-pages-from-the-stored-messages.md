@@ -20,8 +20,12 @@ be reached by its owner.
 - Pictures and long tool results stay in the database: a page does not show them, and a turn at a computer can hold
   hundreds of screenshots.
 - The words an owner quotes are the owner's to send but not theirs: the browser sends the message's id with the quote,
-  and the server marks it as outside text when someone else wrote that message, or when it cannot find it. The bubble of
-  an owner's message also shows what the owner quoted in it, so that message vouches only for words in its own text.
+  and the server marks it as outside text when someone else wrote that message, or when it cannot find it. The id says
+  where the owner selected the words, not who wrote them: a bot repeats a mail, and the bubble of an owner's message
+  shows what the owner quoted in it. So the server first looks for the words in every message from someone else, in the
+  live chat and in the index of the older ones, and marks them with that author. Only then does the owner's or the
+  bot's message vouch for them, and only for words in its own text. A mark too many (a word that also stands in some
+  mail) costs little; a mark too few lets a mail's words pass as the owner's request.
 - `before` and `around` come from the browser and are no authorization: the route checks that the bot is the owner's,
   and every read is limited to that bot's entries in the account's own scope.
 - What the owner cleared is never read again: pages and search stop at the time of the clear.
@@ -34,10 +38,11 @@ be reached by its owner.
 - A question without a word of two letters or digits ("c++", "q&a") is not searched, and the answer says so.
 - A single digit beside a word counts, as a whole number: "invoice 7" finds neither "Invoice 17" nor every invoice. A
   digit joined to a letter or another digit, directly or by one of `@._:/,-`, is part of that word or number, in the
-  question and in the message: "invoice 7" finds neither "Invoice 7.5" nor "A7", and not "No.7" either. The bots' own
-  search leaves it out, because it ranks by rare words and a digit tells it little.
+  question and in the message: "invoice 7" finds neither "Invoice 7.5" nor "A7", and not "No.7" either. Letters of
+  scripts written without spaces (Chinese, Japanese, Thai) do not join: "会议室 7" finds "会议室7". The bots' own search
+  leaves it out, because it ranks by rare words and a digit tells it little.
 - Words joined by such a sign ("room-7") are looked for as one, from the beginning of a word when they begin with a
-  letter, and to the end of the number when they end with a digit: neither "bedroom-7" nor "room-70" is found.
+  letter, and to the end of the number when they end with a digit: "bedroom-7", "room-70" and "room-7.5" are not found.
 - An Arabic or Hebrew word is also found behind the article and the short words that are written onto it ("طبيب" finds
   "الطبيب"). Matching it anywhere would find two-letter Hebrew words in the middle of others. A word of two letters is
   found only as written: behind a prefix, "לב" (heart) would find "כלב" (dog).

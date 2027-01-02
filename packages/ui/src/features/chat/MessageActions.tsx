@@ -15,6 +15,7 @@ import { Menu, MenuItem } from "../../primitives/Menu.tsx";
 import { Tooltip } from "../../primitives/Tooltip.tsx";
 import { useCopy } from "../../primitives/use-copy.ts";
 import { ReactionPicker } from "./ReactionPicker.tsx";
+import { bubbleOf } from "./SelectionQuote.tsx";
 import { stopSpeaking, useSpeaking } from "./voice/speaker.ts";
 
 type MessageEntry = Extract<Entry, { kind: "message" }>;
@@ -41,13 +42,7 @@ export function MessageActions({
 	const selectionIn = () => {
 		const selection = window.getSelection();
 		const text = selection?.toString().trim();
-		const node = selection?.anchorNode;
-		const bubble = node
-			? (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)?.closest(
-					`[data-entry="${entry.id}"]`,
-				)
-			: null;
-		return text && bubble ? text : undefined;
+		return text && selection && bubbleOf(selection)?.id === entry.id ? text : undefined;
 	};
 	const [selected, setSelected] = useState<string>();
 	const copyText = useCopy();

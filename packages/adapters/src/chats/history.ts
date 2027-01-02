@@ -1,4 +1,5 @@
 import { BotError, meta } from "@heygofer/core/bots";
+import { redactSecrets } from "@heygofer/core/memory";
 import {
 	entriesBefore,
 	entriesFrom,
@@ -12,9 +13,10 @@ import {
 import { framesSince } from "@heygofer/db";
 import type { Database } from "@heygofer/ports";
 import type { ConversationView, Entry } from "@heygofer/protocol";
-import type { EntryRecord } from "@knightcode/durable";
+import { type EntryRecord, UserEntry } from "@knightcode/durable";
 import type pg from "pg";
 import { viewExtras } from "../bots/actions.ts";
+import { indexNewMessages } from "./message-index.ts";
 
 export interface ChatHistoryConfig {
 	pool: pg.Pool;
@@ -191,6 +193,57 @@ export async function chatMessage(
 	return saidIn(entries.filter((entry) => entry.createdAt >= clearedAt)).find(wanted);
 }
 
+const AN_EARLIER_MESSAGE = "an earlier message";
+const OUTSIDE_ROWS = 50;
+const OUTSIDE_ROWS_MAX = 1_000;
+const OUTSIDE_MS = 5_000;
+
+const plain = (text: string) =>
+	text
+		.replace(/\]\([^()\s]*\)/g, "]")
+		.replace(/^\s*\d{1,3}[.)]\s/gm, " ")
+		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+
+async function outsideAuthor(
+	{ database }: ChatHistoryConfig,
+	accountId: string,
+	botId: string,
+	quote: string,
+): Promise<string | undefined> {
+	const words = plain(redactSecrets(quote));
+	if (!words) return undefined;
+	const whole = await indexNewMessages(database, accountId, botId);
+	const until = Date.now() + OUTSIDE_MS;
+	let before = Number.MAX_SAFE_INTEGER;
+	for (let size = OUTSIDE_ROWS; ; size = Math.min(size * 4, OUTSIDE_ROWS_MAX)) {
+		const { rows } = await database.account(accountId, (sql) =>
+			sql.query<{ entry: string; text: string }>(
+				`SELECT entry, text FROM history_search
+				 WHERE bot_id = $1 AND role = 'user' AND entry < $2 AND text LIKE '%~~~ outside text from %'
+					AND text LIKE ALL(ARRAY(SELECT jsonb_array_elements_text($3::jsonb)))
+				 ORDER BY entry DESC LIMIT ${size}`,
+				[botId, before, JSON.stringify(words.split(" ").map((word) => `%${word}%`))],
+			),
+		);
+		const records = rows.map(
+			({ entry, text }) =>
+				({
+					id: Number(entry),
+					kind: UserEntry.kind,
+					model: [{ role: "user", content: text }],
+				}) as unknown as EntryRecord,
+		);
+		const author = saidIn(project({ docs: {} }, records, false).entries).find(
+			({ from, text }) => from && plain(text).includes(words),
+		);
+		if (author) return author.from;
+		if (rows.length < size) return whole ? undefined : AN_EARLIER_MESSAGE;
+		if (Date.now() > until) return AN_EARLIER_MESSAGE;
+		before = Number(rows.at(-1)!.entry);
+	}
+}
+
 export async function quotedFrom(
 	config: ChatHistoryConfig,
 	accountId: string,
@@ -199,16 +252,14 @@ export async function quotedFrom(
 	messageId?: string,
 ): Promise<string | undefined> {
 	if (!quote.trim()) return undefined;
-	const plain = (text: string) =>
-		text
-			.replace(/\]\([^()\s]*\)/g, "]")
-			.replace(/[^\p{L}\p{N}]+/gu, " ")
-			.trim();
-	const words = plain(quote);
 	const named = messageId ? await chatMessage(config, accountId, botId, messageId) : undefined;
-	if (named && (named.from || named.role === "assistant" || plain(named.text).includes(words))) return named.from;
+	if (named?.from) return named.from;
+	const words = plain(quote);
+	const holds = ({ text }: Said) => (words ? plain(text).includes(words) : text.includes(quote.trim()));
 	const said = saidIn(viewOfFrames(await framesSince(config.pool, accountId, botId, undefined)).entries);
-	const sources = words ? said.filter(({ text }) => plain(text).includes(words)) : [];
-	const source = sources.find(({ from }) => from) ?? sources[0];
-	return source ? source.from : "an earlier message";
+	const outside =
+		said.find((message) => message.from && holds(message))?.from ??
+		(await outsideAuthor(config, accountId, botId, quote));
+	if (outside) return outside;
+	return (named ? [named] : said).some(holds) ? undefined : AN_EARLIER_MESSAGE;
 }

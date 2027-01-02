@@ -1,7 +1,7 @@
 import { holdingWithin } from "./within.ts";
 
 const usedIn = (...scripts: string[]) => `[${scripts.map((script) => `\\p{Script_Extensions=${script}}`).join("")}]`;
-const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
+export const UNSPACED = `[${usedIn("Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar")}--${usedIn("Latin", "Cyrillic", "Greek")}]`;
 const RUNS = new RegExp(`${UNSPACED}+|(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`, "gv");
 const WITHOUT_SPACES = new RegExp(`^${UNSPACED}`, "v");
 const PART = `[[\\p{L}\\p{M}\\p{N}]--[${UNSPACED}${usedIn("Hangul")}]]`;

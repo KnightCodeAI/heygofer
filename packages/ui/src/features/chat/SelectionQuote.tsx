@@ -52,17 +52,23 @@ export function SelectionQuote({
 
 const TOP_CLEARANCE = 96;
 
-function measure(scroller: HTMLDivElement | null): Shown | undefined {
-	const selection = window.getSelection();
-	if (!scroller || !selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
-	const text = selection.toString().trim();
+export function bubbleOf(selection: Selection): { id: string; range: Range } | undefined {
+	if (selection.isCollapsed || selection.rangeCount === 0) return undefined;
 	const range = selection.getRangeAt(0);
 	const common = range.commonAncestorContainer;
 	const bubble = (common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement)?.closest(
 		'[data-ref="message"]',
 	);
 	const id = bubble?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
-	if (!text || !id || !scroller.contains(common)) return undefined;
+	return id ? { id, range } : undefined;
+}
+
+function measure(scroller: HTMLDivElement | null): Shown | undefined {
+	const selection = window.getSelection();
+	const text = selection?.toString().trim();
+	const bubble = selection && bubbleOf(selection);
+	if (!text || !bubble || !scroller?.contains(bubble.range.commonAncestorContainer)) return undefined;
+	const { id, range } = bubble;
 	const rect = range.getBoundingClientRect();
 	// Touch screens put their own copy menu above the selection; ours goes under it there, and when the top is covered.
 	const below = matchMedia("(pointer: coarse)").matches || rect.top < TOP_CLEARANCE;

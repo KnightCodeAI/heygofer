@@ -1,5 +1,13 @@
 import { GROUP_EVENT } from "@heygofer/core/groups";
-import { askedTerms, lowered, SEARCH_TEXT_MAX, searchInTurn, type SearchTerm, spellings } from "@heygofer/core/memory";
+import {
+	askedTerms,
+	lowered,
+	SEARCH_TEXT_MAX,
+	searchInTurn,
+	type SearchTerm,
+	spellings,
+	UNSPACED,
+} from "@heygofer/core/memory";
 import {
 	project,
 	ROUTINE_RUN_ENTRY,
@@ -169,7 +177,6 @@ const withSeparateAccents = (words: readonly string[]) =>
 	[...new Set(words.flatMap((word) => [word, word.normalize("NFD")]))].join("|");
 
 const DIGIT = /^\p{Nd}$/u;
-const LONE_DIGIT = /(?<![\p{L}\p{M}\p{N}][@._:/,-]?)\p{Nd}(?![@._:/,-]?[\p{L}\p{M}\p{N}])/gu;
 const WRITTEN_ONTO_A_WORD: readonly [RegExp, string][] = [
 	[/^\p{Script=Arabic}/u, "(?:[وف]?[بكل]?(?:ال)?|[وف]?لل)"],
 	[/^\p{Script=Hebrew}/u, "[ושהבכלמ]{0,4}"],
@@ -188,19 +195,32 @@ interface Dialect {
 	digit: string;
 	letter: string;
 }
-const IN_JS: Dialect = { before: "(?<![\\p{L}\\p{N}])", digit: "\\p{Nd}", letter: "[\\p{L}\\p{M}\\p{N}]" };
-const IN_POSTGRES: Dialect = { before: "(^|[^[:alnum:]])", digit: "\\d", letter: "[[:alnum:]]" };
+const IN_JS: Dialect = {
+	before: "(?<![\\p{L}\\p{N}])",
+	digit: "\\p{Nd}",
+	letter: `[[\\p{L}\\p{M}\\p{N}]--${UNSPACED}]`,
+};
+const UNSPACED_IN_POSTGRES =
+	"[\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u3005-\\u3007\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff\\uff66-\\uff9f\\U00020000-\\U0003ffff]";
+const IN_POSTGRES: Dialect = {
+	before: "(^|[^[:alnum:]])",
+	digit: "\\d",
+	letter: `(?!${UNSPACED_IN_POSTGRES})[[:alnum:]]`,
+};
+const SIGN = "[@._:\\/,\\-]?";
+const loneDigit = (digit: string, letter: string) => `(?<!${letter}${SIGN})${digit}(?!${SIGN}${letter})`;
+const LONE_DIGIT = new RegExp(loneDigit(IN_JS.digit, IN_JS.letter), "gv");
 
 function pattern(term: SearchTerm, { before, digit, letter }: Dialect): string {
 	const { word } = term;
-	if (DIGIT.test(word)) return `(?<!${letter}[@._:\\/,\\-]?)${word}(?![@._:\\/,\\-]?${letter})`;
+	if (DIGIT.test(word)) return loneDigit(word, letter);
 	const joined = /[@._:/-]/.test(word);
 	if (term.within && !joined) return `(${withSeparateAccents([word])})`;
 	const onto = word.length > 2 ? (WRITTEN_ONTO_A_WORD.find(([script]) => script.test(word))?.[1] ?? "") : "";
 	const words = withSeparateAccents(joined ? [word.replaceAll(".", "[.]")] : spellings(term));
 	const openStart = joined && /^\P{L}/u.test(word);
 	const wholeEnd = joined && /\p{Nd}$/u.test(word);
-	return `${openStart ? "" : before + onto}(${words})${wholeEnd ? `(?!${digit})` : ""}`;
+	return `${openStart ? "" : before + onto}(${words})${wholeEnd ? `(?!${SIGN}${digit})` : ""}`;
 }
 
 const CHATS = "ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))";
@@ -262,12 +282,16 @@ async function turnsOf(
 	known: readonly EntryRecord[][],
 ): Promise<EntryRecord[][]> {
 	const turns: EntryRecord[][] = [];
-	const goOn = () => {
-		if (Date.now() > until) throw new OutOfTime();
-	};
 	for (const id of ids) {
 		const holds = (turn: EntryRecord[]) => turn.some((record) => Number(record.id) === id);
-		if (!turns.some(holds)) turns.push(known.find(holds) ?? (await turnOf(sql, botId, id, goOn)));
+		if (turns.some(holds)) continue;
+		const turn = known.find(holds);
+		turns.push(
+			turn ??
+				(await turnOf(sql, botId, id, () => {
+					if (Date.now() > until) throw new OutOfTime();
+				})),
+		);
 	}
 	return turns;
 }

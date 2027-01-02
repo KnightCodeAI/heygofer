@@ -21,10 +21,10 @@ export function indexMessages(database: Database, accountId: string, botId: stri
 	return work;
 }
 
-export async function indexNewMessages(database: Database, accountId: string): Promise<boolean> {
+export async function indexNewMessages(database: Database, accountId: string, only?: string): Promise<boolean> {
 	const work = (async () => {
 		let whole = true;
-		for (const botId of await database.account(accountId, botsWithNewEntries))
+		for (const botId of only ? [only] : await database.account(accountId, botsWithNewEntries))
 			await indexMessages(database, accountId, botId).catch((error: unknown) => {
 				whole = false;
 				console.error("search: messages were not indexed", botId, error);

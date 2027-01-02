@@ -248,3 +248,22 @@ test("Search keeps its other results and says when messages were not all searche
 	await expect(dialog.getByRole("status")).toHaveCount(0);
 	await expect(message).toHaveCount(1);
 });
+
+test("Quote in a message's menu takes the selected words only when all of them are in that message", async ({ page }) => {
+	await open(page, "/bots/inbox");
+	const quoted = async (to: { entry: string; end: number }) => {
+		await expect(line(page, "Newer line 27")).toBeVisible();
+		await page.evaluate(({ entry, end }) => {
+			const words = (id: string) => document.querySelector(`[data-entry="${id}"] .kb-prose p`)!.firstChild!;
+			window.getSelection()!.setBaseAndExtent(words("n27"), 6, words(entry), end);
+		}, to);
+		const message = page.locator('[data-entry="n27"]');
+		await message.hover();
+		await message.getByRole("button", { name: "More message actions" }).click();
+		await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
+		return page.locator('[data-ref="composer"]');
+	};
+	await expect(await quoted({ entry: "n27", end: 10 })).toContainText(/\bline\b/);
+	await expect(page.locator('[data-ref="composer"]')).not.toContainText("Newer line 27");
+	await expect(await quoted({ entry: "n28", end: 10 })).toContainText("Newer line 27");
+});
