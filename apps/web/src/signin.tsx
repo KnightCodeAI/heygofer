@@ -194,9 +194,10 @@ export function ChooseHandle({ api, suggestion, mailDomain }: { api: ApiClient; 
 		sending.current = true;
 		setError("");
 		setBusy(true);
+		const goOn = () => location.assign(next() === "/handle" ? "/" : next());
 		try {
-			const { result } = await answerInTime(api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), () => undefined);
-			if (result === "ok") return location.assign(next() === "/handle" ? "/" : next());
+			const { result } = await answerInTime(api.claimHandle({ handle: name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), (late) => late?.result === "ok" && goOn());
+			if (result === "ok") return goOn();
 			setError(HANDLE_RESULTS[result] ?? "That handle cannot be used.");
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : "Something went wrong.");

@@ -2,6 +2,7 @@ import { type ApiClient, type CatchUp as CatchUpData, type WebSocketLike } from 
 import { type ReactNode, useCallback, useState } from "react";
 import { MemoryViewer } from "./features/bot/MemoryViewer.tsx";
 import { ClearChat } from "./features/bot/ClearChat.tsx";
+import { MadeKeys } from "./features/settings/ApiKeys.tsx";
 import { LinkGuard } from "./shell/LinkGuard.tsx";
 import { SharePicker } from "./shell/SharePicker.tsx";
 import { takeShareFromLocation } from "./framework/share.ts";
@@ -213,6 +214,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			</div>
 			<CommandK open={paletteOpen} onOpenChange={setPaletteOpen} />
 			<LinkGuard />
+			<MadeKeys />
 			{shared && (
 				<SharePicker
 					text={shared}

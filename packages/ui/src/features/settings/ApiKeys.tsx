@@ -12,18 +12,20 @@ import { Input } from "../../primitives/Input.tsx";
 import { RadioGroup } from "../../primitives/RadioGroup.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
 import { Toggle } from "../../primitives/Toggle.tsx";
-import { answerInTime, useBots, useResource, useStore } from "../../client/store.ts";
+import { answerInTime, useBots, useLive, useResource, useStore } from "../../client/store.ts";
 import { NotLoaded, SettingsCard, SettingsRow, SettingsSection } from "../../primitives/settings-parts.tsx";
 
 const KEYS = "api-keys";
 const TASKS = "api-tasks";
+const MADE = "made-api-keys";
+
+type MadeKey = { key: string; apiKey: ApiKey };
 
 export function ApiKeys() {
 	const store = useStore();
 	const { data, error, reload } = useResource(KEYS, (api) => api.listApiKeys({}));
 	const { data: bots } = useBots();
-	const [making, setMaking] = useState(false);
-	const [made, setMade] = useState<{ key: string; apiKey: ApiKey }[]>([]);
+	const [making, setMaking] = useState<object>();
 	const [revoking, setRevoking] = useState<ApiKey>();
 	const keys = data?.keys ?? [];
 	const botName = (id: string) => (bots ? (bots.bots.find((bot) => bot.id === id)?.name ?? "a removed bot") : "");
@@ -55,7 +57,7 @@ export function ApiKeys() {
 								: undefined
 						}
 						control={
-							<Button variant="subtle" size="sm" onClick={() => setMaking(true)}>
+							<Button variant="subtle" size="sm" onClick={() => setMaking({})}>
 								<Plus size={14} aria-hidden /> Make a key
 							</Button>
 						}
@@ -66,16 +68,13 @@ export function ApiKeys() {
 			<RecentWork botName={botName} />
 			{making && (
 				<MakeKeyDialog
-					onClose={() => setMaking(false)}
+					onClose={() => setMaking(undefined)}
 					onMade={(result) => {
-						setMaking(false);
-						setMade((all) => [...all, result]);
+						setMaking((open) => (open === making ? undefined : open));
+						store.set<MadeKey[]>(MADE, (all) => [...(all ?? []), result]);
 						store.reload(KEYS);
 					}}
 				/>
-			)}
-			{made[0] && (
-				<ShowKeyDialog key={made[0].apiKey.id} made={made[0]} onClose={() => setMade((all) => all.slice(1))} />
 			)}
 			{revoking && (
 				<Confirm
@@ -90,6 +89,19 @@ export function ApiKeys() {
 				</Confirm>
 			)}
 		</>
+	);
+}
+
+export function MadeKeys() {
+	const store = useStore();
+	const made = useLive<MadeKey[]>(MADE)?.[0];
+	if (!made) return null;
+	return (
+		<ShowKeyDialog
+			key={made.apiKey.id}
+			made={made}
+			onClose={() => store.set<MadeKey[]>(MADE, (all) => all?.slice(1))}
+		/>
 	);
 }
 
@@ -109,13 +121,7 @@ export function keyHint(key: ApiKey, botName: (id: string) => string, now = Date
 		.join(" · ");
 }
 
-function MakeKeyDialog({
-	onClose,
-	onMade,
-}: {
-	onClose: () => void;
-	onMade: (made: { key: string; apiKey: ApiKey }) => void;
-}) {
+function MakeKeyDialog({ onClose, onMade }: { onClose: () => void; onMade: (made: MadeKey) => void }) {
 	const store = useStore();
 	const { data: bots } = useBots();
 	const [name, setName] = useState("");
@@ -219,7 +225,7 @@ function MakeKeyDialog({
 	);
 }
 
-function ShowKeyDialog({ made, onClose }: { made: { key: string; apiKey: ApiKey }; onClose: () => void }) {
+function ShowKeyDialog({ made, onClose }: { made: MadeKey; onClose: () => void }) {
 	return (
 		<Dialog
 			open

@@ -343,11 +343,12 @@ export function useReloadOnOpen(prefixes: readonly string[], alsoWhen: readonly 
 	const store = useStore();
 	const wanted = JSON.stringify(prefixes);
 	const when = JSON.stringify(alsoWhen);
-	const opened = useRef<string | undefined>(when);
+	const last = useRef(when);
 	useEffect(() => {
-		if (opened.current !== when) opened.current = undefined;
+		const changed = last.current !== when;
+		last.current = when;
 		for (const prefix of JSON.parse(wanted) as string[])
-			if (opened.current === undefined) store.reloadAll(prefix);
+			if (changed) store.reloadAll(prefix);
 			else store.reloadOpened(prefix);
 	}, [store, wanted, when]);
 }
