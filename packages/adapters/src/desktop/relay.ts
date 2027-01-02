@@ -164,7 +164,12 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 			const serve = async (id: string, request: DesktopRequest) => {
 				let seq = 0;
 				const send = async (chunk: Omit<ReplyChunk, "seq">) => {
-					await publish(pool, { topic: topics.desktopReply(id), detail: JSON.stringify({ seq, ...chunk }) });
+					await publish(pool, { topic: topics.desktopReply(id), detail: JSON.stringify({ seq, ...chunk }) }).catch(
+						(error: unknown) => {
+							console.error(`desktop relay ${accountId}: an answer to request ${id} was not sent`, error);
+							throw new Error(`The answer from your computer was lost.${mayHaveHappened(request)}`);
+						},
+					);
 					seq++;
 				};
 				try {

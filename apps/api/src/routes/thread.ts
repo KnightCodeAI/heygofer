@@ -131,7 +131,7 @@ export const THREAD_HANDLERS: Handlers = {
 			if (card.type !== "secret-request") throw new HttpError(400, "invalid", "that card does not request a secret");
 			if (card.state !== "open") {
 				if (!value) return undefined;
-				throw new HttpError(409, "conflict", "This was already answered, and your first answer counts. If it was wrong, change it in Settings, Vault.");
+				throw new HttpError(409, "conflict", `This was already answered.${card.state === "saved" ? " Your first answer counts. If it was wrong, change it in Settings, Vault." : ""}`);
 			}
 			if (myself) {
 				await patchCard(sql, botId, entryId, () => ({ ...card, state: "myself" }));
@@ -194,7 +194,7 @@ export const THREAD_HANDLERS: Handlers = {
 				const card = await cardOf(sql, botId, entryId);
 				if (card.type !== "settings-change") throw new HttpError(400, "invalid", "that card is not a settings change");
 				if (!card.undone) await patchCard(sql, botId, entryId, () => ({ ...card, undone: true }));
-				return !card.undone;
+				return card.undone ? undefined : (card.change ?? 0);
 			},
 		);
 		await deps.cardsChanged(principal.accountId, botId);

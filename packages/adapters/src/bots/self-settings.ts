@@ -1,6 +1,7 @@
 import { getSupportedThinkingLevels } from "@knightcode/ai/models";
 import { isOutside } from "@heygofer/core/approvals";
 import {
+	BotError,
 	botEntity,
 	type BotSettings,
 	type ModelsConfig,
@@ -75,14 +76,20 @@ export async function undoOwnSettings(
 	config: SelfSettingsConfig,
 	accountId: string,
 	botId: string,
-	wanted: (sql: Sql) => Promise<boolean>,
+	changeOf: (sql: Sql) => Promise<number | undefined>,
 ): Promise<BotSettings | undefined> {
 	const changed = await config.database.account(accountId, async (sql) => {
-		if (!(await wanted(sql))) return undefined;
+		const change = await changeOf(sql);
+		if (change === undefined) return undefined;
 		const store = new SettingsStore(sql, accountId, botId);
 		const before = await store.read();
-		const restored = await store.undo();
-		if (!restored) return undefined;
+		const restored = await store.undo(change);
+		if (!restored)
+			throw new BotError(
+				409,
+				"conflict",
+				"This was changed again since, so it was not undone. Change it in the bot's settings.",
+			);
 		await applied(config, sql, accountId, botId, before, restored);
 		return { before, restored };
 	});
@@ -171,5 +178,6 @@ async function changeCard(sql: Sql, accountId: string, botId: string, before: Bo
 		before: clip(fields.map((field) => shown(before[field], field)).join(" · ")),
 		after: clip(fields.map((field) => shown(next[field], field)).join(" · ")),
 		undone: false,
+		change: await new SettingsStore(sql, accountId, botId).lastChange(),
 	});
 }

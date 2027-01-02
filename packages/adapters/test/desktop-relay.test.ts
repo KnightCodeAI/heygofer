@@ -272,6 +272,32 @@ describe.skipIf(!testServerUrl)("desktop relay", () => {
 		});
 	}, 30_000);
 
+	it("says that a command may have run when one piece of its answer could not be sent, and passes on the app's own error", async () => {
+		const account = "acct-lost-piece";
+		const holder = await process();
+		const runner = await process();
+		await withLease(holder.pool, `desktop:${account}`, { ttlMs: 30_000 }, async (lease) => {
+			const query = holder.pool.query;
+			const stop = holder.relay.hold(account, lease, async function* (request) {
+				if (request.kind === "exec" && request.command === "refused") throw new Error("The owner said no.");
+				holder.pool.query = (() => {
+					holder.pool.query = query;
+					return Promise.reject(new Error("the database is away"));
+				}) as typeof query;
+				yield "sent";
+			});
+			const ask = (command: string) =>
+				collect(
+					runner.relay.ask(account, { kind: "exec", botId: "b1", session: "s1", command }, { timeoutMs: 20_000 }),
+				);
+			await expect(ask("send-invoice")).rejects.toThrow(
+				"The answer from your computer was lost. It may have happened: look before doing it again.",
+			);
+			await expect(ask("refused")).rejects.toThrow(/^The owner said no\.$/);
+			stop();
+		});
+	}, 30_000);
+
 	it("sends nothing and says so at once when the socket closes while the sign-in is checked", async () => {
 		const holder = await process();
 		const runner = await process();

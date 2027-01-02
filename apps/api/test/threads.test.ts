@@ -222,6 +222,11 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		await json(await client.post(`/api/bots/${bot.id}/entries/${declined}/secret`, {}));
 		const states = Object.fromEntries((await cardsOf(accountId, bot.id)).map((entry) => [entry.id, (entry.card as { state?: string }).state]));
 		expect(states).toMatchObject({ [asked]: "saved", [declined]: "dismissed" });
+		const again = (id: string) => client.post(`/api/bots/${bot.id}/entries/${id}/secret`, { value: "hunter3-secret" });
+		const [saved, dismissed] = [await again(asked), await again(declined)];
+		expect([saved.status, dismissed.status]).toEqual([409, 409]);
+		expect(await saved.text()).toContain("change it in Settings, Vault");
+		expect(await dismissed.text()).not.toContain("Vault");
 	}, 60_000);
 
 	it("the bot's own settings change shows as a card, and Undo on it restores the settings", async () => {
@@ -237,6 +242,36 @@ describe.skipIf(!testServerUrl)("threads", () => {
 		expect((await json<Bot>(await client.post(`/api/bots/${bot.id}/entries/${change.id}/undo`, {}))).purpose).toBe("Books tables");
 		expect((await cardsOf(accountId, bot.id)).find((entry) => entry.id === change.id)!.card).toMatchObject({ undone: true });
 	}, 60_000);
+
+	it("Undo on a settings card takes back that change only, and never a later one of the bot or the owner", async () => {
+		const { client, accountId, bot } = await accountWithBot(front, "Undoer");
+		const patch = async (change: Partial<Bot>) => json(await client.patch(`/api/bots/${bot.id}`, change));
+		const undo = (id: string) => client.post(`/api/bots/${bot.id}/entries/${id}/undo`, {});
+		const now = async () => json<Bot>(await client.get(`/api/bots/${bot.id}`));
+		const cards = async () => (await cardsOf(accountId, bot.id)).filter((entry) => entry.card.type === "settings-change");
+		const change = async (args: Record<string, unknown>, requestId: string) => {
+			await harness.models.script({ forBot: { Undoer: [{ tool: "update_bot", args }, "Updated."] } });
+			(await run(client, bot.id, `Change it, ${requestId}.`, requestId)).ws.close();
+			return (await cards()).at(-1)!.id;
+		};
+		await patch({ purpose: "Books tables" });
+		const first = await change({ purpose: "Plans trips" }, "r-undo-1");
+		const second = await change({ instructions: "Be brief." }, "r-undo-2");
+		await patch({ notify: "never" });
+		expect((await undo(first)).status).toBe(200);
+		expect(await now()).toMatchObject({ purpose: "Books tables", instructions: "Be brief." });
+		expect((await cards()).map((entry) => (entry.card as { undone: boolean }).undone)).toEqual([true, false]);
+		const version = (await now()).instructionsVersion;
+		expect((await undo(second)).status).toBe(200);
+		expect(await now()).toMatchObject({ purpose: "Books tables", instructions: "", instructionsVersion: version + 1 });
+		const third = await change({ purpose: "Plans trips" }, "r-undo-3");
+		await patch({ purpose: "Plans parties" });
+		const refused = await undo(third);
+		expect(refused.status).toBe(409);
+		expect(await refused.text()).toContain("changed again");
+		expect((await now()).purpose).toBe("Plans parties");
+		expect(((await cards()).at(-1)!.card as { undone: boolean }).undone).toBe(false);
+	}, 90_000);
 
 	it("previews links and serves site icons to signed-in owners only, never from private hosts", async () => {
 		expect(decodeEntities("Join the world&#39;s most widely adopted &amp; trusted &#x2014; &quot;platform&quot;")).toBe(
