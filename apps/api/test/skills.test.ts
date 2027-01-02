@@ -386,7 +386,7 @@ describe.skipIf(!testServerUrl)("skills", () => {
 	it("connecting a plugin brings its commands and skills as skills and its agents as helper presets; disconnecting takes them away", async () => {
 		const { client } = await accountWithBot(front, "Plugger");
 		const parts = partsOf("plugins/pr-tools", PATHS);
-		const entry = { id: "pr-tools", name: "Pr Tools", maker: "pr-tools", category: "developer", icon: "", description: "Pull request helpers", auth: "none", skills: parts.map((part) => ({ name: part.name, description: "" })), permissions: { read: "allow", write: "ask" } };
+		const entry = { id: "pr-tools", name: "Pr Tools", maker: "pr-tools", category: "developer", icon: "", description: "Pull request helpers", auth: "none", skills: parts.map((part) => ({ name: part.name, description: "" })), permissions: { reads: "auto", writes: "approval", tools: {} } };
 		await harness.database.query(
 			"INSERT INTO plugin_catalog (id, marketplace, entry, servers, skills, inert, indexed_at) VALUES ('pr-tools', 'claude-plugins-official', $1, '[]', $2, '[]', $3) ON CONFLICT (id) DO NOTHING",
 			[JSON.stringify(entry), JSON.stringify([...parts, { kind: "command", name: "escape", path: "../../etc/passwd" }]), Date.now()],

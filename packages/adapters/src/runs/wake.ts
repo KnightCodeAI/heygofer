@@ -67,6 +67,7 @@ export const recallText = (text: string): string =>
 		: `${text.slice(0, RECALL_TEXT_MAX / 2).toWellFormed()}\n${text.slice(1 - RECALL_TEXT_MAX / 2).toWellFormed()}`;
 const UNREAD_NAMED = 3;
 const WAKE_AGAIN_MS = [2_000, 20_000, 120_000];
+const CARDS_AGAIN_MS = 2_000;
 
 export const noteInput = (
 	note: string,
@@ -150,6 +151,14 @@ export function wakeBot(pool: pg.Pool, runner: BotRunner, accountId: string, bot
 		console.error(`bot ${botId}: could not take its stored inputs`, error);
 		void wakeLater(pool, runner, accountId, botId);
 	});
+}
+
+export function wakeForCards(runner: BotRunner, accountId: string, botId: string): void {
+	void (async () => {
+		if ((await runner.wake(botId, accountId)).where === "here") return;
+		await new Promise<void>((resolve) => setTimeout(resolve, CARDS_AGAIN_MS).unref());
+		await runner.wake(botId, accountId);
+	})().catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
 }
 
 export interface InputHooks {

@@ -7,6 +7,7 @@ export interface TabItem {
 	value: string;
 	label: ReactNode;
 	content?: ReactNode;
+	disabled?: boolean;
 }
 
 export interface TabsProps {
@@ -52,6 +53,7 @@ export function Tabs({ items, value, onValueChange, label, size = "sm", classNam
 					<TabsPrimitive.Trigger
 						key={item.value}
 						value={item.value}
+						disabled={item.disabled}
 						data-ref={item.value === value ? refs?.active : refs?.inactive}
 						className={tabClass}
 					>

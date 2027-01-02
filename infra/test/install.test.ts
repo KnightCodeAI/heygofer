@@ -23,7 +23,7 @@ describe.skipIf(process.platform === "win32")("the installer without a clone", (
 		keep(kept);
 		server.piped("--prepare-only");
 		expect(server.run(join(server.home, "install.sh"), ["--prepare-only"])).toContain(
-			`then run ${server.home}/install.sh again to start.`,
+			`then run it again to start: "${server.home}/install.sh"`,
 		);
 		expect(readFileSync(server.settings, "utf8")).toBe(kept);
 	}, 30_000);
@@ -33,6 +33,16 @@ describe.skipIf(process.platform === "win32")("the installer without a clone", (
 		(shell) => {
 			expect(server.run(shell, ["-s", "--", ...ORIGIN], SCRIPT)).toContain(STARTED);
 			expect(server.calls()).toMatch(/ up -d$/m);
+			expect(existsSync(join(server.home, "heygofer"))).toBe(false);
+		},
+		30_000,
+	);
+
+	it.each(["sh", "bash", "/bin/sh"])(
+		"upgrades the server it stands in when %s reads the script inside its folder",
+		(shell) => {
+			server.firstRun("--prepare-only");
+			server.run(shell, ["-s", "--", "--prepare-only"], SCRIPT, {}, server.home);
 			expect(existsSync(join(server.home, "heygofer"))).toBe(false);
 		},
 		30_000,

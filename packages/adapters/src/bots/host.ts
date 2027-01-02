@@ -309,7 +309,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				if (delivery) await writeChange(delivery);
 			});
 			let refreshing = Promise.resolve();
-			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), () => {
+			const refreshCards = () => {
 				refreshing = refreshing
 					.then(async () => {
 						extras = await viewExtras(database, accountId, botId);
@@ -317,7 +317,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						if (delivery) await writeChange(delivery);
 					})
 					.catch((error: unknown) => console.error(`bot ${botId}: cards were not refreshed`, error));
-			});
+			};
+			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), refreshCards);
+			refreshCards();
 			let rebuilding = Promise.resolve();
 			entry.stopTools = config.fanout.subscribe(topics.botTools(botId), () => {
 				rebuilding = rebuilding

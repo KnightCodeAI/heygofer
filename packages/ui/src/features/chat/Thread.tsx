@@ -2,6 +2,7 @@ import type { ThreadSocket, ThreadTarget } from "../../client/socket.ts";
 import { confirmSpend } from "../../client/spend.ts";
 import { type ChatDraft, deskKey, type WaitingRow } from "../../client/drafts.ts";
 import {
+	answerInTime,
 	BOTS,
 	INBOX,
 	useBots,
@@ -216,7 +217,7 @@ export function Thread({
 			}),
 		discardSkillDraft: (entryId) => botId && void store.api.discardSkillDraft({ botId, entryId }),
 		answerSecret: async (entryId, answer) => {
-			if (botId) await store.api.answerSecretRequest({ botId, entryId, ...answer });
+			if (botId) await answerInTime(store.api.answerSecretRequest({ botId, entryId, ...answer }), () => undefined);
 		},
 		runSetup: (skill) => void store.socket.submit(target, `/${skill}`),
 		testSkillDraft: (draft) => void store.socket.submit(target, `Run these steps once, as a test:\n\n${draft.content}`),

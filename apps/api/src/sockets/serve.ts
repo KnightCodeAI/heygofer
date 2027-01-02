@@ -28,6 +28,14 @@ const mustBeSaid = (text: string): ("stop" | "retry")[] => {
 	}
 };
 
+const readId = (part: string): string | undefined => {
+	try {
+		return decodeURIComponent(part);
+	} catch {
+		return undefined;
+	}
+};
+
 type Served = { message(text: string): Promise<void>; sessionId(): string | undefined; closed(): void };
 
 export function serveSockets(server: Server, dependencies: SocketDependencies): () => void {
@@ -47,20 +55,16 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 		dependencies.sessionRecheckMs ?? SESSION_RECHECK_MS,
 	);
 	server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+		socket.on("error", () => socket.destroy());
 		const path = (request.url ?? "").split("?")[0]!;
 		const screen = /^\/api\/computer\/screen\/([^/]+)$/.exec(path);
 		if (screen) return void serveScreen(wss, open, dependencies.screens, screen[1]!, request, socket, head);
-		const desktop = /^\/api\/desktop\/([^/]+)\/link$/.exec(path);
-		const bot = /^\/api\/bots\/([^/]+)\/socket$/.exec(path);
+		const accountId = readId(/^\/api\/desktop\/([^/]+)\/link$/.exec(path)?.[1] ?? "");
+		const botId = readId(/^\/api\/bots\/([^/]+)\/socket$/.exec(path)?.[1] ?? "");
 		let serve: ((socket: ServerSocket) => Served) | undefined;
 		if (path === "/api/socket") serve = (client) => uiSocket(client, dependencies.ui);
-		else if (desktop) {
-			const accountId = decodeURIComponent(desktop[1]!);
-			serve = (client) => desktopLink(dependencies.desktop, accountId, client);
-		} else if (bot) {
-			const botId = decodeURIComponent(bot[1]!);
-			serve = (client) => botSocket(client, botId, dependencies.bot);
-		}
+		else if (accountId) serve = (client) => desktopLink(dependencies.desktop, accountId, client);
+		else if (botId) serve = (client) => botSocket(client, botId, dependencies.bot);
 		if (!serve) {
 			socket.destroy();
 			return;

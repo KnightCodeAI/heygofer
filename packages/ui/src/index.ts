@@ -1,4 +1,5 @@
 export { BotsApp, type BotsAppProps } from "./app.tsx";
+export { answerInTime } from "./client/store.ts";
 export { renewDevicePush } from "./client/device-push.ts";
 export { hearSearchKey, searchKeyWasPressed } from "./framework/early-search.ts";
 export type { DesktopHost } from "./framework/platform.ts";

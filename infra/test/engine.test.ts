@@ -6,8 +6,11 @@ import { dockerEngine } from "../src/supervisor/engine.ts";
 let daemon: http.Server;
 let asked: string[];
 
+let upgrade: (oldest: string, newest: string) => void;
+
 async function docker(oldest: string, newest: string, busy = 0) {
 	asked = [];
+	upgrade = (...to) => ([oldest, newest] = to);
 	daemon = http.createServer((request, response) => {
 		asked.push(request.url ?? "");
 		const used = /^\/v1\.(\d+)\//.exec(request.url ?? "")?.[1];
@@ -49,4 +52,12 @@ it("asks again when Docker could not say yet", async () => {
 	const engine = await docker("1.44", "1.52", 1);
 	await expect(engine.call("GET", "/info")).rejects.toThrow("the daemon is starting");
 	expect((await engine.call("GET", "/info")).status).toBe(200);
+});
+
+it("asks again when Docker was upgraded under it, and does the call", async () => {
+	const engine = await docker("1.24", "1.51");
+	expect((await engine.call("GET", "/info")).status).toBe(200);
+	upgrade("1.44", "1.52");
+	expect((await engine.call("GET", "/info")).status).toBe(200);
+	expect(asked).toEqual(["/version", "/v1.43/info", "/v1.43/info", "/version", "/v1.44/info"]);
 });
