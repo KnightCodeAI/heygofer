@@ -34,6 +34,7 @@ import {
 	noteInput,
 	toolsChanged,
 	wakeBot,
+	wakeForCards,
 	wakeRun,
 	webSignIns,
 	voice,
@@ -182,7 +183,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 		if (denied && approval.action.tool === "computer.use") await tellBot(accountId, botId, COMPUTER_DENIED_NOTE, `computer-denied:${approval.id}`);
 		await resolveInboxItem({ pool, database, jobs: composition.jobs, ...push }, accountId, { approvalId: approval.id });
 		await cardsChanged(pool, botId);
-		wake(accountId, botId);
+		wakeForCards(runner, accountId, botId);
 		if (decision === "allow" && result === "ok") return `Allowed: ${approval.action.title}.`;
 		if (denied) return `Declined: ${approval.action.title}.`;
 		return `"${approval.action.title}" was already answered or has expired.`;
@@ -291,7 +292,7 @@ export async function startApi(composition: ApiComposition, options: ApiServerOp
 			gateContext: ({ accountId }, botId) => gateContext({ ...actions, pressedByOwner: true }, accountId, botId),
 			cardsChanged: async (accountId, botId) => {
 				await cardsChanged(pool, botId);
-				void runner.wake(botId, accountId).catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
+				wakeForCards(runner, accountId, botId);
 			},
 			inbox: { pool, database, jobs: composition.jobs, ...push },
 			tellBot,

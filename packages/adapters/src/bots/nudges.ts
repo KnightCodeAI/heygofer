@@ -1,7 +1,7 @@
 import type { JobAdder } from "../providers/jobs/graphile/index.ts";
 import { countedModels } from "./counted-models.ts";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
-import { type BotInput, queueInput, wakeBot } from "../runs/wake.ts";
+import { type BotInput, queueInput, wakeBot, wakeForCards } from "../runs/wake.ts";
 import { cardsChanged } from "./actions.ts";
 import { holdSpend, limitOutput, reportedCost, settleHold, settleLeft } from "../account/held-allowance.ts";
 import { noteCap } from "./caps.ts";
@@ -126,12 +126,7 @@ export function botNudges(config: BotNudgesConfig, accountId: string, botId: str
 		},
 		changed: async (delivered) => {
 			await cardsChanged(pool, botId);
-			if (!delivered)
-				void config
-					.runner()
-					.wake(botId, accountId)
-					.catch((error: unknown) => console.error(`bot ${botId}: cards`, error));
-			if (!delivered) return;
+			if (!delivered) return wakeForCards(config.runner(), accountId, botId);
 			await notifyOwner(
 				config.push ? { pool, database, jobs: config.jobs, push: config.push } : { pool, database, jobs: config.jobs },
 				accountId,
