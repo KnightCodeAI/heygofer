@@ -14,7 +14,7 @@ export interface McpToolDeps {
 	permission(appId: string, tool: string): Promise<"auto" | "approval" | "blocked" | undefined>;
 	gate(
 		intent: ActionIntent,
-		options: { alwaysAsk: boolean | "app"; reason?: string; read?: boolean },
+		options: { alwaysAsk: boolean | "app"; reason?: string; read?: boolean; unmarked?: boolean },
 	): Promise<GateResult>;
 	takeResult(actionId: string): ShownResult | undefined;
 	readDone?(app: string, failure?: string): Promise<void>;
@@ -73,6 +73,7 @@ export async function mcpServerTools(deps: McpToolDeps): Promise<ToolRegistratio
 									alwaysAsk: permission === "approval" ? "app" : false,
 									...(tool.destructive ? { reason: DESTRUCTIVE_REASON } : {}),
 									...(tool.read ? { read: true } : {}),
+									...(tool.unmarked ? { unmarked: true } : {}),
 								},
 							);
 							if (result.decision !== "run") return gateResult(result);

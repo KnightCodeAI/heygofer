@@ -288,7 +288,9 @@ export async function stopOneRun(
 		await store.markEnded(requestId, true);
 		if (routineId) {
 			await store.endRetry(routineId, requestId);
-			await store.withdrawRun(routineId, requestId);
+			const test =
+				"routine" in input ? input.routine?.run?.test : input.kind === "alongside" && input.shown.source === "test";
+			await store.withdrawRun(routineId, requestId, test === true);
 		}
 		if (beside?.requestId === requestId) await keepBeside(sql, accountId, botId, beside, "");
 		return { conversation, withdrawn: true };

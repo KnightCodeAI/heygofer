@@ -43,8 +43,10 @@ An action that ran without a card and failed is answered in its own tool call, w
 `packages/core/src/actions/action-tools.ts`). It used to queue a note for the chat as well, which started one more run
 to tell the owner the same thing again; a routine beside the chat had its failure told in the chat, outside its run.
 The note stays for what no call can answer: an action the owner allowed on a card, one that a later try ended, and one
-that failed, or may have gone through, while the owner stopped the turn that sent it: a stopped turn reads no answer. A
-call that the Stop itself kept from being sent gets no note, and neither does a read: nothing was to happen outside.
+that went out, failed, or may have gone through, while the owner stopped the turn that sent it: a stopped turn reads no
+answer, and an owner who sees "Stopped" would believe that the mail was not sent. A call that the Stop itself kept from
+being sent gets no note, whatever kind it is, and a mail put off for later is then not tried again. Neither does a read,
+nor a tool its server did not mark: nothing was to happen outside, as far as we know.
 
 ## Consequences
 

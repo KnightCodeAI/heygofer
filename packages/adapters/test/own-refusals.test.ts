@@ -304,6 +304,34 @@ describe("our own refusals and the pages beside them", () => {
 		expect(blocked.ours).not.toContain(PAGE);
 	});
 
+	it("tells the gate which tools their server did not mark, so a Stop leaves their answers alone", async () => {
+		const given: object[] = [];
+		const inputSchema = {};
+		const named = (name: string, marks: object) => ({ name, description: "", inputSchema, ...marks }) as never;
+		const tools = await mcpServerTools({
+			servers: async () => [
+				{
+					appId: "issues",
+					name: "Issues",
+					tools: [named("find", { unmarked: true }), named("list", { read: true }), named("open", {})],
+				},
+			],
+			appIds: async () => ["issues"],
+			permission: async () => "auto",
+			gate: async (_intent, options) => {
+				given.push(options);
+				return { decision: "run", actionId: "a", state: "sent" };
+			},
+			takeResult: () => undefined,
+		});
+		for (const tool of tools) await read(tool);
+		expect(given).toEqual([
+			{ alwaysAsk: false, unmarked: true },
+			{ alwaysAsk: false, read: true },
+			{ alwaysAsk: false },
+		]);
+	});
+
 	it("says search is down in our words, without the service's own", async () => {
 		const refused = (async () =>
 			Response.json({ result: { isError: true, content: [{ type: "text", text: PAGE }] } })) as unknown as typeof fetch;

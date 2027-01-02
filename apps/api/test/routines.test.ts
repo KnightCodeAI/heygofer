@@ -42,6 +42,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 				await new Promise((resolve) => setTimeout(resolve, 3_000));
 				throw new Error("the mail server hung up");
 			}
+			if (to === "sent@example.com") await new Promise((resolve) => setTimeout(resolve, 3_000));
 			if (to === "later@example.com") return { ok: false, error: "the mail server is busy", retryable: true };
 			if (to === "cut@example.com") throw new Error("the mail server hung up");
 			sent.push(to);
@@ -1530,6 +1531,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 	it.each([
 		["failed", "Halted", "slow@example.com", "failed", "could not be done"],
 		["may have gone out", "Hungup", "hung@example.com", "unknown", "whether it went through is unknown"],
+		["went out", "Outbound", "sent@example.com", "sent", "was already being sent when its run was stopped, and it is done"],
 	])("tells of a mail that %s while the owner stopped the turn that sent it", async (_, name, to, ends, words) => {
 		const { client, bot } = await owner(name);
 		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
@@ -1567,6 +1569,29 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		const now = (await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine;
 		expect(now).toMatchObject({ active: false, ended: "Its time has passed" });
 		expect(now.lastRunAt).toBeUndefined();
+		socket.ws.close();
+	}, 60_000);
+
+	it("keeps a paused reminder whose time has passed as it is when its waiting Test is stopped", async () => {
+		const at = Date.now() + 60_000;
+		const { client, bot } = await owner("Paused");
+		const routine = await create(client, bot.id, { name: "Call Ada", prompt: "Remind me to call Ada.", triggers: [{ kind: "schedule", at, timeZone: "UTC" }], grant: noGrant, whenBusy: "wait" });
+		await client.patch(`/api/routines/${routine.id}`, { active: false });
+		const paused = (await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine;
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await answering("Paused", [{ tool: "set_status", args: { status: "Working" } }, { tool: "set_status", args: { status: "Still working" }, delayMs: 6_000 }, "Work done."]);
+		socket.send({ type: "submit", botId: bot.id, text: "Do the long job", requestId: `r-${crypto.randomUUID()}` });
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		setRoutineClock(() => at + 1_000);
+		await client.post(`/api/routines/${routine.id}/test`, {});
+		const runs = () => runsOf(client, routine.id);
+		await expect.poll(async () => (await runs())[0]?.status, { timeout: 10_000 }).toBe("queued");
+		await client.post(`/api/runs/${(await runs())[0]!.id}/stop`, {});
+		await expect.poll(async () => (await runs())[0]?.status, { timeout: 5_000 }).toBe("stopped");
+		const now = (await (await client.get(`/api/routines/${routine.id}`)).json()) as Routine;
+		expect([now.active, now.ended, now.updatedAt]).toEqual([false, undefined, paused.updatedAt]);
 		socket.ws.close();
 	}, 60_000);
 

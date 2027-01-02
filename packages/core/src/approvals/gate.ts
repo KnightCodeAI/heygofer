@@ -11,6 +11,7 @@ import type { Database, Sql } from "@heygofer/ports";
 import {
 	type ActionIntent,
 	type ActionRecord,
+	type DeliveryResult,
 	type ActionState,
 	approvedSince,
 	dispatch,
@@ -62,11 +63,12 @@ export interface GateContext {
 	reviewer?(): Promise<{ models: Models; model: ModelRef } | undefined>;
 	adapterFor(tool: string): WriteAdapter | undefined;
 	waiting(title: string, approval: Approval, actionId: string): Promise<void>;
-	tell?(sql: Sql, ended: ActionRecord, afterCutOff?: boolean): Promise<boolean>;
+	tell?(sql: Sql, ended: ActionRecord, unheard?: Unheard): Promise<boolean>;
 	told?(): void;
 	queueDelivery?(actionId: string, failures?: number, backOff?: boolean): Promise<void>;
 	settled?(actionId: string): Promise<void>;
 	callStopped?(): boolean;
+	atReturn?(check: () => Promise<void>): void;
 }
 
 export async function policyVersion(
@@ -91,12 +93,14 @@ export async function currentPolicyVersion(sql: Sql, accountId: string, botId: s
 	return policyVersion(await new SettingsStore(sql, accountId, botId).read(), await approvalSettings(sql, accountId));
 }
 
+export type Unheard = "cut off" | "stopped";
+
 export type AlwaysAsk = boolean | "app";
 
 export async function gate(
 	context: GateContext,
 	given: ActionIntent,
-	options: { alwaysAsk?: AlwaysAsk; reason?: string; read?: boolean } = {},
+	options: { alwaysAsk?: AlwaysAsk; reason?: string; read?: boolean; unmarked?: boolean } = {},
 ): Promise<GateResult> {
 	const intent = asStored(given);
 	const { database, accountId, botId } = context;
@@ -202,7 +206,7 @@ export async function gate(
 		await recordAction(sql, accountId, botId, intent, { id });
 		await markApproved(sql, id, allowedBy);
 	});
-	const state = await deliverAction(context, id, { answersCall: true, ...(options.read ? { read: true } : {}) });
+	const state = await deliverAction(context, id, { answersCall: true, read: options.read || options.unmarked });
 	if (state !== "failed" && state !== "unknown") return { decision: "run", actionId: id, state };
 	const error = (await database.account(accountId, (sql) => getAction(sql, id)))?.error;
 	return { decision: "run", actionId: id, state, ...(error ? { error } : {}) };
@@ -399,7 +403,7 @@ export async function answerClientApproval(
 export async function deliverAction(
 	context: GateContext,
 	actionId: string,
-	options: { answersCall?: true; read?: true } = {},
+	options: { answersCall?: true; read?: boolean | undefined } = {},
 ): Promise<ActionState> {
 	const before = await context.database.account(context.accountId, (sql) => getAction(sql, actionId));
 	if (!before) return "failed";
@@ -410,21 +414,33 @@ export async function deliverAction(
 	}
 	let told = false;
 	let answered: ActionRecord | undefined;
+	const stopped = () => options.answersCall === true && context.callStopped?.() === true;
 	const answerLost = (ended: ActionRecord) =>
 		!options.read && ended.error !== STOPPED_UNSENT && context.callStopped?.() === true;
+	const send = async (action: ActionRecord): Promise<DeliveryResult> => {
+		if (stopped()) return { ok: false, error: STOPPED_UNSENT, retryable: false };
+		const result = await adapter.send(action);
+		return !result.ok && stopped() ? { ...result, retryable: false } : result;
+	};
 	const tellsDone = adapter.tellsDone || (adapter.answersCall && before.approvalId !== undefined);
 	const state = await dispatch(
 		context.database,
 		context.accountId,
 		actionId,
-		adapter,
+		{ ...adapter, send },
 		async (sql, ended, afterCutOff) => {
 			const byCall = options.answersCall || (!ended.approvalId && adapter.answersCall);
-			if (ended.state === "unknown" ? options.answersCall : ended.state === "failed" && byCall && !afterCutOff) {
+			const done = ended.state === "sent" || ended.state === "confirmed";
+			const inCall =
+				ended.state === "unknown"
+					? options.answersCall
+					: !afterCutOff && (done ? options.answersCall && !tellsDone : byCall);
+			if (inCall) {
 				answered = ended;
 				if (!answerLost(ended)) return;
 			}
-			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
+			const unheard = inCall ? "stopped" : afterCutOff && !tellsDone ? "cut off" : undefined;
+			told = (await context.tell?.(sql, ended, unheard)) ?? false;
 		},
 	);
 	if (told) context.told?.();
@@ -436,10 +452,15 @@ export async function deliverAction(
 			);
 	}
 	if (state !== "pending" && (state !== "unknown" || adapter.kind === "neither")) await context.settled?.(actionId);
-	if (answered && !told && answerLost(answered)) {
-		const late = answered;
-		if (await context.database.account(context.accountId, async (sql) => context.tell?.(sql, late))) context.told?.();
-	}
+	const tellLost = async () => {
+		const lost = answered;
+		if (!lost || told || !answerLost(lost)) return;
+		told =
+			(await context.database.account(context.accountId, async (sql) => context.tell?.(sql, lost, "stopped"))) ?? false;
+		if (told) context.told?.();
+	};
+	await tellLost();
+	context.atReturn?.(tellLost);
 	return state;
 }
 

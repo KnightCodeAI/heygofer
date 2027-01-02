@@ -37,12 +37,14 @@ import type { Grant, Rule } from "@heygofer/protocol";
 import type { Database, Sql } from "@heygofer/ports";
 import { scopedDatabase } from "@heygofer/db";
 import { createTestDatabase, type TestDatabase, testServerUrl } from "@heygofer/db/testing";
+import type { ToolRegistration } from "@knightcode/durable";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { callWithSecret } from "@heygofer/core/vault";
 import { adapterFor, type BotActionsConfig, gateContext } from "../src/bots/actions.ts";
+import { inItsConversation } from "../src/bots/lane.ts";
 import { noteInput, queueInput } from "../src/runs/wake.ts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -611,24 +613,75 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 		expect(inCall).toMatchObject({ state: "failed", error: "no such page" });
 		expect([await notes(inCall.actionId), woken.length]).toEqual([[], 2]);
 
-		let stops: boolean[] = [];
-		const stoppable = { ...deliver, callStopped: () => stops.shift() ?? true };
-		const during = async (seen: boolean[], error: string, options = {}) => {
-			[stops, answer] = [seen, { ok: false, error }];
-			const call = await gate(stoppable, { tool: "test.refused", title: "Post it", target: "x", args: {} }, options);
-			if (call.decision !== "run") throw new Error(call.decision);
-			return (await notes(call.actionId)).length;
+		const refusal: DeliveryResult = { ok: false, error: "no such page" };
+		type When = "before" | "during" | "after" | "at the return" | "never";
+		const stoppedAt = async (when: When, answers: DeliveryResult, options = {}) => {
+			const stop = new AbortController();
+			const stopAt = (moment: When) => when === moment && stop.abort();
+			let sends = 0;
+			const send = async () => {
+				sends++;
+				stopAt("during");
+				return answers;
+			};
+			const own = gateContext(
+				{ ...config, adapters: new Map([["test.refused", { id: "test.refused", kind: "neither", send }]]) },
+				ACCOUNT,
+				BOT,
+			);
+			const execute = async () => {
+				stopAt("before");
+				const intent = { tool: "test.refused", title: "Post it", target: "x", args: {} };
+				const call = await gate({ ...own, settled: async () => void stopAt("after") }, intent, options);
+				stopAt("at the return");
+				return call;
+			};
+			const tool = inItsConversation({ name: "post", execute } as unknown as ToolRegistration);
+			const call = (await tool.execute(
+				{},
+				{ conversationId: 1 } as never,
+				{ abortSignal: stop.signal } as never,
+			)) as never;
+			const { actionId, state } = call as { actionId: string; state: string };
+			const kept = await withSql((sql) =>
+				sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE id LIKE $1", [`%:${actionId}`]),
+			);
+			return [sends, state, ...kept.rows.map(({ id }) => id.split(":")[0])];
 		};
 		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "never" }));
 		expect({
-			duringTheSend: await during([true], "no such page"),
-			afterTheSend: await during([false, true], "no such page"),
-			neverStopped: await during([false, false], "no such page"),
-			refusedByTheStop: await during([true], STOPPED_UNSENT),
-			read: await during([true], "no such page", { read: true }),
-		}).toEqual({ duringTheSend: 1, afterTheSend: 1, neverStopped: 0, refusedByTheStop: 0, read: 0 });
+			failedDuring: await stoppedAt("during", refusal),
+			failedAfter: await stoppedAt("after", refusal),
+			failedAtTheReturn: await stoppedAt("at the return", refusal),
+			failedUnstopped: await stoppedAt("never", refusal),
+			putOffDuring: await stoppedAt("during", { ok: false, error: "busy", retryable: true }),
+			refusedByTheStop: await stoppedAt("during", { ok: false, error: STOPPED_UNSENT }),
+			failedRead: await stoppedAt("during", refusal, { read: true }),
+			failedUnmarked: await stoppedAt("during", refusal, { unmarked: true }),
+			sentBefore: await stoppedAt("before", { ok: true }),
+			sentDuring: await stoppedAt("during", { ok: true }),
+			sentAfter: await stoppedAt("after", { ok: true, confirmed: true }),
+			sentAtTheReturn: await stoppedAt("at the return", { ok: true }),
+			sentUnstopped: await stoppedAt("never", { ok: true }),
+			sentRead: await stoppedAt("during", { ok: true }, { read: true }),
+		}).toEqual({
+			failedDuring: [1, "failed", "action-failed"],
+			failedAfter: [1, "failed", "action-failed"],
+			failedAtTheReturn: [1, "failed", "action-failed"],
+			failedUnstopped: [1, "failed"],
+			putOffDuring: [1, "failed", "action-failed"],
+			refusedByTheStop: [1, "failed"],
+			failedRead: [1, "failed"],
+			failedUnmarked: [1, "failed"],
+			sentBefore: [0, "failed"],
+			sentDuring: [1, "sent", "action-done"],
+			sentAfter: [1, "confirmed", "action-done"],
+			sentAtTheReturn: [1, "sent", "action-done"],
+			sentUnstopped: [1, "sent"],
+			sentRead: [1, "sent"],
+		});
 		await withSql((sql) => updateApprovalSettings(sql, ACCOUNT, { mode: "ask" }));
-		expect(woken.splice(2)).toEqual([BOT, BOT]);
+		expect(woken.splice(2)).toHaveLength(7);
 
 		answer = { ok: true };
 		const done = await refused();
