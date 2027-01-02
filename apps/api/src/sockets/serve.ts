@@ -12,6 +12,8 @@ const KEPT_BEFORE_SIGN_IN = 64;
 const SESSION_RECHECK_MS = 30_000;
 const SIGN_IN_MS = 15_000;
 const PING_MS = 30_000;
+const SILENT_PINGS = 4;
+const SILENT_PINGS_WHILE_SENDING = 20;
 
 export interface SocketDependencies {
 	bot: BotSocketDependencies;
@@ -47,15 +49,21 @@ type Served = { message(text: string): Promise<void>; sessionId(): string | unde
 export function serveSockets(server: Server, dependencies: SocketDependencies): () => void {
 	const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 	const open = new Set<OpenedBySignIn>();
-	const answered = new WeakSet<WebSocket>();
-	const watch = (ws: WebSocket) => {
-		answered.add(ws);
-		ws.on("pong", () => answered.add(ws));
+	const silent = new WeakMap<WebSocket, { pings: number; queued: number }>();
+	const watch = (ws: WebSocket, raw: Duplex) => {
+		const heard = () => silent.set(ws, { pings: 0, queued: 0 });
+		heard();
+		raw.on("data", heard);
 	};
 	const pings = setInterval(() => {
 		for (const ws of wss.clients) {
-			if (!answered.delete(ws)) ws.terminate();
-			else ws.ping();
+			const { pings, queued } = silent.get(ws)!;
+			const unanswered = ws.bufferedAmount < queued ? 0 : pings;
+			if (unanswered >= (ws.bufferedAmount > 0 ? SILENT_PINGS_WHILE_SENDING : SILENT_PINGS)) ws.terminate();
+			else {
+				ws.ping();
+				silent.set(ws, { pings: unanswered + 1, queued: ws.bufferedAmount });
+			}
 		}
 	}, dependencies.pingMs ?? PING_MS);
 	const endSignedOut = async () => {
@@ -88,7 +96,7 @@ export function serveSockets(server: Server, dependencies: SocketDependencies): 
 		}
 		const start = serve;
 		wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
-			watch(ws);
+			watch(ws, socket);
 			const served = start({ send: (text) => ws.send(text), close: (code, reason) => ws.close(code, reason) });
 			let queue = Promise.resolve();
 			let ended = false;
@@ -170,7 +178,7 @@ function refuseUpgrade(socket: Duplex, status: string): void {
 function serveScreen(
 	wss: WebSocketServer,
 	open: Set<OpenedBySignIn>,
-	watch: (ws: WebSocket) => void,
+	watch: (ws: WebSocket, raw: Duplex) => void,
 	screens: Screens,
 	token: string,
 	request: IncomingMessage,
@@ -184,7 +192,7 @@ function serveScreen(
 			let attached = false;
 			wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
 				attached = true;
-				watch(ws);
+				watch(ws, socket);
 				const session = opening.attach({
 					send: (data) => ws.send(data),
 					close: (code, reason) => ws.close(code, reason),

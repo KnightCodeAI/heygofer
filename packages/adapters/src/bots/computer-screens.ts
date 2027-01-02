@@ -185,6 +185,7 @@ async function openScreen(config: ScreensConfig, check: Screens["check"], token:
 		return {
 			sessionId: grant.sessionId,
 			attach: (client) => {
+				if (taken) throw new Error("This screen was let go.");
 				taken = true;
 				return attachScreen(config, grant, computer, held.holdId, vnc, client, controlled);
 			},

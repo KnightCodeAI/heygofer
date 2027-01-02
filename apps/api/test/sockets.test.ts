@@ -285,15 +285,37 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		const screen = await connect("/api/computer/screen/good-slow");
 		const checked = Promise.withResolvers<void>();
 		checking = checked.promise;
-		slow.ws.send(JSON.stringify({ type: "auth", ticket: "good-slow" }));
-		await expect.poll(() => silent.closes, { timeout: 3_000 }).toEqual([4408]);
-		await new Promise((resolve) => setTimeout(resolve, 500));
-		expect([slow.closes, screen.closes]).toEqual([[], []]);
-		checking = undefined;
-		checked.resolve();
+		try {
+			slow.ws.send(JSON.stringify({ type: "auth", ticket: "good-slow" }));
+			await expect.poll(() => silent.closes, { timeout: 3_000 }).toEqual([4408]);
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			expect([slow.closes, screen.closes]).toEqual([[], []]);
+		} finally {
+			checking = undefined;
+			checked.resolve();
+		}
 		await expect.poll(() => slow.received.map((text) => JSON.parse(text).type)).toEqual(["ready"]);
 		slow.ws.close();
 		screen.ws.close();
+	});
+
+	it("closes a socket that sends over a megabyte before its sign-in is answered, and one whose sign-in cannot be checked", async () => {
+		const flood = await connect("/api/bots/floodbot/socket");
+		const failing = await connect("/api/bots/failbot/socket");
+		const auth = JSON.stringify({ type: "auth", ticket: "good" });
+		const checked = Promise.withResolvers<void>();
+		checking = checked.promise;
+		try {
+			const codes = [closing(flood.ws), closing(failing.ws)];
+			for (const text of [auth, ...Array.from({ length: 3 }, () => "x".repeat(400_000))]) flood.ws.send(text);
+			failing.ws.send(auth);
+			expect(await codes[0]).toBe(1008);
+			checked.reject(new Error("the database is away"));
+			expect(await codes[1]).toBe(1011);
+		} finally {
+			checking = undefined;
+			checked.resolve();
+		}
 	});
 
 	it("closes an unsigned socket on its first frame that is not a sign-in, and reads no more of it", async () => {
@@ -345,8 +367,42 @@ describe.skipIf(!testServerUrl)("socket endpoints", () => {
 		const socket = await side;
 		await new Promise((resolve) => client.once("data", resolve));
 		client.write(masked(JSON.stringify({ type: "auth", ticket: "good-ping" })));
+		await new Promise((resolve) => client.once("data", resolve));
 		await expect.poll(() => socket.destroyed, { timeout: 3_000 }).toBe(true);
 		client.destroy();
+	});
+
+	it("keeps a socket that takes long to read what was sent, or to send a long message, without answering pings", async () => {
+		const open = async () => {
+			const side = serverSide();
+			const client = upgrade("/api/bots/slowlink/socket");
+			const socket = await side;
+			await new Promise((resolve) => client.once("data", resolve));
+			client.write(masked(JSON.stringify({ type: "auth", ticket: "good-slowlink" })));
+			await new Promise((resolve) => client.once("data", resolve));
+			return { client, socket };
+		};
+		const reader = await open();
+		const sender = await open();
+		let read = 0;
+		reader.client.on("data", (data: Buffer) => (read += data.length) > 512 * 1024 && reader.client.pause());
+		reader.client.pause();
+		reader.socket.write(Buffer.alloc(24 * 1024 * 1024));
+		const long = Buffer.alloc(14);
+		long.set([0x81, 0x80 | 127]);
+		long.writeBigUInt64BE(1_000_000n, 2);
+		sender.client.write(long);
+		for (let tries = 0; tries < 25; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			read = 0;
+			reader.client.resume();
+			sender.client.write("x");
+		}
+		expect([reader.socket.destroyed, sender.socket.destroyed]).toEqual([false, false]);
+		reader.client.pause();
+		await expect.poll(() => [reader.socket.destroyed, sender.socket.destroyed], { timeout: 8_000 }).toEqual([true, true]);
+		reader.client.destroy();
+		sender.client.destroy();
 	});
 
 	it("lets the socket of a refused screen go once the refusal is sent", async () => {
