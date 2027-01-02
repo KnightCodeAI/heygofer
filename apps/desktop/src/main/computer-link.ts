@@ -68,6 +68,51 @@ export type LinkFrame =
 	| { kind: "proxy-data"; id: string; data: string }
 	| { kind: "proxy-close"; id: string; reason?: string };
 
+export const LINK_FRAME_BYTES = 1024 * 1024;
+const FRAME_ROOM = 4 * 1024;
+const HIGH_SURROGATE = /[\ud800-\udbff]$/;
+const LOW_SURROGATE = /^[\udc00-\udfff]/;
+
+const fits = (frame: LinkFrame) => Buffer.byteLength(JSON.stringify(frame)) <= LINK_FRAME_BYTES - FRAME_ROOM;
+
+function shortened(text: string, fitsWith: (text: string) => boolean): string {
+	const cut = (keep: number) => {
+		const head = text.slice(0, keep).replace(HIGH_SURROGATE, "");
+		const tail = text.slice(text.length - keep).replace(LOW_SURROGATE, "");
+		const left = Buffer.byteLength(text) - Buffer.byteLength(head) - Buffer.byteLength(tail);
+		return `${head}\n[${left} bytes of output were left out here, because the whole output is too long to send]\n${tail}`;
+	};
+	let low = 0;
+	let high = Math.floor(text.length / 2);
+	while (low < high) {
+		const keep = Math.ceil((low + high) / 2);
+		if (fitsWith(cut(keep))) low = keep;
+		else high = keep - 1;
+	}
+	return cut(low);
+}
+
+export function fitted(frame: LinkFrame): LinkFrame {
+	if (fits(frame)) return frame;
+	if (frame.kind === "exec-result") {
+		const { output, error, ...rest } = frame;
+		const short: LinkFrame = {
+			...rest,
+			...(error === undefined ? {} : { error: shortened(error, (text) => fits({ ...rest, error: text })) }),
+		};
+		if (output === undefined) return short;
+		return { ...short, output: shortened(output, (text) => fits({ ...short, output: text })) };
+	}
+	if (frame.kind === "screen-result" && frame.result.ok) {
+		const { tree: _tree, ...shot } = frame.result;
+		const withoutTree: LinkFrame = { ...frame, result: shot };
+		if (fits(withoutTree)) return withoutTree;
+		const error = "The screenshot was too large to send. Close some windows and look again.";
+		return { ...frame, result: { ok: false, error } };
+	}
+	return frame;
+}
+
 export interface LinkSettings {
 	onFor?: string;
 }
@@ -271,7 +316,7 @@ export async function connectComputerLink(input: {
 	const ended = new AbortController();
 	const tunnels = new Map<string, Socket>();
 	const opening = new Map<string, Buffer[]>();
-	const send = (frame: LinkFrame) => socket.send(JSON.stringify(frame));
+	const send = (frame: LinkFrame) => socket.send(JSON.stringify(fitted(frame)));
 	const stillAllowed = (): boolean => {
 		if (ended.signal.aborted) return false;
 		try {

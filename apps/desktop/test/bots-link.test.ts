@@ -47,6 +47,8 @@ vi.mock("node:dns/promises", async (real) => {
 import {
 	ComputerLink,
 	connectComputerLink,
+	fitted,
+	LINK_FRAME_BYTES,
 	handleExec,
 	type LinkSettings,
 	type LinkSocket,
@@ -1561,4 +1563,34 @@ test("home routing: an https tunnel speaks TLS to the site with its name, never 
 		link.close();
 		server.close();
 	}
+});
+
+test("a command that prints more than a link frame holds sends its start and end, says what was left out, and keeps the link", async () => {
+	const { frame, sent, socket } = await linkedTo({
+		run: (command) => runInShell(command, { cwd: tmpdir() }),
+	});
+	const script = "process.stdout.write('first line\\n' + 'é\"\\\\\\u0001😀'.repeat(400000) + '\\nlast line')";
+	frame({ kind: "exec", id: "big", botId: "b1", session: "s1", command: `"${process.execPath}" -e "${script.replace(/"/g, '\\"')}"` });
+	await expect.poll(() => sent.length, { timeout: 20_000 }).toBeGreaterThan(0);
+	const [answer] = sent as { kind: string; output: string; exitCode: number }[];
+	expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(LINK_FRAME_BYTES);
+	expect(answer).toMatchObject({ kind: "exec-result", exitCode: 0 });
+	expect(answer!.output.startsWith("first line\n")).toBe(true);
+	expect(answer!.output.endsWith("\nlast line")).toBe(true);
+	expect(answer!.output).toMatch(/\n\[\d+ bytes of output were left out here, because the whole output is too long to send\]\n/);
+	expect(answer!.output).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+	expect(socket.closed).toBe(false);
+}, 30_000);
+
+test("a screenshot too large for a link frame drops its control list first, and else says it could not be sent", () => {
+	const image = "a".repeat(LINK_FRAME_BYTES - 64 * 1024);
+	const shot = { kind: "screen-result" as const, id: "s", result: { ok: true as const, screen: "1x1", shown: "1x1", image } };
+	expect(fitted({ ...shot, result: { ...shot.result, tree: "b".repeat(200_000) } })).toEqual(shot);
+	expect(fitted({ ...shot, result: { ...shot.result, image: `${image}${image}` } })).toEqual({
+		kind: "screen-result",
+		id: "s",
+		result: { ok: false, error: "The screenshot was too large to send. Close some windows and look again." },
+	});
+	const small = { kind: "exec-result" as const, id: "x", output: "ok", exitCode: 0 };
+	expect(fitted(small)).toBe(small);
 });
