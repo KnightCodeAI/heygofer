@@ -6,6 +6,7 @@ export type UnsentMessage = { frame: SubmitFrame; at: number; sentWith?: SentWit
 type Refused = { refused: string; at: number };
 
 const PREFIX = "kb.unsent:";
+export const UNKNOWN_ACCOUNT = "";
 export const SEND_WITHIN_MS = 24 * 60 * 60_000;
 export const LATE = "late";
 export const wasTooLate = (error: unknown) => error instanceof ApiError && error.code === LATE;
@@ -35,6 +36,11 @@ export class UnsentMessages {
 		const kept = this.read(accountId);
 		if (kept.some((one) => "frame" in one && one.frame.requestId === frame.requestId)) return;
 		this.write(accountId, [...kept, { frame, at, ...(sentWith ? { sentWith } : {}) }]);
+	}
+
+	claim(accountId: string): void {
+		for (const { frame, at, sentWith } of this.list(UNKNOWN_ACCOUNT)) this.add(accountId, frame, at, sentWith);
+		this.write(UNKNOWN_ACCOUNT, []);
 	}
 
 	remove(accountId: string, requestId: string): void {

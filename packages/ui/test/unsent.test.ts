@@ -140,6 +140,24 @@ describe("messages that were not delivered", () => {
 		expect(next.sent).toMatchObject([{ text: "sent before the first connection" }]);
 	});
 
+	it("are kept also by a page that could not load its account, for the account that is signed in next", async () => {
+		const storage = memory();
+		const unknown = page(storage, true, () => new Promise(() => undefined));
+		unknown.socket.submit({ botId: "inbox" }, "Book the 9:00 train");
+		await settle(unknown);
+
+		const next = page(storage, false, undefined, defaultSeed().account.id);
+		next.socket.submit({ botId: "inbox" }, "And a window seat");
+		await settle(next);
+		expect(next.sent).toMatchObject([{ text: "Book the 9:00 train" }, { text: "And a window seat" }]);
+		expect(Object.keys(storage)).toEqual([]);
+
+		unknown.socket.submit({ botId: "inbox" }, "my card is 4242");
+		expect(Object.keys(storage)).toHaveLength(1);
+		new UnsentMessages(storage).forget();
+		expect(Object.keys(storage)).toEqual([]);
+	});
+
 	it("come back into the box of a page that stayed open for more than a day", async () => {
 		const storage = memory();
 		const open = page(storage, true);

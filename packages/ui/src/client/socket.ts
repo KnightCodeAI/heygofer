@@ -15,6 +15,7 @@ import {
 	REFUSED_ELSEWHERE,
 	SEND_WITHIN_MS,
 	type SentWith,
+	UNKNOWN_ACCOUNT,
 	type UnsentMessage,
 	UnsentMessages,
 } from "./unsent.ts";
@@ -229,7 +230,7 @@ export class ThreadSocket {
 	}
 
 	private keep({ frame, at, sentWith }: Pick<Waiting, "frame" | "at" | "sentWith">): void {
-		if (this.accountId && frame.type === "submit") this.unsentMessages.add(this.accountId, frame, at, sentWith);
+		if (frame.type === "submit") this.unsentMessages.add(this.accountId ?? UNKNOWN_ACCOUNT, frame, at, sentWith);
 	}
 
 	private takeOverKept(): void {
@@ -380,7 +381,7 @@ export class ThreadSocket {
 	private settled(requestId: string): Waiting | undefined {
 		const waiting = this.unacked.get(requestId);
 		this.unacked.delete(requestId);
-		if (this.accountId) this.unsentMessages.remove(this.accountId, requestId);
+		this.unsentMessages.remove(this.accountId ?? UNKNOWN_ACCOUNT, requestId);
 		return waiting;
 	}
 
@@ -390,6 +391,7 @@ export class ThreadSocket {
 				this.settled(frame.requestId)?.refuse(new ApiError(400, "other_account", OTHER_ACCOUNT));
 		}
 		this.accountId = accountId;
+		this.unsentMessages.claim(accountId);
 		for (const id of this.unsentMessages.refused(accountId))
 			if (this.unacked.has(id)) this.settled(id)?.refuse(refusal("submit", REFUSED_ELSEWHERE));
 		this.queue.push(...this.queue.splice(0).filter((frame) => this.stillWanted(frame)));
