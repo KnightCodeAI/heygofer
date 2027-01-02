@@ -13,7 +13,7 @@ export async function prepareSkill(
 	draft: { name: string; description: string; content: string },
 	signal?: AbortSignal,
 ): Promise<{ description: string; content: string } | null> {
-	const answer = await helper(PREPARE_INSTRUCTIONS, JSON.stringify(draft), signal);
+	const answer = await helper(PREPARE_INSTRUCTIONS, JSON.stringify(draft), signal, true);
 	const start = answer.indexOf("{");
 	const end = answer.lastIndexOf("}");
 	if (start < 0 || end <= start) throw new Error("the skill could not be prepared");

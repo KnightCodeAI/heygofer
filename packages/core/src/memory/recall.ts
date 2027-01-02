@@ -5,7 +5,7 @@ import type { StoredNote } from "./notes.ts";
 import type { NoteHit } from "./search.ts";
 import { onOwnersComputer } from "../bots/local-models.ts";
 
-export type Helper = (system: string, user: string, signal?: AbortSignal) => Promise<string>;
+export type Helper = (system: string, user: string, signal?: AbortSignal, whole?: boolean) => Promise<string>;
 
 export class HelperAway extends Error {
 	override readonly name = "HelperAway";
@@ -37,17 +37,23 @@ export async function unlessAway<T>(what: string, work: () => Promise<T>): Promi
 const BYTES_PER_TOKEN = 3;
 const CUT = "\n\n[… left out, since it did not fit …]\n\n";
 
-function fitted(model: { contextWindow: number; maxTokens: number }, system: string, user: string): string {
+function fitted(
+	model: { contextWindow: number; maxTokens: number },
+	system: string,
+	user: string,
+	whole: boolean,
+): string {
 	const forAnswer = Math.min(model.maxTokens, model.contextWindow / 4);
 	const room = (model.contextWindow - forAnswer) * BYTES_PER_TOKEN - Buffer.byteLength(system);
 	const bytes = Buffer.byteLength(user);
 	if (!(model.contextWindow > 0) || bytes <= room) return user;
+	if (whole) throw new HelperAway("the request is longer than this model can read at once");
 	const half = Math.max(0, Math.floor((user.length * (room / bytes) - CUT.length) / 2));
 	return `${user.slice(0, half)}${CUT}${user.slice(user.length - half)}`.toWellFormed();
 }
 
 export function modelHelper(models: Models, ref: ModelRef): Helper {
-	return async (system, user, signal) => {
+	return async (system, user, signal, whole = false) => {
 		const model = models.getModel(ref.provider, ref.modelId);
 		if (!model) throw new Error("the memory model is unavailable");
 		const own = onOwnersComputer(model);
@@ -55,7 +61,7 @@ export function modelHelper(models: Models, ref: ModelRef): Helper {
 			model,
 			{
 				systemPrompt: system,
-				messages: [{ role: "user", content: own ? fitted(model, system, user) : user, timestamp: Date.now() }],
+				messages: [{ role: "user", content: own ? fitted(model, system, user, whole) : user, timestamp: Date.now() }],
 			},
 			signal ? { signal } : {},
 		);

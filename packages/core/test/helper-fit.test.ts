@@ -1,6 +1,7 @@
 import type { Models } from "@knightcode/ai";
 import { describe, expect, it } from "vitest";
 import { HelperAway, modelHelper } from "../src/memory/index.ts";
+import { prepareSkill } from "../src/skills/prepare.ts";
 
 const helper = (
 	provider: string,
@@ -34,6 +35,13 @@ describe("a helper's request", () => {
 		}
 		for (const first of ["", "x"]) await ask("system", first + "\u{1f600}".repeat(9_000));
 		expect(sent.slice(3).map((text) => text.isWellFormed())).toEqual([true, true]);
+	});
+
+	it("is not asked of a model that has no room for it, when the answer replaces the text", async () => {
+		const sent: string[] = [];
+		const skill = { name: "parcels", description: "Use when", content: "Step. ".repeat(4_000) };
+		await expect(prepareSkill(helper("local-1", {}, sent), skill)).rejects.toThrow("longer than this model can read");
+		expect(sent).toEqual([]);
 	});
 
 	it("goes out whole to a provider's model, which has more letters to a token than we count", async () => {

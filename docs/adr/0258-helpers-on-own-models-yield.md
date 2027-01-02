@@ -42,8 +42,9 @@ owner's next message would wait behind them. The computer can also be off.
 - Notes for a message are picked by the search alone, since the owner waits for that message.
 - A bot on such a model sends no quick updates. They are wanted only while its turn runs, and the model is busy with
   that turn. Its prompt does not promise them either. One chosen for quick updates from a provider still works.
-- A helper's request that does not fit such a model is cut in the middle. A request to a provider goes out whole: we
-  count three bytes for a token, so we would cut some that fit.
+- A helper's request that does not fit such a model is cut in the middle. Tidying the notes and preparing a skill are
+  not asked at all then, because their answer replaces the text and would lose what was cut. A request to a provider
+  goes out whole: we count three bytes for a token, so we would cut some that fit.
 - A preparation check with such a model does not look at the monthly allowance, which is money, and does not start
   while the computer is offline.
 

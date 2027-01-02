@@ -422,12 +422,10 @@ async function settle(config: AlongsideConfig, bot: RunningBot, running: Running
 		await config
 			.told?.(botId, unread)
 			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, notification`, error));
-	if (gaveUp) {
-		await routinesChanged(config.pool, accountId, botId);
+	if (gaveUp)
 		await config
 			.gaveUp?.(bot, running, gaveUp)
 			.catch((error: unknown) => console.error(`bot ${botId}: routine beside the chat, pause`, error));
-	}
 	if (text) wakeBot(config.pool, config.runner(), accountId, botId);
 	const { requestId, startedAt = Date.now() } = running;
 	const answer = settled?.status === "done" && "answer" in settled ? String(settled.answer) : undefined;
