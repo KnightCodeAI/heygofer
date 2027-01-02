@@ -18,6 +18,7 @@ const IN_VARIABLE = /\$\{\w*$/;
 const QUOTE = /(\\*)(["'])/y;
 const STRING_OVER =
 	/(?:\s|\\+[nrt])*(?:$|[\]}](?=[\s,\]}\\"']|$)|[,:](?:\s|\\+[nrt])*(?:\\*["']|[[{]|(?:-?\d[\d.eE+-]*|true|false|null)(?:\s|\\+[nrt])*[,\]}]))/y;
+const LOOK_BACK = 4_096;
 const QUOTE_OR_BREAK = /(?<!\\)(\\*)(["'])|[\r\n]/g;
 
 function quotedEnd(text: string, from: number, escapes: number, mark: string): number {
@@ -31,6 +32,12 @@ function quotedEnd(text: string, from: number, escapes: number, mark: string): n
 	return text.length;
 }
 
+function insideString(text: string, at: number, mark: string): boolean {
+	const before = text.slice(Math.max(0, at - LOOK_BACK), at);
+	const line = before.slice(Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
+	return line.includes(mark) || line.length === LOOK_BACK;
+}
+
 function valueAt(text: string, at: number, label: RegExpExecArray): { from: number; end: number; written: string } {
 	QUOTE.lastIndex = at;
 	const quote = QUOTE.exec(text);
@@ -38,7 +45,8 @@ function valueAt(text: string, at: number, label: RegExpExecArray): { from: numb
 	if (quote) {
 		const from = QUOTE.lastIndex;
 		STRING_OVER.lastIndex = from;
-		if (!key && STRING_OVER.test(text)) return { from: at, end: at, written: "" };
+		if (!key && STRING_OVER.test(text) && insideString(text, label.index, quote[2]!))
+			return { from: at, end: at, written: "" };
 		return { from, end: quotedEnd(text, from, quote[1]!.length, quote[2]!), written: REDACTED };
 	}
 	const inLink = IN_LINK.test(text.slice(Math.max(0, label.index - 64), label.index));

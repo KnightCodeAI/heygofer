@@ -183,7 +183,9 @@ a list of settings takes nothing. In a link it ends at the next parameter. Kept 
 A value in quotes never goes past the end of the string that it stands in, so JSON in JSON stays valid. One in
 apostrophes therefore ends at the first double quote, and one whose quote is never closed runs to the end of its JSON
 string, over the line breaks written in it. A quote after a name and its `=` can also be the end of the string that they
-stand in, as in `["DB_PASSWORD=","PORT=1"]`: when JSON goes on after it, the value is empty. Code after such a string
+stand in, as in `["DB_PASSWORD=","PORT=1"]`: when JSON goes on after it and the same kind of quote stands before the
+name on its line, the value is empty. So `DB_PASSWORD="], x"` at the start of a line is a password and is removed. The
+line is read back for 4,096 characters; on a longer one the name is taken to stand in a string. Code after such a string
 (`"DB_PASSWORD=" + value`) is taken for the value and lost.
 
 A `#` before a name starts a link's fragment only right after a character of a link. In `#DB_PASSWORD=a&b`, a setting
