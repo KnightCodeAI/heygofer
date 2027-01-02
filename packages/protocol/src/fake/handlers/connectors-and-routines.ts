@@ -1,4 +1,5 @@
 import type { CapLimits, CapState, CatalogEntry, Skill } from "../../entities.ts";
+import { hasReminded, isReminder } from "../../entities/conversations.ts";
 import { freeRoutineColor } from "../../routine-colors.ts";
 import type { FakeContext } from "../context.ts";
 import {
@@ -343,6 +344,11 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 			else if (watch !== undefined) routine.watch = watch;
 			if (patch.active === true || endsAt === null || (endsAt !== undefined && endsAt > Date.now()))
 				delete routine.ended;
+			const past = routine.triggers.every((t) => t.kind === "schedule" && (t.at ?? 0) <= Date.now());
+			if (routine.active && isReminder(routine.triggers) && past) {
+				routine.active = false;
+				if (!hasReminded(routine)) routine.ended = "Its time has passed";
+			}
 			hub.emit({ kind: "routines", botId: routine.botId });
 			return routine;
 		},
@@ -354,6 +360,7 @@ export function connectorHandlers(ctx: FakeContext, handlers: Handlers) {
 		},
 		testRoutine: ({ id }) => {
 			const routine = find(state.routines, id, "routine");
+			routine.lastRunAt = Date.now();
 			return startRun(routine.botId, routine.name, { id: routine.id, source: "test", title: "Test run" });
 		},
 		mintWebhook: ({ id }) => {

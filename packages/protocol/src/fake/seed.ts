@@ -612,6 +612,7 @@ export function defaultSeed(): FakeSeed {
 				summary: "Buffer returned 401",
 			}),
 			run("run-4", "inbox", "Draft a reply to Dana", "running", minutes(9), { startedBy: "user" }),
+			run("run-7", "reviewer", "Nightly CI digest", "queued", minutes(1), { routineId: "rt-ci" }),
 			run("run-5", "reviewer", "Nightly CI digest", "succeeded", days(1), {
 				routineId: "rt-ci",
 				endedAt: days(1),

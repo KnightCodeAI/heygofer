@@ -1,6 +1,9 @@
 import { createServer, type Server } from "node:http";
+import { fireRoutine } from "@heygofer/adapters";
+import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
-import type { Approval, InboxItem, VaultItem } from "@heygofer/protocol";
+import type { Approval, InboxItem, Routine, Run, VaultItem } from "@heygofer/protocol";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accountWithBot, type ApiHarness, type Browser, openApiHarness, socketTicket, uiSocket } from "./support/api-harness.ts";
 import type { Reply } from "./support/fake-model-server.ts";
@@ -8,6 +11,7 @@ import type { Reply } from "./support/fake-model-server.ts";
 describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => {
 	let harness: ApiHarness;
 	let front = "";
+	let started: Awaited<ReturnType<ApiHarness["start"]>>;
 	let service: Server;
 	let serviceOrigin = "";
 	const received: { method: string; path: string; auth: string }[] = [];
@@ -23,7 +27,8 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		});
 		await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
 		serviceOrigin = `http://127.0.0.1:${(service.address() as { port: number }).port}`;
-		front = (await harness.start({ idleMs: 30_000, devVaultOrigins: [serviceOrigin] })).base;
+		started = await harness.start({ idleMs: 30_000, devVaultOrigins: [serviceOrigin] });
+		front = started.base;
 	}, 180_000);
 
 	afterAll(async () => {
@@ -112,6 +117,42 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		expect((await requests("Signer")).at(-1)!.recent).toContain("request_takeover");
 		socket.ws.close();
 	}, 120_000);
+
+	it("stores a login once when the owner sends it again before the first answer is saved", async () => {
+		const { client, bot } = await accountWithBot(front, "Twice");
+		await script("Twice", [
+			{ tool: "tool_search", args: { query: "request_secret" } },
+			{ tool: "request_secret", args: { name: "Bank login", origin: "https://bank.example", kind: "login" } },
+			"Signing in.",
+		]);
+		const socket = await open(client, bot.id, "check the balance");
+		const card = () => socket.view(bot.id)?.entries.find((entry) => entry.kind === "card" && entry.card.type === "secret-request");
+		await expect.poll(card, { timeout: 30_000 }).toBeDefined();
+		const owner = new pg.Client({ connectionString: harness.database.ownerUrl });
+		await owner.connect();
+		try {
+			await owner.query("BEGIN");
+			await owner.query("SELECT 1 FROM host_entries WHERE id = $1 FOR UPDATE", [card()!.id]);
+			const answers = [1, 2].map(() => client.post(`/api/bots/${bot.id}/entries/${card()!.id}/secret`, { value: "pw-123", username: "ada" }));
+			await expect
+				.poll(
+					async () =>
+						(
+							await harness.database.query(
+								"SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+							)
+						).rowCount,
+					{ timeout: 10_000 },
+				)
+				.toBe(2);
+			await owner.query("COMMIT");
+			expect((await Promise.all(answers)).map((answer) => answer.status).sort()).toEqual([200, 409]);
+		} finally {
+			await owner.end();
+		}
+		expect((await vault(client)).filter((item) => item.name === "Bank login")).toHaveLength(1);
+		socket.ws.close();
+	}, 60_000);
 
 	it("takes a one-time code for this task only, as a login field the bot fills without seeing", async () => {
 		const { client, bot } = await accountWithBot(front, "Coder");
@@ -239,4 +280,28 @@ describe.skipIf(!testServerUrl)("secret requests and credentialed calls", () => 
 		expect((await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key LIKE 'card_turn:%'", [bot.id])).rowCount).toBe(0);
 		socket.ws.close();
 	}, 90_000);
+
+	it("shows a routine run as failed when a credentialed write failed and it says nothing is new", async () => {
+		const { client, bot, accountId } = await accountWithBot(front, "Orderer");
+		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
+		await client.post("/api/vault", { kind: "api", name: "Shop API", origin: serviceOrigin, injection: "bearer", value: "sk_test_x2" });
+		const routine = (await (await client.post("/api/routines", { botId: bot.id, active: true, name: "Weekly order", prompt: "Order tea.", triggers: [], grant: { actions: ["vault.call"], targets: [], limits: {} } })).json()) as Routine;
+		await script("Orderer", [
+			{ tool: "tool_search", args: { query: "call_with_secret call an API with a vault credential" } },
+			{ tool: "tool_search", args: { query: "my_routines" } },
+			{ tool: "call_with_secret", args: { name: "Shop API", url: `${serviceOrigin}/status/500`, method: "POST", body: "{}" } },
+			{ tool: "my_routines", args: { action: "nothing_new" } },
+			"PASS",
+		]);
+		const pool = new pg.Pool({ connectionString: harness.database.runtimeUrl, max: 2 });
+		try {
+			await fireRoutine({ pool, database: scopedDatabase(pool), runner: () => started.api.runner, jobs: started.composition.jobs }, accountId, routine, { firedAt: Date.now(), title: "Ran", startedBy: "routine", lateMs: 0 });
+			const last = async () => ((await (await client.post("/api/runs", { routineId: routine.id })).json()) as { runs: Run[] }).runs[0];
+			await expect.poll(async () => (await last())?.endedAt, { timeout: 30_000 }).toBeDefined();
+			expect((await requests("Orderer")).at(-1)!.recent).toContain("could not do one thing it tried");
+			expect(await last()).toMatchObject({ status: "failed", summary: expect.stringContaining("/status/500 with Shop API") });
+		} finally {
+			await pool.end();
+		}
+	}, 60_000);
 });

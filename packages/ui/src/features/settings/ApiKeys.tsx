@@ -226,10 +226,11 @@ function MakeKeyDialog({ onClose, onMade }: { onClose: () => void; onMade: (made
 }
 
 function ShowKeyDialog({ made, onClose }: { made: MadeKey; onClose: () => void }) {
+	const [leaving, setLeaving] = useState(false);
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && setLeaving(true)}
 			title={`${made.apiKey.name} is ready`}
 			width={520}
 			dataRef="api-key-made"
@@ -245,6 +246,19 @@ function ShowKeyDialog({ made, onClose }: { made: MadeKey; onClose: () => void }
 				</p>
 				<CopyBlock text={made.key} label="API key" />
 			</div>
+			{leaving && (
+				<Confirm
+					title="Close without the key?"
+					action="Close"
+					pending="Closing…"
+					keep="Back to the key"
+					danger
+					onConfirm={async () => onClose()}
+					onClose={() => setLeaving(false)}
+				>
+					The key for {made.apiKey.name} is shown only this once. If you have not copied it, go back.
+				</Confirm>
+			)}
 		</Dialog>
 	);
 }

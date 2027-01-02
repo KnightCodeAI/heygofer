@@ -14,6 +14,7 @@ import {
 	type ToolRegistration,
 } from "@knightcode/durable";
 import type { RunningBot } from "../runs/runner.ts";
+import { lastInputNoted } from "../runs/wake.ts";
 
 export const ALONGSIDE = "alongside_routine";
 
@@ -37,7 +38,9 @@ export const callingRunStopped = (): AbortSignal | undefined => calling.getStore
 
 export async function callingLane(harness: Harness): Promise<string | undefined> {
 	const conversation = calling.getStore()?.conversation;
-	return conversation === undefined ? undefined : laneOf(harness, conversation);
+	if (conversation === undefined) return undefined;
+	await lastInputNoted(harness);
+	return laneOf(harness, conversation);
 }
 
 export const laneOf = (harness: Harness, conversationId: string): Promise<string> =>
@@ -62,17 +65,26 @@ export async function turnInputs(harness: Harness): Promise<string[]> {
 }
 
 export async function routineRunIn(
-	sql: Sql,
+	database: Database,
+	harness: Harness | undefined,
+	accountId: string,
 	botId: string,
 	conversationId: string,
-	chat: string | undefined,
 ): Promise<RoutineRunHere | undefined> {
-	const beside = await runningBeside(sql, botId);
+	if (harness) await lastInputNoted(harness);
+	const { beside, pending } = await database.account(accountId, async (sql) => ({
+		beside: await runningBeside(sql, botId),
+		pending: await pendingRoutine(sql, botId),
+	}));
 	if (beside?.conversationId === conversationId)
 		return { requestId: beside.requestId, routineId: beside.routineId, test: beside.test === true, lane: "alongside" };
-	if (chat !== undefined && conversationId !== chat) return undefined;
-	const pending = await pendingRoutine(sql, botId);
 	if (!pending?.submission) return undefined;
+	if (harness) {
+		if (conversationId !== String((await harness.root(BACKGROUND_CONTEXT)).id)) return undefined;
+		const turn = await turnInputs(harness);
+		const record = turn.length > 0 ? await routineRecord(harness, pending) : undefined;
+		if (record && !turn.includes(String(record.id))) return undefined;
+	}
 	const { requestId, routineId } = pending;
 	return { requestId, routineId, test: pending.run?.test === true, lane: "chat" };
 }
@@ -84,9 +96,7 @@ export async function callingRoutine(
 	botId: string,
 ): Promise<RoutineRunHere | undefined> {
 	const lane = await callingLane(harness);
-	if (lane === undefined) return undefined;
-	const chat = String((await harness.root(BACKGROUND_CONTEXT)).id);
-	return database.account(accountId, (sql) => routineRunIn(sql, botId, lane, chat));
+	return lane === undefined ? undefined : routineRunIn(database, harness, accountId, botId, lane);
 }
 
 export const inItsConversation = (tool: ToolRegistration): ToolRegistration => ({
@@ -120,9 +130,9 @@ export async function tellUnread(
 	accountId: string,
 	botId: string,
 	run: { requestId: string; name: string },
-	unread: string,
+	reason: string,
 ): Promise<string> {
-	const text = `Routine "${run.name}" could not check everything. ${unread}`;
+	const text = `Routine "${run.name}" ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 	await addHostEntry(sql, accountId, botId, {
 		kind: "event",
 		id: `${UNREAD_EVENT}${run.requestId}`,
@@ -288,6 +298,16 @@ export type PendingRoutine = {
 
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
 	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
+
+export async function openRuns(sql: Sql, botId: string): Promise<ReadonlyMap<string, "queued" | "running">> {
+	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE bot_id = $1", [botId]);
+	const open = new Map<string, "queued" | "running">(rows.map((row) => [row.id, "queued"]));
+	const inChat = await pendingRoutine(sql, botId);
+	if (inChat) open.set(inChat.requestId, "running");
+	const beside = await runningBeside(sql, botId);
+	if (beside?.conversationId !== undefined) open.set(beside.requestId, "running");
+	return open;
+}
 
 export async function routineRecord(harness: Harness, pending: PendingRoutine): Promise<SubmissionRecord | undefined> {
 	const carried = pending.carriedOn

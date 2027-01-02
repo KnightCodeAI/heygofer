@@ -341,6 +341,14 @@ function arrange(
 
 const recent = (item: Item) => ("lastActivityAt" in item ? (item.lastActivityAt ?? item.createdAt) : item.createdAt);
 
+export function withSection(sections: readonly Section[], id: string, name: string, botId: string): Section[] {
+	const all = sections.some((s) => s.id === id) ? sections : [...sections, { id, name, itemIds: [] }];
+	return all.map((s) => {
+		const others = s.itemIds.filter((item) => item !== botId);
+		return s.id === id ? { ...s, name, itemIds: [...others, botId] } : { ...s, itemIds: others };
+	});
+}
+
 export function sidebarBotOrder(bots: readonly Bot[], sections: readonly Section[], pins: readonly string[]): Bot[] {
 	const { pinned, sections: placed, loose } = arrange(bots, [], sections, pins);
 	return [...pinned, ...placed.flatMap((s) => s.items), ...loose].filter((item): item is Bot => !isGroup(item));
@@ -688,12 +696,10 @@ function BotMenu({
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
 	const moveToNew = async (id: string, name: string) => {
-		const section: Section = { id, name, itemIds: [] };
-		const next = [...sections.filter((other) => other.id !== id), section].map((s) => ({
-			...s,
-			itemIds: s.itemIds.filter((id) => id !== bot.id).concat(s.id === section.id ? [bot.id] : []),
-		}));
-		const { sections: saved } = await answerInTime(store.api.setSections({ sections: next }), () => store.reload(BOTS));
+		const { sections: saved } = await answerInTime(
+			store.api.setSections({ sections: withSection(sections, id, name, bot.id) }),
+			() => store.reload(BOTS),
+		);
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
 	const [naming, setNaming] = useState<"rename" | { section: string }>();

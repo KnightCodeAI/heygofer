@@ -29,7 +29,7 @@ export function SettingsChangeCard({
 							{card.before} → {card.after}
 						</div>
 					</div>
-					{!card.undone && (
+					{!card.undone && card.change !== undefined && (
 						<Button variant="secondary" onClick={onUndo}>
 							Undo
 						</Button>
