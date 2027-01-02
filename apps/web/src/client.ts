@@ -33,20 +33,22 @@ export async function createClient(): Promise<Client> {
 		if (route) refused.set(route, Number(status));
 		if (route && times) turns.set(route, Number(times));
 	}
-	const slow = viewParam("slow")?.split(":");
+	const [slowRoute, slowMs, slowTimes = "Infinity"] = viewParam("slow")?.split(":") ?? [];
+	let slowLeft = Number(slowTimes);
 	const answer: typeof fetch = async (input, init) => {
 		const request = new Request(input, init);
 		const route = matchRoute(request.method, new URL(request.url).pathname)?.route.name;
-		if (route === slow?.[0]) await new Promise((resolve) => setTimeout(resolve, Number(slow?.[1])));
+		if (route && route === slowRoute && slowLeft-- > 0) await new Promise((resolve) => setTimeout(resolve, Number(slowMs)));
 		const left = route ? (turns.get(route) ?? 1) : 0;
 		if (!route || !refused.has(route) || left === 0) return fake.fetch(input, init);
 		if (turns.has(route)) turns.set(route, left - 1);
 		console.info(`refused ${route}`);
 		return Response.json({ error: "refused", message: "Refused for this test." }, { status: refused.get(route) });
 	};
+	let open: ReturnType<typeof fake.connect> | undefined;
+	window.addEventListener("offline", () => open?.close(1006));
 	const connect = () => {
-		const socket = fake.connect();
-		window.addEventListener("offline", () => socket.close(1006));
+		const socket = (open = fake.connect());
 		const send = socket.send.bind(socket);
 		socket.send = (data) => {
 			if (!navigator.onLine) return socket.close(1006);
@@ -57,7 +59,7 @@ export async function createClient(): Promise<Client> {
 		};
 		return socket;
 	};
-	return { api: createApiClient(refused.size > 0 || slow ? answer : fake.fetch, location.origin), connect };
+	return { api: createApiClient(refused.size > 0 || slowRoute ? answer : fake.fetch, location.origin), connect };
 }
 
 async function chooseSeed(): Promise<FakeSeed> {

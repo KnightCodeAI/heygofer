@@ -15,13 +15,21 @@ who looked away could not see which of them had answered.
 - The mark goes up at a finished answer, a card that waits, and the report of a routine. It does not depend on the
   notification settings. Steps before the answer, and a routine run that found nothing new, do not raise it. In a
   group, each member's answer does.
+- The other lines that the server writes to the owner raise it too, as they go through `notifyOwner`: a run that was
+  stopped for making no progress (`stuck.ts`), the owner's computer that needs them (`computers.ts`), an offer of
+  prepared work (`nudges.ts`), and a routine that is paused or could not check everything (`routines.ts`). A run that
+  was stopped counts once at most: the words it had begun with are not an answer.
 - An answer raises it as soon as it is shown. The notification waits for the check of the answer, which asks a model
   and takes seconds. A mark that waited as well would come after the owner had read the answer and gone, or on a chat
   they had cleared meanwhile. A routine's report still waits for the verdict of its run. An answer that the check sends
   back to work is in the chat too, so it counts, and so does the next one.
-- An owner can write while a routine runs in the chat, and the bot then answers both in one run. The outcome of the run
-  tells the two apart: the routine's report and the answer to the owner each raise the mark and send their own
-  notification. A routine that found nothing used to take the owner's answer down with it.
+- Only the words of the chat itself are its answer. A routine that runs beside the chat is another conversation of the
+  same bot, and its report raises its own mark and sends its own notification when that run is settled. The chat's
+  answer is marked when the chat's run ends, also while a routine beside it goes on.
+- An owner can write while a routine runs in the chat, and the bot then answers both in one run. A report and an answer
+  that are two messages each raise the mark and send their own notification. Most often the words join the run, and its
+  last message is both. It then counts once, as the answer to the owner, which quiet hours for routines do not hold
+  back. A routine that found nothing used to take the owner's answer down with it.
 - The number is stored in the account's sidebar state, so it is the same on every device and outlives a restart.
 - The browser clears it, because only the browser knows that a chat is on a screen: its messages are the newest, the tab
   is visible, no dialog with an address of its own (Settings, New bot, Memory, the routine editor, Clear chat),
@@ -37,14 +45,16 @@ who looked away could not see which of them had answered.
   clears all, as before.
 - Each change of the number also raises a counter next to it, in the same locked row. Events are written after the
   change, so two can arrive in the wrong order. The browser keeps the number with the higher counter and takes the rest
-  of the event. The answer to a slow save, such as a rename, holds a whole bot and follows the same rule.
-- While the list is being read, its answer can be older than an event about a mark. The browser then applies the event
-  and reads the list again.
+  of the event. The answer to a slow save, such as a rename, holds a whole bot and follows the same rule, and so does
+  a read of the list that began before the event. The browser then reads the list again for the rest.
+- A change of the number sends only the number. An event with the whole bot would make each open tab read its lists of
+  archived and managed bots again after every answer that is seen.
 - The screen that shows the chat never draws that chat's mark, so no mark flashes up at each answer.
 - The messages of a chat get their bots without the mark (`chatBots` in `packages/ui/src/client/chat-bots.ts`), so a
   mark that goes up or down draws no message of a long chat again.
 - A clear that fails or is not heard back is made good: after ten seconds the browser asks again and reads the list
   again.
+- "Mark unread" waits for a clear that is still on its way, which would otherwise take the new mark off.
 - "Mark unread" on the open chat stays until the owner leaves that chat and comes back to it. A dialog over the chat
   is not leaving it. Writing in the chat ends it too: an owner who writes there has read it, and the number would go
   up at each answer they see. The tab keeps this in its memory only.
@@ -63,6 +73,9 @@ who looked away could not see which of them had answered.
 - A run that the provider refuses, or a group member that could not answer, leaves a line in the chat and no mark.
 - The answer to an owner who wrote while a routine ran is not checked for being finished.
 - An archived bot keeps its number in the archived list, and its chat does not open. Restored, it shows the mark again.
+- While a server from before this change still runs beside a new one, its events carry no counter. A tab that knows a
+  counter then keeps its own number, for example after "Mark read" on the old server, until a new server sends the bot.
+- The notification for an answer in a chat with a routine beside it waits until that routine has ended.
 - A tab opened before this change shows the marks and clears none until it is loaded again.
 - A card answered on the Inbox page keeps its number until the chat is opened.
 - An answer read in a chat app stays marked in HeyGofer: the chat apps do not tell when a message was read.

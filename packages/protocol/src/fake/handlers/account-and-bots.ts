@@ -302,8 +302,12 @@ export function accountHandlers(ctx: FakeContext, handlers: Handlers) {
 		},
 		archiveBot: ({ botId }) => updateBot(botId, { archived: true, pinned: false }),
 		restoreBot: ({ botId }) => updateBot(botId, { archived: false }),
-		markUnread: ({ botId, unread, seen }) =>
-			updateBot(botId, { unread: unread ? Math.max(1, bot(botId).unread) : unreadAfter(bot(botId).unread, seen) }),
+		markUnread: ({ botId, unread, seen }) => {
+			const marked = bot(botId);
+			marked.unread = unread ? Math.max(1, marked.unread) : unreadAfter(marked.unread, seen);
+			hub.emit({ kind: "bot-status", botId, unread: marked.unread });
+			return marked;
+		},
 		setPins: ({ itemIds }) => {
 			state.pins = itemIds;
 			return { itemIds };

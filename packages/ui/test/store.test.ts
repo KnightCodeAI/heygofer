@@ -297,6 +297,52 @@ it("keeps a mark that changed while the list was being read", async () => {
 	expect(answers).toHaveLength(0);
 });
 
+it("keeps a newer mark when a read of the list from before it answers, and takes the rest of that answer", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const answers: ((name: string, unread: number, unreadRev: number) => void)[] = [];
+	store.read(
+		BOTS,
+		() =>
+			new Promise((answer) =>
+				answers.push((name, unread, unreadRev) =>
+					answer({ bots: [{ id: "b1", name, unread, unreadRev }], groups: [], sections: [], pins: [] }),
+				),
+			),
+	);
+	const settled = () => new Promise((resolve) => setTimeout(resolve));
+	const shown = () => store.peek<BotList>(BOTS)!.bots.map(({ name, unread }) => [name, unread]);
+	answers.shift()!("Old", 0, 6);
+	await settled();
+	store.reload(BOTS);
+	emit({ kind: "bot-status", botId: "b1", unread: 1, unreadRev: 7 });
+	answers.shift()!("Renamed", 0, 6);
+	await settled();
+	expect(shown()).toEqual([["Renamed", 1]]);
+	answers.shift()!("Renamed", 0, 8);
+	await settled();
+	expect(shown()).toEqual([["Renamed", 0]]);
+});
+
+it("works out a chat's bots once for each list, without writing out their instructions", () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	const bot = (unread: number, disabledTools: string[]) =>
+		({ id: "b1", instructions: "Be kind.", unread, disabledTools }) as unknown as Bot;
+	const before = store.chatBots([bot(0, ["web"])]);
+	const list = [bot(1, ["web"])];
+	const write = vi.spyOn(JSON, "stringify");
+	expect(store.chatBots(list)).toBe(before);
+	expect(write.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ instructions: "Be kind." }));
+	write.mockClear();
+	expect(store.chatBots(list)).toBe(before);
+	expect(write).not.toHaveBeenCalled();
+	write.mockRestore();
+	expect(store.chatBots([bot(1, ["web", "mail"])]).get("b1")!.disabledTools).toEqual(["web", "mail"]);
+});
+
 it("keeps every quick change when the server's event about the first one comes in between", async () => {
 	let emit: (event: ServerEvent) => void = () => {};
 	const socket = {

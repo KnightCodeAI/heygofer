@@ -16,7 +16,7 @@ import {
 	worthChecking,
 } from "@heygofer/core/threads";
 import { stepLines } from "@heygofer/core/skills";
-import { AssistantEntry, type EntryId, UserEntry } from "@knightcode/durable";
+import { AssistantEntry, type Conversation, type EntryId, type EntryRecord, UserEntry } from "@knightcode/durable";
 import type pg from "pg";
 import type { BotRunner, RunningBot } from "../runs/runner.ts";
 import { wakeRun } from "../runs/wake.ts";
@@ -26,6 +26,7 @@ import { OTHERS_KEY } from "../channels/turn-marks.ts";
 const context = BACKGROUND_CONTEXT;
 
 const COUNT_KEY = "finish_check";
+const PAGE = 60;
 
 export interface FinishCheckConfig extends BotMemoryConfig {
 	pool: pg.Pool;
@@ -48,20 +49,28 @@ const textOf = (content: unknown) =>
 					.join("\n")
 			: "";
 
+async function* newestFirst(
+	root: Conversation,
+	query: Parameters<Conversation["entries"]>[0],
+	onePage: boolean,
+): AsyncGenerator<EntryRecord> {
+	let cursor: Parameters<Conversation["entries"]>[2];
+	do {
+		const page = await root.entries(query, PAGE, cursor, context);
+		yield* page.items;
+		cursor = page.next;
+	} while (cursor !== undefined && !onePage);
+}
+
 export async function ownerRequest(
 	bot: RunningBot,
 	since?: EntryId,
 ): Promise<{ id: string; text: string; steps: string[]; replies: { id: EntryId; text: string }[] } | undefined> {
 	const root = await bot.harness.root(context);
-	const page = await root.entries(
-		{ order: "descending", ...(since === undefined ? {} : { minEntryId: since }) },
-		since === undefined ? 60 : 1_000,
-		undefined,
-		context,
-	);
+	const query = { order: "descending" as const, ...(since === undefined ? {} : { minEntryId: since }) };
 	const steps: string[][] = [];
 	const replies: { id: EntryId; text: string }[] = [];
-	for (const entry of page.items) {
+	for await (const entry of newestFirst(root, query, since === undefined)) {
 		if (entry.kind === ROUTINE_RUN_ENTRY) return undefined;
 		if (entry.kind === AssistantEntry.kind) {
 			const messages: readonly { content?: unknown }[] = entry.model ?? [];

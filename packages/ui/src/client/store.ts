@@ -64,6 +64,8 @@ export class BotsStore {
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
 	private inChats: ChatBots = new Map();
+	private inChatsOf: readonly Bot[] | undefined;
+	private clearing: Promise<unknown> = Promise.resolve();
 
 	constructor(api: ApiClient, socket: ThreadSocket) {
 		this.api = api;
@@ -89,8 +91,23 @@ export class BotsStore {
 	}
 
 	chatBots(bots: readonly Bot[]): ChatBots {
-		this.inChats = chatBots(this.inChats, bots);
+		if (bots !== this.inChatsOf) this.inChats = chatBots(this.inChats, bots);
+		this.inChatsOf = bots;
 		return this.inChats;
+	}
+
+	async clearMark(seen: Bot | Group): Promise<void> {
+		const clear =
+			"memberIds" in seen
+				? this.api.markGroupRead({ groupId: seen.id, seen: seen.unread })
+				: this.api.markUnread({ botId: seen.id, unread: false, seen: seen.unread });
+		this.clearing = clear.catch(() => undefined);
+		await clear;
+	}
+
+	async markUnread(botId: string, unread: boolean): Promise<Bot> {
+		await this.clearing;
+		return this.api.markUnread({ botId, unread });
 	}
 
 	keepUnmadeBot(bot?: UnmadeBot): void {
@@ -210,7 +227,7 @@ export class BotsStore {
 				if (asked <= (entry.shown ?? 0)) return;
 				entry.shown = asked;
 				entry.error = undefined;
-				this.confirm(entry, data);
+				this.confirm(entry, key === BOTS ? withNewerMarks(entry.confirmed as BotList, data as BotList) : data);
 			},
 			(error: unknown) => {
 				if (asked !== entry.asked) return;

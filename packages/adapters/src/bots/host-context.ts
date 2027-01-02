@@ -14,15 +14,15 @@ import type { TypingSign } from "../channels/typing.ts";
 import { watchQuickUpdates } from "./quick-updates.ts";
 import { type BotRoutinesConfig, chainedReport } from "./routines.ts";
 import { AccountState } from "@heygofer/core/account";
-import { SettingsStore, meta } from "@heygofer/core/bots";
+import { SettingsStore, meta, noteActivity } from "@heygofer/core/bots";
 import { waitingRuns, reportId } from "@heygofer/core/channels";
 import type { ConnectorsConfig } from "@heygofer/core/connectors";
 import { modelHelper } from "@heygofer/core/memory";
 import { addHostEntry } from "@heygofer/core/threads";
 import { vaultMaskValues } from "@heygofer/core/vault";
-import { scopedDatabase } from "@heygofer/db";
-import type { Database } from "@heygofer/ports";
-import type { ConversationView } from "@heygofer/protocol";
+import { appendAccountEvent, scopedDatabase } from "@heygofer/db";
+import type { Database, Sql } from "@heygofer/ports";
+import { type ConversationView, previewLine } from "@heygofer/protocol";
 import type { AssistantMessage } from "@knightcode/ai";
 import { BACKGROUND_CONTEXT } from "@knightcode/chord/context";
 import type { Extension, Registry } from "@knightcode/durable";
@@ -73,11 +73,31 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 				}
 			: {}),
 	};
+	const noteWords = async (
+		accountId: string,
+		botId: string,
+		text: string,
+		also?: (sql: Sql) => Promise<void>,
+	): Promise<void> => {
+		const preview = previewLine(text);
+		if (!preview) return;
+		const at = Date.now();
+		await database
+			.account(accountId, async (sql) => {
+				await noteActivity(sql, accountId, botId, preview, at);
+				await also?.(sql);
+			})
+			.then(() => appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at }))
+			.catch((error: unknown) => console.error(`bot ${botId}: its last words were not noted`, error));
+	};
 	const alongsideFor = (accountId: string): AlongsideConfig => ({
 		pool,
 		database,
 		runner: config.runner,
-		told: (botId, text, kind) => notifyOwner(routines, accountId, botId, kind, text, "routines"),
+		told: async (botId, text, kind) => {
+			if (kind === "finish") await noteWords(accountId, botId, text);
+			await notifyOwner(routines, accountId, botId, kind, text, "routines");
+		},
 		...(inOwnersChat ? { inOwnersChat } : {}),
 		reported: (sql, store, ran, report) => chainedReport(routines, sql, accountId, store, ran, report),
 	});
@@ -192,6 +212,7 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		actions,
 		routines,
 		alongsideFor,
+		noteWords,
 		memoryConfig,
 		nudges,
 		observers,
@@ -221,12 +242,20 @@ export const context = BACKGROUND_CONTEXT;
 
 export const PROGRESS_GAP_MS = 20_000;
 
+export interface NotedReply {
+	bySomeBot: boolean;
+	marked: boolean;
+}
+
 export interface Hosted {
 	stopWatch(): Promise<unknown>;
 	stopCards(): void;
 	stopTools(): void;
 	writing: Promise<void>;
 	lastReply?: string;
+	lastResponse?: AssistantMessage;
+	noted?: Promise<NotedReply>;
+	calledOff?: boolean;
 	quiet?: boolean;
 	root: string;
 	responses: AssistantMessage[];

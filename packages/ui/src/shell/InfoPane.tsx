@@ -11,7 +11,7 @@ import { AvatarPopover } from "../features/bot/AvatarEditor.tsx";
 import { exportRecipe } from "../features/bot/ExportBot.tsx";
 import { ComputerPane } from "../features/computer/ComputerPane.tsx";
 import { RoutineList } from "../features/routines/RoutineList.tsx";
-import { BOTS, type BotList, useBots, useStore } from "../client/store.ts";
+import { BOTS, type BotList, useBots, useChatBots, useStore } from "../client/store.ts";
 import { PaneAdvanced } from "./PaneAdvanced.tsx";
 import { navigate, type PaneView } from "../framework/routes.ts";
 import { useDerivedState, useLeave } from "../framework/hooks.ts";
@@ -109,6 +109,7 @@ export function InfoPane({ bot, view }: InfoPaneProps) {
 
 function PaneHead({ bot }: { bot: Bot }) {
 	const store = useStore();
+	const inChat = useChatBots().get(bot.id) ?? bot;
 	const toast = useToast();
 	const [name, setName] = useDerivedState(bot.name);
 	const save = async () => {
@@ -134,7 +135,7 @@ function PaneHead({ bot }: { bot: Bot }) {
 					bot={bot}
 					trigger={
 						<button type="button" className="kb-pane__avatar" data-avatar-box="" aria-label="Edit avatar">
-							<BotAvatar bot={bot} size={64} pointerArea=".kb-pane" />
+							<BotAvatar bot={inChat} size={64} pointerArea=".kb-pane" />
 							<span className="kb-pane__avatar-edit" aria-hidden>
 								<Pencil size={20} />
 							</span>

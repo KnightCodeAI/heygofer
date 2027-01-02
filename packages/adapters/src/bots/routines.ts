@@ -740,7 +740,14 @@ export async function routineOutcome(
 	const report = record ? await answerText(harness, record) : "";
 	const done = record?.status === "done" ? record : undefined;
 	const since = done?.type === "input" ? done.entry : undefined;
-	const toOwner = done && (await ownerRequest(bot, since))?.replies.at(-1);
+	const toOwner =
+		done &&
+		(
+			await ownerRequest(bot, since).catch((error: unknown) => {
+				console.error(`bot ${botId}: words of the owner during a routine`, error);
+				return undefined;
+			})
+		)?.replies.at(-1);
 	let answered: string | undefined;
 	let said: string | undefined;
 	let appEvents = false;
@@ -756,7 +763,7 @@ export async function routineOutcome(
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;
-		if (toOwner && (quiet || toOwner.id !== done?.answer)) answered = storedText(toOwner.text);
+		if (toOwner) answered = !quiet && toOwner.id === done?.answer ? report : storedText(toOwner.text);
 		await settleRunItems(
 			sql,
 			accountId,

@@ -491,15 +491,16 @@ export const HANDLERS: Handlers = {
 		return bot;
 	},
 	markUnread: async (deps, principal, { botId, unread, seen }) => {
-		const bot = await botCall(() =>
+		const { bot, marks } = await botCall(() =>
 			inAccount(deps, principal, async (sql) => {
-				const current = await botEntity(sql, principal.accountId, await ownedBot(sql, botId));
-				if (unread) return setBotFlags(sql, principal.accountId, botId, { unread: Math.max(1, current.unread) });
-				await new AccountState(sql, principal.accountId).lowerUnread("bots", botId, seen);
-				return botEntity(sql, principal.accountId, botId);
+				const state = new AccountState(sql, principal.accountId);
+				await ownedBot(sql, botId);
+				const marks = unread ? await state.markUnread(botId) : await state.lowerUnread("bots", botId, seen);
+				return { marks, bot: await botEntity(sql, principal.accountId, botId) };
 			}),
 		);
-		return changed(deps, principal, bot);
+		await appendAccountEvent(deps.pool, principal.accountId, { kind: "bot-status", botId, ...marks });
+		return bot;
 	},
 	setPins: async (deps, principal, { itemIds }) => ({
 		itemIds: await inAccount(deps, principal, (sql) => new AccountState(sql, principal.accountId).setPins(itemIds)),

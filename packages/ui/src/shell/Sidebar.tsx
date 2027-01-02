@@ -686,7 +686,7 @@ function BotMenu({
 		const open = route.name === "bot" && route.botId === bot.id;
 		if (open) store.set<string>(KEPT_UNREAD, () => (unread ? bot.id : undefined));
 		const done = await patch(
-			store.api.markUnread({ botId: bot.id, unread }),
+			store.markUnread(bot.id, unread),
 			`Couldn't mark ${bot.name} ${unread ? "unread" : "read"}`,
 		);
 		if (open && !done) store.set<string>(KEPT_UNREAD, () => undefined);

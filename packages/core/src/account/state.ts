@@ -19,6 +19,7 @@ export type GroupFlags = {
 	needsYou?: boolean;
 	autoAnswer?: boolean;
 };
+type Marks = Required<Pick<BotFlags, "unread" | "unreadRev">>;
 export type Sidebar = {
 	sections: Section[];
 	pins?: string[];
@@ -78,19 +79,31 @@ export class AccountState {
 				}
 		});
 	}
-	async raiseUnread(kind: "bots" | "groups", id: string): Promise<{ unread: number; unreadRev: number }> {
+	async raiseUnread(kind: "bots" | "groups", id: string): Promise<Marks | undefined> {
+		let archived = false;
+		const marks = await this.#mark(kind, id, (unread, item) => {
+			archived = item !== undefined && "archived" in item && item.archived === true;
+			return archived ? unread : unread + 1;
+		});
+		return archived ? undefined : marks;
+	}
+	lowerUnread(kind: "bots" | "groups", id: string, seen?: number): Promise<Marks> {
+		return this.#mark(kind, id, (unread) => unreadAfter(unread, seen));
+	}
+	markUnread(botId: string): Promise<Marks> {
+		return this.#mark("bots", botId, (unread) => Math.max(1, unread));
+	}
+	async #mark(
+		kind: "bots" | "groups",
+		id: string,
+		next: (unread: number, item: BotFlags | GroupFlags | undefined) => number,
+	): Promise<Marks> {
 		const { [kind]: items } = await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
 			const before = sidebar[kind][id];
-			sidebar[kind][id] = { ...before, ...marked(before, (before?.unread ?? 0) + 1) };
+			sidebar[kind][id] = { ...before, ...marked(before, next(before?.unread ?? 0, before)) };
 		});
 		const { unread = 0, unreadRev = 0 } = items[id] ?? {};
 		return { unread, unreadRev };
-	}
-	async lowerUnread(kind: "bots" | "groups", id: string, seen?: number): Promise<void> {
-		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {
-			const before = sidebar[kind][id];
-			sidebar[kind][id] = { ...before, ...marked(before, unreadAfter(before?.unread ?? 0, seen)) };
-		});
 	}
 	async setGroupFlags(groupId: string, flags: GroupFlags): Promise<void> {
 		await updateDoc(this.#sql, this.#accountId, "sidebar", SIDEBAR, (sidebar) => {

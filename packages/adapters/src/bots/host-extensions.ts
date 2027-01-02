@@ -431,9 +431,11 @@ export function hostExtensions(ctx: HostContext) {
 					: []),
 				...(settings.computerAccess ? ((await computerOf(botId, accountId))?.tools() ?? []) : []),
 			],
-			onReply: (text) => {
+			onReply: (text, conversationId) => {
 				const entry = hosted.get(botId);
-				if (entry && !isQuiet(text) && !isKept(text) && !entry.quiet) entry.lastReply = storedText(text);
+				if (conversationId !== entry?.root || isQuiet(text) || isKept(text) || entry.quiet) return;
+				entry.lastReply = storedText(text);
+				entry.noted = undefined;
 			},
 			onToolCalls: (names) => {
 				const bot = config.runner().held(botId);
@@ -463,13 +465,12 @@ export function hostExtensions(ctx: HostContext) {
 						.catch((error: unknown) => console.error(`bot ${botId}: progress`, error));
 				}
 				if (!entry) return;
+				if (conversationId === entry.root) entry.lastResponse = message;
 				const side =
 					conversationId === entry.root || !harness
 						? undefined
 						: await sideRoutine(database, harness, accountId, botId, conversationId).catch(() => undefined);
-				if (side) entry.counted.add(message);
-				entry.responses.push(message);
-				if (!side) return;
+				if (!side) return void entry.responses.push(message);
 				const helper = entry.sideRun === side.lane;
 				entry.sideRun = side.lane;
 				await countUsage({ database, kek: config.kek }, accountId, botId, [message], {

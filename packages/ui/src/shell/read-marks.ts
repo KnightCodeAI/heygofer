@@ -26,10 +26,7 @@ export function useReadMarks(open: Bot | Group | undefined): string | undefined 
 	const marked = seen !== undefined && lookedAt && seen.unread > 0;
 	const { retry } = usePromise(
 		async () => {
-			if (!seen) return;
-			await ("memberIds" in seen
-				? store.api.markGroupRead({ groupId: seen.id, seen: seen.unread })
-				: store.api.markUnread({ botId: seen.id, unread: false, seen: seen.unread }));
+			if (seen) await store.clearMark(seen);
 		},
 		marked ? [seen.id, seen.unread] : null,
 	);

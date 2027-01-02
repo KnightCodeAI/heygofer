@@ -123,10 +123,8 @@ export async function raiseUnread(
 	botId: string,
 ): Promise<void> {
 	try {
-		const mark = await config.database.account(accountId, async (sql) =>
-			(await isArchived(sql, accountId, botId))
-				? undefined
-				: new AccountState(sql, accountId).raiseUnread("bots", botId),
+		const mark = await config.database.account(accountId, (sql) =>
+			new AccountState(sql, accountId).raiseUnread("bots", botId),
 		);
 		if (mark) await appendAccountEvent(config.pool, accountId, { kind: "bot-status", botId, ...mark });
 	} catch (error) {

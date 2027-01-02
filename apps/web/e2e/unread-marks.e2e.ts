@@ -68,6 +68,33 @@ test("a chat marked unread by hand while open stays marked until the owner comes
 	await expect(row(page, "Designer")).toHaveAccessibleDescription("");
 });
 
+test("a mark set by hand stays when the screen's own clear was still on its way", async ({ page }) => {
+	test.skip(REAL, "only the fake backend can hold back one request");
+	await page.goto("/bots/reviewer?slow=markUnread:3000:1");
+	await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+	await look(page);
+	await row(page, "Reviewer").click({ button: "right" });
+	await page.getByRole("menuitem", { name: "Mark unread" }).click();
+	await page.waitForTimeout(4_000);
+	await expect(row(page, "Reviewer")).toHaveAccessibleDescription("1 unread");
+});
+
+test("the details beside the open chat do not react to each answer there", async ({ page }) => {
+	await page.goto("/bots/designer?pane=details");
+	const face = page.getByRole("button", { name: "Edit avatar" }).locator("[data-avatar]");
+	await expect(face).toBeVisible();
+	await page.evaluate(() => {
+		const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+		new MutationObserver((changes) => {
+			for (const { target } of changes) seen.push((target as HTMLElement).dataset.reaction ?? "");
+		}).observe(document.querySelector(".kb-pane__avatar")!, { subtree: true, attributes: true, attributeFilter: ["data-reaction"] });
+	});
+	await say(page, "Plan the week");
+	await expect(page.getByText("report back here with what I find.")).toBeVisible({ timeout: 20_000 });
+	await look(page);
+	expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).not.toContain("notifying");
+});
+
 test("a mark set by hand ends when the owner writes in that chat, and the answers put none on", async ({ page }) => {
 	await page.goto("/bots/designer");
 	await markUnread(page, "Designer");
