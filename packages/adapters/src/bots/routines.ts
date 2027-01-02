@@ -744,9 +744,9 @@ export async function routinesCalledOff(
 	const started = beside?.submissionId === undefined ? undefined : beside.requestId;
 	const why = input.kind === "stop" ? input.why : "Stopped because the chat was cleared.";
 	const store = new RoutineStore(sql, accountId, botId);
+	if (pending && inChat === pending) await lockSettling(sql, pending);
 	for (const run of [inChat, started]) if (run) await store.noteStop(run, why);
 	if (!pending || inChat !== pending) return;
-	await lockSettling(sql, pending);
 	if ((await pendingRoutine(sql, botId))?.requestId === pending)
 		await noteRunEnd(sql, { accountId, botId }, pending, "stopped");
 }
