@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 
 const held = vi.hoisted(() => ({
 	name: undefined as string | undefined,
@@ -1569,8 +1569,11 @@ test("a command that prints more than a link frame holds sends its start and end
 	const { frame, sent, socket } = await linkedTo({
 		run: (command) => runInShell(command, { cwd: tmpdir() }),
 	});
-	const script = "process.stdout.write('first line\\n' + 'é\"\\\\\\u0001😀'.repeat(400000) + '\\nlast line')";
-	frame({ kind: "exec", id: "big", botId: "b1", session: "s1", command: `"${process.execPath}" -e "${script.replace(/"/g, '\\"')}"` });
+	const folder = mkdtempSync(join(tmpdir(), "long-output-"));
+	onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+	const script = join(folder, "print.js");
+	writeFileSync(script, "process.stdout.write('first line\\n' + 'é\"\\\\\\u0001😀'.repeat(400000) + '\\nlast line')");
+	frame({ kind: "exec", id: "big", botId: "b1", session: "s1", command: `"${process.execPath}" "${script}"` });
 	await expect.poll(() => sent.length, { timeout: 20_000 }).toBeGreaterThan(0);
 	const [answer] = sent as { kind: string; output: string; exitCode: number }[];
 	expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(LINK_FRAME_BYTES);
