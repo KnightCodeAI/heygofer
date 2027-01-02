@@ -651,8 +651,8 @@ test("a session lost while the app runs links its own account again, and never l
 		writeFileSync(join(dir!, "bots-computer.json"), JSON.stringify({ onFor: "acc-2" }));
 		rmSync(join(dir!, "bots-session"));
 		await signIn();
+		await expect.poll(() => links.at(-1), { timeout: 10_000 }).toEqual({ account: "acc-2", open: true });
 		expect(computer.enabled).toBe(true);
-		expect(links.at(-1)).toEqual({ account: "acc-2", open: true });
 		await computer.start();
 		expect(links).toHaveLength(2);
 	} finally {
@@ -668,7 +668,6 @@ test("a command that comes after the session was lost does not run, and the link
 		const signedIn = bots.signIn();
 		await bots.complete(`heygofer://signin?code=${states.length}&state=${states.at(-1)}`);
 		await signedIn;
-		await new Promise((resolve) => setTimeout(resolve, 20));
 	};
 	const sockets: Socket[] = [];
 	class Socket {
@@ -714,8 +713,8 @@ test("a command that comes after the session was lost does not run, and the link
 		expect(sockets[0]!.sent).toHaveLength(1);
 		expect(sockets).toHaveLength(1);
 		await signIn();
+		await expect.poll(() => sockets.map((socket) => socket.open), { timeout: 10_000 }).toEqual([false, true]);
 		expect(computer.enabled).toBe(true);
-		expect(sockets.map((socket) => socket.open)).toEqual([false, true]);
 		expect(asked).toEqual(["node -e 0"]);
 		sockets[1]!.emit("message", command("3"));
 		await expect.poll(() => sockets[1]!.sent.length, { timeout: 10_000 }).toBe(1);

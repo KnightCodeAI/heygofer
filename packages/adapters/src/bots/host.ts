@@ -2,7 +2,7 @@ import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import { counted, countUsage } from "./counted-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
-import { type InputHooks, wakeBot } from "../runs/wake.ts";
+import { type InputHooks, lastInputNoted, wakeBot } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
 import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
@@ -416,6 +416,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			let routine: Awaited<ReturnType<typeof routineOutcome>>;
 			const delivered = new Set<string>();
 			const next = (delivering.get(botId) ?? Promise.resolve())
+				.then(() => lastInputNoted(bot.harness))
 				.then(() => placedRunInputs(database, bot.harness, accountId, botId))
 				.catch((error: unknown) => console.error(`bot ${botId}: settled inputs`, error))
 				.then(() => fallBack(fallBackConfig, bot))
