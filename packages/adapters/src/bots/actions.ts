@@ -43,7 +43,7 @@ import { commentAsApp, type GithubAppConfig, GitHubBusy } from "../providers/sou
 import { connectorAdapter } from "./connectors.ts";
 import { FLEET_ACTIONS, fleetAdapter } from "./fleet.ts";
 import { computerUseAdapter } from "./bot-computer.ts";
-import { askingTurn, callingRoutine, callingRunStopped, runGrant } from "./lane.ts";
+import { askingTurn, callingRoutine, callingRunStopped, runGrant, runStates } from "./lane.ts";
 import { ALLOW_SITE_ACTION, vaultAllowSiteAdapter, vaultCallAdapter } from "./vault.ts";
 import { noteInput, cardNoteQueued, queueInput } from "../runs/wake.ts";
 import { addInboxItem, notifyOwner, type PushKeys } from "./inbox.ts";
@@ -347,20 +347,7 @@ export function postFiles(
 	};
 }
 
-export async function runEnds(sql: Sql, botId: string, runs: string[]): Promise<ViewExtras["runEnds"]> {
-	const { rows: ends } = await sql.query<{ id: string; stopped: boolean }>(
-		"SELECT request_id AS id, stopped FROM routine_runs WHERE request_id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) AND bot_id = $2 AND (stopped OR failed)",
-		[JSON.stringify(runs), botId],
-	);
-	return Object.fromEntries(ends.map(({ id, stopped }) => [id, stopped ? "stopped" : "failed"]));
-}
-
-export async function viewExtras(
-	database: Database,
-	accountId: string,
-	botId: string,
-	runs: string[],
-): Promise<ViewExtras> {
+export async function viewExtras(database: Database, accountId: string, botId: string): Promise<ViewExtras> {
 	return database.account(accountId, async (sql) => {
 		const approvals = await botApprovals(sql, botId);
 		const cards = approvals.map((approval) => ({
@@ -373,7 +360,7 @@ export async function viewExtras(
 		return {
 			entries: [...(await hostEntries(sql, botId)), ...cards],
 			reactions: JSON.parse((await meta(sql, botId, "reactions")) || "{}"),
-			runEnds: await runEnds(sql, botId, runs),
+			runs: await runStates(sql, botId),
 			...(cleared ? { clearedAt: Number(cleared) } : {}),
 		};
 	});

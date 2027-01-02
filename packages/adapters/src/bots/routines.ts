@@ -67,6 +67,7 @@ import {
 	limitsAdmitted,
 	lockLane,
 	lockSettling,
+	noteRunEnd,
 	type PendingRoutine,
 	pendingRoutine,
 	ROUTINE_INPUT,
@@ -737,12 +738,17 @@ export async function routinesCalledOff(
 	input: Extract<BotInput, { kind: "stop" | "clear" }>,
 ): Promise<void> {
 	const only = input.kind === "stop" ? input.run : undefined;
-	const inChat = only ?? (await pendingRoutine(sql, botId))?.requestId;
+	const pending = (await pendingRoutine(sql, botId))?.requestId;
+	const inChat = only ?? pending;
 	const beside = input.kind === "stop" && only === undefined ? await runningBeside(sql, botId) : undefined;
 	const started = beside?.submissionId === undefined ? undefined : beside.requestId;
 	const why = input.kind === "stop" ? input.why : "Stopped because the chat was cleared.";
 	const store = new RoutineStore(sql, accountId, botId);
 	for (const run of [inChat, started]) if (run) await store.noteStop(run, why);
+	if (!pending || inChat !== pending) return;
+	await lockSettling(sql, pending);
+	if ((await pendingRoutine(sql, botId))?.requestId === pending)
+		await noteRunEnd(sql, { accountId, botId }, pending, "stopped");
 }
 
 const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
@@ -779,17 +785,12 @@ export async function routineOutcome(
 		const silent = record?.status === "done" && !report;
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, silent, stopped);
 		const quiet = verdict !== undefined && "quiet" in verdict;
+		const unfinished = failed || (verdict !== undefined && "failed" in verdict);
+		await noteRunEnd(sql, bot, pending.requestId, stopped ? "stopped" : unfinished ? "failed" : undefined);
 		if (!quiet) said = report;
-		await settleRunItems(
-			sql,
-			accountId,
-			botId,
-			pending.routineId,
-			pending.requestId,
-			!failed && !stopped && !(verdict && "failed" in verdict),
-		);
+		await settleRunItems(sql, accountId, botId, pending.routineId, pending.requestId, !unfinished && !stopped);
 		await store.markEnded(pending.requestId, stopped, Date.now(), quiet && !stopped);
-		if (!failed && !stopped && !quiet && !(verdict && "failed" in verdict) && !pending.run.test && report)
+		if (!unfinished && !stopped && !quiet && !pending.run.test && report)
 			chained = await chainAfterReport(sql, accountId, store, pending, report);
 		await store.closeLegacy();
 		const failures = (await store.endRetry(pending.routineId, pending.requestId)) + 1;
@@ -844,6 +845,7 @@ export async function routineOutcome(
 		);
 		return routineNow() + wait;
 	});
+	await cardsChanged(config.pool, botId);
 	await routinesChanged(config.pool, accountId, botId);
 	if (chained) await followChain(config, accountId, chained);
 	const tell = async (what: string, text: string) => {
@@ -853,7 +855,6 @@ export async function routineOutcome(
 				.inOwnersChat?.(bot, { requestId: `${what}:${pending.requestId}`, text })
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error));
 	};
-	if (unread || stopped) await cardsChanged(config.pool, botId);
 	if (unread) await tell("unread", unread);
 	const answer = record?.status === "done" && "answer" in record ? String(record.answer) : undefined;
 	const outcome = {
@@ -870,7 +871,6 @@ export async function routineOutcome(
 			: {}),
 	};
 	if (!failed) return outcome;
-	await cardsChanged(config.pool, botId);
 	if (paused) {
 		await needsYouChanged(config, accountId, [botId]);
 		await tell("paused", `Routine "${paused.name}" is paused after ${paused.failures} failures.`);

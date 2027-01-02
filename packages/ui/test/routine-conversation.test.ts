@@ -48,6 +48,13 @@ describe("a routine's conversation", () => {
 		expect(chatOnly(entries).map((entry) => entry.id)).toEqual(["hello", "run1", "other", "run2", "twin"]);
 	});
 
+	it("shows what the bot says about a stopped run both in the chat and in the routine's conversation", () => {
+		const about: Entry = { ...said("maybe-sent", 11, "assistant"), aboutRoutineId: brief.id } as Entry;
+		const list = [run("run1", 10, { status: "stopped" }), about, run("twin", 12, { routineId: "rt_twin" })];
+		expect(routineEntries(list, [], brief).map((entry) => entry.id)).toEqual(["run1", "maybe-sent"]);
+		expect(chatOnly(list)).toEqual(list);
+	});
+
 	it("merges runs read from history with the live chat, each once, the live copy winning", () => {
 		const earlier = [run("run0", 2), run("run1", 10, { status: "running", messages: [] })];
 		const merged = routineEntries(entries, earlier, brief);

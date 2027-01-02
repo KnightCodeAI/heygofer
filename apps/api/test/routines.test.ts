@@ -3,6 +3,7 @@ import { dispatchEvent, fireDue, fireRoutine, noteInput, notifyOwner, resumeAlon
 import { applyBilling } from "@heygofer/core/billing";
 import { setBotFlags, setMeta } from "@heygofer/core/bots";
 import { NotesStore } from "@heygofer/core/memory";
+import { type FrameText, viewOfFrames } from "@heygofer/core/threads";
 import { RoutineStore, myRoutinesTool, routineInput, routineNow, setRoutineClock, settleRunItems } from "@heygofer/core/routines";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
@@ -2289,7 +2290,7 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect(seen).toBeGreaterThan(0);
 	}, 90_000);
 
-	it("shows a run in the chat that was stopped or that failed as that, also on a fresh page, and a note's answer after the Stop on its own", async () => {
+	it("shows a run in the chat that was stopped or that failed as that from its end on, also on a fresh page and once its routine is deleted, and a note's answer after the Stop on its own", async () => {
 		const { client, bot, accountId } = await owner("Halfway");
 		const made = (name: string) => create(client, bot.id, { name, prompt: `${name} now.`, triggers: [], grant: noGrant });
 		const [sweep, broken] = [await made("Sweep"), await made("Broken")];
@@ -2320,6 +2321,19 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		await expect.poll(now, { timeout: 5_000 }).toEqual(all);
 		const again = await open();
 		expect(shown(again.view(bot.id)!.entries)).toEqual(all);
+		expect(shown(((await (await client.post(`/api/bots/${bot.id}/history`, {})).json()) as ConversationView).entries)).toEqual(all);
+		const { rows: frames } = await harness.database.query<FrameText & { version: string }>("SELECT version, kind, frame FROM bot_frames WHERE bot_id = $1 ORDER BY version", [bot.id]);
+		const states = frames.flatMap((_, at) => viewOfFrames(frames.slice(0, at + 1)).entries.flatMap((entry) => (entry.kind === "routine-run" ? [`${entry.name} ${entry.status}`] : [])));
+		expect([...new Set(states)]).toEqual(["Sweep running", "Sweep stopped", "Broken running", "Broken failed"]);
+		const about = { kind: "message", text: "The mail may have gone out.", aboutRoutineId: sweep.id };
+		const ofSweep = (await (await client.post(`/api/bots/${bot.id}/history`, { routineId: sweep.id })).json()) as ConversationView;
+		expect(ofSweep.entries).toMatchObject([{ kind: "routine-run", status: "stopped" }, about]);
+		for (const { id } of [sweep, broken]) expect((await client.delete(`/api/routines/${id}`)).ok).toBe(true);
+		const runner = routines.runner();
+		(runner.held(bot.id) as unknown as { close(): void }).close();
+		await expect.poll(() => runner.running().includes(bot.id), { timeout: 10_000 }).toBe(false);
+		await runner.wake(bot.id, accountId);
+		await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_frames WHERE bot_id = $1 AND kind = 'view' AND version > $2", [bot.id, frames.at(-1)!.version])).rows.length, { timeout: 10_000 }).toBe(1);
 		expect(shown(((await (await client.post(`/api/bots/${bot.id}/history`, {})).json()) as ConversationView).entries)).toEqual(all);
 		for (const one of [socket, again]) one.ws.close();
 	}, 90_000);

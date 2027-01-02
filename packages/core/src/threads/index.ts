@@ -58,7 +58,6 @@ export {
 	type RoutineRunShown,
 	routineRunShown,
 	slackTitle,
-	shownRuns,
 } from "./routine-runs.ts";
 export {
 	ACK_AFTER_MS,

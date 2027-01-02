@@ -263,11 +263,11 @@ describe("a routine's run in the chat", () => {
 		const input = await routineInput(routine as never, { firedAt: 1, title: "t", startedBy: "routine", lateMs: 0 });
 		const run = [user(1, input.entry.kind, input.content, input.entry.data), answer(2, "Looking now.")];
 		const note = [user(3, "knightcode.user", cardAnswerNote("The mail was cut off.")), answer(4, "It may be out.")];
-		const shown = (entries: unknown[], how?: "stopped" | "failed", docs = {}) =>
+		const shown = (entries: unknown[], how?: "running" | "stopped" | "failed", docs = {}) =>
 			project(view(entries as object[], docs), entries as never, false, {
 				entries: [],
 				reactions: {},
-				...(how ? { runEnds: { [input.requestId]: how } } : {}),
+				...(how ? { runs: { [input.requestId]: how } } : {}),
 			}).entries.map((entry) =>
 				entry.kind === "routine-run"
 					? [entry.status, ...entry.messages.map(({ text }) => text)]
@@ -279,6 +279,7 @@ describe("a routine's run in the chat", () => {
 		expect(shown(run, "stopped", live)).toEqual([["stopped", "Looking now."]]);
 		expect(shown([...run, ...note], "failed")).toEqual([["failed", "Looking now.", "It may be out."]]);
 		expect(shown(run, "failed", live)).toEqual([["running", "Looking now."]]);
+		expect(shown(run, "running")).toEqual([["running", "Looking now."]]);
 	});
 
 	it("records prompt and event on run data for page-watch, chain-read, and email runs", async () => {

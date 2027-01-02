@@ -257,7 +257,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			const selected = new Set((await root.agent(context)).extensions.map((extension) => extension.name));
 			const missing = extensions.filter((extension) => !selected.has(extension.name));
 			if (missing.length > 0) await root.configure({ extensions: { add: missing } }, context);
-			let extras: ViewExtras = { entries: [], reactions: {} };
+			let extras: ViewExtras = await viewExtras(database, accountId, botId);
 			const live = new LiveView(
 				(query, limit, ctx) => root.entries(query, limit, undefined, ctx),
 				() => {
@@ -293,7 +293,6 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			};
 			live.update(watch.value);
 			await live.startAtInput(context);
-			extras = await viewExtras(database, accountId, botId, live.runs);
 			live.refresh();
 			const writeWhole = () => {
 				wholeAt = live.version;
@@ -304,21 +303,27 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 					? write({ ...change, botId } as ServerFrame & { version: number }, change.type)
 					: writeWhole();
 			await writeWhole();
+			let refreshing = Promise.resolve();
+			const readExtras = (then?: () => Promise<void>) => {
+				refreshing = refreshing
+					.then(async () => {
+						extras = await viewExtras(database, accountId, botId);
+						await then?.();
+					})
+					.catch((error: unknown) => console.error(`bot ${botId}: cards were not refreshed`, error));
+				return refreshing;
+			};
 			watch.start(async (call) => {
 				if (call.kind !== "value") return;
+				if (live.endsRun(call.value)) await readExtras();
 				const delivery = live.update(call.value);
 				if (delivery) await writeChange(delivery);
 			});
-			let refreshing = Promise.resolve();
-			const refreshCards = () => {
-				refreshing = refreshing
-					.then(async () => {
-						extras = await viewExtras(database, accountId, botId, live.runs);
-						const delivery = live.refresh();
-						if (delivery) await writeChange(delivery);
-					})
-					.catch((error: unknown) => console.error(`bot ${botId}: cards were not refreshed`, error));
-			};
+			const refreshCards = () =>
+				void readExtras(async () => {
+					const delivery = live.refresh();
+					if (delivery) await writeChange(delivery);
+				});
 			entry.stopCards = config.fanout.subscribe(topics.botCards(botId), refreshCards);
 			refreshCards();
 			let rebuilding = Promise.resolve();

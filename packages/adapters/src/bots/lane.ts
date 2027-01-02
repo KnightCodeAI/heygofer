@@ -295,6 +295,30 @@ export type PendingRoutine = {
 export const pendingRoutine = async (sql: Sql, botId: string): Promise<PendingRoutine | null> =>
 	JSON.parse((await meta(sql, botId, ROUTINE_INPUT)) || "null") as PendingRoutine | null;
 
+const RUN_END = "run_end:";
+
+export async function noteRunEnd(
+	sql: Sql,
+	{ accountId, botId }: { accountId: string; botId: string },
+	requestId: string,
+	end: "stopped" | "failed" | undefined,
+): Promise<void> {
+	if (end) await setMeta(sql, accountId, botId, RUN_END + requestId, end);
+	else await sql.query("DELETE FROM bot_meta WHERE bot_id = $1 AND key = $2", [botId, RUN_END + requestId]);
+}
+
+export async function runStates(sql: Sql, botId: string): Promise<Record<string, "running" | "stopped" | "failed">> {
+	const { rows } = await sql.query<{ key: string; value: "stopped" | "failed" }>(
+		"SELECT key, value FROM bot_meta WHERE bot_id = $1 AND starts_with(key, $2)",
+		[botId, RUN_END],
+	);
+	const inChat = await pendingRoutine(sql, botId);
+	return {
+		...(inChat ? { [inChat.requestId]: "running" } : {}),
+		...Object.fromEntries(rows.map(({ key, value }) => [key.slice(RUN_END.length), value])),
+	};
+}
+
 export async function openRuns(sql: Sql, botId: string): Promise<ReadonlyMap<string, "queued" | "running">> {
 	const { rows } = await sql.query<{ id: string }>("SELECT id FROM bot_inputs WHERE bot_id = $1", [botId]);
 	const open = new Map<string, "queued" | "running">(rows.map((row) => [row.id, "queued"]));

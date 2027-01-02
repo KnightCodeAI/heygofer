@@ -5,7 +5,7 @@ import { diffRevisions } from "@knightcode/chord/delta";
 import type { ConversationView as ProtocolView, Entry, RoutineRunEntry } from "@heygofer/protocol";
 import { activityOf, splitAttachments, splitReplyContext, statusOf, type ToolCall } from "./reply-context.ts";
 import { withoutRepeatedLines } from "./repeat-bubbles.ts";
-import { ROUTINE_RUN_ENTRY, type RoutineRunData, routineRunShown, shownRuns } from "./routine-runs.ts";
+import { ROUTINE_RUN_ENTRY, type RoutineRunData, routineRunShown } from "./routine-runs.ts";
 import {
 	AssistantEntry,
 	ConversationTranscript,
@@ -33,7 +33,7 @@ export interface ViewExtras {
 	entries: Entry[];
 	reactions: Record<string, { emoji: string; count: number; mine: boolean }[]>;
 	clearedAt?: number;
-	runEnds?: Record<string, "stopped" | "failed">;
+	runs?: Record<string, "running" | "stopped" | "failed">;
 	mask?: (text: string) => string;
 }
 
@@ -182,6 +182,8 @@ export function typedWords(content: UserInput): string | undefined {
 	return withoutRoomNotes(splitReplyContext(splitAttachments(text).text).text);
 }
 
+const liveOf = (view: ConversationView | undefined) => view?.docs["knightcode.live"] as LiveState | undefined;
+
 export function project(
 	view: ConversationView,
 	all: readonly EntryRecord[] = view.entries,
@@ -195,6 +197,7 @@ export function project(
 	let quietTurn = false;
 	let run: RoutineRunEntry | undefined;
 	let scoped: string | undefined;
+	let about: string | undefined;
 	const handed = extras.entries.flatMap((extra) =>
 		extra.kind === "event" && extra.id.startsWith(HANDOVER_EVENT) ? [extra.id.slice(HANDOVER_EVENT.length)] : [],
 	);
@@ -231,6 +234,7 @@ export function project(
 			const data = entry.data as Partial<RoutineRunData> | undefined;
 			answeringBot = false;
 			scoped = undefined;
+			about = undefined;
 			run = undefined;
 			if (!data?.routineId || !data.name || !data.source || !data.title || typeof data.prompt !== "string") continue;
 			const row: RoutineRunEntry = {
@@ -238,7 +242,7 @@ export function project(
 				id: String(entry.id),
 				createdAt: message.timestamp ?? 0,
 				...routineRunShown(data as RoutineRunData),
-				status: (data.requestId && extras.runEnds?.[data.requestId]) || "done",
+				status: (data.requestId && extras.runs?.[data.requestId]) || "done",
 				messages: [],
 			};
 			entries.push(row);
@@ -247,6 +251,7 @@ export function project(
 			if (joined >= 0) {
 				handed.splice(joined, 1);
 				row.joined = true;
+				if (row.status === "running") row.status = "done";
 			}
 			run = joined >= 0 ? undefined : row;
 			continue;
@@ -256,6 +261,7 @@ export function project(
 			answeringBot = false;
 			run = undefined;
 			scoped = undefined;
+			about = undefined;
 			entries.push({
 				kind: "event",
 				id: String(entry.id),
@@ -268,11 +274,15 @@ export function project(
 			const intent = other ? undefined : botMessageIntent(text);
 			answeringBot = intent !== undefined && intent !== "result";
 			run = undefined;
+			about = undefined;
 			scoped = intent === undefined ? shown.routineId : undefined;
 			if (intent !== undefined) continue;
 		} else if (entry.kind === UserEntry.kind) {
 			answeringBot = false;
-			if (run?.status === "stopped") run = undefined;
+			if (run?.status === "stopped") {
+				about = run.routineId;
+				run = undefined;
+			}
 		}
 		if (answeringBot) continue;
 		if (run && entry.kind === AssistantEntry.kind) {
@@ -305,6 +315,7 @@ export function project(
 				...(context.replyTo ? { replyTo: context.replyTo } : {}),
 				...(context.quote !== undefined ? { quote: context.quote } : {}),
 				...(scoped ? { routineId: scoped } : {}),
+				...(about ? { aboutRoutineId: about } : {}),
 				...(attached.files?.length ? { attachments: attached.files } : {}),
 				...(requestId ? { requestId } : {}),
 				...(extras.reactions[String(entry.id)]?.length ? { reactions: extras.reactions[String(entry.id)] } : {}),
@@ -343,7 +354,7 @@ export function project(
 	}
 	const shown = withoutRepeatedLines(entries);
 	if (shown.length !== entries.length) entries.splice(0, entries.length, ...shown);
-	const live = view.docs["knightcode.live"] as LiveState | undefined;
+	const live = liveOf(view);
 	if (run && run.status !== "stopped" && live?.run !== undefined) run.status = "running";
 	for (const [index, entry] of entries.entries())
 		if (entry.kind === "event" && entry.retry && (index !== entries.length - 1 || live?.run !== undefined)) {
@@ -363,6 +374,7 @@ export function project(
 			createdAt: partial.timestamp ?? 0,
 			streaming: true,
 			...(scoped ? { routineId: scoped } : {}),
+			...(about ? { aboutRoutineId: about } : {}),
 		});
 	const activity = live?.run ? (live.generation?.retry ? RETRYING : runningActivity(live, all)) : undefined;
 	return { entries, running: live?.run !== undefined, ...(activity ? { activity } : {}), hasEarlier: earlier };
@@ -455,8 +467,9 @@ export class LiveView {
 		return this.#last?.next;
 	}
 
-	get runs(): string[] {
-		return shownRuns(this.#last?.entries ?? []);
+	endsRun(next: ConversationView): boolean {
+		const run = liveOf(this.#last?.next)?.run;
+		return run !== undefined && liveOf(next)?.run?.first !== run.first;
 	}
 
 	async startAtInput(context: Context, pages = 4): Promise<void> {
