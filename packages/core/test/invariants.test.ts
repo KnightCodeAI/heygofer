@@ -326,7 +326,22 @@ describe("redactSecrets", () => {
 		"4111 1111 1111 1111",
 		"eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl",
 	];
-	const GLUE = [" ", "\n", "password: ", " token=", "?key=", "&token=", " https://u:", "@h ", "x ", '"', ", ", "_old "];
+	const GLUE = [
+		" ",
+		"\n",
+		"password: ",
+		" token=",
+		"?key=",
+		"&token=",
+		" https://u:",
+		"@h ",
+		"x ",
+		'"',
+		", ",
+		"_old ",
+		" DB_PASSWORD=",
+		' STRIPE_KEY: "',
+	];
 
 	it("removes every known secret and is idempotent, on random mixes of secrets and text", () => {
 		const r = random(5);

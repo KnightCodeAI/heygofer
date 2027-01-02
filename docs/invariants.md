@@ -174,13 +174,20 @@ passwd, passcode, pwd, secret, token or key, with a number after it or not, and 
 value is the text in quotes, or what stands up to the next space, and never the next line: an empty `OPENAI_API_KEY=` in
 a list of settings takes nothing. In a link it ends at the next parameter. Kept are:
 
-- a `key` or `token` after a harmless word, such as `primary_key`, `public_key` or `next_page_token`;
-- `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `{{ name }}`, another such
-  name (`s.storage_key`), `your-key` and `<your-token>`;
-- lists, objects and comparisons with `==`.
+- a `key` or `token` after a harmless word, such as `primary_key`, `public_key`, `next_page_token` or a plain
+  `hash_key`;
+- `true`, `null` and types such as `string`, `$NAME`, `${NAME}`, `$1`, `process.env.NAME`, `{{ name }}`, a field with
+  such a name (`s.storage_key`), `your-key` and `<your-token>`;
+- lists and objects after a name in quotes, and comparisons with `==`.
 
 A value in quotes never goes past the end of the string that it stands in, so JSON in JSON stays valid. One in
-apostrophes therefore ends at the first double quote.
+apostrophes therefore ends at the first double quote, and one whose quote is never closed runs to the end of its JSON
+string, over the line breaks written in it. A quote after a name and its `=` can also be the end of the string that they
+stand in, as in `["DB_PASSWORD=","PORT=1"]`: when JSON goes on after it, the value is empty. Code after such a string
+(`"DB_PASSWORD=" + value`) is taken for the value and lost.
+
+A `#` before a name starts a link's fragment only right after a character of a link. In `#DB_PASSWORD=a&b`, a setting
+that is commented out, the value runs to the next space.
 
 A harmless name with another word, such as `s3_key` or `storage_key`, loses its value. Names joined by capitals
 (`dbPassword`), `DB_PASS`, a value of several words without quotes and one on the line after its name are not known. In
@@ -302,10 +309,12 @@ encoded by a reference encoder, decode to the same bytes. The codes match RFC 62
 
 ### P13. Redaction removes every known shape
 
-The order is fixed patterns, query values, URL passwords, card numbers (Luhn), labelled values, then values of
-longer names joined with `_`. Each replaces a match with `[redacted]`, which none of the patterns matches again, except the labelled, query and URL-password forms,
-which match their own output and rewrite it unchanged. Check: 3,000 random mixes of the shapes with text between them,
-every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`. A token, a label or a link with a login must
+The order is fixed patterns, query values, URL passwords, card numbers (Luhn), labelled values, then values of longer
+names joined with `_`. Each replaces a match with `[redacted]`, which none of the patterns matches again, except the
+labelled, query, URL-password and longer-name forms, which match their own output and rewrite it unchanged. In a text
+that cuts off inside quotes, a second pass can still add the missing quote after `[redacted]`. Check: 3,000 random
+mixes of the shapes with text between them, every secret removed and, for these mixes, `redact(redact(x)) = redact(x)`.
+A token, a label or a link with a login must
 start on a word boundary or right after an escape, and a card after an escape or anything but a letter or digit; text
 may follow a token or a card directly. C10 names what is kept. A caller that refuses a text with a secret in it, such as
 the one that saves a skill, also refuses `printf 'user: %s\npassword: %s'` and `{"password": "<yours>"}`.
