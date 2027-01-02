@@ -442,6 +442,34 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		expect(ran.where === "here" ? ran.result : undefined).toEqual(["later-0", "later-1", "later-2"]);
 	}, 30_000);
 
+	it("does not start a waiting run that was called off, also when an earlier Stop is tried again in the same pass", async () => {
+		const world = botWorld();
+		const first = heldAnswer("too late");
+		world.faux.setResponses([first.answer]);
+		const { pool, runner } = await startProcess(world, { idleMs: 60_000 });
+		await addBot(pool, "called-off");
+		const started: string[] = [];
+		const beforeSubmit = async (_bot: unknown, input: { requestId: string }) => void started.push(input.requestId);
+		const queue = (input: Parameters<typeof queueInput>[3]) =>
+			inAccount(pool, ACCOUNT, (db) => queueInput(db, ACCOUNT, "called-off", input));
+		const stopRun = async (_bot: unknown, run: string) => {
+			await inAccount(pool, ACCOUNT, (db) => db.query("DELETE FROM bot_inputs WHERE id = $1", [run]));
+			return true;
+		};
+		const ran = await runner.wake("called-off", ACCOUNT, async (bot) => {
+			await queue(typed("c-0"));
+			await takeInputs(pool, bot);
+			await queue({ requestId: "c-run", content: "sweep", whenBusy: "idle" });
+			await queue({ kind: "stop", requestId: "c-stop" });
+			const broken = takeInputs(pool, bot, { stopRun, stopped: () => Promise.reject(new Error("broke off")) });
+			await expect(broken).rejects.toThrow("broke off");
+			await queue({ kind: "stop", requestId: "c-stop-run", run: "c-run" });
+			await takeInputs(pool, bot, { stopRun, beforeSubmit });
+			expect(started).toEqual([]);
+		});
+		expect(ran.where).toBe("here");
+	}, 30_000);
+
 	it("leaves what other bots sent for after the Stop, also when the Stop is tried again", async () => {
 		const world = botWorld();
 		const first = heldAnswer("too late");

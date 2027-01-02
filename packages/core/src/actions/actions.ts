@@ -113,6 +113,8 @@ export async function giveUp(sql: Sql, id: string, error?: string): Promise<Acti
 
 export class OutcomeUnknown extends Error {}
 
+export const STOPPED_UNSENT = "The run was stopped or interrupted, so this was not sent to the app.";
+
 export async function dispatch(
 	database: Database,
 	accountId: string,

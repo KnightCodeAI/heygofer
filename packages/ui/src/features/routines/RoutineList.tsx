@@ -1,4 +1,4 @@
-import { type Bot, isReminder, type Routine } from "@heygofer/protocol";
+import { type Bot, hasReminded, type Routine } from "@heygofer/protocol";
 import { CalendarClock, Plus } from "../../primitives/icons/index.ts";
 import { Toggle } from "../../primitives/Toggle.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
@@ -14,7 +14,7 @@ export function routineState(routine: Routine): string {
 		return routine.endsAt
 			? `On, until ${new Date(routine.endsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
 			: "On";
-	return isReminder(routine.triggers) && routine.lastRunAt ? "Done" : "Paused";
+	return hasReminded(routine) ? "Done" : "Paused";
 }
 
 const routinePath = (botId: string, id = "new") =>

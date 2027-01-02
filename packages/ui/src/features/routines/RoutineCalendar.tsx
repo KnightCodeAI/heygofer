@@ -35,9 +35,10 @@ import { useToast } from "../../primitives/Toast.tsx";
 import { useCopy } from "../../primitives/use-copy.ts";
 import { navigate } from "../../framework/routes.ts";
 import { useBots, useResource, useStore, useReloadOnOpen } from "../../client/store.ts";
+import { routineState } from "./RoutineList.tsx";
 import { runDuration } from "../../shared/routines/RunHistory.tsx";
 import { triggerWords } from "../../framework/schedule-words.ts";
-import { useInterval, useDerivedState, useLayoutMeasure, useTimeout } from "../../framework/hooks.ts";
+import { useInterval, useDerivedState, useLayoutMeasure, useMediaQuery, useTimeout } from "../../framework/hooks.ts";
 
 export function monthStart(time: number): number {
 	const day = new Date(time);
@@ -94,7 +95,6 @@ const moment = (at: number) =>
 		hour: "numeric",
 		minute: "2-digit",
 	});
-const CELL_DOTS = 8;
 
 function Dot({ state, color, picked }: { state: RunState; color?: RoutineColor; picked?: boolean }) {
 	return (
@@ -157,6 +157,7 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 	const [start, setStart] = useState(() => monthStart(Date.now()));
 	const [now, setNow] = useState(() => Date.now());
 	useInterval(() => setNow(Date.now()), 60_000);
+	const narrow = useMediaQuery("(max-width: 760px)");
 	const end = useMemo(() => addMonths(start, 1), [start]);
 	const cells = useMemo(() => monthCells(start), [start]);
 	const from = Math.max(start, Math.min(now, end - 1));
@@ -322,6 +323,7 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 								return <span key={`blank-${index}`} className="kb-calendar__cell" data-blank="" aria-hidden />;
 							const inDay = byDay.get(day) ?? [];
 							const groups = byRoutine(inDay);
+							const dots = !narrow ? 8 : groups.length > 6 ? 4 : 6;
 							const failed = inDay.some((slot) => slotState(slot) === "failed");
 							const date = new Date(day);
 							const name = date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
@@ -337,7 +339,7 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 								<>
 									{groups.length > 0 && (
 										<span className="kb-calendar__dots">
-											{groups.slice(0, CELL_DOTS).map((group) => (
+											{groups.slice(0, dots).map((group) => (
 												<Dot
 													key={group.routineId}
 													state={dayState(group.slots)!}
@@ -345,9 +347,7 @@ export function RoutineCalendar({ onClose }: { onClose: () => void }) {
 													picked={picked === group.routineId}
 												/>
 											))}
-											{groups.length > CELL_DOTS && (
-												<span className="kb-calendar__more">+{groups.length - CELL_DOTS}</span>
-											)}
+											{groups.length > dots && <span className="kb-calendar__more">+{groups.length - dots}</span>}
 										</span>
 									)}
 									<span className="kb-calendar__num">{date.getDate()}</span>
@@ -707,7 +707,7 @@ function RunDetail({
 						? "Its answer shows here once the run ends."
 						: "Not run yet: its answer shows here after it runs.";
 	const flags = [
-		routine && !routine.active ? (routine.ended ? `Ended: ${routine.ended}` : "Paused") : undefined,
+		routine && !routine.active ? (routine.ended ? `Ended: ${routine.ended}` : routineState(routine)) : undefined,
 		routine?.tellOnly ? "Only tells you what it finds" : undefined,
 		routine?.until ? `Runs until ${routine.until}` : undefined,
 		routine?.endsAt

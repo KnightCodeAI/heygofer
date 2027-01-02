@@ -1,5 +1,11 @@
 import { fenceSafe } from "@heygofer/core/web";
-import { gateMessage, OutcomeUnknown, type WriteAdapter } from "@heygofer/core/actions";
+import {
+	type ActionIntent,
+	gateMessage,
+	type GateResult,
+	OutcomeUnknown,
+	type WriteAdapter,
+} from "@heygofer/core/actions";
 import { gate, isOutside, markOutside } from "@heygofer/core/approvals";
 import type { FetchPolicy } from "@heygofer/core/web";
 import { Inbox } from "@heygofer/core/inbox";
@@ -25,7 +31,12 @@ import { ownerWaits } from "./owner-cards.ts";
 const ERROR_MAX = 2_000;
 const results = new Map<string, { ok: boolean; text: string; own?: true; after?: string }>();
 
-export function botVaultTools(actions: BotActionsConfig, accountId: string, botId: string): ToolRegistration[] {
+export function botVaultTools(
+	actions: BotActionsConfig,
+	accountId: string,
+	botId: string,
+	gateWrite: (intent: ActionIntent) => Promise<GateResult>,
+): ToolRegistration[] {
 	const { database, kek } = actions;
 	const inAccount = <T>(work: (sql: Sql) => Promise<T>) => database.account(accountId, work);
 	return vaultTools({
@@ -96,7 +107,7 @@ export function botVaultTools(actions: BotActionsConfig, accountId: string, botI
 		},
 		write: async (request) => {
 			const target = new URL(request.url);
-			const result = await gate(gateContext(actions, accountId, botId), {
+			const result = await gateWrite({
 				tool: "vault.call",
 				title: `${request.method} ${target.host}${target.pathname} with ${request.name}`,
 				target: target.origin,

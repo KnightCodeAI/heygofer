@@ -9,6 +9,7 @@ const DAY_MS = 86_400_000;
 const HEIGHT = 148;
 const AXIS = 22;
 const GAP = 0.28;
+const PRICES = 40;
 
 export function lastDays(rows: readonly UsageRow[], now = Date.now()): { day: string; cost: number; runs: number }[] {
 	const byDay = new Map<string, { cost: number; runs: number }>();
@@ -91,7 +92,7 @@ export function UsageChart({ rows }: { rows: readonly UsageRow[] }) {
 	const top = Math.max(step, Math.ceil(most / step) * step);
 	const guides = Array.from({ length: Math.round(top / step) + 1 }, (_, index) => index * step);
 	const plot = HEIGHT - AXIS;
-	const slot = width / DAYS;
+	const slot = Math.max(0, width - PRICES) / DAYS;
 	const bar = Math.max(4, slot * (1 - GAP));
 	const y = (value: number) => plot - (value / top) * (plot - 8);
 	const shown = pointed === undefined ? undefined : days[pointed];
@@ -150,9 +151,15 @@ export function UsageChart({ rows }: { rows: readonly UsageRow[] }) {
 						<svg width={width} height={HEIGHT} aria-hidden>
 							{guides.map((value) => (
 								<g key={value} className="kb-usage-chart__guide">
-									<line x1={0} x2={width} y1={y(value)} y2={y(value)} data-base={value === 0 || undefined} />
+									<line
+										x1={0}
+										x2={Math.max(0, width - PRICES)}
+										y1={y(value)}
+										y2={y(value)}
+										data-base={value === 0 || undefined}
+									/>
 									{value > 0 && (
-										<text x={width} y={y(value) - 4} textAnchor="end">
+										<text x={width} y={y(value) + 4} textAnchor="end">
 											{guideMoney(value)}
 										</text>
 									)}
