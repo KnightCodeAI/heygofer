@@ -85,7 +85,7 @@ export async function usageRows(sql: Sql, from?: number, to?: number): Promise<U
 type Reported = {
 	provider?: string;
 	model?: string;
-	usage?: { input?: number; output?: number; cost?: { total?: number } };
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
 };
 
 export function usageByModel(messages: Reported[]): { model: string; input: number; output: number; cost: number }[] {
@@ -94,7 +94,8 @@ export function usageByModel(messages: Reported[]): { model: string; input: numb
 		if (!message.usage || !message.model) continue;
 		const model = `${message.provider ?? "unknown"}/${message.model}`;
 		const total = totals.get(model) ?? { model, input: 0, output: 0, cost: 0 };
-		total.input += message.usage.input ?? 0;
+		const { input = 0, cacheRead = 0, cacheWrite = 0 } = message.usage;
+		total.input += input + cacheRead + cacheWrite;
 		total.output += message.usage.output ?? 0;
 		total.cost += message.usage.cost?.total ?? 0;
 		totals.set(model, total);

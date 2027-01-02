@@ -206,6 +206,13 @@ it("sums one run's spend per model from the providers' usage reports", () => {
 	]);
 });
 
+it("counts what a provider read from and wrote to its cache as tokens read", () => {
+	const usage = { input: 40, output: 6, cacheRead: 9_000, cacheWrite: 700, cost: { total: 0.01 } };
+	expect(usageByModel([{ provider: "anthropic", model: "claude", usage }])).toEqual([
+		{ model: "anthropic/claude", input: 9_740, output: 6, cost: 0.01 },
+	]);
+});
+
 it("a model reached through a subscription sign-in costs nothing per token, and its tokens still count", () => {
 	const deltas = usageByModel([
 		{ provider: "openai-codex", model: "gpt-6", usage: { input: 100, output: 20, cost: { total: 0.4 } } },

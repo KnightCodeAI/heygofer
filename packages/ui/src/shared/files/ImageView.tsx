@@ -7,6 +7,7 @@ import { useTopLayer } from "../../framework/layer.tsx";
 import { useReturnFocus } from "../../framework/return-focus.ts";
 import { useStore } from "../../client/store.ts";
 import { usePromise } from "../../framework/hooks.ts";
+import { saveFrom } from "../../framework/save-file.ts";
 
 export function useFileUrl(file: FileRef): string | undefined {
 	return useFileLoad(file).url;
@@ -91,7 +92,7 @@ export function ImageLightbox({
 							variant="ghost"
 							size={32}
 							icon={<Download size={16} />}
-							onClick={() => window.open(url, "_blank", "noopener")}
+							onClick={() => saveFrom(url)}
 						/>
 						<DialogPrimitive.Close asChild>
 							<IconButton label="Close" variant="ghost" size={32} icon={<X size={18} />} />

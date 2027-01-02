@@ -1,8 +1,10 @@
 import type { ConversationView, Entry, Group } from "@heygofer/protocol";
 import type { Sql } from "@heygofer/ports";
 import { AccountState, type GroupFlags } from "../account/state.ts";
-import { splitAttachments } from "../threads/reply-context.ts";
+import { splitAttachments, splitReplyContext, withReplyContext } from "../threads/reply-context.ts";
 import { GROUP_EVENT } from "./turns.ts";
+
+const ownText = (text: string) => splitReplyContext(splitAttachments(text).text).text;
 
 type Row = {
 	id: string;
@@ -30,7 +32,7 @@ const toGroup = (row: Row, flags: GroupFlags = {}): Group => ({
 	unread: flags.unread ?? 0,
 	needsYou: flags.needsYou ?? false,
 	createdAt: Number(row.created_at),
-	...(row.preview && splitAttachments(row.preview).text ? { preview: splitAttachments(row.preview).text } : {}),
+	...(row.preview && ownText(row.preview) ? { preview: ownText(row.preview) } : {}),
 });
 
 export async function listGroups(sql: Sql, accountId: string): Promise<Group[]> {
@@ -83,6 +85,40 @@ export async function deleteGroup(sql: Sql, groupId: string): Promise<void> {
 	await sql.query("DELETE FROM bot_groups WHERE id = $1", [groupId]);
 }
 
+export async function groupMessage(
+	sql: Sql,
+	groupId: string,
+	written: { text: string; replyTo?: string; quote?: string },
+): Promise<string> {
+	const { text, replyTo, quote } = written;
+	type Said = { author: string; name: string | null; text: string };
+	const said =
+		"SELECT m.author, b.name, m.text FROM group_messages m LEFT JOIN bots b ON b.id = m.author WHERE m.group_id = $1";
+	const ofOwner = (row: Said) => row.author === "user";
+	const wordsOf = (row: Said) => (ofOwner(row) ? ownText(row.text) : row.text);
+	const { rows: replies } = replyTo
+		? await sql.query<Said>(`${said} AND m.group_id || '-' || m.seq = $2`, [groupId, replyTo])
+		: { rows: [] };
+	const replied = replies[0];
+	const flat = (words: string) => words.replace(/\s+/g, " ").trim();
+	const holding = quote?.trim()
+		? await sql.query<Said>(
+				`${said} AND m.author <> $2 AND strpos(regexp_replace(m.text, '\\s+', ' ', 'g'), $3) > 0 ORDER BY m.seq DESC LIMIT 20`,
+				[groupId, GROUP_EVENT, flat(quote)],
+			)
+		: { rows: [] };
+	const holds = (row: Said) => flat(wordsOf(row)).includes(flat(quote ?? ""));
+	const [source, ...others] = replies.some(holds) ? replies : holding.rows.filter(holds);
+	const sure = others.every((row) => row.author === source!.author);
+	const nameOf = (row: Said | undefined) => (row && !ofOwner(row) ? (row.name ?? "a bot that left") : undefined);
+	const replyFrom = nameOf(replied);
+	const quoteFrom = quote === undefined || !sure ? undefined : nameOf(source);
+	return withReplyContext(text, {
+		...(replyTo && replied ? { replyTo, replyText: wordsOf(replied), ...(replyFrom ? { replyFrom } : {}) } : {}),
+		...(quote === undefined ? {} : { quote, ...(quoteFrom ? { quoteFrom } : {}) }),
+	});
+}
+
 export async function groupEntries(
 	sql: Sql,
 	groupId: string,
@@ -103,7 +139,9 @@ export async function groupEntries(
 		...messages.rows.map((row): Entry => {
 			const id = `${groupId}-${row.seq}`;
 			if (row.author === GROUP_EVENT) return { kind: "event", id, text: row.text, createdAt: Number(row.at) };
-			const { text, files } = row.author === "user" ? splitAttachments(row.text) : { text: row.text };
+			const written = row.author === "user" ? splitAttachments(row.text) : { text: row.text };
+			const { text, replyTo, quote } =
+				row.author === "user" ? splitReplyContext(written.text) : { ...written, replyTo: undefined, quote: undefined };
 			return {
 				kind: "message",
 				id,
@@ -111,7 +149,9 @@ export async function groupEntries(
 				...(row.author === "user" ? {} : { botId: row.author }),
 				...(row.request_id ? { sentAs: row.request_id } : {}),
 				text,
-				...(files?.length ? { attachments: files } : {}),
+				...(replyTo ? { replyTo } : {}),
+				...(quote === undefined ? {} : { quote }),
+				...(written.files?.length ? { attachments: written.files } : {}),
 				createdAt: Number(row.at),
 				...(reactions[id]?.length ? { reactions: reactions[id] } : {}),
 			};

@@ -63,20 +63,19 @@ export async function appTools(deps: ToolDeps): Promise<ToolRegistration[]> {
 	);
 	const tools: ToolRegistration[] = [];
 	for (const app of catalog) {
-		if (!connected.has(app.id) || app.connection?.status !== "connected") continue;
+		if (!connected.has(app.id) || !app.connection) continue;
 		if (await deps.connectors.servers().config(app.id)) continue;
 		const definitions = await appDefinitions(provider, app.id).catch((error: unknown) => {
 			console.error("app tool discovery", app.id, error);
 			return [];
 		});
 		const accounts = (app.accounts ?? []).filter((account) => account.status === "connected");
-		const accountParameter =
-			accounts.length > 1
-				? {
-						type: "string",
-						description: `Which ${app.name} account to use: ${accounts.map((account) => account.label).join(", ")}. Leave it out for ${accounts.find((account) => account.main)?.label ?? "the main one"}.`,
-					}
-				: undefined;
+		const accountParameter = accounts.some((account) => !account.main)
+			? {
+					type: "string",
+					description: `Which ${app.name} account to use: ${accounts.map((account) => account.label).join(", ")}. Leave it out for ${accounts.find((account) => account.main)?.label ?? "the main one"}.`,
+				}
+			: undefined;
 		for (const definition of definitions) {
 			if (definition.toolkit.slug !== app.id) continue;
 			const parameters = fileSlotSchemas(definition.input_parameters) as { properties?: Record<string, unknown> };
@@ -213,6 +212,8 @@ class NotAllowed extends OwnRefusal {}
 
 const ENDED = new Set(["EXPIRED", "FAILED", "INACTIVE"]);
 
+const SIGN_IN_ENDED = "This app's sign-in ended, so it needs to be reconnected in Connect apps.";
+
 const ACCOUNT_ARG = "account";
 
 function accountOf(args: unknown): string | undefined {
@@ -233,7 +234,16 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const provider = context.provider;
 	if (!provider) throw new OwnRefusal("Composio is not configured.");
 	const app = (await context.connectors.catalog({ ids: [appId] }, context.signal))[0];
-	if (app?.connection?.status !== "connected") throw new OwnRefusal(`${appId} needs to be connected first.`);
+	if (!app?.connection) throw new OwnRefusal(`${app?.name ?? appId} needs to be connected first.`);
+	const ended = async (endedConnection?: string) => {
+		await context.connectors
+			.appSignInEnded(appId, endedConnection)
+			.catch((error: unknown) => console.error("app sign-in ended: owner not told", error));
+		return new OwnRefusal(SIGN_IN_ENDED);
+	};
+	const named = account?.trim().toLowerCase();
+	const second = app.accounts?.some((one) => !one.main && one.label.toLowerCase() === named);
+	if (app.connection.status !== "connected" && !second) throw await ended();
 	const tool = await provider.tool(slug, context.signal);
 	const ownAccountParameter = Boolean(
 		(tool.input_parameters as { properties?: Record<string, unknown> } | undefined)?.properties?.[ACCOUNT_ARG],
@@ -256,10 +266,13 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	const permission = permissionFor(app.permissions, marked, appId);
 	const destructive = isDestructive(marked, appId);
 	if (permission === "blocked") throw new NotAllowed("This tool is blocked in this app's permissions.");
-	const status = await provider.connectionStatus(connectionId, context.signal);
+	const status = await provider.connectionStatus(connectionId, context.signal).catch((error: unknown) => {
+		if ((error as { status?: number }).status === 404) return "INACTIVE";
+		throw error;
+	});
 	if (status !== "ACTIVE") {
-		if (ENDED.has(status)) await context.connectors.appSignInExpired(appId, connectionId).catch(() => false);
-		throw new OwnRefusal(`${appId} needs to be reconnected.`);
+		if (!ENDED.has(status)) throw new OwnRefusal(`${app.name} needs to be reconnected.`);
+		throw await ended(connectionId);
 	}
 	if (!(await context.appIds()).includes(appId)) throw new NotAllowed(`This bot no longer has access to ${appId}.`);
 	return { provider, tool, connectionId, account: chosen, permission, destructive, read: isRead(marked) };
