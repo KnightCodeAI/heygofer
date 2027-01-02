@@ -263,7 +263,7 @@ async function resolveTool(appId: string, slug: string, context: AppToolContext,
 	};
 	const permission = permissionFor(app.permissions, marked, appId);
 	const destructive = isDestructive(marked, appId);
-	if (permission === "blocked") throw new NotAllowed(`${slug} is blocked in this app's permissions.`);
+	if (permission === "blocked") throw new NotAllowed("This tool is blocked in this app's permissions.");
 	const status = await provider.connectionStatus(connectionId, context.signal).catch((error: unknown) => {
 		if ((error as { status?: number }).status === 404) return "INACTIVE";
 		throw error;

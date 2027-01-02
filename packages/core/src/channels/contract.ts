@@ -17,6 +17,12 @@ export interface InboundMessage {
 	movedTo?: string;
 	attachments?: InboundAttachment[];
 	acknowledged?(): boolean;
+	tap?: CardTap | "bare";
+}
+
+export interface CardTap {
+	card: string;
+	choice: number;
 }
 
 export interface InboundAttachment {
@@ -39,6 +45,11 @@ export interface ChannelLink {
 	routed?: boolean;
 }
 
+export interface AskedChat extends ChannelLink {
+	called?: string;
+	marks?: string[];
+}
+
 export interface StoredLink extends Omit<ChannelLink, "botId" | "routed"> {
 	botId?: string;
 	lastBotId?: string;
@@ -59,6 +70,11 @@ export interface OutboundAudio {
 	fallback: string;
 }
 
+export interface CardChoices {
+	card: string;
+	words: readonly string[];
+}
+
 export interface ChannelOutbound {
 	text: string;
 	images?: OutboundImage[];
@@ -68,7 +84,7 @@ export interface ChannelOutbound {
 	subject?: string;
 	purpose?: "reply" | "progress" | "waiting" | "refused";
 	speaker?: string;
-	choices?: string[];
+	choices?: CardChoices;
 }
 
 export type ChannelDelivery =
@@ -85,6 +101,11 @@ export interface AnsweringChat {
 	link: ChannelLink;
 	messageId?: string;
 }
+
+export const isOwnersChat = (link: Pick<ChannelLink, "channel" | "mode">) =>
+	link.mode === "direct" && link.channel !== "email" && link.channel !== "api";
+
+export const DRAWS_BUTTONS: readonly ChannelId[] = ["telegram", "slack", "whatsapp"];
 
 export type ChannelSenders = Record<ChannelId, ChannelSender>;
 

@@ -40,13 +40,13 @@ export function NameDialog({
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && !busy && onClose()}
 			title={title}
 			width={380}
 			dataRef="name-dialog"
 			footer={
 				<>
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={busy} onClick={onClose}>
 						Cancel
 					</Button>
 					<Button variant="primary" disabled={!trimmed || busy} onClick={() => void save()}>

@@ -133,7 +133,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const beforeFirstBot = data !== undefined && !firstBot;
 	const atHome = route.name === "home" || (isOverlay(route) && (behind?.name === "home" || beforeFirstBot));
 	const catchUp = useCatchUp(atHome);
-	const onboarding = useOnboarding(atHome && catchUp === null);
+	const onboarding = useOnboarding(atHome && catchUp === null, route.name === "home");
 	const toChat = useCallback(
 		(replace = false) => homeBot && navigate({ name: "bot", botId: homeBot.id, pane: "closed" }, { replace }),
 		[homeBot],
@@ -143,7 +143,6 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			? { name: "bot", botId: homeBot.id, pane: "closed" }
 			: undefined,
 	);
-	useReloadOnOpen(route.name === "home" ? ["onboarding"] : []);
 	useEventListener(pageWindow, "pointerdown", () => markActive());
 	useEventListener(pageWindow, "keydown", () => markActive());
 
@@ -291,14 +290,14 @@ function MainContent({
 	return catchUp ? <CatchUp catchUp={catchUp} onDone={onDone} /> : null;
 }
 
-function useOnboarding(home: boolean): OnboardingItem[] | null | undefined {
+function useOnboarding(home: boolean, visiting: boolean): OnboardingItem[] | null | undefined {
 	const forced = useViewParam("onboarding") !== null;
 	const [skipped, setSkipped] = useState(onboardingSkipped);
 	useEventListener(pageWindow, ONBOARDING_SKIPPED, () => setSkipped(true));
 	const wanted = home && (forced || !skipped);
 	const read = useResource(wanted ? "onboarding" : null, (api) => api.getOnboarding({}));
 	const { gaveUp } = useGiveUp(wanted, read);
-	useReloadOnOpen(wanted ? ["onboarding"] : []);
+	useReloadOnOpen(wanted && visiting ? ["onboarding"] : []);
 	if (!home) return undefined;
 	if (!wanted) return null;
 	if (read.data === undefined) return gaveUp ? null : undefined;

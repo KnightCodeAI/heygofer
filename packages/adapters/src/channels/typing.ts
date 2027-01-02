@@ -5,7 +5,12 @@ const STARTING_TICK_MS = 250;
 const STARTING_TICKS = 20;
 const SHOW_MAX_MS = 5_000;
 
-export function showTyping(chats: () => Promise<AnsweringChat[] | "starting">, senders: ChannelSenders): () => void {
+export interface TypingSign {
+	again(): void;
+	stop(): void;
+}
+
+export function showTyping(chats: () => Promise<AnsweringChat[]>, senders: ChannelSenders): TypingSign {
 	const stopped = new AbortController();
 	const open = new Map<string, { show?: (signal: AbortSignal) => Promise<unknown>; at: number }>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -24,15 +29,21 @@ export function showTyping(chats: () => Promise<AnsweringChat[] | "starting">, s
 	const tick = async () => {
 		const answering = await chats().catch(() => []);
 		if (stopped.signal.aborted) return;
-		const soon = answering === "starting" && starting++ < STARTING_TICKS;
-		timer = setTimeout(() => void tick(), soon ? STARTING_TICK_MS : TICK_MS);
+		if (answering.length > 0) starting = STARTING_TICKS;
+		clearTimeout(timer);
+		timer = setTimeout(() => void tick(), starting++ < STARTING_TICKS ? STARTING_TICK_MS : TICK_MS);
 		timer.unref();
-		if (answering === "starting") return;
 		for (const chat of answering) void show(chat).catch(() => undefined);
 	};
 	void tick();
-	return () => {
-		stopped.abort();
-		clearTimeout(timer);
+	return {
+		again: () => {
+			for (const state of open.values()) state.at = 0;
+			void tick();
+		},
+		stop: () => {
+			stopped.abort();
+			clearTimeout(timer);
+		},
 	};
 }

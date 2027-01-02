@@ -75,6 +75,13 @@ it("reads a whole yes or no as an approval's answer, and nothing longer", async 
 		expect(approvalReply(text), text).toBeUndefined();
 });
 
+it("tells a no that is the whole reply from one that starts a longer reply", async () => {
+	const { isOnlyNo } = await import("../src/channels/commands.ts");
+	for (const text of ["no", "No!", " not now. ", "Nein.", "いいえ。"]) expect(isOnlyNo(text), text).toBe(true);
+	for (const text of ["No, send it to Eve instead", "いいえ、送らないで", "yes", ""])
+		expect(isOnlyNo(text), text).toBe(false);
+});
+
 it("reads a yes or no in other languages, a no that starts a longer reply, and never a yes with conditions", async () => {
 	const { approvalReply } = await import("../src/channels/commands.ts");
 	for (const text of ["Vas-y.", "Sí", "sim!", "Ja", "はい", "네"]) expect(approvalReply(text), text).toBe("allow");

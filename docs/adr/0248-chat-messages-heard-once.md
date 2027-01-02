@@ -30,6 +30,9 @@ without its type, or not at all.
   the message was heard, it is answered 200 and nothing is done.
 - When reading fails, the row goes and the error is answered, so the next delivery is heard.
 - The row says "heard", the chat waits for its answer and the bot has its input, all in one transaction.
+- A typed yes or no for a card counts as heard before the card is answered. Example: "Yes" allowed the mail to Dana,
+  then the database failed, and the app sent the "Yes" again a minute later. By then the mail to Erin was waiting, and
+  it went out. Now the worst case is a card that still waits, or an answer without a confirmation in the chat.
 - A mail is kept in the bot's inbox before the bot hears it. When its sender's mail server delivers it again within five
   days, the kept mail is handed to the bot once more, which does nothing if the bot heard it. The bot gets the text that
   was kept, not the one that came now, and only when the sender is the same. Example: Mallory got a copy of a mail from
@@ -54,10 +57,17 @@ without its type, or not at all.
 - Two copies that arrive at the same moment both pick a bot. The one whose route is written second goes to the bot of
   the first. When two known senders sent them, the bot hears only the one that was kept first, as it does when they come
   one after the other.
-- A copy that a routine took does hide the later one, also from a known sender. Counted per sender, a mail that comes
-  both directly and through a mailing list would be handled by the routine and then heard by the bot as well. The
-  routine itself would not run twice: it remembers the Message-ID. The price is that a stranger's copy which a routine
-  takes first hides a known sender's mail.
+- A copy that a routine took does hide the later one from the same bot, also when that is a known sender's. Counted per
+  sender, a mail that comes both directly and through a mailing list would be handled by the routine and then heard by
+  the bot as well. The routine itself does not run twice: it remembers the Message-ID, and a routine that ran for it
+  before counts as having taken this copy too, so it does not matter whether the first copy was already kept. The price
+  is that a stranger's copy which a routine takes first hides a known sender's mail to that bot: the bot does not hear
+  it, but its inbox then holds the known sender's mail in place of the stranger's. It does not hide one to another bot:
+  a route that a stranger's copy picked is not settled, so the known sender's copy picks its own bot.
+- Whether a kept mail came from a known sender is stored with it (`known`) when it is kept, not asked later. An answer
+  to a stranger makes them a known sender, and their copy would then count as a known sender's and keep the real mail
+  out of the inbox. The statement that stores a mail decides by that column which of two mails stays. A mail from before
+  the column counts as a known sender's, so nothing takes its place once it was taken up.
 - A Photon file that is not ready is asked for again after the time Photon names, for up to a minute.
 - The iMessage webhook answers 200 after 12 seconds at most, and the message is read after that in the same process. A
   server that stops waits up to 20 seconds for such messages, and for Discord's.

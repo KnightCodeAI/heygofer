@@ -10,8 +10,10 @@ import {
 	type InboundMessage,
 	placeText,
 	pollText,
+	readTap,
 	splitMarkdown,
 	stickerText,
+	tapData,
 	toTelegramHtml,
 } from "@heygofer/core/channels";
 import { refused } from "../../../channels/refused.ts";
@@ -74,17 +76,6 @@ function described(message: Message): string {
 			message.poll.options.map((option) => option.text),
 		);
 	return message.sticker ? stickerText(message.sticker.emoji) : "";
-}
-
-const CALLBACK_BYTES = 64;
-
-export function callbackData(choice: string): string {
-	let data = "";
-	for (const char of choice) {
-		if (new TextEncoder().encode(data + char).length > CALLBACK_BYTES) break;
-		data += char;
-	}
-	return data;
 }
 
 export function telegram(config: TelegramConfig) {
@@ -165,11 +156,12 @@ export function telegram(config: TelegramConfig) {
 		async send(link: ChannelLink, message: ChannelOutbound): Promise<ChannelDelivery> {
 			let first: string | undefined;
 			const pieces = message.text.trim() ? splitMarkdown(message.text, MARKDOWN_LIMIT) : [];
-			const buttons = message.choices?.length
+			const { choices } = message;
+			const buttons = choices
 				? {
 						reply_markup: {
-							inline_keyboard: message.choices.map((choice) => [
-								{ text: choice.slice(0, 80), callback_data: callbackData(choice) },
+							inline_keyboard: choices.words.map((word, index) => [
+								{ text: word.slice(0, 80), callback_data: tapData(choices.card, index) },
 							]),
 						},
 					}
@@ -276,7 +268,7 @@ export function telegram(config: TelegramConfig) {
 				channel: "telegram",
 				externalChat: String(query.message.chat.id),
 				externalUser: String(query.from.id),
-				text: query.data,
+				...readTap(query.data),
 				messageId: String(query.message.message_id),
 			},
 		];

@@ -74,7 +74,7 @@ export async function chatAppMessages(
 				message.group &&
 				(await database.system("chat app: sender", (sql) => linkFor(sql, message.channel, message.directChat)))
 					?.accountId !== stored.accountId;
-			const link = await routeChat(database, routing.judge, stored, message.text, outside);
+			const link = await routeChat(database, routing.judge, stored, message, outside);
 			if (!link) {
 				if (message.fromBot) continue;
 				await routing

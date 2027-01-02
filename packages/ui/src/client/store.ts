@@ -37,6 +37,7 @@ type Entry = {
 	pending?: Promise<void>;
 	loader?: () => Promise<unknown>;
 	asked?: number;
+	begun?: number;
 	shown?: number;
 	next?: ReturnType<typeof setTimeout>;
 };
@@ -47,8 +48,12 @@ const HIDDEN_REFRESH_MS = 5_000;
 
 const SAVE_MS = 30_000;
 
-export const answerInTime = <T>(answer: Promise<T>, late: () => void): Promise<T> =>
-	withTimeout(answer, SAVE_MS, () => {
+export const SEND_FILES_MS = 120_000;
+
+const JUST_BEGUN_MS = 1_000;
+
+export const answerInTime = <T>(answer: Promise<T>, late: () => void, ms = SAVE_MS): Promise<T> =>
+	withTimeout(answer, ms, () => {
 		answer.then(late, late);
 		return new ApiError(0, "timeout", "The server did not answer, so this may not be saved. Try again.");
 	});
@@ -105,7 +110,7 @@ export class BotsStore {
 	read<T>(key: string, loader: () => Promise<T>): Entry {
 		let entry = this.entries.get(key);
 		if (!entry) {
-			entry = { loader };
+			entry = { loader, begun: Date.now() };
 			this.entries.set(key, entry);
 			this.load(key, entry);
 		}
@@ -127,6 +132,13 @@ export class BotsStore {
 
 	reloadAll(prefix: string): void {
 		for (const key of this.entries.keys()) if (key.startsWith(prefix)) this.reload(key);
+	}
+
+	reloadOpened(prefix: string): void {
+		for (const [key, { begun = 0, pending, data }] of this.entries) {
+			const justBegun = pending && data === undefined && Date.now() - begun < JUST_BEGUN_MS;
+			if (key.startsWith(prefix) && !justBegun) this.reload(key);
+		}
 	}
 
 	set<T>(key: string, update: (current: T | undefined) => T | undefined): void {
@@ -340,7 +352,7 @@ export function useReloadOnOpen(prefixes: readonly string[], alsoWhen: readonly 
 	const store = useStore();
 	const key = JSON.stringify([prefixes, alsoWhen]);
 	useEffect(() => {
-		for (const prefix of (JSON.parse(key) as [string[], unknown[]])[0]) store.reloadAll(prefix);
+		for (const prefix of (JSON.parse(key) as [string[], unknown[]])[0]) store.reloadOpened(prefix);
 	}, [store, key]);
 }
 

@@ -58,7 +58,16 @@ import { NameDialog } from "./NameDialog.tsx";
 import { useIsPhone } from "./MobileNav.tsx";
 import { useSignOut } from "../shared/sign-out.ts";
 import { useToast } from "../primitives/Toast.tsx";
-import { BOTS, type BotList, INBOX, useBots, useConversation, useResource, useStore } from "../client/store.ts";
+import {
+	answerInTime,
+	BOTS,
+	type BotList,
+	INBOX,
+	useBots,
+	useConversation,
+	useResource,
+	useStore,
+} from "../client/store.ts";
 import { chatMarkdown, exportFileName } from "../features/chat/export-markdown.ts";
 import { navigate, type Route, useRoute } from "../framework/routes.ts";
 import { type DropArea, type PinDrag, type PinDragHandlers, usePinDrag } from "./usePinDrag.tsx";
@@ -684,7 +693,7 @@ function BotMenu({
 			...s,
 			itemIds: s.itemIds.filter((id) => id !== bot.id).concat(s.id === section.id ? [bot.id] : []),
 		}));
-		const { sections: saved } = await store.api.setSections({ sections: next });
+		const { sections: saved } = await answerInTime(store.api.setSections({ sections: next }), () => store.reload(BOTS));
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
 	const [naming, setNaming] = useState<"rename" | "section">();
@@ -711,7 +720,7 @@ function BotMenu({
 					initial={bot.name}
 					action="Rename"
 					onSave={async (name) => {
-						const next = await store.api.updateBot({ botId: bot.id, name });
+						const next = await answerInTime(store.api.updateBot({ botId: bot.id, name }), () => store.reload(BOTS));
 						store.set<BotList>(
 							BOTS,
 							(list) => list && { ...list, bots: list.bots.map((b) => (b.id === next.id ? next : b)) },
