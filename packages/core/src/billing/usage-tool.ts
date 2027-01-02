@@ -67,7 +67,7 @@ export async function usageReport(sql: Sql, accountId: string, period: UsagePeri
 				`SELECT routine_id, COUNT(*) AS runs,
 				   COUNT(*) FILTER (WHERE ended_at IS NOT NULL AND NOT quiet AND NOT failed AND NOT stopped) AS reported,
 				   COUNT(*) FILTER (WHERE quiet) AS quiet, COUNT(*) FILTER (WHERE failed) AS failed
-				 FROM routine_runs WHERE fired_at >= $1 GROUP BY routine_id`,
+				 FROM routine_runs WHERE fired_at >= $1 AND NOT withdrawn GROUP BY routine_id`,
 				[since],
 			)
 		).rows.map((row) => [

@@ -397,12 +397,12 @@ export class RoutineStore {
 	}
 
 	async withdrawRun(routineId: string, requestId: string): Promise<void> {
-		await this.#sql.query("UPDATE routine_runs SET quiet = true WHERE request_id = $1 AND bot_id = $2", [
+		await this.#sql.query("UPDATE routine_runs SET withdrawn = true WHERE request_id = $1 AND bot_id = $2", [
 			requestId,
 			this.#botId,
 		]);
 		await this.#sql.query(
-			"UPDATE routines SET last_run_at = (SELECT max(fired_at) FROM routine_runs WHERE routine_id = $1 AND NOT (stopped AND quiet)) WHERE id = $1",
+			"UPDATE routines SET last_run_at = (SELECT max(fired_at) FROM routine_runs WHERE routine_id = $1 AND NOT withdrawn) WHERE id = $1",
 			[routineId],
 		);
 		const routine = await this.get(routineId);

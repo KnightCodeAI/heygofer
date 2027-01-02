@@ -1,4 +1,5 @@
 import { applyBilling, balance, billingChanges, billingView, computerHoursCredits, grantCredits, PLAN, plan, recordUsage, reserveFor, type StripeEvent, usageReport, usageSummary, usageTool } from "@heygofer/core/billing";
+import { RoutineStore } from "@heygofer/core/routines";
 import { closeAccount, deleteAccountRows } from "@heygofer/core/account";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -416,7 +417,7 @@ describe.skipIf(!testServerUrl)("billing", () => {
 		socket.ws.close();
 	}, 60_000);
 
-	it("my_usage reports this month by bot, routine and model, with each routine's quiet and failed runs", async () => {
+	it("my_usage reports this month by bot, routine and model, with each routine's quiet and failed runs, but none withdrawn before it began", async () => {
 		const { accountId: account, bot } = await accountWithBot(front, "Spender");
 		const now = Date.UTC(2026, 4, 20, 12);
 		const earlier = Date.UTC(2026, 3, 28, 12);
@@ -425,6 +426,13 @@ describe.skipIf(!testServerUrl)("billing", () => {
 			await harness.database.query("INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, quiet, failed, ended_at, request_id) VALUES ($1, $2, $3, 'rt_news', $4, 'Ran', 'routine', 0, $5, $6, $4, $1)", [crypto.randomUUID(), account, bot.id, at, quiet, failed]);
 		await harness.database.query("INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, stopped, ended_at, request_id) VALUES ($1, $2, $3, 'rt_news', $4, 'Ran', 'routine', 0, true, $4, $1)", [crypto.randomUUID(), account, bot.id, now - 18_000_000]);
 		await harness.database.query("INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id) VALUES ($1, $2, $3, 'rt_news', $4, 'Ran', 'routine', 0, $1)", [crypto.randomUUID(), account, bot.id, now - 60_000]);
+		const withdrawn = crypto.randomUUID();
+		await harness.database.query("INSERT INTO routine_runs (id, account_id, bot_id, routine_id, fired_at, title, started_by, late_ms, request_id) VALUES ($1, $2, $3, 'rt_news', $4, 'Ran', 'routine', 0, $1)", [withdrawn, account, bot.id, now - 30_000]);
+		await inAccount(account, async (sql) => {
+			const store = new RoutineStore(sql, account, bot.id);
+			await store.markEnded(withdrawn, true);
+			await store.withdrawRun("rt_news", withdrawn);
+		});
 		await inAccount(account, async (sql) => {
 			await recordUsage(sql, account, [{ botId: bot.id, routineId: "rt_news", model: "fake/big", input: 90_000, output: 10_000, cost: 3.2 }], now - 3_600_000);
 			await recordUsage(sql, account, [{ botId: bot.id, model: "fake/small", input: 2_000, output: 500, cost: 0.4 }], now - 60_000);
