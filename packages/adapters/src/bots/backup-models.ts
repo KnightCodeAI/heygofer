@@ -13,6 +13,7 @@ import { betweenInputs } from "../runs/wake.ts";
 import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import { cardsChanged } from "./actions.ts";
+import { returnFromComputer } from "./computer-model.ts";
 import {
 	failedRoutine,
 	failedRunLimits,
@@ -123,6 +124,7 @@ async function carryOn(config: FallBackConfig, bot: RunningBot): Promise<boolean
 	const run = await lastRun(config, bot);
 	const { root, failure, fresh, state, primary, ownThinking, backToOwn } = run;
 	if (!fresh || !failure) return runEnded(config, bot, run);
+	await returnFromComputer(database, bot);
 	const setBotMeta = (key: string, value: string) =>
 		database.account(accountId, (sql) => setMeta(sql, accountId, botId, key, value));
 	const limits = await failedRunLimits(database, bot, failure.inputs);

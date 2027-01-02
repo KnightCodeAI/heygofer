@@ -163,7 +163,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						context,
 					);
 				});
-				if (!bot.harness.wake().active) {
+				if (!bot.harness.wake().active && !(await turnRuns(bot))) {
 					computers.get(bot.botId)?.newRun();
 					await returnFromComputer(database, bot);
 					await returnToOwnModel(fallBackConfig, bot);
