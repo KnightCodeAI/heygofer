@@ -270,6 +270,13 @@ it("removes the value of a longer name that ends in password, secret, token or k
 		[`{'db_password': "}}x9Lk"}`, `{'db_password': "[redacted]"}`],
 		['cut_token":"],x9Lk"}', 'cut_token":"[redacted]"}'],
 		[String.raw`{"a_key\\":1}`, String.raw`{"a_key\\":"[redacted]"}`],
+		["**DB_PASSWORD:** hunter2 x", "**DB_PASSWORD:** [redacted] x"],
+		["- **STRIPE_KEY**=sk_abc x", "- **STRIPE_KEY**=[redacted] x"],
+		["**DB_PASSWORD:**\n**API_TOKEN:** hunter2", "**DB_PASSWORD:**\n**API_TOKEN:** [redacted]"],
+		[
+			String.raw`{"note":"**DB_PASSWORD:** hunter2\n**API_TOKEN:** \"hunter2\"","n":1}`,
+			String.raw`{"note":"**DB_PASSWORD:** [redacted]\n**API_TOKEN:** \"[redacted]\"","n":1}`,
+		],
 	]) {
 		expect(redactSecrets(text!)).toBe(redacted);
 		expect(redactSecrets(redacted!)).toBe(redacted);

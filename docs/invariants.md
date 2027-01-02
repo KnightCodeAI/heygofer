@@ -143,6 +143,8 @@ A label may be bold or italic in Markdown, as in `**Password:** hunter2` or `**P
 close it belong to the label. Before, they were taken for the value, and the password after them stayed. After the colon
 only one or two stars with a space behind them count, so the masked value in `password:*** next` is still a value, and
 `***Secret:*** hunter2` is not known. Nor are names in backticks (`` `password`: x ``) and in the cells of a table.
+The same holds for a longer name such as `**DB_PASSWORD:** hunter2` or `**STRIPE_KEY**=sk_abc`. A value in backticks
+after a longer name, as in ``*API_TOKEN:* `hunter2` ``, stays, as it did before.
 
 For the same reason a value ran on to the next space, over the end of its line, and could take the next label with it:
 in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, so each

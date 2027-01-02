@@ -1,6 +1,6 @@
 import { OpenStrings, REDACTED } from "./redact-labelled.ts";
 
-const LABEL = String.raw`(?:_(?:password|passwd|passcode|pwd|secret|token)|(?<=[a-z0-9]_?)_key|pgpassword|secret_key_base)(?:_?\d{1,2})?(?:\\*["'])?[ \t]*(?::=?(?!:)|=>?(?!=))`;
+const LABEL = String.raw`(?:_(?:password|passwd|passcode|pwd|secret|token)|(?<=[a-z0-9]_?)_key|pgpassword|secret_key_base)(?:_?\d{1,2})?(?:\\*["']|\*{1,3}(?=[ \t]*[:=]))?[ \t]*(?::=?(?!:)|=>?(?!=))(?:\*{1,2}(?=\s|\\[nrt]|$))?`;
 const NAME = new RegExp(`${LABEL}[ \\t]*`, "gi");
 const BEFORE_NEXT = String.raw`(?!(?:&amp;|[,;&|]{1,2})[\w.-]{0,64}?${LABEL})`;
 const HARMLESS =
