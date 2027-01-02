@@ -1,5 +1,5 @@
 import { BREAK_AND_LABEL, ESCAPED_BREAK, LABEL_START, REDACTED, withoutLabelled } from "./redact-labelled.ts";
-import { withoutLonger } from "./redact-longer.ts";
+import { withLongerValues, withoutLonger } from "./redact-longer.ts";
 
 export { REDACTED };
 
@@ -79,7 +79,7 @@ function withoutKnown(text: string): string {
 				.replace(URL_LOGIN, (_match, user: string) => `${user}${REDACTED}@`),
 		);
 	const once = pass(text.replace(PRIVATE_KEY, REDACTED));
-	return withoutLabelled(once === text ? once : pass(once));
+	return withoutLabelled(once === text ? once : pass(once), withLongerValues);
 }
 
 export const redactSecrets = (text: string): string => withoutLonger(withoutKnown(text));

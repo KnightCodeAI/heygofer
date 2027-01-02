@@ -26,6 +26,7 @@ const WORD_AFTER_STRING = new RegExp(
 	"iuy",
 );
 
+export type EndOfTaken = (from: number, end: number, limit?: number) => number;
 type Quote = { at: number; escapes: number; mark: Mark | "break" | "written" };
 type Mark = '"' | "'";
 type Written = { backslash: number } & Record<Mark, number>;
@@ -252,7 +253,11 @@ function quotedEnd(text: string, start: number, close: number, strings: OpenStri
 	return labelBefore(text, start + 1, close, close + 1) ?? close + 1;
 }
 
-function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }): string {
+function withoutPlainValues(
+	{ text, spaced }: { text: string; spaced: number[] },
+	endOfTaken: (text: string) => EndOfTaken,
+): string {
+	const withLonger = endOfTaken(text);
 	const strings = new OpenStrings(text);
 	let kept = "";
 	let from = 0;
@@ -276,6 +281,7 @@ function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }
 			end = Math.min(until, Math.max(pairEnd(text, start, strings) ?? start, unquotedEnd(text, start, strings)));
 			if (start >= runsTo) runsTo = Math.min(until, start + matchAt(/\S*/y, text, start)![0].length);
 		}
+		if (end > start) end = withLonger(start, end, matchAt(LABEL_AFTER, text, end)?.index);
 		const word = end === start && strings.double ? matchAt(WORD_AFTER_STRING, text, start) : null;
 		kept += text.slice(from, start);
 		if (word) kept += `${word[1]}${word[2]}${word[1]}${REDACTED}${word[1]}`;
@@ -286,4 +292,5 @@ function withoutPlainValues({ text, spaced }: { text: string; spaced: number[] }
 	return kept + text.slice(from);
 }
 
-export const withoutLabelled = (text: string): string => withoutPlainValues(withoutKeyValues(text));
+export const withoutLabelled = (text: string, endOfTaken: (text: string) => EndOfTaken): string =>
+	withoutPlainValues(withoutKeyValues(text), endOfTaken);

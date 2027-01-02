@@ -149,6 +149,8 @@ after a longer name, as in ``*API_TOKEN:* `hunter2` ``, stays, as it did before.
 For the same reason a value ran on to the next space, over the end of its line, and could take the next label with it:
 in `password: one\nsecret: two three`, `two` stayed. A value without quotes now ends before the next label, so each
 label removes its own value, and one that starts with a label is empty: the `password:` line above `token: abc` in YAML.
+A name such as `DB_PASSWORD` does not end it: a value that runs into one, as in `password: one\nDB_PASSWORD: two`, takes
+that name and its value with it, and so on up to the next label.
 After a line break, written or escaped, the start of a longer name stays too, as in `X-Api-Key:`. A value also ends at
 the double quote that closes the string it stands in, followed by a comma, a colon, a closing bracket or the end.
 Otherwise a value runs to the next space. A value in quotes ends at its closing quote, unless a label stands right

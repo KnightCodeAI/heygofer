@@ -337,6 +337,30 @@ it("removes a longer name's quoted value in JSON after a stray quote on an earli
 	}
 });
 
+it("removes the value of a longer name that another value runs into, with or without stars", () => {
+	const cut = (text: string) => JSON.parse(redactSecrets(JSON.stringify({ note: text }))).note;
+	for (const label of ["password:", "**Password:**", "**Password**:", "DB_TOKEN:*"])
+		for (const next of [
+			"DB_PASSWORD: abc123",
+			"STRIPE_KEY = abc123",
+			"**DB_PASSWORD:** abc123",
+			'DB_PASSWORD="abc 123"',
+		]) {
+			const note = cut(`${label} hunter2\n${next}\nPORT = 1`);
+			for (const secret of ["hunter2", "abc", "123"]) expect(note, `${label} ${next}`).not.toContain(secret);
+			expect(note).toContain("PORT = 1");
+		}
+	for (const [text, kept] of [
+		["password:\nDB_PASSWORD: abc123 x", "password:\n[redacted] x"],
+		["**Password:**\nDB_PASSWORD: abc123 x", "**Password:**\n[redacted] x"],
+		["password: hunter2,DB_PASSWORD: abc123 x", "password: [redacted] x"],
+		["password: a]A_KEY: b]B_KEY: c x", "password: [redacted] x"],
+		["password: a,A_KEY: b,token: c x", "password: [redacted],token: [redacted] x"],
+		["password: a,A_KEY: null x", "password: [redacted] null x"],
+	] as const)
+		expect(redactSecrets(text)).toBe(kept);
+});
+
 it("ends a secret with the string it stands in, and keeps the text around it", () => {
 	for (const [written, kept] of [
 		[
@@ -456,6 +480,8 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 		"password:",
 		"**password:** ",
 		"*password:",
+		"password:a_key: ",
+		'**password:** a_key=\\"',
 		"*password*",
 		'"password":"',
 		"password=\\",

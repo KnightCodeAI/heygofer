@@ -1,4 +1,4 @@
-import { OpenStrings, REDACTED } from "./redact-labelled.ts";
+import { type EndOfTaken, OpenStrings, REDACTED } from "./redact-labelled.ts";
 
 const LABEL = String.raw`(?:_(?:password|passwd|passcode|pwd|secret|token)|(?<=[a-z0-9]_?)_key|pgpassword|secret_key_base)(?:_?\d{1,2})?(?:\\*["']|\*{1,3}(?=[ \t]*[:=]))?[ \t]*(?::=?(?!:)|=>?(?!=))(?:\*{1,2}(?=\s|\\[nrt]|$))?`;
 const NAME = new RegExp(`${LABEL}[ \\t]*`, "gi");
@@ -21,6 +21,7 @@ const IN_VARIABLE = /\$\{\w*$/;
 const QUOTE = /(\\*)(["'])/y;
 const STRING_OVER =
 	/(?:\s|\\+[nrt])*(?:$|[\]}](?=[\s,\]}\\"']|$)|[,:](?:\s|\\+[nrt])*(?:\\*["']|[[{]|(?:-?\d[\d.eE+-]*|true|false|null)(?:\s|\\+[nrt])*[,\]}]))/y;
+const LABEL_GAP = 32;
 const QUOTE_OR_BREAK = /(?<!\\)(\\*)(["'])|[\r\n]/g;
 type Value = { from: number; end: number; after: number; written: string; plain?: boolean };
 
@@ -65,15 +66,40 @@ function valueAt(
 	return { from: at, end, after: end, written: `${shown}${REDACTED}${shown}`, plain: value === WORD };
 }
 
+const harmless = (text: string, label: RegExpExecArray): boolean =>
+	/^_(?:key|token)/i.test(label[0]) && HARMLESS.test(text.slice(Math.max(0, label.index - 16), label.index));
+
+export function withLongerValues(text: string): EndOfTaken {
+	const readings = [new OpenStrings(text), new OpenStrings(text, true)];
+	return (from, taken, limit = text.length) => {
+		const within = text.slice(0, limit);
+		let end = taken;
+		NAME.lastIndex = from;
+		for (;;) {
+			const near = within.slice(0, end + LABEL_GAP);
+			let last: { label: RegExpExecArray; at: number } | undefined;
+			for (let label = NAME.exec(near); label && label.index < end; label = NAME.exec(near))
+				if (!harmless(text, label)) last = { label, at: NAME.lastIndex };
+			if (!last) return end;
+			for (const strings of readings) strings.readTo(last.at);
+			const value = valueAt(within, last.at, last.label, from, readings);
+			const secret = within.slice(value.from, value.end);
+			if (value.after <= end || NO_SECRET.test(secret) || VARIABLE.test(secret)) return end;
+			end = value.after;
+			NAME.lastIndex = last.at;
+		}
+	};
+}
+
 export function withoutLonger(text: string): string {
 	let kept = "";
 	let from = 0;
 	let linkFrom = 0;
 	const readings = [new OpenStrings(text), new OpenStrings(text, true)];
+	const endOfTaken = withLongerValues(text);
 	NAME.lastIndex = 0;
 	for (let label = NAME.exec(text); label; label = NAME.exec(text)) {
-		const named = /^_(?:key|token)/i.test(label[0]) && text.slice(Math.max(0, label.index - 16), label.index);
-		if (named && HARMLESS.test(named)) continue;
+		if (harmless(text, label)) continue;
 		if (
 			text.startsWith(":?", NAME.lastIndex - 1) &&
 			IN_VARIABLE.test(text.slice(Math.max(0, label.index - 64), label.index))
@@ -86,9 +112,9 @@ export function withoutLonger(text: string): string {
 		if (VARIABLE.test(secret)) NAME.lastIndex = value.end;
 		if (NO_SECRET.test(secret) || VARIABLE.test(secret)) continue;
 		kept += text.slice(from, value.from) + value.written;
-		from = value.end;
-		NAME.lastIndex = value.end;
-		for (const strings of readings) strings.skipTo(value.after);
+		from = value.plain ? endOfTaken(value.from, value.end) : value.end;
+		NAME.lastIndex = from;
+		for (const strings of readings) strings.skipTo(Math.max(from, value.after));
 	}
 	return kept + text.slice(from);
 }
