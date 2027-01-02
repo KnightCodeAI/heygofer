@@ -38,6 +38,10 @@ describe.skipIf(!testServerUrl)("routines", () => {
 				await new Promise((resolve) => setTimeout(resolve, 3_000));
 				return { ok: false, error: "that mailbox does not exist", retryable: false };
 			}
+			if (to === "hung@example.com") {
+				await new Promise((resolve) => setTimeout(resolve, 3_000));
+				throw new Error("the mail server hung up");
+			}
 			if (to === "later@example.com") return { ok: false, error: "the mail server is busy", retryable: true };
 			if (to === "cut@example.com") throw new Error("the mail server hung up");
 			sent.push(to);
@@ -1517,20 +1521,23 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		socket.ws.close();
 	}, 120_000);
 
-	it("tells of a mail that failed while the owner stopped the turn that sent it", async () => {
-		const { client, bot } = await owner("Halted");
+	it.each([
+		["failed", "Halted", "slow@example.com", "failed", "could not be done"],
+		["may have gone out", "Hungup", "hung@example.com", "unknown", "whether it went through is unknown"],
+	])("tells of a mail that %s while the owner stopped the turn that sent it", async (_, name, to, ends, words) => {
+		const { client, bot } = await owner(name);
 		await client.patch(`/api/bots/${bot.id}`, { approvals: "never" });
-		await answering("Halted", [{ tool: "send_email", args: { to: "slow@example.com", subject: "Hi", body: "Report" } }, "Never said."]);
+		await answering(name, [{ tool: "send_email", args: { to, subject: "Hi", body: "Report" } }, "Never said."]);
 		const socket = await uiSocket(front, await socketTicket(client));
 		socket.send({ type: "subscribe", botId: bot.id });
 		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 		socket.send({ type: "submit", botId: bot.id, text: "Mail the report", requestId: `r-${crypto.randomUUID()}` });
-		const state = async () => (await harness.database.query<{ state: string }>("SELECT state FROM actions WHERE bot_id = $1", [bot.id])).rows[0]?.state;
-		await expect.poll(state, { timeout: 15_000 }).toBeDefined();
+		const action = async () => (await harness.database.query<{ state: string; sending: boolean }>("SELECT state, sending_until IS NOT NULL AS sending FROM actions WHERE bot_id = $1", [bot.id])).rows[0];
+		await expect.poll(async () => (await action())?.sending, { timeout: 15_000 }).toBe(true);
 		socket.send({ type: "stop", botId: bot.id });
-		await expect.poll(state, { timeout: 15_000 }).toBe("failed");
+		await expect.poll(action, { timeout: 15_000 }).toEqual({ state: ends, sending: false });
 		const asked = async () => ((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { user: string }[] }).requests;
-		const notes = async () => (await asked()).filter((request) => request.user.includes("could not be done") && request.user.includes("slow@example.com")).length;
+		const notes = async () => (await asked()).filter((request) => request.user.includes(words) && request.user.includes(to)).length;
 		await expect.poll(notes, { timeout: 15_000 }).toBeGreaterThan(0);
 		socket.ws.close();
 	}, 60_000);

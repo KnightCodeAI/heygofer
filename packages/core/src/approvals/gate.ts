@@ -415,7 +415,7 @@ export async function deliverAction(
 		actionId,
 		adapter,
 		async (sql, ended, afterCutOff) => {
-			if (ended.state === "unknown" && options.answersCall) return;
+			if (ended.state === "unknown" && options.answersCall && !context.callStopped?.()) return;
 			const answered = options.answersCall || (!ended.approvalId && adapter.answersCall);
 			if (ended.state === "failed" && answered && !afterCutOff && !context.callStopped?.()) return;
 			told = (await context.tell?.(sql, ended, afterCutOff && !tellsDone)) ?? false;
