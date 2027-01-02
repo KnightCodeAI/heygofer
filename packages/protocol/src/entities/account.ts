@@ -108,6 +108,12 @@ export const AccountSchema = Type.Object({
 			description: "Short updates the app sends in a bot's name while it works (on unless turned off).",
 		}),
 	),
+	routinesInChat: Opt(
+		Type.Boolean({
+			description:
+				"What a routine finds or asks also goes to the direct chat the owner wrote from last (on unless turned off).",
+		}),
+	),
 	createdAt: Time,
 });
 

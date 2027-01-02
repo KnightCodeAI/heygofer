@@ -76,7 +76,7 @@ export async function telegramMessages(routing: ChannelRouting, messages: Inboun
 				message.externalChat.startsWith("-") &&
 				(await database.system("telegram: sender", (sql) => linkFor(sql, "telegram", message.externalUser)))
 					?.accountId !== stored.accountId;
-			const link = await routeChat(database, routing.judge, stored, message.text, outside);
+			const link = await routeChat(database, routing.judge, stored, message, outside);
 			if (!link) {
 				if (message.fromBot) continue;
 				await routing.telegramNotice(message.externalChat, "Make a bot in HeyGofer first.");
@@ -102,7 +102,7 @@ export async function telegramMessages(routing: ChannelRouting, messages: Inboun
 export async function slackDirect(routing: ChannelRouting, messages: InboundMessage[]): Promise<void> {
 	for (const message of messages) {
 		const stored = await routing.database.system("slack: route", (sql) => linkFor(sql, "slack", message.externalChat));
-		const link = stored && (await routeChat(routing.database, routing.judge, stored, message.text, false));
+		const link = stored && (await routeChat(routing.database, routing.judge, stored, message, false));
 		if (link) await routing.toBot(link, message, { outside: false });
 	}
 }
@@ -147,7 +147,7 @@ export async function slackChannelPost(routing: ChannelRouting, message: Inbound
 	const owner = (await database.system("slack: installer", (sql) => slackInstaller(sql, team!, stored.accountId)))
 		?.ownerUserId;
 	const outside = !owner || message.externalUser !== owner;
-	const link = await routeChat(database, routing.judge, stored, message.text, outside);
+	const link = await routeChat(database, routing.judge, stored, message, outside);
 	if (link) await routing.toBot(link, message, { outside });
 }
 
@@ -211,12 +211,14 @@ export async function receiveMail(
 		},
 	];
 	const known = await database.account(accountId, (sql) => mayStartBot(sql, accountId, from));
-	if (kept && reached && (kept.started || !known || kept.from === from)) {
+	const pickedByStranger = known && routedBefore?.settled === false;
+	const ofStranger = pickedByStranger || (known && kept?.known === false);
+	if (kept && reached && ((kept.started && !ofStranger) || !known || kept.from === from)) {
 		if (kept.started && known && kept.from === from && Date.now() - kept.receivedAt < MAIL_SENT_AGAIN_MS)
 			await routing.toBot(...heardBy(reached, kept), { outside: true });
 		return true;
 	}
-	const earlier = known && routedBefore?.settled === false ? undefined : reached;
+	const earlier = pickedByStranger ? undefined : reached;
 	const attachments = mailAttachments(mail.raw);
 	const text = storedText((mailText(mail.raw.slice(0, 2_000_000)) + inlineTexts(attachments)).slice(0, 200_000));
 	const subject = headers.get("subject") ?? "";
@@ -269,6 +271,7 @@ export async function receiveMail(
 			references,
 			files,
 			started,
+			known,
 		}),
 	);
 	await routing

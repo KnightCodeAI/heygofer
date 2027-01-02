@@ -4,7 +4,7 @@ import { Button } from "../../primitives/Button.tsx";
 import { Dialog } from "../../primitives/Dialog.tsx";
 import { Input } from "../../primitives/Input.tsx";
 import { useToast } from "../../primitives/Toast.tsx";
-import { useStore } from "../../client/store.ts";
+import { answerInTime, SEND_FILES_MS, useStore } from "../../client/store.ts";
 import { sizeText } from "../../shared/skill-files.ts";
 import { Checkbox } from "../../primitives/Checkbox.tsx";
 
@@ -36,7 +36,11 @@ export function FromGitHub({ onClose, onAdded }: { onClose: () => void; onAdded:
 		setProblem(undefined);
 		setBusy("adding");
 		try {
-			const { skills, missing } = await store.api.addGitHubSkills({ url: url.trim(), names: chosen });
+			const { skills, missing } = await answerInTime(
+				store.api.addGitHubSkills({ url: url.trim(), names: chosen }),
+				onAdded,
+				SEND_FILES_MS,
+			);
 			onAdded();
 			if (missing)
 				toast({
@@ -57,7 +61,7 @@ export function FromGitHub({ onClose, onAdded }: { onClose: () => void; onAdded:
 	return (
 		<Dialog
 			open
-			onOpenChange={(open) => !open && onClose()}
+			onOpenChange={(open) => !open && busy !== "adding" && onClose()}
 			title="Add skills from GitHub"
 			width={560}
 			footer={
@@ -66,7 +70,7 @@ export function FromGitHub({ onClose, onAdded }: { onClose: () => void; onAdded:
 						<span className="kb-settings__hint">Bringing {files === 1 ? "1 file" : `${files} files`}…</span>
 					)}
 					<span className="kb-create__spacer" />
-					<Button variant="secondary" onClick={onClose}>
+					<Button variant="secondary" disabled={busy === "adding"} onClick={onClose}>
 						Cancel
 					</Button>
 					{found ? (

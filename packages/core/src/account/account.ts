@@ -34,6 +34,7 @@ export async function readAccount(sql: Sql, accountId: string): Promise<Account>
 		...(profile.usageCaps ? { usageCaps: profile.usageCaps } : {}),
 		...(profile.talkingStyle ? { talkingStyle: profile.talkingStyle } : {}),
 		...(profile.quickUpdates !== undefined ? { quickUpdates: profile.quickUpdates } : {}),
+		...(profile.routinesInChat !== undefined ? { routinesInChat: profile.routinesInChat } : {}),
 		createdAt: Number(row?.created_at ?? 0),
 	};
 }
@@ -53,6 +54,7 @@ export async function updateAccount(
 			| "usageCaps"
 			| "talkingStyle"
 			| "quickUpdates"
+			| "routinesInChat"
 		>
 	>,
 ): Promise<Account> {

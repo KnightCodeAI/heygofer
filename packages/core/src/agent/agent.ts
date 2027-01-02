@@ -139,7 +139,7 @@ function onComputerWhenAsked(tool: ToolRegistration, asked: { computer: boolean 
 	return {
 		...tool,
 		execute: (async (...args: unknown[]) =>
-			asked.computer ? ownWords(onComputerText(tool.name, args[0])) : execute(...args)) as ToolRegistration["execute"],
+			asked.computer ? ownWords(onComputerText(tool.name)) : execute(...args)) as ToolRegistration["execute"],
 	} as ToolRegistration;
 }
 

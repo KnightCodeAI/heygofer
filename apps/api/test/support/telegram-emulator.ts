@@ -32,6 +32,7 @@ export async function startTelegram(): Promise<{ url: string; close(): Promise<v
 		const json = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 		const url = new URL(request.url ?? "/", "http://telegram");
 		if (request.method === "GET" && url.pathname === "/test/sent") return json(200, sent);
+		if (request.method === "GET" && url.pathname === "/test/refuse") return json(200, refusals);
 		if (request.method === "POST" && url.pathname === "/test/refuse") {
 			refusals.push(...(JSON.parse(await read(request)) as number[]));
 			return json(200, { ok: true });
