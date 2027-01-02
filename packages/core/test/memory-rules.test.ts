@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Message } from "@knightcode/ai";
 import type { ConversationId } from "@knightcode/durable";
-import { oldMessageShortener, redactSecrets } from "../src/memory/index.ts";
+import { holdsSecret, oldMessageShortener, redactSecrets } from "../src/memory/index.ts";
 
 it("redacts keys, URL credentials and card numbers, and leaves timestamps alone", () => {
 	expect(redactSecrets("proxy https://me:hunter2@proxy.test:8080")).toBe("proxy https://me:[redacted]@proxy.test:8080");
@@ -191,6 +191,122 @@ it("redacts keys, URL credentials and card numbers, and leaves timestamps alone"
 	);
 });
 
+it("removes the value of a longer name that ends in password, secret, token or key, on its own line only", () => {
+	for (const [text, redacted] of [
+		["DB_PASSWORD=hunter2 PORT=1", "DB_PASSWORD=[redacted] PORT=1"],
+		["export AWS_SECRET_ACCESS_KEY=ab/cd", "export AWS_SECRET_ACCESS_KEY=[redacted]"],
+		["STRIPE_KEY: 'a b' c", "STRIPE_KEY: '[redacted]' c"],
+		["Smtp__Password=it's AUTH_TOKEN: Basic dXNlcjo= x", "Smtp__Password=[redacted] AUTH_TOKEN: [redacted] x"],
+		["SECRET_KEY_BASE=a OPENAI_API_KEY_2=b", "SECRET_KEY_BASE=[redacted] OPENAI_API_KEY_2=[redacted]"],
+		["PGPASSWORD=a MYSQL_PWD=b c", "PGPASSWORD=[redacted] MYSQL_PWD=[redacted] c"],
+		['{"db_password":"a b","user_token":12,"n":1}', '{"db_password":"[redacted]","user_token":"[redacted]","n":1}'],
+		["{'refresh_token': \"it's\", 'n': 1}", "{'refresh_token': \"[redacted]\", 'n': 1}"],
+		[
+			String.raw`{"out":"ok\nDB_PASSWORD=two\nPORT=\"1\""}`,
+			String.raw`{"out":"ok\nDB_PASSWORD=[redacted]\nPORT=\"1\""}`,
+		],
+		[
+			String.raw`{"out":"{\"db_password\":\"a \\\"b\",\"n\":1}"}`,
+			String.raw`{"out":"{\"db_password\":\"[redacted]\",\"n\":1}"}`,
+		],
+		[String.raw`{"out":"DB_PASSWORD='abc","n":"x'y"}`, String.raw`{"out":"DB_PASSWORD='[redacted]","n":"x'y"}`],
+		[
+			String.raw`{"a":"{\"log\":\"DB_PASSWORD='abc\",\"n\":1}","b":2}`,
+			String.raw`{"a":"{\"log\":\"DB_PASSWORD='[redacted]\",\"n\":1}","b":2}`,
+		],
+		[String.raw`{"out":"DB_PASSWORD=\"abc\\","n":1}`, String.raw`{"out":"DB_PASSWORD=\"[redacted]\\","n":1}`],
+		['DB_PASSWORD="cut off\nPORT=1', 'DB_PASSWORD="[redacted]\nPORT=1'],
+		["https://x.test/?refresh_token=ab&page=2", "https://x.test/?refresh_token=[redacted]&page=2"],
+		["/?a=1&amp;stripe_key=ab&amp;page=2", "/?a=1&amp;stripe_key=[redacted]&amp;page=2"],
+		[String.raw`{"u":"/?refresh_token=ab\u0026page=2"}`, String.raw`{"u":"/?refresh_token=[redacted]\u0026page=2"}`],
+		["/cb#refresh_token=ab&expires_in=1", "/cb#refresh_token=[redacted]&expires_in=1"],
+		["/?hub.verify_token=ab&hub.challenge=1", "/?hub.verify_token=[redacted]&hub.challenge=1"],
+		["postgres_password=p&w x", "postgres_password=[redacted] x"],
+		["{ user_token: ab, n: 1 }", "{ user_token: [redacted], n: 1 }"],
+		[
+			String.raw`{"out":"DB_PASSWORD=\"Rock'n'Roll99\"\nPORT=1"}`,
+			String.raw`{"out":"DB_PASSWORD=\"[redacted]\"\nPORT=1"}`,
+		],
+		[
+			String.raw`{"out":"{\"db_password\":\"{\\\"note\\\":\\\"it's\\\"}\",\"n\":1}"}`,
+			String.raw`{"out":"{\"db_password\":\"[redacted]\",\"n\":1}"}`,
+		],
+		['DB_PASSWORD=",hunter2" {"db_password":"}ab"}', 'DB_PASSWORD="[redacted]" {"db_password":"[redacted]"}'],
+		["#DB_PASSWORD=Sup3r&Secret", "#DB_PASSWORD=[redacted]"],
+		["# a\n#AUTH_TOKEN=Basic dXNlcjpw x", "# a\n#AUTH_TOKEN=[redacted] x"],
+		[String.raw`{"env":"A=1\n#DB_PASSWORD=a#b&c"}`, String.raw`{"env":"A=1\n#DB_PASSWORD=[redacted]"}`],
+		["/?hub.verify_token=<ab12>&page=2", "/?hub.verify_token=[redacted]&page=2"],
+		['DB_PASSWORD="], a b" x', 'DB_PASSWORD="[redacted]" x'],
+		["it is \"here\":\nDB_PASSWORD='] a b' x", "it is \"here\":\nDB_PASSWORD='[redacted]' x"],
+		['{db_password:a,stripe_key:"b c"}', '{db_password:[redacted],stripe_key:"[redacted]"}'],
+		['DB_PASSWORD=;STRIPE_KEY="b c"', 'DB_PASSWORD=;STRIPE_KEY="[redacted]"'],
+		['#DB_PASSWORD=a&&STRIPE_KEY="b c"', '#DB_PASSWORD=[redacted]&&STRIPE_KEY="[redacted]"'],
+		['DB_PASSWORD=a|STRIPE_KEY="b c"', 'DB_PASSWORD=[redacted]|STRIPE_KEY="[redacted]"'],
+		["DB_PASSWORD=a&STRIPE_KEY=p&w x", "DB_PASSWORD=[redacted]&STRIPE_KEY=[redacted] x"],
+		["DB_PASSWORD=p&w,x;y|z_key n", "DB_PASSWORD=[redacted] n"],
+		["FACEBOOK_PAGE_TOKEN=a", "FACEBOOK_PAGE_TOKEN=[redacted]"],
+		["JWT_SECRET=my_jwt_secret", "JWT_SECRET=[redacted]"],
+		["SESSION_HASH_KEY=3f9a0c", "SESSION_HASH_KEY=[redacted]"],
+		["DB_PASSWORD={{abc123", "DB_PASSWORD=[redacted]"],
+		["DB_PASSWORD={{abc}", "DB_PASSWORD=[redacted]"],
+		['db_password: "],x9Lk"', 'db_password: "[redacted]"'],
+		["export X_KEY='} abc'", "export X_KEY='[redacted]'"],
+		[
+			String.raw`{"out":"DB_PASSWORD=\"}}x9Lk\"\nAPI_TOKEN=\":[x9Lk\"","n":1}`,
+			String.raw`{"out":"DB_PASSWORD=\"[redacted]\"\nAPI_TOKEN=\"[redacted]\"","n":1}`,
+		],
+		[`{'db_password': "}}x9Lk"}`, `{'db_password': "[redacted]"}`],
+		['cut_token":"],x9Lk"}', 'cut_token":"[redacted]"}'],
+		[String.raw`{"a_key\\":1}`, String.raw`{"a_key\\":"[redacted]"}`],
+	]) {
+		expect(redactSecrets(text!)).toBe(redacted);
+		expect(redactSecrets(redacted!)).toBe(redacted);
+		expect(holdsSecret(text!), text).toBe(false);
+	}
+	for (const kept of [
+		"OPENAI_API_KEY=\nDATABASE_URL=x\nPORT=3",
+		String.raw`{"out":"OPENAI_API_KEY=\nDATABASE_URL=x"}`,
+		"env: DB_PASSWORD:\n  POSTGRES_USER: app",
+		"DB_PASSWORD= # none",
+		"Write it on the `GEMINI_API_KEY=` line.",
+		"GH_TOKEN=$GITHUB_TOKEN ./x",
+		"GH_TOKEN: $" + "{GITHUB_TOKEN:-} or $" + "{{ secrets.GITHUB_TOKEN }}",
+		"postgres://$" + "{DB_USER:-bots}:$" + "{DB_PASSWORD:?set DB_PASSWORD}@postgres:5432/bots",
+		'DB_PASSWORD="your-password" API_TOKEN=<your-token>',
+		"primary_key: id",
+		"next_page_token: abc, my_next_page_token: abc, page_token: abc",
+		"has_api_key: true",
+		"token_count: 5",
+		"user_key == other",
+		"private_key: string; _token: string, n: number",
+		"WHERE t.storage_key = s.storage_key AND route_key = $1",
+		'SECRET_KEY_2 = os.environ["SECRET_KEY"]',
+		"SECRET_KEY_2 = os.environ['SECRET_KEY']",
+		'{"line":"export OPENAI_API_KEY=","n":1}',
+		'["DB_HOST=localhost", "DB_PASSWORD=", "PORT=3000"]',
+		'{\n  "Env": [\n    "OPENAI_API_KEY=",\n    "PORT=1"\n  ]\n}',
+		String.raw`{"out":"[\n  \"OPENAI_API_KEY=\",\n  \"PORT=1\"\n]"}`,
+		String.raw`["export DB_PASSWORD=\\","  hunter2"]`,
+		'{"prompt":"Enter STRIPE_KEY:"}',
+		"['DB_PASSWORD=', 'PORT=1']",
+		`{"prompt":"Enter 'STRIPE_KEY':","n":1}`,
+		`["config = {", "    'db_password':", "        os.environ['X'],", "}"]`,
+		`{"hint":"set 'api_token'=","  x_key'=": null}`,
+		String.raw`{"msg":"missing \"refresh_token\":","code":400}`,
+		String.raw`{"a":"{\"prompt\":\"Enter 'STRIPE_KEY':\",\"n\":1}"}`,
+		String.raw`{"args":"{\"old_string\":\"    \\\"api_token\\\":\",\"new_string\":\"y\"}"}`,
+		'config = {"api_key": os.environ["API_KEY"]}',
+		"{'db_password': os.environ.get('DB_PASSWORD')}",
+		`["${"x".repeat(5_000)} DB_PASSWORD=","PORT=1"]`,
+		"db_password: {{ .Values.db.password }}",
+		'{"sep_token":"[SEP]","hash_key":"user_id"}',
+		"monkey: b, _key: c",
+		"DB_PASSWORD_FILE=/run/secrets/db",
+		'{"x_key":[1,2],"y_key":{"a":1},"z_token":null}',
+	])
+		expect(redactSecrets(kept)).toBe(kept);
+});
+
 it("ends a secret with the string it stands in, and keeps the text around it", () => {
 	for (const [written, kept] of [
 		[
@@ -318,6 +434,22 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 		"?key=\\",
 		"\\'token':",
 		'pwd:"\\"\\\'',
+		"a_key=",
+		"access_key:v,",
+		"DB_PASSWORD=[redacted]",
+		"a_key=null,",
+		'a_token="',
+		"?a_token=x&",
+		'a_key=",',
+		"a_key=b,a-",
+		",a_key",
+		'a_key="],',
+		'"A_KEY=",',
+		`"'A_KEY':",`,
+		'a_key="\\n',
+		"?a_key=<a>",
+		"a_secret:'\"",
+		'a_key:\\\\"',
 	]) {
 		const text = unit.repeat(Math.ceil(250_000 / unit.length));
 		for (const once of ["", "?key=x "]) {
@@ -333,6 +465,14 @@ it("cuts secrets from 250,000 characters made to be slow in under five seconds",
 	for (const text of [
 		`password=${"\\".repeat(2_000_000)}`,
 		`?key=${"\\".repeat(2_000_000)}"`,
+		`?a_key=${"\\".repeat(2_000_000)}x`,
+		`a_key="${"\\".repeat(2_000_000)}`,
+		`a_key=your-${"a-".repeat(1_000_000)}1`,
+		`a_key=your-${"-".repeat(1_000_000)}1`,
+		`a_key="${"-".repeat(1_000_000)}1"`,
+		`a_key="${" \\n".repeat(700_000)}x`,
+		`a_key=${"a.b".repeat(700_000)}-`,
+		`?a_key=<${"<a".repeat(1_000_000)}`,
 		`{"token":"${"\\".repeat(2_000_000)}`,
 		`${deeper}\\`,
 	]) {
