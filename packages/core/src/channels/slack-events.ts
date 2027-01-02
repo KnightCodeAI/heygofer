@@ -2,7 +2,10 @@ import { hmacHex, sameSignature } from "../auth/util.ts";
 import type { InboundAttachment, InboundMessage } from "./contract.ts";
 import { readTap } from "./taps.ts";
 
-export type SlackDownload = (accountId: string, team: string, url: string) => Promise<Uint8Array>;
+export interface SlackFiles {
+	download(accountId: string, team: string, url: string): Promise<Uint8Array>;
+	fileInfo(accountId: string, team: string, id: string): Promise<SlackFile | undefined>;
+}
 type SlackShare = {
 	is_share?: boolean;
 	is_msg_unfurl?: boolean;
@@ -10,35 +13,55 @@ type SlackShare = {
 	author_name?: string;
 	files?: SlackFile[];
 };
-type SlackFile = { name?: string; mimetype?: string; size?: number; url_private_download?: string; subtype?: string };
+export type SlackFile = {
+	id?: string;
+	name?: string;
+	mimetype?: string;
+	size?: number;
+	url_private_download?: string;
+	subtype?: string;
+	file_access?: string;
+};
 
-function slackFiles(files: SlackFile[] | undefined, team: string, download?: SlackDownload): InboundAttachment[] {
-	if (!download) return [];
-	return (files ?? []).flatMap((file) =>
-		file.url_private_download
-			? [
-					{
-						name: file.name ?? "File",
-						mime: file.mimetype ?? "application/octet-stream",
-						...(file.size ? { size: file.size } : {}),
-						...(file.subtype === "slack_audio" ? { voice: true } : {}),
-						load: (accountId: string) => download(accountId, team, file.url_private_download!),
+function slackFile(file: SlackFile, team: string, slack: SlackFiles): InboundAttachment {
+	const { id, url_private_download: url } = file;
+	return {
+		name: file.name ?? "File",
+		mime: file.mimetype ?? "application/octet-stream",
+		...(file.size ? { size: file.size } : {}),
+		...(file.subtype === "slack_audio" ? { voice: true } : {}),
+		load: async (accountId) => {
+			if (!url) throw new Error("Slack gave no address for the file");
+			return slack.download(accountId, team, url);
+		},
+		...(!url && id
+			? {
+					find: async (accountId) => {
+						const found = await slack.fileInfo(accountId, team, id);
+						return found && slackFile(found, team, slack);
 					},
-				]
-			: [],
-	);
+				}
+			: {}),
+	};
 }
+
+const slackFiles = (files: SlackFile[] | undefined, team: string, slack?: SlackFiles): InboundAttachment[] =>
+	slack
+		? (files ?? [])
+				.filter((file) => file.url_private_download || (file.id && file.file_access === "check_file_info"))
+				.map((file) => slackFile(file, team, slack))
+		: [];
 
 function slackContent(
 	event: { files?: SlackFile[]; attachments?: SlackShare[] },
 	team: string,
-	download?: SlackDownload,
+	slack?: SlackFiles,
 ): { files: InboundAttachment[]; shared?: string[] } {
 	const shares = (event.attachments ?? []).filter((one) => one.is_share || one.is_msg_unfurl);
 	return {
 		files: [
-			...slackFiles(event.files, team, download),
-			...shares.flatMap((one) => slackFiles(one.files, team, download)).map((file) => ({ ...file, shared: true })),
+			...slackFiles(event.files, team, slack),
+			...shares.flatMap((one) => slackFiles(one.files, team, slack)).map((file) => ({ ...file, shared: true })),
 		],
 		...(shares.length
 			? {
@@ -94,13 +117,13 @@ export async function verifySlack(
 	return sameSignature(signature.slice(3), await hmacHex(secret, `v0:${timestamp}:${body}`)) ? body : undefined;
 }
 
-export function slackDirectMessages(raw: string, download?: SlackDownload): InboundMessage[] {
+export function slackDirectMessages(raw: string, slack?: SlackFiles): InboundMessage[] {
 	const body = JSON.parse(raw) as SlackEventBody;
 	const event = body.event;
 	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message" || event.channel_type !== "im")
 		return [];
 	if (event.bot_id || (event.subtype && !SLACK_POSTS.has(event.subtype)) || !event.user) return [];
-	const { files, shared } = slackContent(event, body.team_id, download);
+	const { files, shared } = slackContent(event, body.team_id, slack);
 	if (!event.text && !files.length && !shared?.length) return [];
 	return [
 		{
@@ -115,13 +138,13 @@ export function slackDirectMessages(raw: string, download?: SlackDownload): Inbo
 	];
 }
 
-export function slackChannelMessages(raw: string, download?: SlackDownload): InboundMessage[] {
+export function slackChannelMessages(raw: string, slack?: SlackFiles): InboundMessage[] {
 	const body = JSON.parse(raw) as SlackEventBody;
 	const event = body.event;
 	if (body.type !== "event_callback" || !body.team_id || event?.type !== "message") return [];
 	if (event.channel_type !== "channel" && event.channel_type !== "group") return [];
 	if ((event.subtype && !SLACK_POSTS.has(event.subtype)) || !event.channel) return [];
-	const { files, shared } = slackContent(event, body.team_id, download);
+	const { files, shared } = slackContent(event, body.team_id, slack);
 	if (!event.text && !files.length && !shared?.length) return [];
 	const said = event.text ?? "";
 	const self = body.authorizations?.[0]?.user_id;
