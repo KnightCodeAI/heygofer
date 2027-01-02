@@ -2571,6 +2571,30 @@ describe.skipIf(!testServerUrl)("routines", () => {
 		expect((await readRoutine(client, routine.id)).active).toBe(true);
 	}, 120_000);
 
+	it("pauses a routine after three failed runs, also when a waiting run was stopped before it began in between", async () => {
+		let now = Date.UTC(2026, 0, 5, 10, 0);
+		setRoutineClock(() => now);
+		const { client, accountId, bot, routine, post, retries, ended } = await hookedOrders("Interrupted");
+		await client.patch(`/api/routines/${routine.id}`, { whenBusy: "wait" });
+		now += 1_000;
+		await harness.models.script({ forBot: { Interrupted: [refusedKey, refusedKey, { tool: "set_status", args: { status: "Looking" }, delayMs: 5_000 }, refusedKey] } as never });
+		for (const [index, order] of ["one", "two"].entries()) {
+			await post(`order-${order}`);
+			await ended(index + 1);
+		}
+		const waiting = async (status: string) => (await runsOf(client, routine.id)).find((run) => run.status === status);
+		await post("order-three");
+		await expect.poll(() => waiting("running"), { timeout: 10_000 }).toBeDefined();
+		now += 1_000;
+		await post("order-four");
+		await expect.poll(() => waiting("queued"), { timeout: 10_000 }).toBeDefined();
+		await client.post(`/api/runs/${(await waiting("queued"))!.id}/stop`, {});
+		await expect.poll(async () => (await runsOf(client, routine.id)).map((run) => run.status), { timeout: 5_000 }).toEqual(["stopped", "running", "failed", "failed"]);
+		await ended(4);
+		await expect.poll(() => chatNotes(accountId, bot.id), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Routine "Orders" failed 3 times in a row \(.*401.*\) and is paused/));
+		expect([(await readRoutine(client, routine.id)).active, await retries()]).toEqual([false, []]);
+	}, 120_000);
+
 	it("never runs a routine again that the bot finished, also when the run that finished it fails", async () => {
 		let now = Date.UTC(2026, 0, 5, 10, 0);
 		setRoutineClock(() => now);

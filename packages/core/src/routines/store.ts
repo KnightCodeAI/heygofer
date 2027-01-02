@@ -349,7 +349,7 @@ export class RoutineStore {
 
 	async lastRunsFailed(routine: Routine, count: number): Promise<boolean> {
 		const { rows } = await this.#sql.query<{ failed: boolean }>(
-			"SELECT failed AND fail_reason IS NULL AS failed FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL AND fired_at >= $2 ORDER BY ended_at DESC, fired_at DESC LIMIT $3",
+			"SELECT failed AND fail_reason IS NULL AS failed FROM routine_runs WHERE routine_id = $1 AND ended_at IS NOT NULL AND NOT withdrawn AND fired_at >= $2 ORDER BY ended_at DESC, fired_at DESC LIMIT $3",
 			[routine.id, routine.updatedAt ?? 0, count],
 		);
 		return rows.length === count && rows.every((row) => row.failed);
