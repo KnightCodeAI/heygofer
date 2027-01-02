@@ -132,7 +132,7 @@ describe.skipIf(!testServerUrl)("actions and approvals", () => {
 			const before = await store.read();
 			await store.write({ ...before, instructions: cut });
 			await store.write({ ...before, instructions: `${cut}\0` });
-			return store.undo();
+			return store.undo(await store.lastChange());
 		});
 		expect(settings?.instructions).toBe("Paid \ufffd");
 

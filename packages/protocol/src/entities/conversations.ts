@@ -84,6 +84,7 @@ export const CardSchema = Type.Union([
 		before: Type.String(),
 		after: Type.String(),
 		undone: Type.Boolean(),
+		change: Type.Optional(Type.Integer()),
 	}),
 	Type.Object({
 		type: Type.Literal("secret-request"),
