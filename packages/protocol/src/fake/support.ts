@@ -59,6 +59,7 @@ export const COMPUTER_TOUR: { label: string; at?: [number, number, boolean] }[] 
 ];
 
 export const TOUR_STEP_MS = 1_600;
+export const TOUR_MS = COMPUTER_TOUR.length * TOUR_STEP_MS;
 
 export const WANTS_COMPUTER = /\b(browse|browser|computer|screen|website|sign in|log in)\b/i;
 

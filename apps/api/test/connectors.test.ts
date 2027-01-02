@@ -1319,19 +1319,20 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 	it.each([
 		["before the approval check", 1],
 		["during the last lookup", 2],
-	])("does not send an app action when the owner presses Stop %s", async (_when, held) => {
-		const name = `Halted ${held}`;
+	])("does not send an app action when the owner presses Stop %s", async (_when, nth) => {
+		const name = `Halted ${nth}`;
 		const { client, bot, accountId } = await gmailBot(name);
 		await client.patch("/api/connections/gmail", { permissions: { reads: "auto", writes: "auto", tools: {} } });
 		await harness.models.script({
 			reset: true,
-			forBot: { [name]: [{ tool: "tool_search", args: { query: "GMAIL_SEND_EMAIL" } }, { tool: "GMAIL_SEND_EMAIL", args: { to: `halted-${held}@example.com` } }, "ok"] },
+			forBot: { [name]: [{ tool: "tool_search", args: { query: "GMAIL_SEND_EMAIL" } }, { tool: "GMAIL_SEND_EMAIL", args: { to: `halted-${nth}@example.com` } }, "ok"] },
 		});
+		const mine = (await held(accountId)).rows.map((row) => row.id);
 		const release = Promise.withResolvers<void>();
 		let lookups = 0;
 		let signal: AbortSignal | undefined;
-		const status = vi.spyOn(provider, "connectionStatus").mockImplementation(async (_id, stop) => {
-			if (++lookups === held) {
+		const status = vi.spyOn(provider, "connectionStatus").mockImplementation(async (id, stop) => {
+			if (mine.includes(id) && ++lookups === nth) {
 				signal = stop;
 				await release.promise;
 			}
@@ -1342,7 +1343,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			socket.send({ type: "subscribe", botId: bot.id });
 			await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
 			socket.send({ type: "submit", botId: bot.id, text: "Email them my thanks", requestId: `r-${crypto.randomUUID()}` });
-			await expect.poll(() => lookups, { timeout: 30_000 }).toBe(held);
+			await expect.poll(() => signal, { timeout: 30_000 }).toBeDefined();
 			socket.send({ type: "stop", botId: bot.id });
 			await expect.poll(() => signal?.aborted, { timeout: 10_000 }).toBe(true);
 			release.resolve();
@@ -1351,7 +1352,7 @@ describe.skipIf(!testServerUrl)("connectors", () => {
 			await expect.poll(sends, { timeout: 10_000 }).toEqual([{ state: "failed", error: "The run was stopped or interrupted, so this was not sent to the app." }]);
 			await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(false);
 			const { executed } = (await (await fetch(`${composio.url}/__executed`, { headers: { "x-api-key": COMPOSIO_TEST_KEY } })).json()) as { executed: { arguments: { to?: string } }[] };
-			expect(executed.filter((call) => call.arguments.to === `halted-${held}@example.com`)).toEqual([]);
+			expect(executed.filter((call) => call.arguments.to === `halted-${nth}@example.com`)).toEqual([]);
 		} finally {
 			release.resolve();
 			status.mockRestore();

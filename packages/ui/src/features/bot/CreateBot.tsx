@@ -64,7 +64,7 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 		} catch (cause) {
 			if (cause instanceof ApiError && cause.code === "model_required") {
 				const found = await answerInTime(store.api.listModels({}), () => undefined).catch(() => undefined);
-				setNoModel(found?.models.length ? "models" : "providers");
+				setNoModel(found?.models.length === 0 ? "providers" : "models");
 			} else setError(describeError(cause));
 			react("confused");
 		} finally {
@@ -95,8 +95,8 @@ export function CreateBot({ tab, onClose }: { tab: CreateTab; onClose: () => voi
 			onValueChange={(next) => go(next as CreateTab)}
 			listClassName="kb-create__tabs"
 			items={[
-				{ value: "create", label: "From scratch" },
-				{ value: "templates", label: "Templates" },
+				{ value: "create", label: "From scratch", disabled: busy },
+				{ value: "templates", label: "Templates", disabled: busy },
 			]}
 		/>
 	);

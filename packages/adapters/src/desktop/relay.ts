@@ -67,12 +67,13 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 				let next = 0;
 				let dropped = false;
 				let lastChecked = Date.now();
-				const neverTaken = async () =>
-					(
-						await inAccount(pool, accountId, (db) =>
-							db.query("DELETE FROM desktop_requests WHERE id = $1 AND state = 'queued'", [id]),
-						)
-					).rowCount === 1;
+				const neverTaken = () =>
+					inAccount(pool, accountId, (db) =>
+						db.query("DELETE FROM desktop_requests WHERE id = $1 AND state = 'queued'", [id]),
+					).then(
+						(removed) => removed.rowCount === 1,
+						(error: unknown) => (console.error(`desktop relay ${accountId}: request ${id}`, error), false),
+					);
 				while (true) {
 					queue.sort((a, b) => a.seq - b.seq);
 					while (queue[0]?.seq === next) {
@@ -129,7 +130,7 @@ export function createDesktopRelay(pool: pg.Pool, fanout: Fanout): DesktopRelay 
 				db.query(
 					`DELETE FROM desktop_requests WHERE account_id = $1 AND CASE WHEN state = 'queued'
 					 THEN created_at < now() - $2 * interval '1 millisecond' ELSE COALESCE(taken_fence, 0) < $3 END`,
-					[accountId, TAKE_WITHIN_MS, lease.fence],
+					[accountId, 2 * TAKE_WITHIN_MS, lease.fence],
 				),
 			).then(
 				() => undefined,

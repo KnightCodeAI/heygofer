@@ -12,6 +12,9 @@ export interface Engine {
 const WRITTEN_FOR = "1.43";
 const newer = (version: string, than: string) => version.localeCompare(than, "en", { numeric: true }) > 0;
 
+const refusesVersion = ({ status, body }: EngineAnswer) =>
+	status === 400 && /^client version .* is too old/.test((body as { message?: string } | undefined)?.message ?? "");
+
 export function dockerEngine(host: string): Engine {
 	const target = host.startsWith("unix://")
 		? { socketPath: host.slice("unix://".length) }
@@ -49,6 +52,9 @@ export function dockerEngine(host: string): Engine {
 	return {
 		call: async (method, path, body) => {
 			version ??= await acceptedVersion();
+			const answer = await send(method, `/v${version}${path}`, body);
+			if (!refusesVersion(answer)) return answer;
+			version = await acceptedVersion();
 			return send(method, `/v${version}${path}`, body);
 		},
 	};

@@ -78,9 +78,14 @@ export class StripeBilling {
 		return (await response.json()) as T;
 	}
 
+	async #checkout(form: Record<string, string>): Promise<{ url: string }> {
+		const { url } = await this.#call<{ url: string }>("POST", "/v1/checkout/sessions", form);
+		return { url };
+	}
+
 	async checkoutPlan(input: { accountId: string; returnUrl: string }): Promise<{ url: string }> {
 		if (!this.#planPrice) throw new Error("billing is not set up (no plan price)");
-		return this.#call<{ url: string }>("POST", "/v1/checkout/sessions", {
+		return this.#checkout({
 			mode: "subscription",
 			"line_items[0][quantity]": "1",
 			"line_items[0][price]": this.#planPrice,
@@ -101,7 +106,7 @@ export class StripeBilling {
 			product: this.#topUpProduct,
 			unit_amount: String(input.amountCents),
 		});
-		return this.#call<{ url: string }>("POST", "/v1/checkout/sessions", {
+		return this.#checkout({
 			mode: "payment",
 			"line_items[0][quantity]": "1",
 			"line_items[0][price]": price.id,

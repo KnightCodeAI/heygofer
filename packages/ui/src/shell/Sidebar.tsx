@@ -687,16 +687,16 @@ function BotMenu({
 		const { sections: saved } = await store.api.setSections({ sections: next });
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
-	const moveToNew = async (name: string) => {
-		const section: Section = { id: `section-${crypto.randomUUID()}`, name, itemIds: [] };
-		const next = [...sections, section].map((s) => ({
+	const moveToNew = async (id: string, name: string) => {
+		const section: Section = { id, name, itemIds: [] };
+		const next = [...sections.filter((other) => other.id !== id), section].map((s) => ({
 			...s,
 			itemIds: s.itemIds.filter((id) => id !== bot.id).concat(s.id === section.id ? [bot.id] : []),
 		}));
 		const { sections: saved } = await answerInTime(store.api.setSections({ sections: next }), () => store.reload(BOTS));
 		store.set<BotList>(BOTS, (list) => list && { ...list, sections: saved });
 	};
-	const [naming, setNaming] = useState<"rename" | "section">();
+	const [naming, setNaming] = useState<"rename" | { section: string }>();
 	const [copying, setCopying] = useState(false);
 	const duplicate = async () => {
 		setCopying(true);
@@ -729,12 +729,12 @@ function BotMenu({
 					onClose={() => setNaming(undefined)}
 				/>
 			)}
-			{naming === "section" && (
+			{typeof naming === "object" && (
 				<NameDialog
 					title="New section"
 					label="Section name"
 					action={`Move ${bot.name} there`}
-					onSave={moveToNew}
+					onSave={(name) => moveToNew(naming.section, name)}
 					onClose={() => setNaming(undefined)}
 				/>
 			)}
@@ -784,7 +784,10 @@ function BotMenu({
 							</MenuItem>
 						))}
 						{sections.length > 0 && <MenuSeparator />}
-						<MenuItem icon={<FolderPlus size={14} />} onSelect={() => setNaming("section")}>
+						<MenuItem
+							icon={<FolderPlus size={14} />}
+							onSelect={() => setNaming({ section: `section-${crypto.randomUUID()}` })}
+						>
 							New section…
 						</MenuItem>
 						{inSection && (

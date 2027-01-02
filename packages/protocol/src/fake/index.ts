@@ -13,6 +13,7 @@ import { FakeHttpError, type Handlers } from "./support.ts";
 export { passesUnderEveryone } from "./group-turns.ts";
 export { defaultSeed, type FakeSeed, seedFrom } from "./seed.ts";
 export { FAKE_EPOCH, type FakeClock, manualClock, realtimeClock, WORD_MS } from "./stream.ts";
+export { TOUR_MS } from "./support.ts";
 
 export interface FakeBackend {
 	readonly seed: FakeSeed;
