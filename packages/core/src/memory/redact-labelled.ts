@@ -26,7 +26,7 @@ const WORD_AFTER_STRING = new RegExp(
 	"iuy",
 );
 
-type Quote = { at: number; escapes: number; mark: Mark | "break" };
+type Quote = { at: number; escapes: number; mark: Mark | "break" | "written" };
 type Mark = '"' | "'";
 type Written = { backslash: number } & Record<Mark, number>;
 type OpenString = { mark: Mark; escapes: number; inside: Written };
@@ -43,11 +43,13 @@ const endsString = (text: string, quote: number): boolean => matchAt(AFTER_STRIN
 const closes = (open: OpenString, escapes: number): boolean =>
 	escapes >= open.escapes && (escapes - open.escapes) % open.inside.backslash === 0;
 
-function* quotesOf(text: string, from: number): Generator<Quote> {
-	const marks = /\\+|["']|[\r\n]/g;
+function* quotesOf(text: string, from: number, written = false): Generator<Quote> {
+	const marks = written ? /\\+(?:[nr]|u000[aAdD])?|["']|[\r\n]/g : /\\+|["']|[\r\n]/g;
 	let run = { end: -1, escapes: 0 };
 	for (let match = matchAt(marks, text, from); match; match = marks.exec(text)) {
-		if (match[0].startsWith("\\")) run = { end: marks.lastIndex, escapes: match[0].length };
+		const slashes = /^\\*/.exec(match[0])![0].length;
+		if (slashes > 0 && slashes < match[0].length) yield { at: match.index, escapes: slashes, mark: "written" };
+		else if (slashes > 0) run = { end: marks.lastIndex, escapes: slashes };
 		else {
 			const mark = match[0] === '"' || match[0] === "'" ? match[0] : "break";
 			yield { at: match.index, escapes: run.end === match.index ? run.escapes : 0, mark };
@@ -57,17 +59,19 @@ function* quotesOf(text: string, from: number): Generator<Quote> {
 
 export class OpenStrings {
 	readonly #text: string;
+	readonly #written: boolean;
 	readonly #open: OpenString[] = [];
 	#read = 0;
 
-	constructor(text: string) {
+	constructor(text: string, writtenBreaks = false) {
 		this.#text = text;
+		this.#written = writtenBreaks;
 	}
 
 	readTo(end: number): void {
 		const from = this.#read;
 		this.#read = end;
-		for (const { at, escapes, mark } of quotesOf(this.#text.slice(from, end), 0))
+		for (const { at, escapes, mark } of quotesOf(this.#text.slice(from, end), 0, this.#written))
 			this.#take({ at: from + at, escapes, mark });
 	}
 
@@ -104,6 +108,14 @@ export class OpenStrings {
 		const { at, escapes, mark } = quote;
 		if (mark === "break") {
 			this.#open.length = 0;
+			return;
+		}
+		if (mark === "written") {
+			const line = this.#open.findLastIndex(({ inside: { backslash } }) => {
+				const own = backslash / 2;
+				return escapes >= own && (escapes - own) % backslash === 0;
+			});
+			if (line >= 0) this.#open.length = line + 1;
 			return;
 		}
 		const closed = this.closedBy(quote);

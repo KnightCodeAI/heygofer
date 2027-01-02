@@ -22,7 +22,6 @@ const QUOTE = /(\\*)(["'])/y;
 const STRING_OVER =
 	/(?:\s|\\+[nrt])*(?:$|[\]}](?=[\s,\]}\\"']|$)|[,:](?:\s|\\+[nrt])*(?:\\*["']|[[{]|(?:-?\d[\d.eE+-]*|true|false|null)(?:\s|\\+[nrt])*[,\]}]))/y;
 const QUOTE_OR_BREAK = /(?<!\\)(\\*)(["'])|[\r\n]/g;
-
 type Value = { from: number; end: number; after: number; written: string; plain?: boolean };
 
 function quotedEnd(text: string, from: number, escapes: number, mark: string): number {
@@ -36,7 +35,13 @@ function quotedEnd(text: string, from: number, escapes: number, mark: string): n
 	return text.length;
 }
 
-function valueAt(text: string, at: number, label: RegExpExecArray, linkFrom: number, strings: OpenStrings): Value {
+function valueAt(
+	text: string,
+	at: number,
+	label: RegExpExecArray,
+	linkFrom: number,
+	readings: readonly OpenStrings[],
+): Value {
 	QUOTE.lastIndex = at;
 	const quote = QUOTE.exec(text);
 	const key = /\\*["']/.exec(label[0])?.[0];
@@ -45,7 +50,8 @@ function valueAt(text: string, at: number, label: RegExpExecArray, linkFrom: num
 		const mark = quote[2] as '"' | "'";
 		const escapes = quote[1]!.length;
 		STRING_OVER.lastIndex = from;
-		if (key !== quote[0] && strings.closedBy({ at: from - 1, escapes, mark }) && STRING_OVER.test(text))
+		const closing = { at: from - 1, escapes, mark };
+		if (key !== quote[0] && readings.every((strings) => strings.closedBy(closing)) && STRING_OVER.test(text))
 			return { from: at, end: at, after: at, written: "" };
 		const end = quotedEnd(text, from, escapes, mark);
 		return { from, end, after: text.startsWith(quote[0], end) ? end + quote[0].length : end, written: REDACTED };
@@ -63,7 +69,7 @@ export function withoutLonger(text: string): string {
 	let kept = "";
 	let from = 0;
 	let linkFrom = 0;
-	const strings = new OpenStrings(text);
+	const readings = [new OpenStrings(text), new OpenStrings(text, true)];
 	NAME.lastIndex = 0;
 	for (let label = NAME.exec(text); label; label = NAME.exec(text)) {
 		const named = /^_(?:key|token)/i.test(label[0]) && text.slice(Math.max(0, label.index - 16), label.index);
@@ -73,8 +79,8 @@ export function withoutLonger(text: string): string {
 			IN_VARIABLE.test(text.slice(Math.max(0, label.index - 64), label.index))
 		)
 			continue;
-		strings.readTo(NAME.lastIndex);
-		const value = valueAt(text, NAME.lastIndex, label, linkFrom, strings);
+		for (const strings of readings) strings.readTo(NAME.lastIndex);
+		const value = valueAt(text, NAME.lastIndex, label, linkFrom, readings);
 		if (value.plain) linkFrom = value.end + 2;
 		const secret = text.slice(value.from, value.end);
 		if (VARIABLE.test(secret)) NAME.lastIndex = value.end;
@@ -82,7 +88,7 @@ export function withoutLonger(text: string): string {
 		kept += text.slice(from, value.from) + value.written;
 		from = value.end;
 		NAME.lastIndex = value.end;
-		strings.skipTo(value.after);
+		for (const strings of readings) strings.skipTo(value.after);
 	}
 	return kept + text.slice(from);
 }

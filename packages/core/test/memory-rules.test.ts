@@ -307,6 +307,17 @@ it("removes the value of a longer name that ends in password, secret, token or k
 		expect(redactSecrets(kept)).toBe(kept);
 });
 
+it("removes a longer name's quoted value in JSON after a stray quote on an earlier written line", () => {
+	for (const password of ["}}x9Lk", "],x9Lk", ":[x9Lk", "},Y</&bK"]) {
+		for (const before of ['# the 27" screen', "# the '90s", `x = "a\nb"`]) {
+			const file = `${before}\nDB_PASSWORD="${password}"\nPORT=1`;
+			const redacted = redactSecrets(JSON.stringify({ content: file }));
+			expect(redacted, file).not.toContain(JSON.stringify(password).slice(1, -1));
+			expect(JSON.parse(redacted), file).toEqual({ content: file.replace(password, "[redacted]") });
+		}
+	}
+});
+
 it("ends a secret with the string it stands in, and keeps the text around it", () => {
 	for (const [written, kept] of [
 		[

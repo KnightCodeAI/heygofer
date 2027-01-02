@@ -192,6 +192,16 @@ the reading above says that the quote closes an open string, and JSON goes on af
 of settings is a password and is removed. Code after such a string (`"DB_PASSWORD=" + value`) is taken for the value and
 lost.
 
+Whether such a quote closes a string is read twice: as above, and once more with the strings given up at a line break
+written inside the string they stand in, as the lines of a file read into one JSON string. The value is empty only when
+both readings say so, so the second reading can only remove more. A quote that opened a string on an earlier line of
+the file, as in `# the 27" screen`, then no longer hides a password further down. What it does not do: a stray quote on
+the same line still turns the reading around, so `The 27" monitor config: {"env":["DB_PASSWORD=","PORT=1"]}` loses its
+comma, as does JSON after an apostrophe that opens and never closes (`the '90s`). In a text that is not JSON, a string
+in quotes that runs over lines (`x = "a` and `b" DB_PASSWORD="},Y"` on the next) ends at the first line break, so the
+password after it that starts like JSON stays, as before. Both ways we found to keep the comma also kept more
+passwords of that kind.
+
 A `#` before a name starts a link's fragment only right after a character of a link. In `#DB_PASSWORD=a&b`, a setting
 that is commented out, the value runs to the next space.
 
