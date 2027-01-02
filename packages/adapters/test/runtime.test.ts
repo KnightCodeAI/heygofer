@@ -84,7 +84,6 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 	async function startProcess(
 		world: World,
 		options: {
-			leaseTtlMs?: number;
 			idleMs?: number;
 			withInputs?: boolean;
 			hooks?: InputHooks;
@@ -110,7 +109,6 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 				wakes.push(wake);
 				await options.woken?.(wake);
 			},
-			leaseTtlMs: options.leaseTtlMs ?? 2_000,
 			idleMs: options.idleMs ?? 200,
 			...(options.hooks ? { inputHooks: options.hooks } : {}),
 		});
@@ -770,7 +768,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 				}),
 			fauxAssistantMessage([fauxText("answered after the restart")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { idleMs: 60_000 });
 		await doomed.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
 			await root.submit({ type: "input", content: "please answer", requestId: "m1" }, context);
@@ -778,7 +776,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await asked;
 		await doomed.kill();
 
-		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		const survivor = await startProcess(world, { idleMs: 60_000 });
 		await endLease(survivor, "phoenix");
 		const outcome = await survivor.runner.wake("phoenix", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
@@ -814,7 +812,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			fauxAssistantMessage([fauxToolCall("look", {}, { id: "c1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("looked")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { idleMs: 60_000 });
 		holds = () => doomed.runner.held("opening") !== undefined;
 		await doomed.runner.wake("opening", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
@@ -824,7 +822,6 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await doomed.kill();
 
 		const survivor = await startProcess(world, {
-			leaseTtlMs: 30_000,
 			idleMs: 60_000,
 			withInputs: true,
 			opened: () => ran[1]!.promise,
@@ -856,7 +853,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 			fauxAssistantMessage([fauxToolCall("send_email", {}, { id: "c1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("I could not tell whether the email went out")]),
 		]);
-		const doomed = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		const doomed = await startProcess(world, { idleMs: 60_000 });
 		await doomed.runner.wake("mailer", ACCOUNT, async (bot) => {
 			const root = await bot.harness.root(context);
 			await root.submit({ type: "input", content: "email the report", requestId: "m1" }, context);
@@ -864,7 +861,7 @@ describe.skipIf(!testServerUrl)("bot runtime", () => {
 		await midSend;
 		await doomed.kill();
 
-		const survivor = await startProcess(world, { leaseTtlMs: 30_000, idleMs: 60_000 });
+		const survivor = await startProcess(world, { idleMs: 60_000 });
 		await endLease(survivor, "mailer");
 		const outcome = await survivor.runner.wake("mailer", ACCOUNT, async (bot) => {
 			await bot.harness.waitForIdle(context);
