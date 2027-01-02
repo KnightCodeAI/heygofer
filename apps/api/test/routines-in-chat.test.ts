@@ -1,6 +1,7 @@
 import type { ActionRecord, WriteAdapter } from "@heygofer/core/actions";
 import { type BotRoutinesConfig, fireRoutine } from "@heygofer/adapters";
 import { noteAnswered, noteSpokeUp, ownersChat } from "@heygofer/core/channels";
+import { setPreviewsAllowed } from "@heygofer/core/inbox";
 import { hostEntries } from "@heygofer/core/threads";
 import { scopedDatabase } from "@heygofer/db";
 import { testServerUrl } from "@heygofer/db/testing";
@@ -92,7 +93,7 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		const cleos = await card(chat, dana);
 		return { client, accountId, chat, bob, dana, adas, cleos, ada: ada.id, cleo: cleo.id };
 	};
-	const script = (bot: string, replies: (string | { say?: string; calls: { tool: string; args: Record<string, unknown> }[] } | { tool: string; args: Record<string, unknown>; delayMs?: number; say?: string } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
+	const script = (bot: string, replies: (string | { error: string; delayMs?: number } | { say?: string; calls: { tool: string; args: Record<string, unknown> }[] } | { tool: string; args: Record<string, unknown>; delayMs?: number; say?: string } | { text: string; delayMs: number })[]) => harness.models.script({ forBot: { [bot]: replies } });
 	const owner = async (name: string, others: string[] = [], base = front) => {
 		const made = await accountWithBot(base, name);
 		for (const other of others) await made.client.post("/api/bots", { name: other });
@@ -166,6 +167,39 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 		await run(accountId, routine);
 		await expect.poll(async () => (await texts(chat)).filter((text) => text !== "Working").slice(1), { timeout: 30_000 }).toEqual(["The parcel is here.", "Finished the long job."]);
 		socket.ws.close();
+	}, 90_000);
+
+	it.each([["Inboxer", "Reader"], ["Rescuer", "Taker"], ["Waiter", "Holder"]])("keeps an answer to what the owner wrote there during a routine's turn from the report, the notification, the next routine and the bot it hands to (%s)", async (name, taker) => {
+		const { client, bot, accountId } = await owner(name);
+		const reader = (await (await client.post("/api/bots", { name: taker })).json()) as { id: string };
+		await client.put("/api/settings/backup-models", { models: [{ provider: "fake", modelId: "fake-fast" }] });
+		await client.patch(`/api/bots/${bot.id}`, { notify: "finish" });
+		await scopedDatabase(pool).account(accountId, (sql) => setPreviewsAllowed(sql, accountId, true));
+		const chat = await linked(client);
+		const made = async (name: string, chain: object) =>
+			(await (await client.post("/api/routines", { botId: bot.id, active: true, name, prompt: "Do it.", triggers: [], grant: noGrant, chain })).json()) as Routine;
+		const routine = await made("Mail watch", { handTo: { botId: reader.id } });
+		const next = await made("After mail", { after: [routine.id] });
+		const runs = async (one: Routine) => ((await (await client.post("/api/runs", { routineId: one.id })).json()) as { runs: Run[] }).runs;
+		const report = async () => (await harness.database.query<{ report: string | null }>("SELECT report FROM routine_runs WHERE routine_id = $1 ORDER BY fired_at", [routine.id])).rows.map((row) => row.report);
+		const handed = async () => ((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__requests`)).json()) as { requests: { bot?: string; recent: string }[] }).requests.filter((one) => one.bot === taker).map((one) => one.recent);
+		const pushed = async () => (await harness.database.query<{ body: string }>("SELECT body FROM held_pushes WHERE account_id = $1 AND topic = 'routines'", [accountId])).rows.map((row) => row.body);
+		const working = async () => (await harness.database.query("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'status'", [bot.id])).rows[0]?.value;
+		const answer = [...(name === "Rescuer" ? [{ error: "401 Unauthorized: invalid api key" }] : []), "A dentist appointment at 3."];
+		await script(taker, ["PASS"]);
+		const refused = { error: "401 Unauthorized: invalid api key", delayMs: 4_000 };
+		await script(name, name === "Waiter" ? [refused, ...answer] : [{ tool: "set_status", args: { status: "Reading the inbox" }, delayMs: 4_000 }, ...answer]);
+		await run(accountId, routine);
+		await expect.poll(working, { timeout: 15_000 }).toBe("working");
+		await write(chat, "What is on at 3?");
+		await ended(client, routine, 1);
+		await expect.poll(async () => (await texts(chat)).filter((text) => text.includes("dentist")), { timeout: 20_000 }).toEqual([expect.stringMatching(/^(\w+: )?A dentist appointment at 3\.$/)]);
+		expect([await report(), await pushed(), await runs(next)]).toEqual([[null], [], []]);
+		await script(name, ["Two new mails.", "Seen."]);
+		await run(accountId, routine);
+		await expect.poll(async () => (await handed()).at(-1), { timeout: 30_000 }).toContain("Two new mails.");
+		expect((await handed()).join()).not.toContain("dentist");
+		expect((await report())[1]).toBe("Two new mails.");
 	}, 90_000);
 
 	it("says there what a routine could not send, in the chat and beside it, and not that all is quiet", async () => {
@@ -631,6 +665,26 @@ describe.skipIf(!testServerUrl)("a routine's results in the owner's chat app", (
 			await ended(client, routine, count);
 		}
 		await expect.poll(async () => (await texts(chat)).slice(1), { timeout: 20_000 }).toEqual(['Routine "Digest" is paused after 3 failures.']);
+	}, 90_000);
+
+	it("tells the chat that a routine is paused after three failures beside it, once", async () => {
+		const { client, bot, accountId } = await owner("Sidefault");
+		const chat = await linked(client);
+		const routine = await routineOf(client, bot.id, "Side digest");
+		await script("Sidefault", [{ tool: "set_status", args: { status: "Working" } }, { text: "Finished the long job.", delayMs: 15_000 }]);
+		const socket = await uiSocket(front, await socketTicket(client));
+		socket.send({ type: "subscribe", botId: bot.id });
+		await expect.poll(() => socket.view(bot.id), { timeout: 10_000 }).toBeDefined();
+		await write(chat, "Do the long job");
+		await expect.poll(() => socket.view(bot.id)?.running, { timeout: 10_000 }).toBe(true);
+		for (const count of [1, 2, 3]) {
+			await harness.models.script({ forText: { 'Routine "Side digest" is running now': { error: "401 Unauthorized: invalid api key", status: 401 } } });
+			await run(accountId, routine);
+			await ended(client, routine, count);
+			await expect.poll(async () => (await harness.database.query("SELECT 1 FROM bot_meta WHERE bot_id = $1 AND key = 'alongside_routine' AND value <> ''", [bot.id])).rowCount, { timeout: 10_000 }).toBe(0);
+		}
+		await expect.poll(async () => (await texts(chat)).filter((text) => text !== "Working").slice(1), { timeout: 30_000 }).toEqual(['Routine "Side digest" is paused after 3 failures.', "Finished the long job."]);
+		socket.ws.close();
 	}, 90_000);
 
 	it("picks a chat of that bot or of no single bot, WhatsApp only within a day of the owner's last message, and none the owner never wrote from", async () => {

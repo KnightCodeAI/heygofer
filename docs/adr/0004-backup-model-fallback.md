@@ -18,6 +18,9 @@ backup.
   instead of retrying the failing model at every run. When every model failed it goes back anyway, for Try again.
 - Whoever waits for the failed run, a chat or another bot, waits for the backup's run instead (`waitOnRunInstead`).
   When no model is left, a bot that asked is told so, as a chat is.
+- A Stop, a pause or a clear can come after the model failed and before the backup starts. There is nothing left to
+  abort then, so the failure is marked as stopped (`keepStopped`) and no backup carries on. The chat still says that the
+  model failed. A routine's run stopped at that moment counts as stopped, not as failed, so it is not tried again.
 - When nothing is left, a failure matching `REFUSED` (a content filter or a region the provider does not serve, as
   `guardModelReply` names them) gets no Try again: the same request would be refused again.
 
