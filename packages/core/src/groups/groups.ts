@@ -30,6 +30,7 @@ const toGroup = (row: Row, flags: GroupFlags = {}): Group => ({
 	...(flags.autoAnswer ? { autoAnswer: true } : {}),
 	pinned: flags.pinned ?? false,
 	unread: flags.unread ?? 0,
+	...(flags.unreadRev ? { unreadRev: flags.unreadRev } : {}),
 	needsYou: flags.needsYou ?? false,
 	createdAt: Number(row.created_at),
 	...(row.preview && ownText(row.preview) ? { preview: ownText(row.preview) } : {}),

@@ -74,6 +74,7 @@ import {
 	runningBeside,
 	tellUnread,
 } from "./lane.ts";
+import { ownerRequest } from "./finish-check.ts";
 import { needsYouChanged, notifyOwner, type PushKeys } from "./inbox.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -750,7 +751,10 @@ const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-): Promise<{ routineId: string; report: string; inChat?: RoutineSaid } | undefined> {
+	turn: { answered: boolean; until?: number } = { answered: true },
+): Promise<
+	{ routineId: string; report: string; joined: boolean; answered?: string; inChat?: RoutineSaid } | undefined
+> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -765,6 +769,20 @@ export async function routineOutcome(
 	const ours = record !== undefined && failure?.inputs?.map(String).includes(String(record.id)) === true;
 	const detail = ours ? failure.detail : typeof record?.detail === "string" ? record.detail : undefined;
 	const report = record ? await answerText(harness, record) : "";
+	const done = record?.status === "done" ? record : undefined;
+	const since = done?.type === "input" ? done.entry : undefined;
+	const toOwner =
+		done &&
+		(
+			await ownerRequest(bot, { since, ...(turn.answered ? { until: turn.until } : { through: done.answer }) }).catch(
+				(error: unknown) => {
+					console.error(`bot ${botId}: words of the owner during a routine`, error);
+					return undefined;
+				},
+			)
+		)?.replies.at(-1);
+	let answered: string | undefined;
+	let joined = false;
 	let said: string | undefined;
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
@@ -780,6 +798,8 @@ export async function routineOutcome(
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, silent, stopped);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;
+		joined = !quiet && toOwner !== undefined && toOwner.id === done?.answer;
+		if (toOwner && !joined) answered = storedText(toOwner.text);
 		await settleRunItems(
 			sql,
 			accountId,
@@ -861,6 +881,8 @@ export async function routineOutcome(
 	const outcome = {
 		routineId: pending.routineId,
 		report: said ?? "",
+		joined,
+		...(answered ? { answered } : {}),
 		...(said !== undefined && !failed && !stopped && !pending.run.test
 			? {
 					inChat: {

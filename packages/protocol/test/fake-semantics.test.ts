@@ -27,6 +27,25 @@ describe("models are always the user's choice", () => {
 	});
 });
 
+describe("unread marks", () => {
+	it("tells the other screens only the number, not the whole bot", async () => {
+		const { fake, api } = client();
+		const { id: botId } = fake.state.bots[0]!;
+		const socket = fake.connect();
+		const events: unknown[] = [];
+		socket.addEventListener("message", ({ data }) => {
+			const frame = decodeFrame(String(data)) as ServerFrame;
+			if (frame.type === "event") events.push(frame.event);
+		});
+		socket.send(encodeFrame({ type: "auth", ticket: "t" }));
+		await fake.clock.runAll();
+		await api.markUnread({ botId, unread: true });
+		await api.markUnread({ botId, unread: false });
+		await fake.clock.runAll();
+		expect(events).toEqual([2, 0].map((unread) => ({ kind: "bot-status", botId, unread })));
+	});
+});
+
 describe("notes", () => {
 	it("keeps a note waiting for its review when it is brought back", async () => {
 		const seed = defaultSeed();

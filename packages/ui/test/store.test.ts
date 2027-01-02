@@ -217,6 +217,150 @@ it("shows a change at once, sends quick changes in order, and reads the list aga
 	expect(store.peek("rules")).toEqual(["c"]);
 });
 
+it("keeps a newer mark when an event or an answer from before it comes late, and takes the rest of it", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const marked = (id: string, unread: number, unreadRev: number, name = "Old") => ({ id, name, unread, unreadRev });
+	store.read(BOTS, async () => ({ bots: [marked("b1", 1, 3)], groups: [marked("g1", 1, 3)], sections: [], pins: [] }));
+	await new Promise((resolve) => setTimeout(resolve));
+	const shown = () => {
+		const { bots, groups } = store.peek<BotList>(BOTS)!;
+		return [...bots, ...groups].map(({ name, unread }) => [name, unread]);
+	};
+	const send = (event: unknown) => emit(event as ServerEvent);
+	send({ kind: "bot", bot: marked("b1", 0, 2, "New") });
+	send({ kind: "group", group: marked("g1", 0, 2, "New") });
+	send({ kind: "bot-status", botId: "b1", unread: 2, unreadRev: 1 });
+	expect(shown()).toEqual([
+		["New", 1],
+		["New", 1],
+	]);
+	send({ kind: "bot-status", botId: "b1", needsYou: true });
+	send({ kind: "bot-status", botId: "b1", unread: 2, unreadRev: 4 });
+	send({ kind: "group", group: marked("g1", 0, 4, "New") });
+	expect(shown()).toEqual([
+		["New", 2],
+		["New", 0],
+	]);
+	store.set<BotList>(
+		BOTS,
+		(list) =>
+			list && ({ ...list, bots: [marked("b1", 1, 3, "Renamed")], groups: [marked("g1", 3, 3, "Renamed")] } as BotList),
+	);
+	expect(shown()).toEqual([
+		["Renamed", 2],
+		["Renamed", 0],
+	]);
+});
+
+it("keeps a mark that changed while the list was being read", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const server = { bot: 0, group: 3 };
+	const list = () => ({
+		bots: [{ id: "b1", unread: server.bot }],
+		groups: [{ id: "g1", unread: server.group }],
+		sections: [],
+		pins: [],
+	});
+	const answers: (() => void)[] = [];
+	store.read(BOTS, () => {
+		const now = list();
+		return new Promise((answer) => answers.push(() => answer(now)));
+	});
+	const settled = () => new Promise((resolve) => setTimeout(resolve));
+	answers.shift()!();
+	await settled();
+	const shown = () => {
+		const { bots, groups } = store.peek<BotList>(BOTS)!;
+		return [bots[0]!.unread, groups[0]!.unread];
+	};
+	for (const [event, expected] of [
+		[{ kind: "bot-status", botId: "b1", unread: 1 }, [1, 3]],
+		[{ kind: "group", group: { id: "g1", unread: 0 } }, [1, 0]],
+	] as const) {
+		store.reload(BOTS);
+		[server.bot, server.group] = expected;
+		emit(event as unknown as ServerEvent);
+		expect(shown()).toEqual(expected);
+		while (answers.length > 0) answers.shift()!();
+		await settled();
+		expect(shown()).toEqual(expected);
+	}
+	emit({ kind: "bot-status", botId: "b1", unread: 2 } as ServerEvent);
+	expect(answers).toHaveLength(0);
+});
+
+it("keeps a newer mark when a read of the list from before it answers, and takes the rest of that answer", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	const answers: ((name: string, unread: number, unreadRev: number) => void)[] = [];
+	store.read(
+		BOTS,
+		() =>
+			new Promise((answer) =>
+				answers.push((name, unread, unreadRev) =>
+					answer({ bots: [{ id: "b1", name, unread, unreadRev }], groups: [], sections: [], pins: [] }),
+				),
+			),
+	);
+	const settled = () => new Promise((resolve) => setTimeout(resolve));
+	const shown = () => store.peek<BotList>(BOTS)!.bots.map(({ name, unread }) => [name, unread]);
+	answers.shift()!("Old", 0, 6);
+	await settled();
+	store.reload(BOTS);
+	emit({ kind: "bot-status", botId: "b1", unread: 1, unreadRev: 7 });
+	answers.shift()!("Renamed", 0, 6);
+	await settled();
+	expect(shown()).toEqual([["Renamed", 1]]);
+	answers.shift()!("Renamed", 0, 8);
+	await settled();
+	expect(shown()).toEqual([["Renamed", 0]]);
+});
+
+it("shows a change of an archived bot's mark in the list of archived bots", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	store.read("bots:archived", async () => ({
+		bots: [{ id: "b1", unread: 1 }],
+		groups: [],
+		sections: [],
+		pins: [],
+	}));
+	await new Promise((resolve) => setTimeout(resolve));
+	emit({ kind: "bot-status", botId: "b1", unread: 0, unreadRev: 3 });
+	emit({ kind: "bot-status", botId: "b1", unread: 1, unreadRev: 2 });
+	expect(store.peek<BotList>("bots:archived")!.bots[0]!.unread).toBe(0);
+});
+
+it("works out a chat's bots once for each list, without writing out their instructions", () => {
+	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
+	const bot = (unread: number, disabledTools: string[]) =>
+		({ id: "b1", instructions: "Be kind.", unread, disabledTools }) as unknown as Bot;
+	const before = store.chatBots([bot(0, ["web"])]);
+	const list = [bot(1, ["web"])];
+	const write = vi.spyOn(JSON, "stringify");
+	expect(store.chatBots(list)).toBe(before);
+	expect(write.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ instructions: "Be kind." }));
+	write.mockClear();
+	expect(store.chatBots(list)).toBe(before);
+	expect(write).not.toHaveBeenCalled();
+	write.mockRestore();
+	expect(store.chatBots([bot(1, ["web", "mail"])]).get("b1")!.disabledTools).toEqual(["web", "mail"]);
+});
+
 it("keeps every quick change when the server's event about the first one comes in between", async () => {
 	let emit: (event: ServerEvent) => void = () => {};
 	const socket = {

@@ -369,6 +369,7 @@ The `/delete-comment` skill moves decision comments here.
 - [0224. Token colours are chosen for WCAG contrast, not only to match the reference](0224-token-colours-meet-wcag-contrast.md)
 - [0225. The UI restores browser defaults inside its own root at zero specificity](0225-ui-styles-inside-a-host.md)
 - [0238. A refused call that no button handles is said by the shell](0238-unhandled-refusals-are-said.md)
+- [0262. The server raises a chat's unread mark, and any screen that shows the chat clears it for all](0262-unread-marks.md)
 
 ### web
 

@@ -39,6 +39,7 @@ import { type DesktopHost, DesktopHostContext, PlatformContext } from "./framewo
 import { MobileNav, useIsPhone } from "./shell/MobileNav.tsx";
 import {
 	formatRoute,
+	isOverlay,
 	navigate,
 	type Route,
 	routeInMemory,
@@ -47,6 +48,7 @@ import {
 	useRoute,
 	viewParam,
 } from "./framework/routes.ts";
+import { useReadMarks } from "./shell/read-marks.ts";
 import { Sidebar, sidebarBotOrder } from "./shell/Sidebar.tsx";
 import {
 	type BotList,
@@ -97,9 +99,6 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const [shared, setShared] = useState(takeShareFromLocation);
 	const route = useRoute();
 	const { data, error, reload } = useBots();
-	const waiting = (data?.bots ?? []).filter((b) => !b.archived && b.needsYou).length;
-	const unread = (data?.bots ?? []).filter((b) => !b.archived).reduce((sum, b) => sum + b.unread, 0);
-	useAppBadge(waiting || unread);
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const openPalette = useCallback(() => setPaletteOpen(true), []);
 	useCommandKShortcut(openPalette);
@@ -159,9 +158,24 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 	const phone = useIsPhone();
 	const shownPane = phone && route.name !== "bot" ? "closed" : pane;
 	const groupPane = under.name === "group" && !(phone && under !== route) ? (under.pane ?? "closed") : "closed";
+	const sheet = [useViewParam("exchange"), useViewParam("routine")].some((param) => param !== null);
+	const clearing = useViewParam("clear") !== null && route.name === "bot";
+	const inMemory = route.name === "bot" && route.pane === "memory";
+	const inRoutine =
+		route.name === "bot" &&
+		(route.pane === "routine-new" || (route.pane === "routines" && route.routineId !== undefined));
+	const dialog = under !== route || clearing || inMemory || inRoutine;
 	const path = formatRoute(route);
 	const [navOpen, setNavOpen] = useDerivedState(false, [path]);
-	const clearing = useViewParam("clear") !== null;
+	const covered = dialog || sheet || (phone && (navOpen || shownPane !== "closed" || groupPane !== "closed"));
+	const seen = useReadMarks(covered ? undefined : (group ?? (route.name === "bot" ? bot : undefined)));
+	const present = (data?.bots ?? []).filter((b) => !b.archived);
+	const waiting = present.filter((b) => b.needsYou).length;
+	const unread = [...present, ...(data?.groups ?? [])].reduce(
+		(sum, item) => sum + (item.id === seen ? 0 : item.unread),
+		0,
+	);
+	useAppBadge(waiting || unread);
 	const backToChat = () => navigate(under !== route ? under : botId ? { name: "bot", botId, pane: "closed" } : "/");
 
 	return (
@@ -169,6 +183,7 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			<div className="kb-shell" data-ref="shell" data-nav-open={phone && navOpen ? "" : undefined}>
 				<Sidebar
 					route={route}
+					seen={seen}
 					onSearch={openPalette}
 					header={sidebarHeader}
 					showArchived={showArchived}
@@ -233,21 +248,19 @@ function Shell({ sidebarHeader }: { sidebarHeader?: ReactNode }) {
 			{(route.name === "settings" || route.name === "activity") && (
 				<SettingsDialog view={route.name === "activity" ? "activity" : route.section} onClose={backToChat} />
 			)}
-			{route.name === "bot" && clearing && bot && (
+			{clearing && bot && (
 				<ClearChat bot={bot} onClose={() => navigate({ name: "bot", botId: bot.id, pane: route.pane })} />
 			)}
-			{route.name === "bot" &&
-				bot &&
-				(route.pane === "routine-new" || (route.pane === "routines" && route.routineId)) && (
-					<RoutineEditor
-						bot={bot}
-						routineId={route.pane === "routine-new" ? undefined : route.routineId}
-						onClose={() =>
-							viewParam("routine") ? history.back() : navigate({ name: "bot", botId: bot.id, pane: "details" })
-						}
-					/>
-				)}
-			{route.name === "bot" && bot && route.pane === "memory" && (
+			{inRoutine && bot && (
+				<RoutineEditor
+					bot={bot}
+					routineId={route.pane === "routine-new" ? undefined : route.routineId}
+					onClose={() =>
+						viewParam("routine") ? history.back() : navigate({ name: "bot", botId: bot.id, pane: "details" })
+					}
+				/>
+			)}
+			{inMemory && bot && (
 				<MemoryViewer bot={bot} onClose={() => navigate({ name: "bot", botId: bot.id, pane: "library" })} />
 			)}
 		</>
@@ -354,17 +367,6 @@ const holds = (list: BotList, place: Route): boolean =>
 	place.name === "group"
 		? list.groups.some((group) => group.id === place.groupId)
 		: place.name !== "bot" || list.bots.some((bot) => bot.id === place.botId && !bot.archived);
-
-function isOverlay(route: Route): boolean {
-	return (
-		route.name === "new" ||
-		route.name === "connectors" ||
-		route.name === "skills" ||
-		route.name === "routines" ||
-		route.name === "settings" ||
-		route.name === "activity"
-	);
-}
 
 function MainView({
 	route,

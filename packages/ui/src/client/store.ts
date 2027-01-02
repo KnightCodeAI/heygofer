@@ -1,16 +1,6 @@
 import { getPrefs } from "../framework/prefs.ts";
 import { playReplySound, watching } from "../framework/reply-sound.ts";
-import type {
-	ApiClient,
-	Avatar,
-	Bot,
-	ConversationView,
-	Group,
-	Section,
-	ServerEvent,
-	Template,
-	WebSocketLike,
-} from "@heygofer/protocol";
+import type { ApiClient, Avatar, Bot, Group, Section, ServerEvent, Template, WebSocketLike } from "@heygofer/protocol";
 import { ApiError } from "@heygofer/protocol";
 import {
 	createContext,
@@ -23,6 +13,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { type ChatBots, chatBots } from "./chat-bots.ts";
 import { type BotCursor, cursorKey, type ScreenStep, screenStepKey, stepCursor, stepScreen } from "./cursor.ts";
 import { type ChatDraft, ChatDesks, type WaitingRow } from "./drafts.ts";
 import { TypedTexts } from "./typed.ts";
@@ -72,6 +63,9 @@ export class BotsStore {
 	private readonly saves = new Map<string, Promise<unknown>>();
 	private readonly listeners = new Set<() => void>();
 	private version = 0;
+	private inChats: ChatBots = new Map();
+	private inChatsOf: readonly Bot[] | undefined;
+	private clearing: Promise<unknown> = Promise.resolve();
 
 	constructor(api: ApiClient, socket: ThreadSocket) {
 		this.api = api;
@@ -79,6 +73,10 @@ export class BotsStore {
 		socket.onEvent((event) => this.applyEvent(event));
 		socket.onKept?.((message, delivered) => void this.desks.restore(message, delivered));
 		socket.onReady?.((resumed) => resumed && this.refreshAll());
+		socket.onSubmit?.((target) => {
+			if ("botId" in target && this.peek<string>(KEPT_UNREAD) === target.botId)
+				this.set<string>(KEPT_UNREAD, () => undefined);
+		});
 		if (typeof document !== "undefined") {
 			let hiddenAt: number | undefined;
 			document.addEventListener("visibilitychange", () => {
@@ -86,10 +84,31 @@ export class BotsStore {
 				else if (hiddenAt !== undefined && Date.now() - hiddenAt >= HIDDEN_REFRESH_MS) {
 					hiddenAt = undefined;
 					this.socket.resume();
+					this.socket.confirmViews();
 					this.refreshAll();
 				} else hiddenAt = undefined;
 			});
 		}
+	}
+
+	chatBots(bots: readonly Bot[]): ChatBots {
+		if (bots !== this.inChatsOf) this.inChats = chatBots(this.inChats, bots);
+		this.inChatsOf = bots;
+		return this.inChats;
+	}
+
+	async clearMark(seen: Bot | Group): Promise<void> {
+		const clear =
+			"memberIds" in seen
+				? this.api.markGroupRead({ groupId: seen.id, seen: seen.unread })
+				: this.api.markUnread({ botId: seen.id, unread: false, seen: seen.unread });
+		this.clearing = clear.catch(() => undefined);
+		await clear;
+	}
+
+	async markUnread(botId: string, unread: boolean): Promise<Bot> {
+		await this.clearing;
+		return this.api.markUnread({ botId, unread });
 	}
 
 	keepUnmadeBot(bot?: UnmadeBot): void {
@@ -144,7 +163,14 @@ export class BotsStore {
 	set<T>(key: string, update: (current: T | undefined) => T | undefined): void {
 		const entry = this.entries.get(key) ?? {};
 		this.entries.set(key, entry);
-		this.confirm(entry, update(entry.confirmed as T | undefined));
+		const before = entry.confirmed as T | undefined;
+		const next = update(before);
+		this.confirm(
+			entry,
+			key === BOTS || key === ARCHIVED_BOTS
+				? withNewerMarks(before as BotList | undefined, next as BotList | undefined)
+				: next,
+		);
 	}
 
 	private confirm(entry: Entry, confirmed: unknown): void {
@@ -204,7 +230,7 @@ export class BotsStore {
 				if (asked <= (entry.shown ?? 0)) return;
 				entry.shown = asked;
 				entry.error = undefined;
-				this.confirm(entry, data);
+				this.confirm(entry, key === BOTS ? withNewerMarks(entry.confirmed as BotList, data as BotList) : data);
 			},
 			(error: unknown) => {
 				if (asked !== entry.asked) return;
@@ -231,23 +257,30 @@ export class BotsStore {
 		for (const listener of this.listeners) listener();
 	}
 
+	private botsMayComeOld(): boolean {
+		return this.saves.has(BOTS) || this.entries.get(BOTS)?.pending !== undefined;
+	}
+
 	private applyEvent(event: ServerEvent): void {
 		if (event.kind === "bot") {
-			if (this.saves.has(BOTS) || this.entries.get(BOTS)?.pending) this.reload(BOTS);
+			if (this.botsMayComeOld()) this.reload(BOTS);
 			else this.set<BotList>(BOTS, (list) => list && { ...list, bots: upsert(list.bots, event.bot) });
-			this.reload("bots:archived");
+			this.reload(ARCHIVED_BOTS);
 			this.reloadAll("managed:");
 		} else if (event.kind === "bot-removed") {
 			this.set<BotList>(BOTS, (list) => list && { ...list, bots: list.bots.filter((b) => b.id !== event.botId) });
-			this.reload("bots:archived");
+			this.reload(ARCHIVED_BOTS);
 			this.reloadAll("managed:");
 		} else if (event.kind === "bot-status") {
 			const { kind: _, botId, ...change } = event;
 			this.reload("api-tasks");
-			this.set<BotList>(
-				BOTS,
-				(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
-			);
+			for (const key of [BOTS, ARCHIVED_BOTS])
+				if (this.peek(key))
+					this.set<BotList>(
+						key,
+						(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
+					);
+			if (this.botsMayComeOld()) this.reload(BOTS);
 		} else if (event.kind === "bot-activity") {
 			if (getPrefs().replySound && !watching(event.botId)) playReplySound();
 			this.reload(`files:${event.botId}:bot-output`);
@@ -271,9 +304,10 @@ export class BotsStore {
 						),
 					},
 			);
-		} else if (event.kind === "group")
+		} else if (event.kind === "group") {
 			this.set<BotList>(BOTS, (list) => list && { ...list, groups: upsert(list.groups, event.group) });
-		else if (event.kind === "computer")
+			if (this.botsMayComeOld()) this.reload(BOTS);
+		} else if (event.kind === "computer")
 			this.set(event.botId ? `${COMPUTER}:${event.botId}` : COMPUTER, () => event.state);
 		else if (event.kind === "cursor")
 			this.set<BotCursor>(cursorKey(event.botId), (prev) => stepCursor(prev, event, performance.now()));
@@ -303,6 +337,8 @@ export interface BotList {
 }
 
 export const BOTS = "bots";
+export const ARCHIVED_BOTS = "bots:archived";
+export const KEPT_UNREAD = "kept-unread";
 export const INBOX = "inbox";
 export const ENDED_APPS = "ended-apps";
 export const COMPUTER = "computer";
@@ -311,6 +347,19 @@ export const computerKey = (bot: { id: string; privateComputer?: boolean } | und
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
 	return list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
+}
+
+const withNewerMarks = (before: BotList | undefined, next: BotList | undefined): BotList | undefined =>
+	before && next
+		? { ...next, bots: newerMarks(before.bots, next.bots), groups: newerMarks(before.groups, next.groups) }
+		: next;
+
+function newerMarks<T extends Bot | Group>(before: readonly T[], next: readonly T[]): T[] {
+	const known = new Map(before.map((item) => [item.id, item]));
+	return next.map((item) => {
+		const { unread = 0, unreadRev = 0 } = known.get(item.id) ?? {};
+		return unreadRev > (item.unreadRev ?? 0) ? { ...item, unread, unreadRev } : item;
+	});
 }
 
 export const StoreContext = createContext<BotsStore | null>(null);
@@ -383,11 +432,27 @@ export function useBots(): Resource<BotList> {
 	return useResource(BOTS, (api) => api.listBots({}));
 }
 
+export function useChatBots(): ChatBots {
+	const store = useStore();
+	const { data } = useBots();
+	return useMemo(() => store.chatBots(data?.bots ?? []), [store, data]);
+}
+
 export function useBot(id: string | undefined): Bot | undefined {
 	return useBots().data?.bots.find((bot) => bot.id === id);
 }
 
-export function useConversation(target: ThreadTarget | undefined): ConversationView | undefined {
+export const useConversation = (target: ThreadTarget | undefined) => useThread(target, viewOf);
+
+export const useChatCurrent = (target: ThreadTarget | undefined) => useThread(target, isCurrent) === true;
+
+const viewOf = (socket: ThreadSocket, thread: ThreadTarget) => socket.view(thread);
+const isCurrent = (socket: ThreadSocket, thread: ThreadTarget) => socket.current(thread);
+
+function useThread<T>(
+	target: ThreadTarget | undefined,
+	part: (socket: ThreadSocket, thread: ThreadTarget) => T,
+): T | undefined {
 	const store = useStore();
 	const botId = target && "botId" in target ? target.botId : undefined;
 	const groupId = target && "groupId" in target ? target.groupId : undefined;
@@ -399,7 +464,7 @@ export function useConversation(target: ThreadTarget | undefined): ConversationV
 		(onChange: () => void) => (thread ? store.socket.watch(thread, onChange) : () => undefined),
 		[store, thread],
 	);
-	const read = useCallback(() => (thread ? store.socket.view(thread) : undefined), [store, thread]);
+	const read = useCallback(() => (thread ? part(store.socket, thread) : undefined), [store, thread, part]);
 	return useSyncExternalStore(subscribe, read, read);
 }
 

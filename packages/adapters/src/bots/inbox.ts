@@ -117,7 +117,34 @@ async function allowedPush(
 	return pushFor({ ...reason, botName: settings.name, level, ...(text ? { text } : {}) }, choices.previews, choices);
 }
 
+export async function raiseUnread(
+	config: Pick<BotInboxConfig, "pool" | "database">,
+	accountId: string,
+	botId: string,
+): Promise<void> {
+	try {
+		const mark = await config.database.account(accountId, (sql) =>
+			new AccountState(sql, accountId).raiseUnread("bots", botId),
+		);
+		if (mark) await appendAccountEvent(config.pool, accountId, { kind: "bot-status", botId, ...mark });
+	} catch (error) {
+		console.error(`bot ${botId}: its unread mark was not raised`, error);
+	}
+}
+
 export async function notifyOwner(
+	config: BotInboxConfig,
+	accountId: string,
+	botId: string,
+	kind: "finish" | "input",
+	text?: string,
+	topic?: NotifyTopic,
+): Promise<void> {
+	await raiseUnread(config, accountId, botId);
+	await pushOwner(config, accountId, botId, kind, text, topic);
+}
+
+export async function pushOwner(
 	config: BotInboxConfig,
 	accountId: string,
 	botId: string,

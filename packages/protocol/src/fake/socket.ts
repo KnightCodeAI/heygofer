@@ -137,7 +137,8 @@ export class FakeHub {
 	private subscribe(socket: FakeSocket, key: ThreadKey, since: number | undefined): void {
 		const thread = this.thread(key);
 		socket.subscribed.add(key);
-		if (since === thread.version) return;
+		if (since === thread.version)
+			return socket.deliver({ type: "ops", ...thread.target, version: thread.version, ops: [] });
 		const missed = since === undefined ? [] : thread.log.filter((entry) => entry.version > since);
 		if (since !== undefined && missed.length === thread.version - since)
 			for (const entry of missed)

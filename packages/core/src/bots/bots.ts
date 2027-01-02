@@ -124,6 +124,7 @@ export async function botEntity(sql: Sql, accountId: string, botId: string, side
 		archived: flags.archived ?? false,
 		...(flags.paused ? { paused: true } : {}),
 		unread: flags.unread ?? 0,
+		...(flags.unreadRev ? { unreadRev: flags.unreadRev } : {}),
 		needsYou: (flags.needsYou ?? false) || (await botWaits(sql, botId)),
 		...(flags.sectionId ? { sectionId: flags.sectionId } : {}),
 		...(flags.main ? { main: true } : {}),

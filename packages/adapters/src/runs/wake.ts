@@ -403,7 +403,7 @@ async function sayRetryDropped(pool: pg.Pool, { accountId, botId }: RunningBot, 
 	await publish(pool, { topic: topics.botCards(botId) });
 }
 
-async function turnRuns({ harness }: RunningBot): Promise<boolean> {
+export async function turnRuns({ harness }: RunningBot): Promise<boolean> {
 	const { id } = await harness.root(context);
 	return (await harness.snapshot(LiveDoc, id, context))?.run !== undefined;
 }

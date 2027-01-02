@@ -126,6 +126,19 @@ export function useInterval(callback: () => void, ms: number | null): void {
 	}, [ms, latest]);
 }
 
+export function useStayed(key: string | undefined, ms: number): boolean {
+	const [stayed, setStayed] = useState<string>();
+	useEffect(() => {
+		if (key === undefined) return;
+		const id = setTimeout(() => setStayed(key), ms);
+		return () => {
+			clearTimeout(id);
+			setStayed(undefined);
+		};
+	}, [key, ms]);
+	return key !== undefined && stayed === key;
+}
+
 export function useTimeout(callback: () => void, ms: number | null): void {
 	const latest = useLatest(callback);
 	useEffect(() => {

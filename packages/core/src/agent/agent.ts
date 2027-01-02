@@ -34,7 +34,7 @@ export interface BotAgent {
 	settings(): Promise<BotSettings>;
 	knowledge: Knowledge;
 	gate: Gate;
-	onReply(text: string): void;
+	onReply(text: string, conversationId: string): void;
 	onResponse?(message: AssistantMessage, conversationId: string): void | Promise<void>;
 	onToolCalls?(names: readonly string[]): void;
 	apps?: { tools: readonly ToolRegistration[]; text(): Promise<string | undefined> };
@@ -204,7 +204,7 @@ function botExtension(agent: BotAgent): Extension {
 						.filter((block) => block.type === "text")
 						.map((block) => block.text ?? "")
 						.join("");
-					if (text) agent.onReply(text);
+					if (text) agent.onReply(text, String(api.conversationId));
 				},
 			}),
 		],

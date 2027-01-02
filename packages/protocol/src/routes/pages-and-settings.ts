@@ -21,7 +21,7 @@ import {
 	TaskSchema,
 	VaultItemSchema,
 } from "../entities.ts";
-import { Id, None, Obj, Ok, Opt, RequestId, route } from "./define.ts";
+import { Id, None, Obj, Ok, Opt, RequestId, SeenMarks, route } from "./define.ts";
 import { Type } from "typebox";
 
 export const PAGE_ROUTES = [
@@ -181,6 +181,7 @@ export const PAGE_ROUTES = [
 		GroupSchema,
 	),
 	route("deleteGroup", "DELETE", "/api/groups/:groupId", Obj({ groupId: Id }), Ok),
+	route("markGroupRead", "POST", "/api/groups/:groupId/read", Obj({ groupId: Id, seen: Opt(SeenMarks) }), GroupSchema),
 
 	route("getApprovalSettings", "GET", "/api/settings/approvals", None, ApprovalSettingsSchema),
 	route(

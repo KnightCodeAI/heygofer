@@ -65,6 +65,7 @@ export {
 	NoteSchema,
 	PinnedMessageSchema,
 	PINS_MAX,
+	unreadAfter,
 	OpenWorkItemSchema,
 	type BotStatus,
 	type SiteRules,

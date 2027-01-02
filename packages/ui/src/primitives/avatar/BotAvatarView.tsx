@@ -88,6 +88,7 @@ export function BotAvatarView({
 		<span
 			ref={host}
 			data-avatar=""
+			data-reaction={reaction?.state}
 			className={className}
 			aria-hidden
 			style={{

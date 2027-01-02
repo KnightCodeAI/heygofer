@@ -92,6 +92,17 @@ export function parseRoute(pathname: string, search = ""): Route {
 	return { name: "not-found", path: pathname };
 }
 
+export function isOverlay(route: Route): boolean {
+	return (
+		route.name === "new" ||
+		route.name === "connectors" ||
+		route.name === "skills" ||
+		route.name === "routines" ||
+		route.name === "settings" ||
+		route.name === "activity"
+	);
+}
+
 export function formatRoute(route: Route): string {
 	const enc = encodeURIComponent;
 	switch (route.name) {

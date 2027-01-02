@@ -2,7 +2,7 @@ import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import { counted, countUsage } from "./counted-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
-import { type InputHooks, lastInputNoted, wakeBot } from "../runs/wake.ts";
+import { type InputHooks, lastInputNoted, turnRuns, wakeBot } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
 import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
@@ -14,9 +14,9 @@ import { returnFromComputer } from "./computer-model.ts";
 import type { BotComputersConfig } from "./computers.ts";
 import { checkFinished } from "./finish-check.ts";
 import { offerFleet } from "./fleet.ts";
-import { type Hosted, context, hostContext, lastMaskValues } from "./host-context.ts";
+import { type Hosted, type NotedReply, context, hostContext, lastMaskValues } from "./host-context.ts";
 import { hostExtensions } from "./host-extensions.ts";
-import { type PushKeys, notifyOwner } from "./inbox.ts";
+import { type PushKeys, notifyOwner, pushOwner, raiseUnread } from "./inbox.ts";
 import { learnFromRun, recallBeforeInput, runToLearnFrom } from "./memory.ts";
 import { botRequestAdmitted, chainHop, returnResults } from "./messages.ts";
 import { type BotNudgesConfig, resumeObserverCheck, startObserverCheck, stopObserver } from "./nudges.ts";
@@ -30,14 +30,13 @@ import {
 	routineWaits,
 	storeWake,
 } from "./routines.ts";
-import { placedRunInputs, turnInputs } from "./lane.ts";
+import { pendingRoutine, placedRunInputs, turnInputs } from "./lane.ts";
 import { reviewSkills } from "./skill-review.ts";
 import { noteChecker } from "@heygofer/core/approvals";
 import {
 	type ModelsConfig,
 	botModel,
 	meta,
-	noteActivity,
 	noteBotSaid,
 	noteCurrentTime,
 	lockStatus,
@@ -54,7 +53,7 @@ import type { WebAccess } from "@heygofer/core/web";
 import { answeringChats } from "@heygofer/core/channels";
 import { type Fanout, appendAccountEvent, appendFrame, FRAME_WINDOW, latestFrameVersion, topics } from "@heygofer/db";
 import type { ObjectStorage } from "@heygofer/ports";
-import { type ServerFrame, encodeFrame, previewLine } from "@heygofer/protocol";
+import { type ServerFrame, encodeFrame } from "@heygofer/protocol";
 import { type Wake, createRegistry } from "@knightcode/durable";
 import pg from "pg";
 
@@ -98,6 +97,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		actions,
 		routines,
 		alongsideFor,
+		noteWords,
 		memoryConfig,
 		nudges,
 		observers,
@@ -119,6 +119,24 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 		computerOf,
 	} = ctx;
 	const { extensionsOf } = hostExtensions(ctx);
+	const noteReply = ({ accountId, botId }: RunningBot, entry: Hosted): Promise<NotedReply> | undefined => {
+		const { lastReply: reply, lastResponse } = entry;
+		if (reply === undefined) return undefined;
+		entry.noted ??= (async () => {
+			const bySomeBot =
+				(await chainHop(database, accountId, botId)) > 0 &&
+				(await database.account(accountId, (sql) => meta(sql, botId, "chain_intent"))) !== "result";
+			let marked = false;
+			if (!bySomeBot)
+				await noteWords(accountId, botId, reply, async (sql) => {
+					await noteBotSaid(sql, accountId, botId, reply);
+					marked = lastResponse?.stopReason === "stop" && !(await pendingRoutine(sql, botId));
+				});
+			if (marked) await raiseUnread({ pool, database }, accountId, botId);
+			return { bySomeBot, marked };
+		})();
+		return entry.noted;
+	};
 
 	return {
 		async toolChoices(botId: string, accountId: string) {
@@ -161,7 +179,11 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				const extensions = opening.get(bot.botId)?.extensions ?? (await extensionsOf(bot.botId, bot.accountId));
 				await startAlongside(alongsideFor(bot.accountId), bot, input, extensions);
 			},
-			callingOff: routinesCalledOff,
+			callingOff: async (sql, bot, input) => {
+				const entry = hosted.get(bot.botId);
+				if (entry?.view?.().running) entry.calledOff = true;
+				await routinesCalledOff(sql, bot, input);
+			},
 			stopRun: (bot, run, why) => stopOneRun(alongsideFor(bot.accountId), bot, run, why),
 			stopped: async (bot) => {
 				const failed = (error: unknown) =>
@@ -305,8 +327,14 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			await writeWhole();
 			watch.start(async (call) => {
 				if (call.kind !== "value") return;
+				const worked = live.view.running;
 				const delivery = live.update(call.value);
 				if (delivery) await writeChange(delivery);
+				if (worked && !live.view.running && harness.wake().active)
+					void noteReply(bot, entry)?.catch((error: unknown) => {
+						entry.noted = undefined;
+						console.error(`bot ${botId}: an answer was not noted`, error);
+					});
 			});
 			let refreshing = Promise.resolve();
 			const refreshCards = () => {
@@ -355,15 +383,19 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				return setBotStatus(sql, accountId, botId, status, wake.at !== undefined);
 			});
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
-			const reply = wake.active ? undefined : entry?.lastReply;
-			const bySomeBot =
-				reply !== undefined &&
-				(await chainHop(database, accountId, botId)) > 0 &&
-				(await database.account(accountId, (sql) => meta(sql, botId, "chain_intent"))) !== "result";
-			const preview = reply && !bySomeBot ? previewLine(reply) : undefined;
-			if (entry && !wake.active) {
+			const turnEnded = !wake.active && (wake.at === undefined || !(await turnRuns(bot)));
+			const reply = turnEnded ? entry?.lastReply : undefined;
+			const lastResponse = entry?.lastResponse;
+			const stopReason = lastResponse?.stopReason;
+			const cutOff = turnEnded && entry?.calledOff === true && stopReason !== "stop";
+			const noting = entry && turnEnded ? noteReply(bot, entry) : undefined;
+			if (entry && turnEnded) {
 				entry.lastReply = undefined;
+				entry.noted = undefined;
+				entry.calledOff = false;
 				entry.quiet = false;
+			}
+			if (entry && !wake.active) {
 				entry.stopUpdates?.();
 				entry.stopUpdates = undefined;
 				entry.runsEnded = (entry.runsEnded ?? 0) + 1;
@@ -372,16 +404,9 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				await startQuickUpdates(entry, accountId, botId).catch((error: unknown) =>
 					console.error(`bot ${botId}: quick updates`, error),
 				);
-			if (preview && reply) {
-				const at = Date.now();
-				await database
-					.account(accountId, async (sql) => {
-						await noteActivity(sql, accountId, botId, preview, at);
-						await noteBotSaid(sql, accountId, botId, reply);
-					})
-					.then(() => appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at }))
-					.catch((error: unknown) => console.error(`bot ${botId}: its last words were not noted`, error));
-			}
+			const noted = await noting;
+			const bySomeBot = noted?.bySomeBot === true;
+			let marked = noted?.marked === true || cutOff;
 			await storeWake(database, accountId, botId, wake);
 			await rearmBot(routines, accountId, botId);
 			if (wake.active) return;
@@ -404,7 +429,6 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.catch((error: unknown) => console.error(`bot ${botId}: end of work`, error));
 			const responses = entry?.responses.splice(0) ?? [];
 			const steps = stepLines(responses);
-			const stopReason = (responses.at(-1) as { stopReason?: string } | undefined)?.stopReason;
 			await countUsage(
 				{ database, kek: config.kek },
 				accountId,
@@ -437,8 +461,15 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						goingOn = true;
 						return;
 					}
-					routine = await routineOutcome(routines, bot);
-					if (routine || bySomeBot) return;
+					routine = await routineOutcome(routines, bot, {
+						answered: turnEnded && !cutOff,
+						until: lastResponse?.timestamp,
+					});
+					if (bySomeBot) return;
+					const unmarked = routine ? [routine.report, routine.answered] : marked ? [] : [reply];
+					for (const text of unmarked) if (text) await raiseUnread({ pool, database }, accountId, botId);
+					marked = true;
+					if (routine) return;
 					goingOn = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
 						reply,
 						steps,
@@ -460,11 +491,19 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.catch((error: unknown) => console.error(`bot ${botId}: routine outcome`, error))
 				.then(() => (routine?.inChat ? inOwnersChat?.(bot, routine.inChat, delivered) : undefined))
 				.catch((error: unknown) => console.error(`bot ${botId}: a routine's words in a chat app`, error))
-				.then(() => {
-					const said = routine ? routine.report : reply;
-					return said && !bySomeBot && !goingOn
-						? notifyOwner(actions, accountId, botId, "finish", said, routine ? "routines" : "replies")
-						: undefined;
+				.then(async () => {
+					if (bySomeBot || goingOn) return;
+					const answer = routine ? routine.answered : reply;
+					if (routine?.report)
+						await pushOwner(
+							actions,
+							accountId,
+							botId,
+							"finish",
+							routine.report,
+							routine.joined ? "replies" : "routines",
+						);
+					if (answer) await (marked ? pushOwner : notifyOwner)(actions, accountId, botId, "finish", answer, "replies");
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))
 				.then(() => returnResults(messages, bot))

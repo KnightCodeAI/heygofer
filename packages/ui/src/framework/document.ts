@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { applyThemePreference } from "./theme.ts";
 
 // Chromium no longer restyles a scrollbar on its box's :hover, but does on an attribute change: the boxes under the
@@ -74,6 +74,17 @@ export function useThemeOnPage(owned: boolean): void {
 	useEffect(() => {
 		if (owned) applyThemePreference();
 	}, [owned]);
+}
+
+export function usePageVisible(): boolean {
+	return useSyncExternalStore(
+		(onChange) => {
+			document.addEventListener("visibilitychange", onChange);
+			return () => document.removeEventListener("visibilitychange", onChange);
+		},
+		() => !document.hidden,
+		() => false,
+	);
 }
 
 export function useAppBadge(count: number): void {

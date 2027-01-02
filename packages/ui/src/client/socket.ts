@@ -23,6 +23,7 @@ import {
 export type ThreadTarget = { botId: string } | { groupId: string };
 
 type Watch = {
+	current?: boolean;
 	target: ThreadTarget;
 	version?: number;
 	view?: ConversationView;
@@ -77,6 +78,7 @@ export class ThreadSocket {
 	private readonly signedOutListeners = new Set<() => void>();
 	private wasReady = false;
 	private readonly errorListeners = new Set<(code: string) => void>();
+	private readonly submitListeners = new Set<(target: ThreadTarget) => void>();
 	private readonly queue: ClientFrame[] = [];
 	private readonly pressedAt = new WeakMap<ClientFrame, number>();
 	private readonly unacked = new Map<string, Waiting>();
@@ -115,6 +117,27 @@ export class ThreadSocket {
 
 	view(target: ThreadTarget): ConversationView | undefined {
 		return this.watches.get(threadKey(target))?.view;
+	}
+
+	current(target: ThreadTarget): boolean {
+		return this.watches.get(threadKey(target))?.current === true;
+	}
+
+	confirmViews(): void {
+		if (!this.ready) return;
+		this.viewsMayBeOld();
+		for (const { target, version } of this.watches.values())
+			this.send({ type: "subscribe", ...target, since: version });
+	}
+
+	private viewsMayBeOld(): void {
+		for (const watch of this.watches.values()) this.markCurrent(watch, false);
+	}
+
+	private markCurrent(watch: Watch, current: boolean): void {
+		if ((watch.current ?? false) === current) return;
+		watch.current = current;
+		if (watch.view) for (const listener of watch.listeners) listener(watch.view);
 	}
 
 	onEvent(listener: (event: ServerEvent) => void): () => void {
@@ -159,12 +182,18 @@ export class ThreadSocket {
 		return () => this.errorListeners.delete(listener);
 	}
 
+	onSubmit(listener: (target: ThreadTarget) => void): () => void {
+		this.submitListeners.add(listener);
+		return () => this.submitListeners.delete(listener);
+	}
+
 	submit(
 		target: ThreadTarget,
 		text: string,
 		extra: { attachments?: string[]; replyTo?: string; quote?: string; routineId?: string; setup?: boolean } = {},
 		sentWith?: SentWith,
 	): { id: string; delivered: Promise<void> } {
+		for (const listener of this.submitListeners) listener(target);
 		const requestId = crypto.randomUUID();
 		const delivered = this.deliver(
 			{
@@ -200,6 +229,7 @@ export class ThreadSocket {
 		const socket = this.socket;
 		this.socket = undefined;
 		this.ready = false;
+		this.viewsMayBeOld();
 		socket?.close();
 	}
 
@@ -371,6 +401,7 @@ export class ThreadSocket {
 		if (this.closed || socket !== this.socket) return;
 		this.socket = undefined;
 		this.ready = false;
+		this.viewsMayBeOld();
 		const delay = RECONNECT_MS[Math.min(this.attempts++, RECONNECT_MS.length - 1)];
 		this.retryTimer = setTimeout(() => {
 			this.retryTimer = undefined;
@@ -441,14 +472,17 @@ export class ThreadSocket {
 			watch.view = frame.view;
 			watch.version = frame.version;
 		} else {
-			if (watch.version === undefined || frame.version <= watch.version) return;
+			if (watch.version === undefined || frame.version < watch.version) return;
+			if (frame.version === watch.version) return this.markCurrent(watch, true);
 			if (frame.version !== watch.version + 1 || !watch.view) {
+				this.markCurrent(watch, false);
 				this.send({ type: "subscribe", ...target, since: watch.version });
 				return;
 			}
 			watch.view = applyImmutable(watch.view, frame.ops);
 			watch.version = frame.version;
 		}
+		watch.current = true;
 		for (const listener of watch.listeners) listener(watch.view);
 	}
 }

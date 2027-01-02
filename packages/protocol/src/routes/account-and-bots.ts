@@ -25,7 +25,7 @@ import {
 } from "../entities.ts";
 import { RecipeSchema } from "../recipe.ts";
 import { TeamFileSchema } from "../team.ts";
-import { BotFields, Id, None, Obj, Ok, Opt, RequestId, Selection, route } from "./define.ts";
+import { BotFields, Id, None, Obj, Ok, Opt, RequestId, SeenMarks, Selection, route } from "./define.ts";
 import { Type } from "typebox";
 
 export const ACCOUNT_ROUTES = [
@@ -308,7 +308,13 @@ export const ACCOUNT_ROUTES = [
 	route("restoreBot", "POST", "/api/bots/:botId/restore", Obj({ botId: Id }), BotSchema),
 	route("pauseBot", "POST", "/api/bots/:botId/pause", Obj({ botId: Id }), BotSchema),
 	route("resumeBot", "POST", "/api/bots/:botId/resume", Obj({ botId: Id }), BotSchema),
-	route("markUnread", "POST", "/api/bots/:botId/unread", Obj({ botId: Id, unread: Type.Boolean() }), BotSchema),
+	route(
+		"markUnread",
+		"POST",
+		"/api/bots/:botId/unread",
+		Obj({ botId: Id, unread: Type.Boolean(), seen: Opt(SeenMarks) }),
+		BotSchema,
+	),
 	route("setPins", "PUT", "/api/pins", Obj({ itemIds: Type.Array(Id) }), Obj({ itemIds: Type.Array(Id) })),
 	route(
 		"setSections",
