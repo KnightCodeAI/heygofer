@@ -134,7 +134,7 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 			.poll(async () => ((await (await client.get("/api/inbox")).json()) as { items: InboxItem[] }).items.some((item) => item.kind === "approval" && item.botId === bot.id), { timeout: 20_000 })
 			.toBe(true);
 		await expect.poll(() => unreadOf(client, bot.id), { timeout: 10_000 }).toBe(1);
-		await expect.poll(() => socket.now()?.running, { timeout: 10_000 }).toBe(false);
+		await expect.poll(async () => (await listOf(client)).bots.find(({ id }) => id === bot.id)?.status, { timeout: 10_000 }).toBe("idle");
 		expect((await client.post(`/api/bots/${bot.id}/clear`, {})).ok).toBe(true);
 		expect(await unreadOf(client, bot.id)).toBe(0);
 		socket.ws.close();
