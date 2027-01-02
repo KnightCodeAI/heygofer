@@ -327,6 +327,23 @@ it("keeps a newer mark when a read of the list from before it answers, and takes
 	expect(shown()).toEqual([["Renamed", 0]]);
 });
 
+it("shows a change of an archived bot's mark in the list of archived bots", async () => {
+	let emit: (event: ServerEvent) => void = () => {};
+	const socket = {
+		onEvent: (listener: (event: ServerEvent) => void) => ((emit = listener), () => {}),
+	} as unknown as ThreadSocket;
+	const store = new BotsStore({} as ApiClient, socket);
+	store.read("bots:archived", async () => ({
+		bots: [{ id: "b1", unread: 1 }],
+		groups: [],
+		sections: [],
+		pins: [],
+	}));
+	await new Promise((resolve) => setTimeout(resolve));
+	emit({ kind: "bot-status", botId: "b1", unread: 0, unreadRev: 2 });
+	expect(store.peek<BotList>("bots:archived")!.bots[0]!.unread).toBe(0);
+});
+
 it("works out a chat's bots once for each list, without writing out their instructions", () => {
 	const store = new BotsStore({} as ApiClient, { onEvent: () => () => {} } as unknown as ThreadSocket);
 	const bot = (unread: number, disabledTools: string[]) =>

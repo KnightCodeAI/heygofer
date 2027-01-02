@@ -65,12 +65,17 @@ async function* newestFirst(
 export async function ownerRequest(
 	bot: RunningBot,
 	since?: EntryId,
+	until = Number.POSITIVE_INFINITY,
 ): Promise<{ id: string; text: string; steps: string[]; replies: { id: EntryId; text: string }[] } | undefined> {
 	const root = await bot.harness.root(context);
 	const query = { order: "descending" as const, ...(since === undefined ? {} : { minEntryId: since }) };
 	const steps: string[][] = [];
 	const replies: { id: EntryId; text: string }[] = [];
+	let later = until !== Number.POSITIVE_INFINITY;
 	for await (const entry of newestFirst(root, query, since === undefined)) {
+		if (later && entry.kind === AssistantEntry.kind)
+			later = ((entry.model ?? []) as readonly { timestamp: number }[]).some(({ timestamp }) => timestamp > until);
+		if (later) continue;
 		if (entry.kind === ROUTINE_RUN_ENTRY) return undefined;
 		if (entry.kind === AssistantEntry.kind) {
 			const messages: readonly { content?: unknown }[] = entry.model ?? [];

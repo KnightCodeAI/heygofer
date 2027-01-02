@@ -271,10 +271,12 @@ export class BotsStore {
 		} else if (event.kind === "bot-status") {
 			const { kind: _, botId, ...change } = event;
 			this.reload("api-tasks");
-			this.set<BotList>(
-				BOTS,
-				(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
-			);
+			for (const key of [BOTS, "bots:archived"])
+				if (this.peek(key))
+					this.set<BotList>(
+						key,
+						(list) => list && { ...list, bots: list.bots.map((b) => (b.id === botId ? { ...b, ...change } : b)) },
+					);
 			if (this.botsMayComeOld()) this.reload(BOTS);
 		} else if (event.kind === "bot-activity") {
 			if (getPrefs().replySound && !watching(event.botId)) playReplySound();

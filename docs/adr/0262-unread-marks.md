@@ -26,10 +26,15 @@ who looked away could not see which of them had answered.
 - Only the words of the chat itself are its answer. A routine that runs beside the chat is another conversation of the
   same bot, and its report raises its own mark and sends its own notification when that run is settled. The chat's
   answer is marked when the chat's run ends, also while a routine beside it goes on.
-- An owner can write while a routine runs in the chat, and the bot then answers both in one run. A report and an answer
-  that are two messages each raise the mark and send their own notification. Most often the words join the run, and its
-  last message is both. It then counts once, as the answer to the owner, which quiet hours for routines do not hold
-  back. A routine that found nothing used to take the owner's answer down with it.
+- An owner can write while a routine runs in the chat. Most often the words join the run, and its last message counts
+  once, as the answer to the owner, which quiet hours for routines do not hold back. That is so too when the bot had
+  answered the owner in an earlier message of the run: it cannot be told from a step such as "Let me check". Words that
+  get a run of their own get an answer of their own, and the report and the answer each raise the mark and send a
+  notification, also when they say the same. A routine that found nothing used to take the owner's answer down with it.
+- A routine is settled a little after it ends, and the owner may write in between. That answer belongs to the next
+  turn, which marks it and tells of it. So the search for the owner's words stops at the last response of the turn that
+  ended.
+- A turn that waits to ask a busy model again has not ended. Nothing is marked or sent until it has.
 - The number is stored in the account's sidebar state, so it is the same on every device and outlives a restart.
 - The browser clears it, because only the browser knows that a chat is on a screen: its messages are the newest, the tab
   is visible, no dialog with an address of its own (Settings, New bot, Memory, the routine editor, Clear chat),
@@ -70,7 +75,8 @@ who looked away could not see which of them had answered.
   how far it is scrolled.
 - Search (Ctrl+K), a picture and the bot's computer at full size have no address, so the chat behind them counts as
   seen.
-- A run that the provider refuses, or a group member that could not answer, leaves a line in the chat and no mark.
+- A run that the provider refuses before the bot said a word, or a group member that could not answer, leaves a line in
+  the chat and no mark. When the bot had said something first, its last words count and are sent.
 - The answer to an owner who wrote while a routine ran is not checked for being finished.
 - An archived bot keeps its number in the archived list, and its chat does not open. Restored, it shows the mark again.
 - While a server from before this change still runs beside a new one, its events carry no counter. A tab that knows a

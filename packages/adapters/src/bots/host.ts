@@ -2,7 +2,7 @@ import { accountModelsWithLocal } from "../desktop/local-models.ts";
 import { counted, countUsage } from "./counted-models.ts";
 import type { DesktopRelay } from "../desktop/relay.ts";
 import type { BotHarnessOptions, BotRunner, RunningBot } from "../runs/runner.ts";
-import { type InputHooks, wakeBot } from "../runs/wake.ts";
+import { type InputHooks, turnRuns, wakeBot } from "../runs/wake.ts";
 import type { BotsVoice } from "../voice/index.ts";
 import { noteWhoSpeaks, waitsForOtherChat } from "../channels/turn-chats.ts";
 import { type BotActionsConfig, cardsChanged, gateContext, ownerSpoke, viewExtras } from "./actions.ts";
@@ -180,7 +180,7 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 			},
 			callingOff: async (sql, bot, input) => {
 				const entry = hosted.get(bot.botId);
-				if (entry && bot.harness.wake().active) entry.calledOff = true;
+				if (entry?.view?.().running) entry.calledOff = true;
 				await routinesCalledOff(sql, bot, input);
 			},
 			stopped: async (bot) => {
@@ -378,15 +378,19 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				return setBotStatus(sql, accountId, botId, status, wake.at !== undefined);
 			});
 			if (changed) await appendAccountEvent(pool, accountId, { kind: "bot-status", botId, status });
-			const reply = wake.active ? undefined : entry?.lastReply;
-			const stopReason = entry?.lastResponse?.stopReason;
-			const cutOff = entry?.calledOff === true && stopReason !== "stop";
-			const noting = entry && !wake.active ? noteReply(bot, entry) : undefined;
-			if (entry && !wake.active) {
+			const turnEnded = !wake.active && (wake.at === undefined || !(await turnRuns(bot)));
+			const reply = turnEnded ? entry?.lastReply : undefined;
+			const lastResponse = entry?.lastResponse;
+			const stopReason = lastResponse?.stopReason;
+			const cutOff = turnEnded && entry?.calledOff === true && stopReason !== "stop";
+			const noting = entry && turnEnded ? noteReply(bot, entry) : undefined;
+			if (entry && turnEnded) {
 				entry.lastReply = undefined;
 				entry.noted = undefined;
 				entry.calledOff = false;
 				entry.quiet = false;
+			}
+			if (entry && !wake.active) {
 				entry.stopUpdates?.();
 				entry.stopUpdates = undefined;
 				entry.runsEnded = (entry.runsEnded ?? 0) + 1;
@@ -451,10 +455,10 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 						goingOn = true;
 						return;
 					}
-					routine = await routineOutcome(routines, bot);
+					routine = await routineOutcome(routines, bot, lastResponse?.timestamp);
 					if (bySomeBot) return;
 					const unmarked = routine ? [routine.report, routine.answered] : marked ? [] : [reply];
-					for (const text of new Set(unmarked)) if (text) await raiseUnread({ pool, database }, accountId, botId);
+					for (const text of unmarked) if (text) await raiseUnread({ pool, database }, accountId, botId);
 					marked = true;
 					if (routine) return;
 					goingOn = await checkFinished({ ...memoryConfig, pool, runner: config.runner }, bot, {
@@ -481,8 +485,15 @@ export function createBotHost(pool: pg.Pool, config: BotHostConfig): BotHost {
 				.then(async () => {
 					if (bySomeBot || goingOn) return;
 					const answer = routine ? routine.answered : reply;
-					if (routine?.report && routine.report !== answer)
-						await pushOwner(actions, accountId, botId, "finish", routine.report, "routines");
+					if (routine?.report)
+						await pushOwner(
+							actions,
+							accountId,
+							botId,
+							"finish",
+							routine.report,
+							routine.joined ? "replies" : "routines",
+						);
 					if (answer) await (marked ? pushOwner : notifyOwner)(actions, accountId, botId, "finish", answer, "replies");
 				})
 				.catch((error: unknown) => console.error(`bot ${botId}: notify`, error))

@@ -723,7 +723,10 @@ const CALLED_OFF: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
 export async function routineOutcome(
 	config: BotRoutinesConfig,
 	bot: RunningBot,
-): Promise<{ routineId: string; report: string; answered?: string; inChat?: RoutineSaid } | undefined> {
+	until?: number,
+): Promise<
+	{ routineId: string; report: string; joined: boolean; answered?: string; inChat?: RoutineSaid } | undefined
+> {
 	const { database } = config;
 	const { accountId, botId, harness } = bot;
 	const pending = await database.account(accountId, (sql) => pendingRoutine(sql, botId));
@@ -743,12 +746,13 @@ export async function routineOutcome(
 	const toOwner =
 		done &&
 		(
-			await ownerRequest(bot, since).catch((error: unknown) => {
+			await ownerRequest(bot, since, until).catch((error: unknown) => {
 				console.error(`bot ${botId}: words of the owner during a routine`, error);
 				return undefined;
 			})
 		)?.replies.at(-1);
 	let answered: string | undefined;
+	let joined = false;
 	let said: string | undefined;
 	let appEvents = false;
 	let paused: { name: string; failures: number; detail: string } | undefined;
@@ -763,7 +767,8 @@ export async function routineOutcome(
 		const verdict = await takeRunVerdict(sql, botId, pending.requestId, record?.status === "done" && !report);
 		const quiet = verdict !== undefined && "quiet" in verdict;
 		if (!quiet) said = report;
-		if (toOwner) answered = !quiet && toOwner.id === done?.answer ? report : storedText(toOwner.text);
+		joined = !quiet && toOwner !== undefined && toOwner.id === done?.answer;
+		if (toOwner && !joined) answered = storedText(toOwner.text);
 		await settleRunItems(
 			sql,
 			accountId,
@@ -844,6 +849,7 @@ export async function routineOutcome(
 	const outcome = {
 		routineId: pending.routineId,
 		report: said ?? "",
+		joined,
 		...(answered ? { answered } : {}),
 		...(said !== undefined && !failed && !stopped && !pending.run.test
 			? {

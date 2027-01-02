@@ -83,6 +83,9 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		};
 		return { subscribe, pushed: (text: string) => sent.filter((push) => push.includes(text)).length };
 	};
+	const checked = async (answer: string) =>
+		((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__finish`)).json()) as { checks: { input: string }[] }).checks.filter(({ input }) => input.includes(answer)).length;
+	const unsettled = async (botId: string) => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'routine_input'", [botId])).rows[0]?.value;
 	const ended = (client: Browser, routineId: string) => async () => ((await (await client.post("/api/runs", { routineId })).json()) as { runs: Run[] }).runs.filter((run) => run.status !== "running").length;
 
 	it("marks a chat for each finished answer, not for the steps before it, and one screen clears it for all", async () => {
@@ -110,14 +113,12 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 
 	it("marks an answer as soon as it is shown, not after the check of it, so a chat read or cleared meanwhile stays clean", async () => {
 		const { client, bot } = await accountWithBot(front, "Prompt");
-		const checked = async () =>
-			((await (await fetch(`${harness.models.url.replace(/\/v1$/, "")}/__finish`)).json()) as { checks: { input: string }[] }).checks.filter(({ input }) => input.includes("The price is 40.")).length;
 		await harness.models.script({ finishDelayMs: 4_000, forBot: { Prompt: ["The price is 40."] } });
 		const socket = await chat(client, { botId: bot.id });
 		socket.submit("Look up the price");
 		await expect.poll(() => socket.now()?.running === false && socket.messages(bot.id).includes("assistant: The price is 40."), { timeout: 20_000 }).toBe(true);
 		await expect.poll(() => unreadOf(client, bot.id), { timeout: 2_000 }).toBe(1);
-		await expect.poll(checked, { timeout: 2_000 }).toBe(1);
+		await expect.poll(() => checked("The price is 40."), { timeout: 2_000 }).toBe(1);
 		expect((await client.post(`/api/bots/${bot.id}/clear`, {})).ok).toBe(true);
 		expect(await unreadOf(client, bot.id)).toBe(0);
 		await new Promise((resolve) => setTimeout(resolve, 5_500));
@@ -278,6 +279,65 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		}
 	}, 120_000);
 
+	it("marks and notifies once of an answer the owner asked for before the routine just ended was settled", async () => {
+		const { pushed, subscribe } = await listening();
+		const { client, bot, accountId } = await accountWithBot(front, "Speedy");
+		await subscribe(client, accountId, bot.id, false);
+		const routine = await create(client, bot.id, "Speedy check");
+		await harness.models.script({ finishDelayMs: 8_000, forBot: { Speedy: ["The price is 40.", "The price fell.", "The plan is ready."] } });
+		const socket = await chat(client, { botId: bot.id });
+		const shows = (text: string) => expect.poll(() => JSON.stringify(socket.now()), { timeout: 20_000, interval: 20 }).toContain(text);
+		const before = await checked("The price is 40.");
+		socket.submit("Look up the price");
+		await shows("The price is 40.");
+		await expect.poll(() => checked("The price is 40."), { timeout: 5_000 }).toBe(before + 1);
+		await ownerPresence({ ...routines, push: VAPID }, accountId, false);
+		await client.post(`/api/routines/${routine.id}/test`, {});
+		await shows("The price fell.");
+		expect(await unsettled(bot.id)).toContain(routine.id);
+		socket.submit("Is the plan ready?");
+		await shows("The plan is ready.");
+		expect(await unsettled(bot.id)).toContain(routine.id);
+		await expect.poll(() => pushed("The plan is ready."), { timeout: 30_000 }).toBe(1);
+		await new Promise((resolve) => setTimeout(resolve, 2_000));
+		expect(["The price is 40.", "The price fell.", "The plan is ready."].map(pushed)).toEqual([1, 1, 1]);
+		expect(await unreadOf(client, bot.id)).toBe(3);
+		socket.ws.close();
+	}, 90_000);
+
+	it("marks and notifies of the answer only when the model was busy for a moment in the middle of the turn", async () => {
+		const { pushed, subscribe } = await listening();
+		const { client, bot, accountId } = await accountWithBot(front, "Retrier");
+		await subscribe(client, accountId, bot.id, false);
+		await harness.models.script({
+			forBot: { Retrier: [{ tool: "set_status", args: { status: "Looking" }, say: "Let me look." }, { error: "Overloaded", status: 529 }, "The plan is ready."] },
+		});
+		const socket = await chat(client, { botId: bot.id });
+		socket.submit("Is the plan ready?");
+		await expect.poll(() => JSON.stringify(socket.now()), { timeout: 20_000 }).toContain("Let me look.");
+		await ownerPresence({ ...routines, push: VAPID }, accountId, false);
+		await expect.poll(() => pushed("The plan is ready."), { timeout: 30_000 }).toBe(1);
+		expect(pushed("Let me look.")).toBe(0);
+		expect(await unreadOf(client, bot.id)).toBe(1);
+		socket.ws.close();
+	}, 60_000);
+
+	it("marks an answer that is only a picture, and tells a report and an answer with the same words apart", async () => {
+		const { client, bot } = await accountWithBot(front, "Drawer");
+		await harness.models.script({ forBot: { Drawer: ["![](https://example.com/chart.png)"] } });
+		const socket = await chat(client, { botId: bot.id });
+		socket.submit("Draw it");
+		await expect.poll(() => unreadOf(client, bot.id), { timeout: 20_000 }).toBe(1);
+		const routine = await create(client, bot.id, "Drawer check");
+		await harness.models.script({ forBot: { Drawer: [{ text: "Done.", delayMs: 3_000 }, "Done."] } });
+		await client.post(`/api/routines/${routine.id}/test`, {});
+		await expect.poll(() => socket.now()?.running, { timeout: 10_000 }).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		socket.submit("Are you done?");
+		await expect.poll(() => unreadOf(client, bot.id), { timeout: 20_000 }).toBe(3);
+		socket.ws.close();
+	}, 60_000);
+
 	it("settles a routine whose run cannot be searched for the owner's words", async () => {
 		const { client, bot } = await accountWithBot(front, "Settler");
 		const routine = await create(client, bot.id, "Settler check");
@@ -294,8 +354,7 @@ describe.skipIf(!testServerUrl)("unread marks", () => {
 		await client.post(`/api/routines/${routine.id}/test`, {});
 		await expect.poll(ended(client, routine.id), { timeout: 20_000 }).toBe(1);
 		await expect.poll(() => unreadOf(client, bot.id), { timeout: 5_000 }).toBe(1);
-		const open = async () => (await harness.database.query<{ value: string }>("SELECT value FROM bot_meta WHERE bot_id = $1 AND key = 'routine_input'", [bot.id])).rows[0]?.value;
-		await expect.poll(open, { timeout: 5_000 }).toBe("");
+		await expect.poll(() => unsettled(bot.id), { timeout: 5_000 }).toBe("");
 		socket.ws.close();
 	}, 60_000);
 

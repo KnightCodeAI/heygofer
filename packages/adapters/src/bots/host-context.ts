@@ -80,14 +80,16 @@ export function hostContext(pool: pg.Pool, config: BotHostConfig) {
 		also?: (sql: Sql) => Promise<void>,
 	): Promise<void> => {
 		const preview = previewLine(text);
-		if (!preview) return;
+		if (!preview && !also) return;
 		const at = Date.now();
 		await database
 			.account(accountId, async (sql) => {
-				await noteActivity(sql, accountId, botId, preview, at);
+				if (preview) await noteActivity(sql, accountId, botId, preview, at);
 				await also?.(sql);
 			})
-			.then(() => appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at }))
+			.then(() =>
+				preview ? appendAccountEvent(pool, accountId, { kind: "bot-activity", botId, preview, at }) : undefined,
+			)
 			.catch((error: unknown) => console.error(`bot ${botId}: its last words were not noted`, error));
 	};
 	const alongsideFor = (accountId: string): AlongsideConfig => ({
